@@ -1,5 +1,5 @@
 /**
- * nativeSpecSocket — the spectrum WebSocket, received natively (Android). docs/NATIVE-SPECTRUM-ENGINE.md, stage 2.
+ * nativeSpecSocket — the spectrum WebSocket, received natively (Android; iOS / iPad / Mac since 12-13). docs/NATIVE-SPECTRUM-ENGINE.md, stage 2.
  *
  * ★★★ WHY. React Native's WebSocket delivers every message ON the JS thread, so whenever JS was busy (React renders,
  *   GC, the DAB list's live text) spectrum frames reached the waterfall late and then in a burst — on the XCover the
@@ -43,12 +43,19 @@ let nextId = 1;
 /** True when the native socket can be used: Android, the module present, the engine library installed (its kill
  *  switch, debug.vibesdr.spectrumengine=0, leaves these globals absent → the JS WebSocket, as before). */
 export function nativeSpecSocketAvailable(): boolean {
-  if (Platform.OS !== 'android' || !mod) return false;
-  if (!g.__vibeSpecSockDrain) {
-    try { (NativeModules.VibePowerModule as { installSpectrumEngine?: () => boolean } | undefined)?.installSpectrumEngine?.(); }
-    catch { /* stays unavailable */ }
-  }
+  if ((Platform.OS !== 'android' && Platform.OS !== 'ios') || !mod) return false;
+  installSpectrumEngine();
   return !!g.__vibeSpecSockDrain && !!g.__vibeSpecSockMirror;
+}
+
+/** ★★★ The engine's and the sinks' JSI functions into this runtime, once. Android: VibePowerModule (its kill switch
+ *  debug.vibesdr.spectrumengine=0). iOS / iPad / Mac (12-13, Stuart: "iOS needs a full native build like android"):
+ *  modules/vibe-spectrum/VibeSpecSocket.mm. Anything missing → the globals stay absent → the JS path, as before. */
+export function installSpectrumEngine(): void {
+  if (g.__vibeSpecSockDrain && g.__vibeSpectrumCreate) return;
+  const host = (Platform.OS === 'android' ? NativeModules.VibePowerModule
+    : Platform.OS === 'ios' ? NativeModules.VibeSpecSocket : undefined) as { installSpectrumEngine?: () => boolean } | undefined;
+  try { host?.installSpectrumEngine?.(); } catch { /* stays unavailable */ }
 }
 
 type Handler<E> = ((ev: E) => void) | null;

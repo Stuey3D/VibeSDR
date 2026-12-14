@@ -47,6 +47,7 @@ import { boostActive, boostNote, boostRowRate, boostTaper, BOOST_TAIL_MS, clockA
 import { avHold, avNoteAudio, clockOwnMs, newAvSync } from '../assets/wfAvSync';
 import { audioPlayoutMs } from '../utils/audioPlayout';
 import { noteFault } from '../services/faultLog';
+import { installSpectrumEngine } from '../services/nativeSpecSocket';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, AppState, Easing, Image as RNImage, NativeModules, PixelRatio, Platform, StyleSheet, Text, View, type PointerEvent as RNPointerEvent } from 'react-native';
 import {
@@ -899,13 +900,14 @@ function WaterfallView({
    *  jitter buffer, SignalProcessor, ring, a 1 MiB image per row, repeat rows on setTimeout — so whenever JS was busy
    *  (React, GC, DAB updates) rows arrived late and then in a burst. With the engine, all of that runs on its own
    *  native thread: JS hands each frame over in ONE call and forwards the state it owns, and one UI-thread callback
-   *  picks up the finished image, trace and peak (enginePoll below). The JS path is untouched and remains for iOS and
-   *  as the fallback when the engine cannot load. */
+   *  picks up the finished image, trace and peak (enginePoll below). The JS path is untouched and remains as the
+   *  fallback when the engine cannot load. iOS / iPad / Mac run the engine too since 12-13 (Stuart: the app at full
+   *  span on the Air's RX888 was "terrible" — JS thread 96 %). */
   const engine = useMemo<SpectrumEngineHost | null>(() => {
-    if (Platform.OS !== 'android') return null;
+    if (Platform.OS !== 'android' && Platform.OS !== 'ios') return null;   // ★★★ iOS too since 12-13 (VibeSpectrum pod)
     try {
       const g = globalThis as unknown as { __vibeSpectrumCreate?: () => SpectrumEngineHost };
-      if (!g.__vibeSpectrumCreate) (NativeModules.VibePowerModule as { installSpectrumEngine?: () => boolean } | undefined)?.installSpectrumEngine?.();
+      if (!g.__vibeSpectrumCreate) installSpectrumEngine();
       return g.__vibeSpectrumCreate ? g.__vibeSpectrumCreate() : null;
     } catch { return null; }
   }, []);

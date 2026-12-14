@@ -325,3 +325,31 @@ Java_com_vibesdr_app_VibeSpectrum_nativeInstall(JNIEnv*, jclass, jlong runtimePt
     return JNI_TRUE;
 }
 #endif
+
+#if !defined(__ANDROID__)
+// ── ★★★ iOS / Mac (12-13, Stuart: "iOS needs a full native build like android") — the SAME sinks and install, called
+//     from modules/vibe-spectrum/VibeSpecSocket.mm (NSURLSession's delegate queue) instead of JNI. Text arrives as real
+//     UTF-8 bytes (NSString's UTF8String), as Kotlin's toByteArray gives Android. ──
+extern "C" void vibeSpecSinkCreate(int id, bool vibeServer) {
+    std::lock_guard<std::mutex> lk(gSinkMx);
+    gSinks[id] = std::make_shared<vibespec::SpecSocketSink>(vibeServer);
+}
+extern "C" void vibeSpecSinkDestroy(int id) {
+    std::lock_guard<std::mutex> lk(gSinkMx);
+    gSinks.erase(id);
+}
+extern "C" bool vibeSpecSinkText(int id, const char* utf8, size_t n) {
+    auto sink = sinkFor(id);
+    return sink && utf8 ? sink->onText(utf8, n) : false;
+}
+extern "C" bool vibeSpecSinkBinary(int id, const uint8_t* data, size_t n) {
+    auto sink = sinkFor(id);
+    return sink && data ? sink->onBinary(data, n) : false;
+}
+extern "C" bool vibeSpectrumInstallRuntime(void* runtimePtr) {
+    auto* rt = reinterpret_cast<jsi::Runtime*>(runtimePtr);
+    if (!rt) return false;
+    vibeSpectrumInstall(*rt);
+    return true;
+}
+#endif

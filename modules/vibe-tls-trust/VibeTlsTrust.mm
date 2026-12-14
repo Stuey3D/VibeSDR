@@ -25,6 +25,7 @@
 #import <React/RCTWebSocketModule.h>
 #import <React/RCTHTTPRequestHandler.h>
 #import <SocketRocket/SRWebSocket.h>
+#import "VibeTlsSocket.h"
 #import <SocketRocket/SRSecurityPolicy.h>
 #import <objc/runtime.h>
 #import "VibeTlsCore.h"
@@ -57,6 +58,19 @@ static void installFetchHook(void) {
   class_addMethod(cls, sel, imp, "v@:@@@?");
 }
 
+#pragma mark - the pinned socket (VibeTlsSocket.h)
+
+SRWebSocket *VibeTlsMakeWebSocket(NSURLRequest *request) {
+  NSURL *url = request.URL;
+  NSString *scheme = url.scheme.lowercaseString;
+  if (!url.host || !([scheme isEqualToString:@"wss"] || [scheme isEqualToString:@"https"])) return nil;
+  NSInteger port = portOf(url);
+  // ★★ No pin → nil → the caller (React Native, or the native spectrum socket) builds the socket itself, as before.
+  if (![[VibeTlsCore shared] pinForHost:url.host port:port]) return nil;
+  VibePinnedSRPolicy *policy = [[VibePinnedSRPolicy alloc] initWithHost:url.host port:port];
+  return [[SRWebSocket alloc] initWithURLRequest:request protocols:nil securityPolicy:policy];
+}
+
 #pragma mark - installing the hooks
 
 /// ★ Its own class because RCT_EXPORT_MODULE() already defines the module's +load.
@@ -69,16 +83,7 @@ static void installFetchHook(void) {
   static dispatch_once_t once;
   dispatch_once(&once, ^{
     installFetchHook();
-    RCTSetCustomSRWebSocketProvider(^SRWebSocket *(NSURLRequest *request) {
-      NSURL *url = request.URL;
-      NSString *scheme = url.scheme.lowercaseString;
-      if (!url.host || !([scheme isEqualToString:@"wss"] || [scheme isEqualToString:@"https"])) return nil;
-      NSInteger port = portOf(url);
-      // ★★ No pin → nil → React Native builds the socket itself, with its default policy, exactly as before.
-      if (![[VibeTlsCore shared] pinForHost:url.host port:port]) return nil;
-      VibePinnedSRPolicy *policy = [[VibePinnedSRPolicy alloc] initWithHost:url.host port:port];
-      return [[SRWebSocket alloc] initWithURLRequest:request protocols:nil securityPolicy:policy];
-    });
+    RCTSetCustomSRWebSocketProvider(^SRWebSocket *(NSURLRequest *request) { return VibeTlsMakeWebSocket(request); });
   });
 }
 @end

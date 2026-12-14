@@ -11,6 +11,9 @@
 #if defined(__ANDROID__) || defined(__linux__)
 #include <sys/prctl.h>
 #include <sys/resource.h>
+#elif defined(__APPLE__)
+#include <pthread.h>
+#include <sys/qos.h>
 #endif
 
 namespace vibespec {
@@ -167,6 +170,10 @@ void SpectrumEngine::loop() {
 #if defined(__ANDROID__) || defined(__linux__)
     prctl(PR_SET_NAME, "vibe-spectrum");
     setpriority(PRIO_PROCESS, 0, -5);   // vibe_thread.h's SPECTRUM rank: below network and audio, above decoders
+#elif defined(__APPLE__)
+    // ★ iOS / Mac (12-13): the same rank — USER_INTERACTIVE feeds what is on screen; audio has its own realtime thread.
+    pthread_setname_np("vibe-spectrum");
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, -5);
 #endif
     std::unique_lock<std::mutex> lk(mx_);
     while (!stop_) {

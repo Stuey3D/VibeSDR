@@ -2382,6 +2382,11 @@ PODS:
     - React-Core
   - VibeMidi (1.0.0):
     - ExpoModulesCore
+  - VibeSpectrum (1.0.0):
+    - React-Core
+    - React-jsi
+    - react-native-skia
+    - VibeLocalSDR
   - VibeTlsTrust (1.0.0):
     - React-Core
   - Yoga (0.0.0)
@@ -2493,6 +2498,7 @@ DEPENDENCIES:
   - VibeICloudKVS (from `../modules/vibe-icloud-kvs`)
   - VibeLocalSDR (from `../modules/vibe-local-sdr`)
   - VibeMidi (from `../modules/vibe-midi/ios`)
+  - VibeSpectrum (from `../modules/vibe-spectrum`)
   - VibeTlsTrust (from `../modules/vibe-tls-trust`)
   - Yoga (from `../node_modules/react-native/ReactCommon/yoga`)
 
@@ -2708,6 +2714,8 @@ EXTERNAL SOURCES:
     :path: "../modules/vibe-local-sdr"
   VibeMidi:
     :path: "../modules/vibe-midi/ios"
+  VibeSpectrum:
+    :path: "../modules/vibe-spectrum"
   VibeTlsTrust:
     :path: "../modules/vibe-tls-trust"
   Yoga:
@@ -2819,9 +2827,10 @@ SPEC CHECKSUMS:
   VibeICloudKVS: 479562e95e00badc42d741ee9e7bc8c331eabde8
   VibeLocalSDR: a077c4caa70d3dd4d9f8e5e114d66d3ab6aeed8c
   VibeMidi: f0501a3861cae5261898e9b0ed7cdc1f08d01f17
-  VibeTlsTrust: 399a5982eb5c383c9922c4b615d32f46ed9b4e42
+  VibeSpectrum: 633c7fb7fb60dd6c637b7ee36aee46b8284967e9
+  VibeTlsTrust: 69cf0bdc687bc3dee54131422521ed26526490d9
   Yoga: fe50ab299e578f397fef753cf309c6703a4db29b
 
-PODFILE CHECKSUM: 079406d74b83f9f539b821c170bce947c9a24f83
+PODFILE CHECKSUM: 41c27ad27a4a54261ad1fa83a069cbd4ba548df7
 
 COCOAPODS: 1.16.2

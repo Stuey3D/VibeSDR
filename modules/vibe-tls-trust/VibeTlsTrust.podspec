@@ -9,7 +9,7 @@ Pod::Spec.new do |s|
   s.source       = { :path => '.' }
 
   s.source_files = '*.{h,m,mm}'
-  s.public_header_files = 'VibeTlsCore.h'
+  s.public_header_files = 'VibeTlsCore.h', 'VibeTlsSocket.h'
   s.frameworks   = 'Security'
 
   s.dependency 'React-Core'
