@@ -1300,7 +1300,8 @@ export class TrackView {
         return b && b.width > 0 && b.height > 0 ? { l: b.left, t: b.top, r: b.right, b: b.bottom } : null;
       },
       refeed: (items) => { try { this.feed(items); } catch (e) { console.error('[tracks] snap refeed', e); } },
-      select: (k) => this.focus(k),
+      // ★ the camera is already there: an aircraft's card through its layer's focus (no pan — it is in view), an item's by select
+      select: (k) => { const hex = this.acKeys.get(k); if (hex && this.acLayer) { try { if (this.acLayer.focus(hex)) this.markSel(k); } catch (e) { console.error('[tracks] snap select', e); } } else this.select(k); },
       changed: () => this.zoomStateSync(),
     });
     // ★★★ tweak 5: a tap or a drag on the MAP folds the transient cards back (cards and chips stop their own presses)

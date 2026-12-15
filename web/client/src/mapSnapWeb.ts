@@ -73,13 +73,15 @@ export class WebSnap {
   private pill: HTMLElement;
   private ageT = 0;
   private landT = 0;
+  /** the pill pressed: its item's card opens once the camera lands (the layers' own focus would move the camera too) */
+  private selAfter = '';
   constructor(private h: WebSnapHost) {
     addCss();
     try { this.on = snapStored(localStorage.getItem(SNAP_STORE)); } catch { this.on = true; }
     this.pill = document.createElement('div');
     this.pill.className = 'snapPill'; this.pill.hidden = true;
     this.pill.innerHTML = '<button type="button"><span class="tf"></span><span class="tg"></span><span class="ta"></span></button>';
-    (this.pill.firstChild as HTMLButtonElement).onclick = () => { const c = this.latest; if (!c) return; this.fly(c); this.h.select(c.key); };
+    (this.pill.firstChild as HTMLButtonElement).onclick = () => { const c = this.latest; if (!c) return; this.selAfter = c.key; this.fly(c); };
     h.host.appendChild(this.pill);
     h.btn.textContent = SNAP_LABEL;
     h.btn.onclick = () => this.toggle();
@@ -129,7 +131,7 @@ export class WebSnap {
   }
   private fly(c: SnapCand) {
     const map = this.h.map(), L = this.h.L();
-    if (!map || !L) return;
+    if (!map || !L) { this.selNow(); return; }
     const f = snapFrame(c, this.h.rx());
     // ★ the auto fit holds (paused) while SNAP has the camera — it would glide straight back out
     try {
@@ -160,7 +162,9 @@ export class WebSnap {
     if (d) { try { this.h.refeed(d); } catch (e) { console.error('[snap] refeed', e); } }
     this.glowSync();
     this.ring(c);
+    this.selNow();
   }
+  private selNow() { const k = this.selAfter; this.selAfter = ''; if (k) { try { this.h.select(k); } catch (e) { console.error('[snap] select', e); } } }
   /** ★ the layers' own arrival rings — never a second set, never twice (they skip one still ringing) */
   private ring(c: SnapCand) {
     try {
