@@ -152,7 +152,11 @@ ok(!skimSel(rows()[0]) && freqIn(rows()[0]) && freqIn(rows()[0]).value === '7036
   const hw = h0 > 0 && h1 > h0 ? shim.slice(h0, h1) : '';
   ok(/vsSkimBandsJson\(true\)/.test(hw) && /vsSkimBandsJson\(false\)/.test(hw), 'GET /vibeserver/hardware carries skimBands (the radio\'s, and the door\'s whole list)');
   ok(/skimBands: own\.skimBands/.test(src), 'renderHw takes the door\'s skimBands for a radio that did not answer');
-  ok(/PSK Reporter[\s\S]{0,900}RTTY skimmer/.test(src), 'the PSK Reporter card says which decoders report (the RTTY skimmer among them)');
+  /* ★★★ 12-11 (10b54993c, Stuart after PSK Reporter flagged CW busts): only error-checked digital modes are SENT — the card
+   *  names them and says CW and RTTY (the skimmers included) never go. It used to list the RTTY skimmer among the reporters. */
+  const what = (src.match(/<p class="hint" id="pskrWhat">([\s\S]*?)<\/p>/) || [])[1] || '';
+  ok(/error-checked/.test(what) && /FT8/.test(what) && /CW, RTTY[^<]*<\/b>|CW, RTTY[\s\S]{0,80}never sent/.test(what),
+     'the PSK Reporter card says which decoders report — error-checked digital modes only, CW and RTTY (skimmers too) never sent');
 }
 
 console.log(fail ? `\n${fail} FAILED` : '\nall passed');
