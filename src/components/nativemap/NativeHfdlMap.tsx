@@ -269,6 +269,7 @@ const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function Nat
         case '__cardsZoom': if (v) camRef.current?.zoomTo(Math.max(0, Math.min(14, v.zoom + (Number(a[0]) > 0 ? 1 : -1))), { duration: 300 }); return;
         case '__cardsKey': if (a[0]) pr.current.onMessage({ t: 'legend', items: legendFromHtml(hfdlLegendHtml()) }); return;
         case '__credits': void mapRef.current?.showAttribution().catch(() => {}); return;
+        case '__cardShut': setSel(null); return;   // ★★★ 12-15 the folded LIST's chip pressed: the card gives way
         case '__cardsArea': setArea({ t: Math.max(0, Number(a[0]) || 0), r: Math.max(0, Number(a[1]) || 0), b: Math.max(0, Number(a[2]) || 0), l: Math.max(0, Number(a[3]) || 0) }); return;
         case '__amListWH': setFoot({ w: Math.max(0, Number(a[0]) || 0), h: Math.max(0, Number(a[1]) || 0), x: Math.max(0, Number(a[2]) || 0) }); fit.footprint(Number(a[0]) || 0, Number(a[1]) || 0); return;
         case '__pageFocus': {
@@ -289,6 +290,10 @@ const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function Nat
     const g = gs.find((x) => x.id === sel.slice(3)); return g ? { card: hfdlGsCard(g, rx, ink(0.95)), at: g } : null;
   })();
   const cardAt = card && view.current ? project(view.current, card.at.lat, card.at.lon) : null;
+  // ★★★ 12-15 MapChrome hears the card open / shut: where there is no room beside the LIST, the LIST folds under it
+  const cardOpen = !!card;
+  useEffect(() => { pr.current.onMessage({ t: 'itemCard', open: cardOpen }); }, [cardOpen]);
+  useEffect(() => () => pr.current.onMessage({ t: 'itemCard', open: false }), []);
 
   const checked = useRef(false);
   const startCheck = () => {

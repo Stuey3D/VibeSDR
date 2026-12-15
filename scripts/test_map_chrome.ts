@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { adsbRowSizes } from '../src/services/adsbList';
 import { avHave, avHavePos } from '../src/services/aviationMap';
 import { chromeGeom, cardBox, listRowsFor, listWidthFor, liveBadges, rateRows, rateChip, serverRateIn, gainRowFor, mapSpecWanted, mwfCrop, mwfDue, mwfDims, mwfX,
-         pillWords, padOrder, listFlowStep, chromeScale, chromeGeomAt, cardBoxAt, CHIP_ORDER, TAB_H, serversRows, sourceRows, layerOthers, fitGroupOf, fitGroups, fitMainOf, BR_ROW_W, MAP_TIME_H, MAP_TIME_W, GAP, cardRise, itemCardArea, listStops, layerCountText, layerPosWords, FTAB_H, LIST_CHIP_H, layerOtherCounts, layerSplit, layerFamilies as layerFamiliesX, pillBox, feedNotice, antennaWarnOverFeed, feedNoticeTitle, noticeKey, noticeHide, noticeHidden, type ChipId, type ChromeGeom } from '../src/utils/mapChrome';
+         pillWords, padOrder, listFlowStep, chromeScale, chromeGeomAt, cardBoxAt, CHIP_ORDER, TAB_H, serversRows, sourceRows, layerOthers, fitGroupOf, fitGroups, fitMainOf, BR_ROW_W, MAP_TIME_H, MAP_TIME_W, GAP, cardRise, itemCardArea, itemCardRoom, cardRoomBeside, listShownNow, ITEM_CARD_MIN_W, ITEM_CARD_MIN_H, ROW_H, listStops, layerCountText, layerPosWords, FTAB_H, LIST_CHIP_H, layerOtherCounts, layerSplit, layerFamilies as layerFamiliesX, pillBox, feedNotice, antennaWarnOverFeed, feedNoticeTitle, noticeKey, noticeHide, noticeHidden, type ChipId, type ChromeGeom } from '../src/utils/mapChrome';
 import { scopeRadioOk, scopeList } from '../src/services/mapScope';
 import { wfModelChannels, wfModelNdb } from '../src/utils/mapWfModel';
 import { revealScrollTarget } from '../src/utils/navReveal';
@@ -596,5 +596,112 @@ ok(mapSpecWanted({ mapUp: true, live: true, wfOpen: true }), 'a LIVE map with th
   ok(/pillTop: \{ borderRadius: 12 \}/.test(mc), 'the shared-tuner line (top) rounded all round');
   ok(/side === 'L' \? \[s\.edgeL, rimL\]/.test(mc) && /!g\.list\.side && styles\.drawerFlush/.test(mc), 'the side chips and the drawer still hang from their edge');
 }
+
+// ── ★★★ 12-15 THE ITEM CARD BESIDE THE LIST, OR THE LIST FOLDS (Stuart, build 686: "make sure it doesnt cover the list unless it
+//    has no room to spare (4 inch class phones) and then … the list collapses down to its chip whilst the card is open") ──
+{
+  type Case = { n: string; w: number; h: number; ins: { top: number; bottom: number; left: number; right: number }; chips: ChipId[];
+                max?: boolean; want: 'right' | 'above' | 'cover' };
+  const AM: ChipId[] = ['layers', 'stats', 'map', 'rate'];            // the amateur map (Stuart's case)
+  const TRK: ChipId[] = ['servers', 'tune', 'layers', 'stats', 'map', 'chat', 'health', 'time', 'rate'];
+  const cases: Case[] = [
+    { n: 'iPhone SE 1st gen portrait (320×568) — 4-inch', w: 320, h: 568, ins: { top: 20, bottom: 0, left: 0, right: 0 }, chips: AM, want: 'cover' },
+    { n: 'iPhone SE 1st gen portrait, track map', w: 320, h: 568, ins: { top: 20, bottom: 0, left: 0, right: 0 }, chips: TRK, want: 'cover' },
+    { n: 'iPhone SE 1st gen landscape (568×320) — small landscape, 218 pt right of the panel', w: 568, h: 320, ins: { top: 0, bottom: 0, left: 0, right: 0 }, chips: TRK, want: 'cover' },
+    { n: 'iPhone SE (375×667) portrait', w: 375, h: 667, ins: { top: 20, bottom: 0, left: 0, right: 0 }, chips: AM, want: 'above' },
+    { n: 'iPhone SE (667×375) landscape — side panel', w: 667, h: 375, ins: { top: 0, bottom: 0, left: 0, right: 0 }, chips: TRK, want: 'right' },
+    { n: 'iPhone 17 Pro portrait (402×874)', w: 402, h: 874, ins: { top: 62, bottom: 34, left: 0, right: 0 }, chips: TRK, want: 'above' },
+    { n: 'iPhone 17 Pro landscape (874×402) — side panel, island', w: 874, h: 402, ins: { top: 0, bottom: 21, left: 62, right: 62 }, chips: TRK, want: 'right' },
+    { n: 'iPhone 17 Pro portrait, LIST maximised (it stops under the chips: a card still fits above it)', w: 402, h: 874, ins: { top: 62, bottom: 34, left: 0, right: 0 }, chips: TRK, max: true, want: 'above' },
+    { n: 'Android 3-button nav portrait (412×915)', w: 412, h: 915, ins: { top: 42, bottom: 48, left: 0, right: 0 }, chips: TRK, want: 'above' },
+    { n: 'Android 3-button nav landscape (915×412, bar on the right)', w: 915, h: 412, ins: { top: 24, bottom: 0, left: 0, right: 48 }, chips: TRK, want: 'right' },
+    { n: 'iPad portrait (820×1180) — part-width drawer, no room right', w: 820, h: 1180, ins: { top: 24, bottom: 20, left: 0, right: 0 }, chips: TRK, want: 'above' },
+    { n: 'iPad landscape (1180×820)', w: 1180, h: 820, ins: { top: 24, bottom: 20, left: 0, right: 0 }, chips: TRK, want: 'right' },
+    { n: 'Mac wide window (1600×1000), amateur map — Stuart 686', w: 1600, h: 1000, ins: { top: 28, bottom: 0, left: 0, right: 0 }, chips: AM, want: 'right' },
+    { n: 'Mac wide window, LIST maximised', w: 1600, h: 1000, ins: { top: 28, bottom: 0, left: 0, right: 0 }, chips: AM, max: true, want: 'right' },
+  ];
+  const BR_H = 70;   // the bottom-right group (scale row + [− +] ?) as MapChrome measures it, unscaled
+  for (const c of cases) {
+    const k = chromeScale(c.w, c.h);
+    const { g } = chromeGeomAt({ w: c.w, h: c.h, insets: c.ins, chips: c.chips }, k);
+    const listHOpen = c.max ? g.list.maxH : Math.min(g.list.maxH, (g.list.rows * ROW_H + 34) * k);
+    const lift = !g.short && g.list.w >= c.w - 60 ? listHOpen + FTAB_H * k : 0;
+    const brTop = g.br.bottom + BR_H * k + 6, brTopOpen = g.br.bottom + lift + (lift ? GAP : 0) + BR_H * k + 6;
+    const o = { winW: c.w, winH: c.h, insets: c.ins, k, listH: listHOpen, listW: g.list.w, brTop, brTopOpen };
+    const room = itemCardRoom(g, { ...o, listOpen: true });
+    const folded = itemCardRoom(g, { ...o, listOpen: false });
+    const a = room.area, aw = c.w - a.left - a.right, ah = c.h - a.top - a.bottom;
+    // the open list's box (the drawer and its folder tabs / the side panel and its swap tab)
+    const L = g.list.side ? { x: g.list.x, y: g.list.top, w: g.list.w + 34 * k, h: g.list.maxH }
+      : { x: g.list.x, y: c.h - g.list.bottom - listHOpen - FTAB_H * k, w: g.list.w, h: listHOpen + FTAB_H * k };
+    const hitsList = a.left < L.x + L.w && c.w - a.right > L.x && a.top < L.y + L.h && c.h - a.bottom > L.y;
+    const boxes = Object.values(g.boxes) as Array<{ x: number; y: number; w: number; h: number }>;
+    const hitsChip = boxes.some((b) => b.x < c.w - a.right && b.x + b.w > a.left && b.y < c.h - a.bottom && b.y + b.h > a.top);
+    const inSafe = a.left >= c.ins.left && a.right >= c.ins.right && a.top >= c.ins.top && a.bottom >= c.ins.bottom;
+    ok(room.where === c.want, `${c.n}: ${c.want} (got ${room.where}; room ${Math.round(aw)}×${Math.round(ah)} at k ${k.toFixed(2)})`);
+    ok(!hitsChip && inSafe, `${c.n}: the card's room touches no chip and stays inside the safe area`);
+    if (c.want === 'cover') {
+      ok(room.fold && hitsList, `${c.n}: no room beside the LIST — the card takes its place and the LIST folds while it is open`);
+      ok(JSON.stringify(room.area) === JSON.stringify(folded.area), `${c.n}: the card's room is the folded one (no jump when the LIST folds)`);
+    } else {
+      ok(!room.fold && !hitsList, `${c.n}: the card stays clear of the open LIST — the LIST stays`);
+      ok(aw >= ITEM_CARD_MIN_W * k - 0.5 && ah >= ITEM_CARD_MIN_H * k - 0.5, `${c.n}: a whole card fits (≥ ${ITEM_CARD_MIN_W}×${ITEM_CARD_MIN_H} × k)`);
+    }
+    ok(!folded.fold && folded.where === 'free', `${c.n}: LIST folded by the listener — the card's room is the whole map (nothing to fold)`);
+    ok(folded.area.bottom >= g.list.bottom + LIST_CHIP_H * k, `${c.n}: the folded LIST chip is a wall too`);
+  }
+  // Stuart's screenshot: Mac, wide window, amateur map, the LIST a left drawer from mid-height to the foot — the card opened at
+  // the top-left beside the chip column, over the list. Now its room starts right of the list.
+  {
+    const k = chromeScale(1600, 1000), { g } = chromeGeomAt({ w: 1600, h: 1000, insets: { top: 28, bottom: 0, left: 0, right: 0 }, chips: AM }, k);
+    const r = itemCardRoom(g, { winW: 1600, winH: 1000, insets: { top: 28, bottom: 0, left: 0, right: 0 }, k, listH: 500, listW: g.list.w, listOpen: true, brTop: 100 });
+    ok(r.area.left >= g.list.x + g.list.w && r.area.top < 200, `Mac amateur map: the station card's room begins right of the LIST (left ${Math.round(r.area.left)} ≥ ${Math.round(g.list.x + g.list.w)}) and still reaches the top`);
+  }
+  // the legacy wrapper (itemCardArea) is the same room
+  {
+    const g = chromeGeom({ w: 402, h: 874, insets: { top: 62, bottom: 34, left: 0, right: 0 }, chips: TRK });
+    const x = { winW: 402, winH: 874, insets: { top: 62, bottom: 34, left: 0, right: 0 }, k: 1, listH: 210, listW: 402, brTop: 120 };
+    ok(JSON.stringify(itemCardArea(g, { ...x, listShown: true })) === JSON.stringify(itemCardRoom(g, { ...x, listOpen: true }).area), 'itemCardArea = itemCardRoom(…).area');
+  }
+  // the rule on rectangles (the web's noteTop feeds it the DOM's boxes)
+  {
+    const base = { top: 60, right: 60, bottom: 20, left: 60 };
+    ok(cardRoomBeside({ winW: 1400, winH: 900, base, list: null }).where === 'free', 'rects: no list → free');
+    ok(cardRoomBeside({ winW: 1400, winH: 900, base, list: { x: 0, y: 950, w: 400, h: 10 } }).where === 'free', 'rects: a list outside the room → free');
+    const r1 = cardRoomBeside({ winW: 1400, winH: 900, base, list: { x: 0, y: 450, w: 420, h: 450 } });
+    ok(r1.where === 'right' && r1.area.left === 428, 'rects: a left drawer on a wide window → right of it (+ the gap)');
+    const r2 = cardRoomBeside({ winW: 390, winH: 844, base, list: { x: 0, y: 600, w: 390, h: 244 }, aboveBottom: 330 });
+    ok(r2.where === 'above' && r2.area.bottom === 330, 'rects: a full-width drawer → above it, clear of the lifted bottom-right group');
+    const r3 = cardRoomBeside({ winW: 320, winH: 568, base, list: { x: 0, y: 300, w: 320, h: 268 } });
+    ok(r3.where === 'cover' && r3.fold && r3.area === base, 'rects: no room either way → cover, the base room, the LIST folds');
+  }
+  // ── the fold happens with the card and is undone when it shuts (listShownNow — MapChrome's listShown) ──
+  {
+    const st = { listOpen: true, phone: true, short: false, chipCard: false, itemCard: false, roomFold: true };
+    ok(listShownNow(st), 'fold: no card — the LIST is open');
+    ok(!listShownNow({ ...st, itemCard: true }), 'fold: an item card opens with no room — the LIST folds to its chip');
+    ok(listShownNow({ ...st, itemCard: false }), 'fold: the card shuts (×, BACK, a map tap) — the LIST comes back by itself');
+    ok(listShownNow({ ...st, itemCard: true, roomFold: false }), 'fold: room beside the LIST — it stays open under no card');
+    ok(!listShownNow({ ...st, listOpen: false, itemCard: false }), 'fold: folded by the listener — stays folded when the card shuts');
+    ok(!listShownNow({ ...st, chipCard: true, roomFold: false }), 'fold: a control card on a phone folds it, as before');
+    ok(listShownNow({ ...st, short: true, chipCard: true, roomFold: false }), 'fold: short landscape keeps the side panel under a control card, as before');
+    // MapChrome's wiring: the room from the list as LEFT (listOpen), never from listShown — no loop
+    const mc = readFileSync(new URL('../src/components/MapChrome.tsx', import.meta.url), 'utf8');
+    ok(/itemCardRoom\(g, \{[^}]*listOpen,/.test(mc) && /listShownNow\(\{ listOpen, phone, short: g\.short, chipCard: !!card, itemCard: itemOpen, roomFold: room\.fold \}\)/.test(mc),
+       'MapChrome: the room from the list as the listener left it, the fold from listShownNow');
+    ok(/if \(v && itemFolds\) \{ p\.list\.card\?\.onClose\(\); p\.onItemShut\?\.\(\); \}/.test(mc), 'MapChrome: the folded LIST chip pressed brings the list back and shuts the card');
+    const mo = readFileSync(new URL('../src/components/MapOverlay.tsx', import.meta.url), 'utf8');
+    ok((mo.match(/itemOpen=\{/g) ?? []).length >= 3 && (mo.match(/onItemShut=\{/g) ?? []).length >= 3, 'MapOverlay: every map\'s chrome (spots / HFDL, amateur, track maps) hears the item card and can shut it');
+    ok(/window\.__cardShut=function\(\)\{try\{map\.closePopup\(\)/.test(mo) && /window\.__cardShut=function\(\)\{try\{var l=trkLayer/.test(mo), 'the WebView pages shut their card on __cardShut');
+    ok(/map\.on\('popupopen'/.test(mo) && /autoPanPaddingTopLeft/.test(mo), 'the WebView spot page: popups report open / shut and pan inside the card room');
+    for (const f of ['NativeSpotMap', 'NativeHfdlMap', 'NativeTrackMap']) {
+      const src = readFileSync(new URL(`../src/components/nativemap/${f}.tsx`, import.meta.url), 'utf8');
+      ok(/onMessage\(\{ t: 'itemCard', open: /.test(src) && /case '__cardShut':/.test(src), `${f}: says when its card opens / shuts, and shuts it on __cardShut`);
+    }
+    const web = readFileSync(new URL('../web/client/src/mapChrome.ts', import.meta.url), 'utf8');
+    ok(/cardRoomBeside\(\{ winW: m\.width/.test(web) && /let aside = !!listOpen && this\.itemRoomFold && this\.itemCardShown\(\)/.test(web), 'web: the same rule (noteTop) and the same fold (listStepAside)');
+  }
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

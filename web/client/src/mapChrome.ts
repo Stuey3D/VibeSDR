@@ -25,7 +25,7 @@ import { MESH_ROUTE_JS } from '../../../src/utils/meshRoute';   // ★★ beta96
 import { timeChipFor, timeChipWords, type TimeChip } from '../../../src/utils/mapCards';   // ★★★ b100 the time indicator on the MAP chip
 import { CARD_IDS, CARD_NARROW_W, CARD_W, CARD_W_SNUG, CARD_ROOMY_W, cardPlace, oneSide, MAP_HELP, MAP_HELP_NOTES, cardOpenRule, STICKY_CARDS, CARD_IDLE_MS, cardDefaults, cardLimit as cardLimitFor, cardToggle, trimOutliers, type CardId, shortMap } from '../../../src/utils/mapCards';
 import { modeIconSvg } from '../../../src/utils/modeIcons';
-import { layerCountText } from '../../../src/utils/mapChrome';   // ★★★ beta97 hotfix ON THE MAP / HEARD
+import { layerCountText, cardRoomBeside, type Rect } from '../../../src/utils/mapChrome';   // ★★★ beta97 hotfix ON THE MAP / HEARD · ★★★ 12-15 the item card's room
 import { wireEdgeDock as wireEdgeDockT, edgeDockSet as edgeDockSetT, edgeTabsLive } from './healthTuck';
 import { edgeDockSet, wireEdgeDock } from './healthTuck';
 import { TUNE_ICON_PATH } from '../../../src/services/airSeaTune';
@@ -1272,7 +1272,7 @@ export class TrackView {
       if (b.dataset.cbtn === 'list' && this.lpFired) { this.lpFired = false; return; }
       if (b.dataset.cbtn === 'rate' && this.rateStatic) return;
       if (b.dataset.cbtn === 'chat' && b.getAttribute('aria-disabled') === 'true') { this.onDialLocked?.(b.title); return; }
-      if (b.dataset.cbtn === 'list' && this.listAside) { this.closeTransients(); return; }
+      if (b.dataset.cbtn === 'list' && this.listAside) { this.listBack(); return; }
       if (b.dataset.cbtn === 'list' && !this.isCardOpen('list')) this.setPane('list', false);   // ★ the chip opens the LIST; the ≋ tab the waterfall
       this.cardOpen(b.dataset.cbtn as CardId, !this.isCardOpen(b.dataset.cbtn as CardId), true);
     };
@@ -1425,6 +1425,13 @@ export class TrackView {
     for (const o of Array.from(this.root.querySelectorAll('.mChipsR > .edgeDock:not(.mDock):not(.tucked):not([hidden])')) as HTMLElement[]) if (o !== except && o.getClientRects().length) (o.querySelector('.hTuck') as HTMLElement | null)?.click();
   }
   /** Shut every transient card (LIST stays). True when one was shut. */
+  /** ★★★ 12-15 the LIST stepped aside: its chip brings it back — the control card folds, and an item card that took the
+   *  list's room (no room beside it) shuts, as the app's (MapChrome onItemShut) */
+  private listBack() {
+    this.closeTransients();
+    if (this.itemRoomFold && this.itemCardShown()) this.select('');
+    queueMicrotask(() => this.listStepAside());
+  }
   closeTransients(): boolean {
     const t = this.cardOrder.filter((x) => !STICKY_CARDS.has(x));
     if (!t.length) return false;
@@ -1537,10 +1544,15 @@ export class TrackView {
      *  card from the track layer (.vtl-card) stands in the same chip-free rectangle — under the pill / top row, between the
      *  chip columns and the safe insets, above the LIST drawer and the bottom-right group — never under a chip */
     const cs = getComputedStyle(this.root), px = (k: string) => parseFloat(cs.getPropertyValue(k)) || 0;
-    const B = short ? null : chipW('.trkCards .sideB'), BL = chipW('.mChipsBL'), BR = chipW('.mChipsScale') ?? chipW('.mHelp');
+    /* ★★★ 12-15 (Stuart: "make sure it doesnt cover the list unless it has no room to spare") the BASE room is the list FOLDED
+     *  (its chip, the bottom-right group where it stands unlifted); the open LIST is placed by the shared rule below */
+    const BL = chipW('.mChipsBL');
+    const brEl = (this.root.querySelector('.mChipsScale') ?? this.root.querySelector('.mHelp')) as HTMLElement | null;
+    const brB = brEl && brEl.getClientRects().length ? brEl.getBoundingClientRect() : null;
+    const BR = brB && brB.width ? { top: brB.top + Number(brEl!.dataset.lift || 0), h: brB.height, l: brB.left } : null;   // ★ unlifted (liftOverList's translate)
     let bottom = 10 + px('--sai-b');
-    if (B && B.top > m.top + m.height / 3) bottom = Math.max(bottom, m.bottom - B.top + 8);
-    for (const g of [BL, BR]) if (g && g.top > m.top + m.height / 2) bottom = Math.max(bottom, m.bottom - g.top + 8);
+    if (BL && BL.top > m.top + m.height / 2) bottom = Math.max(bottom, m.bottom - BL.top + 8);
+    if (BR && BR.top > m.top + m.height / 2) bottom = Math.max(bottom, m.bottom - BR.top + 8);
     /* the columns by what is DRAWN in them (a column's box can be wider than its chips), and the top row's exit / pill: the
      *  card starts below whichever of those its width would reach */
     const drawn = (sel: string) => { const col = this.root.querySelector(sel) as HTMLElement | null; if (!col) return null;
@@ -1553,14 +1565,35 @@ export class TrackView {
         if (parts.length) parts.forEach(add); else add(c); }
       return u as { l: number; r: number; t: number; b: number } | null; };
     const DL = drawn('.mChipsL'), DR = drawn('.mChipsR');
-    const vl = Math.max(10 + px('--sai-l'), P ? P.right - m.left + 8 : DL ? DL.r - m.left + 8 : 12);
+    const vl = Math.max(10 + px('--sai-l'), short ? 12 : DL ? DL.r - m.left + 8 : 12);
     const vr = Math.max(10 + px('--sai-r'), DR ? m.right - DR.l + 8 : 12);
     let vt = top;
     for (const e of Array.from(this.root.querySelectorAll('.trkTop .exit, .trkTop .slot-share .mapShLine, #mapShLine')) as HTMLElement[]) {
       if (!e.getClientRects().length) continue; const b = e.getBoundingClientRect();
       if (b.top < m.top + m.height / 3 && b.right > m.left + vl && b.left < m.right - vr) vt = Math.max(vt, b.bottom - m.top + 6); }
-    set('--trk-vtl-t', `${Math.round(vt)}px`); set('--trk-vtl-r', `${Math.round(vr)}px`);
-    set('--trk-vtl-l', `${Math.round(vl)}px`); set('--trk-vtl-b', `${Math.round(bottom)}px`);
+    /* ★★★ 12-15 THE OPEN LIST (as the listener left it — measured by its laid-out box, so a list stepped aside for this very
+     *  card still counts and the room never flips): the card goes right of it, else above it, else — no room (a 4-inch
+     *  phone) — over it, and the LIST folds to its chip while the card is open (listStepAside). src/utils/mapChrome.ts
+     *  cardRoomBeside: the app's rule, the same numbers. */
+    const lc = this.root.querySelector('.trkCard2[data-card="list"]') as HTMLElement | null;
+    let list: Rect | null = null;
+    if (lc && !lc.hidden && lc.parentElement?.classList.contains('sideB') && lc.offsetWidth > 0 && lc.offsetHeight > 0) {
+      const pb2 = (lc.parentElement as HTMLElement).getBoundingClientRect(), tabs = short ? 0 : 20;   // ★ the ⌃ / ≋ folder tabs above it
+      list = { x: pb2.left + lc.offsetLeft - m.left, y: pb2.top + lc.offsetTop - m.top - tabs, w: lc.offsetWidth, h: lc.offsetHeight + tabs };
+    }
+    // ★ a card ABOVE a list that runs under the bottom-right group keeps clear of the group lifted over it
+    const aboveBottom = list && BR && list.x + list.w > BR.l - m.left ? m.height - list.y + BR.h + 16 : undefined;
+    const room = cardRoomBeside({ winW: m.width, winH: m.height, base: { top: vt, right: vr, bottom, left: vl }, list, gap: 8, aboveBottom });
+    set('--trk-vtl-t', `${Math.round(room.area.top)}px`); set('--trk-vtl-r', `${Math.round(room.area.right)}px`);
+    set('--trk-vtl-l', `${Math.round(room.area.left)}px`); set('--trk-vtl-b', `${Math.round(room.area.bottom)}px`);
+    if (room.fold !== this.itemRoomFold) { this.itemRoomFold = room.fold; this.listStepAside(); }
+  }
+  /** ★★★ 12-15 no room beside the open LIST for an item card (noteTop): the LIST folds while one is open */
+  private itemRoomFold = false;
+  /** An item's card is open: the host's (itemCard) or, with something chosen, the track layer's / a popup (the aircraft's). */
+  private itemCardShown(): boolean {
+    if (this.itemCardKey()) return true;
+    return !!this.sel && !!this.mapHost.querySelector('.vtl-card:not([hidden]), .maplibregl-popup, .leaflet-popup');
   }
   private navScope() {
     if (!this.open) { this.root.removeAttribute('data-navscope'); return; }
@@ -2218,7 +2251,7 @@ export class TrackView {
   /** The drawer opened onto the waterfall (the collapsed chip's ≋ tab, W). */
   waterfallOpen() {
     if (!this.wfOffered) return;
-    if (this.listAside) this.closeTransients();
+    if (this.listAside) this.listBack();
     this.setPane('wf', false);
     if (!this.isCardOpen('list')) this.cardOpen('list', true, true); else { this.layoutSig = ''; this.cardsLayout(); }
   }
@@ -2270,8 +2303,9 @@ export class TrackView {
     if (!list || !dock) return;
     const listOpen = !list.hidden && list.parentElement?.classList.contains('sideB');
     const r = (c: HTMLElement) => { const p = (c.parentElement as HTMLElement).getBoundingClientRect(); return { l: p.left + c.offsetLeft, t: p.top + c.offsetTop, r: p.left + c.offsetLeft + c.offsetWidth, b: p.top + c.offsetTop + c.offsetHeight }; };
-    let aside = false;
-    if (listOpen) {
+    // ★★★ 12-15 an item card where there is no room beside the list: the list folds under it, and is back when it shuts
+    let aside = !!listOpen && this.itemRoomFold && this.itemCardShown();
+    if (listOpen && !aside) {
       const L = r(list);
       for (const c of Array.from(this.cardsEl.querySelectorAll('.sideL > .trkCard2, .sideR > .trkCard2, .sideH > .trkCard2')) as HTMLElement[]) {
         if (c.hidden) continue;
@@ -3230,6 +3264,7 @@ export class TrackView {
   /** ★ beta97 a host's item chosen on the map (NDB's beacons): its LIST row lit and brought into view */
   markRow(k: string) { this.markSel(k); if (k) (this.rowsEl.querySelector('.trkRow.sel') as HTMLElement | null)?.scrollIntoView({ block: 'nearest' }); }
   private markSel(k: string) {
+    queueMicrotask(() => this.listStepAside());   // ★★★ 12-15 a card opened / shut: the LIST folds under it / comes back (no room)
     if (k && k !== this.sel) this.selPause(); else if (!k && this.sel) this.selResume();
     if (k !== this.sel) try { this.onSel?.(k); } catch (e) { console.error('[tracks] onSel', e); }
     if (this.rtKey && k !== this.rtKey) { this.rtKey = ''; this.showRoute(null); this.routeBtn(); }   // ★★ beta96 the card closed / another chosen

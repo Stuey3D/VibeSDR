@@ -133,7 +133,7 @@ export const MAP_HELP_NOTES: string[] = [
   'LIVE (in LAYERS): filled \u2014 this radio is decoding it now; outlined \u2014 another of the server\u2019s radios or its feeds is (hover for which); none \u2014 stored.',
   'SERVER HEALTH (right edge): the server\u2019s processor, memory and temperature \u2014 tap it for the details.',
   'TIME (right edge, only when the server limits sessions): how long you have left here.',
-  'On a phone-sized window one card opens at a time.',
+  'On a phone-sized window one card opens at a time. A map item\u2019s own card opens beside the open list (right of it, or above it); where there is no room for both it covers the list, which folds to its chip until the card closes \u2014 or press that chip to bring the list back.',
   'PAGES (the LIST): 100 rows to a page; its last line is the page bar \u2014 \u25c0 \u25b6, the page numbers and the total. PageUp / PageDown, or left / right on a row, turn the page. Off page 1 the order holds still (\u201corder held\u201d) until you go back to page 1.',
   'WATERFALL (live maps over a radio): the waterfall key beside the list on its chip, or the tab at the open list\u2019s top-left, shows what the radio hears instead of the list: the decoder\u2019s channels marked, idents stamped as they are read. It only shows; tapping it tunes nothing.',
   'A short landscape window (a phone on its side) puts every chip in one row along the top \u2014 \u2715 first, then SERVERS, TUNE, LAYERS, STATS and MAP, with CHAT, HEALTH, TIME and RATE at the right end \u2014 and each card drops down from its chip; the list is a panel down the left side and the shared-tuner pill sits at the bottom centre.',
