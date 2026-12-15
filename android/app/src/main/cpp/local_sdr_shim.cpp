@@ -32100,7 +32100,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (useTef()) k.push_back("tefAgc");                   // ★★ the TEF's RF AGC: always the owner's
             if (lockedRange && !icom) k.push_back("frontEnd");
         }
-        if (!ahf && !icom && (g_vsRateLock.load() || vsSharedDial())) k.push_back("sampleRate");
+        /* ★★ 12-15 + a LOCKED RANGE: setSampleRate refuses every rate change on one (the centre and the rate are the window),
+         *  so the clients must not offer it (Stuart: the Air RX888's rate keys did nothing, not signed in) */
+        if (!ahf && !icom && (g_vsRateLock.load() || vsSharedDial() || lockedRange)) k.push_back("sampleRate");
         if (!icom && (vsSharedDial() || (lockedRange && g_vsMaxUsers.load() > 1))) k.push_back("tunerbw");
         if (rsp && g_rspAgcSetLock.load()) k.push_back("agcSet");
         if (rsp && (vsAutoNotchOn() || !vsUserNotchAllowed())) k.push_back("notch");

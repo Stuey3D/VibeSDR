@@ -134,6 +134,9 @@ export interface LocalHardwarePanelProps {
   serverRates?: number[] | null;
   /** >0 = the server PINNED the capture rate; the picker is replaced by a note. */
   lockedRate?: number | null;
+  /** ★★ 12-15 >0 = the owner LOCKED THE RANGE (hwinfo lockedCentre): the centre and the rate together are the window, and
+   *  the server refuses every rate change on it — the admin's too (setSampleRate) — so the rate is a readout for everyone. */
+  lockedCentreHz?: number;
   /** ★ DAB owns the rate AND the IF filter while it runs (2.048 MS/s, 2.048 MHz) — the server
    *  ignores both messages in the mode. The pickers stayed live and did nothing (Stuart,
    *  2026-09-09); in DAB each is a note saying who holds it, as the web pins them. */
@@ -553,7 +556,10 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
   const rspIfFixed   = isRsp && !!p.gainLocked && (p.ifGrFloorDb ?? -1) >= 0;
   const canGain      = isAdmin || ((!p.gainLocked || (isRsp && !rspIfFixed)) && (!p.agcLocked || p.radio?.driver === 'hackrf'));
   const rspRfFixed   = isRsp && !isAdmin && !!p.gainLocked;
-  const canRate      = isAdmin || !(p.lockedRate && p.lockedRate > 0);
+  /* ★★ 12-15 a LOCKED RANGE fixes the rate for everybody (Stuart on the Air's RX888, not signed in: the three rate keys
+   *  "dont appear to do anything", under a banner saying there was nothing for a listener to change) */
+  const rangeRate    = (p.lockedCentreHz ?? 0) > 0;
+  const canRate      = !rangeRate && (isAdmin || !(p.lockedRate && p.lockedRate > 0));
   /* ★ Nothing left but the password box. Then the panel does not pretend to be a control panel:
    *  it says what it is and puts the cursor where the only useful action is. */
   /* ★★★ b101 THE SERVER'S OWN LIST OF OWNER-ONLY CONTROLS (Stuart 12-03: on the RX888 a listener who was not signed in
@@ -571,7 +577,7 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
   const autoDsLocked = ownerLk('autoDirectSampling', locked);
   const vagcLocked   = ownerLk('vagcMode', locked);
   const digAgcLocked = ownerLk('frontEnd', locked);   // ★ {type:'agc'} is sharedGate on the server, not adminGate
-  const rateOwner    = ownerLk('sampleRate', false);  // ★ the owner's rate pin, or a shared dial
+  const rateOwner    = ownerLk('sampleRate', false) || rangeRate;  // ★ the owner's rate pin, a shared dial, or a locked range
   const antLocked    = antennaOwnerLocked(ownSet, isAdmin, !!p.radio?.antennaLocked);
   const agcSetLocked = ownerLk('agcSet', false);       // ★★ b101 the owner's AGC-target lock (sdrplay)
   /** ★★ b101 a server that sends ownerOnly is b101 or later — its RSP VibeAGC aims at the AGC TARGET slider (a83e25abf). */
@@ -1675,9 +1681,12 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
             //     so the rate is a readout here — as the web client shows it — rather than a picker that does nothing.
             <Text style={styles.note}>
               {/* ★★ 12-14 an RX888 says the ADC, the IQ rate and the span, as the web's (utils/rateLabels.ts) */}
-              {p.radio?.driver === 'rx888'
-                ? `${rateText('rx888', p.sampleRate)} — ${ownerTip}.`
-                : `${(p.sampleRate / 1e6).toFixed(p.sampleRate % 1e6 === 0 ? 1 : 3).replace(/0+$/, '').replace(/\.$/, '.0')}M — ${ownerTip}.`}
+{(() => {
+                const why = rangeRate ? 'fixed with the owner\u2019s locked range' : ownerTip;
+                return p.radio?.driver === 'rx888'
+                  ? `${rateText('rx888', p.sampleRate)} — ${why}.`
+                  : `${(p.sampleRate / 1e6).toFixed(p.sampleRate % 1e6 === 0 ? 1 : 3).replace(/0+$/, '').replace(/\.$/, '.0')}M — ${why}.`;
+              })()}
             </Text>
           ) : p.lockedRate && p.lockedRate > 0 && !ownSet ? (
             // The SERVER pinned the rate — it IGNORES a sampleRate message outright.

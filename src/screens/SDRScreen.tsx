@@ -18171,6 +18171,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           isTcp={!!route.params.isTcp}
           serverRates={hwServerRates}
           lockedRate={hwLockedRate}
+          lockedCentreHz={hwLockedCentre}
           dabOn={dabOn}
           adsbOn={adsbOn}
           biasTee={adoptHw && !hwStated.biasT ? undefined : hwBiasTee}
