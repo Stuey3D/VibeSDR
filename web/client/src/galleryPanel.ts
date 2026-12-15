@@ -676,7 +676,11 @@ let galPage = 1;
 let galPages = 1;
 let galScroll = 0;
 let galOpenedRow = -1;
+/** ★ 12-15 the newest renderGallery call: an older one whose answer arrives later (a chip pressed while the first list was
+ *  still loading) draws nothing — it used to paint ALL's rows under a lit MESH key (test-web-mesh-gallery, 1 run in 3). */
+let galRenderSeq = 0;
 async function renderGallery(page = galPage) {
+  const seq = ++galRenderSeq;
   pskrKeyCheck();   // ★★ 12-10 the PSK REPORTER key, only while reporting is on
   if (galKind === PSKR_KIND) { await renderPskr(); return; }
   pskrSeq++; pskrRateEnd();
@@ -694,6 +698,7 @@ async function renderGallery(page = galPage) {
     type GJ = { items?: GalleryItem[]; enabled?: boolean; error?: string; count?: number; usedBytes?: number; total?: number; kinds?: GalleryKinds;
                 radios?: LogRadio[]; since?: number; qf?: boolean; dxMax?: number; find?: boolean; rot?: boolean; al?: boolean; sum?: boolean; snrSort?: boolean };
     let j = await r.json() as GJ;
+    if (seq !== galRenderSeq) return;   // ★ a newer call owns the list
     {   // ★★ 12-10 a server that leaves the spot summary cards out (?nosum=1) shows them as AMATEUR SPOTS' history instead
       galSumOk = r.ok && j.sum === true;
     }
@@ -736,6 +741,7 @@ async function renderGallery(page = galPage) {
     if (r.ok && !j.error && !paged) {   // ★ an older server: its newest 300, no pages
       r = await fetch(galUrl(`/vibeserver/gallery.json?limit=300${galKind ? `&kind=${galKind}` : ''}`), { cache: 'no-store' });
       j = await r.json() as GJ;
+      if (seq !== galRenderSeq) return;
     }
     const pages = paged ? galleryPageCount(j.total!) : 1;
     galPages = pages;
@@ -947,6 +953,7 @@ async function renderGallery(page = galPage) {
     }
     if (paged && pages > 1) renderGalleryPager(pages);
   } catch {
+    if (seq !== galRenderSeq) return;
     host.innerHTML = '';
     // ★ A dropped request on a gallery we have already paged is not "no gallery": say so and keep the pager.
     if (galPages > 1) { note.textContent = 'That page did not load — try again, or pick another page.'; renderGalleryPager(galPages); }
