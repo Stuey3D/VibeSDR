@@ -54,7 +54,7 @@ async function walk(dir) {
         else if (ext === '.css') m = transformSync(src, { minify: true, loader: 'css', target: TARGET }).code;
         else if (ext === '.html') {
           m = (await shrinkHtml(src, { target: TARGET }))
-            .replace(/<script>([\s\S]*?)<\/script>/g, (all, body) => `<script>${js(body).replace(/;?\n?$/, '')}</script>`);
+            .replace(/<script>([\s\S]*?)<\/script\s*>/gi, (all, body) => `<script>${js(body).replace(/;?\n?$/, '')}</script>`);   // ★ 12-15 CodeQL js/bad-tag-filter: any case, </script >
         }
         if (m != null && m.length < src.length) {
           writeFileSync(q, m); raw += src.length; out += m.length; ++mini; continue;
