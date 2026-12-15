@@ -108,20 +108,18 @@ import type { Aircraft } from '../services/SDRBackend';
  *     file), interpolated only, for VIBEMAP_JS's reason. Regenerate with: node scripts/gen-tracklayer-source.mjs. What
  *     each item LOOKS like is worked out in React Native (src/services/tracks.ts) and handed in with it. */
 import { TRACK_LAYER_JS } from '../generated/trackLayerSource';
-import { TRACK_CARD_CSS, AIS_COLOURS, type TrackItem, type TrackRow } from '../services/tracks';
+import { TRACK_CARD_CSS, type TrackItem, type TrackRow } from '../services/tracks';
 import { planGalleryTranslate, runGalleryTranslate, galleryTranslateBanner, type GalleryTrPlan } from '../services/galleryTranslatePlan';
 import { langName } from '../services/transcriber';
-import { NAV_HAZARDS, NAV_HAZARD_COLOURS, NAV_MARK_ROWS, navGlyphSvg, navMarkRowSvg } from '../services/navtexIcons';
-import { shipLegendRows, windLegendRows } from '../services/shippingMap';
 import { sondeAltColour, sondeBurstIcon } from '../services/sondes';   // ★★ b102 the sonde tracks' altitude KEY (web sondeAltLegend)
 import { STORED_SONDE_ICON, STORED_VOR_ICON } from '../services/storedLayers';   // ★★★ beta96 maps2 the remembered sondes / VOR stations' KEY rows   // ★★★ beta96 the AIR & SEA map   // ★ V12 2026-11-02 the SHIPPING MAP
-import { seaLegendRows, seaAttributionAll } from '../services/seaAreas';   // ★ beta95 every source: the areas are drawn worldwide   // ★ V12 2026-11-02 the SEA AREAS
 import { useFaceplate } from '../contexts/FaceplateContext';
 import { controlsText } from '../constants/decoderTokens';
 import { FMT_SPOT_TIME_JS } from '../utils/spotTime';
 import { DIGI_FIT_JS, DIGI_FIT_MAX_ZOOM, DIGI_WINDOWS, DIGI_CLUSTER_JS } from '../utils/digiMapShared';   // ★ beta92 the digi map's FIT key
 import { DIGI_STATS_JS, DIGI_WIDE_PX } from '../utils/digiMapStats';   // ★ beta92 the web's stats / legend / summary
 import { MESH_ROUTE_JS } from '../utils/meshRoute';   // ★★ beta96 a mesh node's route, drawn hop by hop (ISM and AMATEUR maps)
+import { legAv as legAvHtml, legVor as legVorHtml, legSd as legSdHtml, legShip as legShipHtml, legNdb as legNdbHtml, legAprs as legAprsHtml, legIsm as legIsmHtml } from '../mapkit/trackLegend';   // ★★★ 12-15 the KEY's HTML, one copy (page + native)
 import { AMATEUR_JS, AM_TAB_LABEL, AM_LAYER_COLOUR, amTabs, amTabNow, amCountsOf, amListRows, amEmptyWords, amSpotsIn, amSpotKey, amRadioOk, amKeep, type AmAprsIn, type AmMeshPoint, type AmBeaconPoint, type AmLayer } from '../utils/amateurMap';
 import { FirstSeen, scopeList, scopeSessionOk, sessionWindow, OTHER_RADIOS_LABEL, OTHER_RADIOS_WORDS, SESSION_ID, SESSION_RANGE, type MapScope } from '../services/mapScope';   // ★★★ beta96 the maps' scope   // ★★★ beta96 stage 7 THE AMATEUR MAP
 import type { DigiTotals } from '../services/digiStations';   // ★ beta92 the window and panel keys (the pad reaches them)
@@ -397,69 +395,8 @@ function buildHtml(
 
   /* ★★ the page's ⓘ legend sections — shared by their own maps and (beta96) the AIR & SEA map, which shows the aviation and
    *  maritime ones always and NDB / VOR / SONDES only while that mode is live (__legLive) */
-  const legAv = `
-      <div class="lg-sec">AVIATION MAP (ADS-B · ACARS · VDL2 · HFDL · ADS-C)</div>
-      <div class="lg-row"><span style="color:rgb(80,255,120)">&#9992;</span><span>a fresh position &mdash; under 10 s (ADS-B) or 2 min (datalink)</span></div>
-      <div class="lg-row"><span style="color:rgb(180,255,80)">&#9992;</span><span>ageing &mdash; 10&ndash;30 s (ADS-B) or 2&ndash;10 min (datalink)</span></div>
-      <div class="lg-row"><span style="color:rgb(255,190,40)">&#9992;</span><span>old &mdash; it has flown on</span></div>
-      <div class="lg-row"><span>&#10138;</span><span>pointing the way it is going: its track, or the line between its last two fixes; each new fix glides in</span></div>
-      <div class="lg-row"><span>&#9678;</span><span>RINGS in NM &middot; AUTO / FIT keep every aircraft in view &middot; the card says which sources heard it</span></div>
-      <div class="lg-row"><span>&#8962;</span><span>Your receiver</span></div>
-`;
-  const legVor = `
-      <div class="lg-sec">VOR / ILS MAP</div>
-      <div class="lg-row"><span style="color:#ffb000">&#11041;</span><span>a VOR, its radial drawn towards you (true bearing)</span></div>
-      <div class="lg-row"><span style="color:#ffb000">&#9650;</span><span>an ILS localiser</span></div>
-      <div class="lg-row"><span style="color:#7cff8a">&#8853;</span><span>FIX &mdash; where radials from two stations cross, and its circle of uncertainty</span></div>
-      <div class="lg-row"><span>&#9711;</span><span>Faded = not heard this sweep</span></div>
-      <div class="lg-row"><span>&#8962;</span><span>Your receiver</span></div>
-`;
-  const legSd = `
-      <div class="lg-sec">RADIOSONDES (RS41 · DFM · M10 · M20)</div>
-      <div class="lg-row"><span class="lg-dot" style="background:#7fd4ff;"></span><span>climbing (or level)</span></div>
-      <div class="lg-row"><span class="lg-dot" style="background:#ff8a4d;"></span><span>falling &mdash; after the balloon burst</span></div>
-      <div class="lg-row"><span>&#9711;</span><span>Pick one for its track</span></div>
-      <div class="lg-row"><span>&#8962;</span><span>Your receiver</span></div>
-`;
-  const legShip = `
-      <div class="lg-sec">SHIPS (AIS)</div>
-      ${Object.entries(AIS_COLOURS).map(([f, c]) => `<div class="lg-row"><span class="lg-dot" style="background:${c};"></span><span>${f === 'hsc' ? 'high-speed craft' : f}</span></div>`).join('')}
-      ${shipLegendRows(['ships']).map(([g, w]) => `<div class="lg-row"><span>${g}</span><span>${esc(w)}</span></div>`).join('')}
-      <div class="lg-sec">DSC POSITIONS</div>
-      ${shipLegendRows(['dsc']).map(([g, w]) => `<div class="lg-row"><span>${g}</span><span>${esc(w)}</span></div>`).join('')}
-      <div class="lg-sec">NAVTEX · STATIONS RECEIVED</div>
-      <div class="lg-row"><span class="lg-dot" style="background:#4fc3f7;"></span><span>518 kHz (international)</span></div>
-      <div class="lg-row"><span class="lg-dot" style="background:#c792ea;"></span><span>490 kHz (national)</span></div>
-      <div class="lg-row"><span class="lg-dot" style="background:#ffb74d;"></span><span>4209.5 kHz (HF)</span></div>
-      <div class="lg-row"><span>?</span><span>Not certain which station</span></div>
-      <div class="lg-row"><span>&#9711;</span><span>Dashed rim = likely</span></div>
-      <div class="lg-row"><span>&#8962;</span><span>Your receiver</span></div>
-      <div class="lg-sec">WARNINGS</div>
-      ${NAV_HAZARDS.map((h) => `<div class="lg-row"><span>${navGlyphSvg(h.id, 14, NAV_HAZARD_COLOURS[h.id])}</span><span>${esc(h.words)}</span></div>`).join('')}
-      ${NAV_MARK_ROWS.map((h) => `<div class="lg-row"><span>${navMarkRowSvg(h, 14)}</span><span>${esc(h.words)}</span></div>`).join('')}
-      <div class="lg-row"><span>&#9675;</span><span>Faded = expired or cancelled (ALL only)</span></div>
-      <div class="lg-row"><span>&#9312;</span><span>A number = warnings gathered; tap to zoom in</span></div>
-      <div class="lg-sec">WEATHER</div>
-      ${windLegendRows().map(([g, w]) => `<div class="lg-row"><span>${g}</span><span>${esc(w)}</span></div>`).join('')}
-      <div class="lg-row"><span style="color:#cfe6ff">&#9645;</span><span>Latest forecast per sea area (an older server: no arrow)</span></div>
-      <div class="lg-row"><span style="color:#ff6b5a">&#9645;</span><span>Gale or worse</span></div>
-      <div class="lg-sec">SEA AREAS</div>
-      ${seaLegendRows(true).map(([g, w]) => `<div class="lg-row"><span>${g}</span><span>${esc(w)}</span></div>`).join('')}
-      <div class="lg-row"><span></span><span style="opacity:.7">${esc(seaAttributionAll())}</span></div>
-`;
-  const legNdb = `
-      <div class="lg-sec">NDB BEACONS</div>
-      <div class="lg-row"><span>&#8962;</span><span>Your receiver</span></div>
-      <div class="lg-row"><span class="lg-dot" style="background:#ffb000;"></span><span>&#10003; identified, at its published place</span></div>
-      <div class="lg-row"><span class="lg-dot" style="background:#ffe066;"></span><span>&#8776; read one letter off the published ident</span></div>
-      <div class="lg-row"><span class="lg-dot" style="background:rgba(255,184,51,0.55);"></span><span>? not read yet &mdash; the likeliest beacon</span></div>
-      <div class="lg-row"><span class="lg-dot" style="width:5px;height:5px;background:rgba(170,170,170,0.6);"></span><span>published, not heard</span></div>
-      <div class="lg-sec">SIGNAL</div>
-      <div class="lg-row"><span style="color:#e04040">&#9646;</span><span>&lt; 10 dB</span></div>
-      <div class="lg-row"><span style="color:#e0b020">&#9646;&#9646;</span><span>&lt; 20 dB</span></div>
-      <div class="lg-row"><span style="color:#33cc44">&#9646;&#9646;&#9646;</span><span>20 dB and over &middot; dim = not heard this minute</span></div>
-      <div class="lg-row"><span>&#9711;</span><span>Range rings in nautical miles</span></div>
-`;
+  /* ★★★ 12-15 one copy (src/mapkit/trackLegend.ts): the page draws these, the native track map reads the same HTML for its KEY */
+  const legAv = legAvHtml(), legVor = legVorHtml(), legSd = legSdHtml(), legShip = legShipHtml(), legNdb = legNdbHtml();
   /* ★★★ beta96 maps2 the REMEMBERED sondes / VOR stations (storedLayers.ts — the gallery's day cards): their KEY rows, shown only
    *  while such items are on the map ('sds:' / 'vos:' keys, as the live sections are) */
   const legStored = (k: string, ic: string, words: string) => `<div class="lgLive" data-l="${k}" style="display:none"><div class="lg-row"><span style="display:inline-flex">${ic}</span><span>${words}</span></div></div>`;
@@ -753,28 +690,13 @@ ${/* ★★★ beta97 THE MAP CARDS: no map has a top bar or a filter row any mo
   <div id="legend"${kind === 'digi' ? ' class="dgoff"' : ''}>
     <div id="legbody">
       <div class="scroll-arrow scroll-arrow-up" id="arr-up">&#9650;</div>
-      ${kind === 'airsea' ? airSeaLegend() : kind === 'aprs' ? `
-      <div class="lg-sec">APRS STATIONS</div>
-      <div class="lg-row"><span class="lg-dot" style="background:#59c26b;"></span><span>station</span></div>
-      <div class="lg-row"><span class="lg-dot" style="background:#4fa3ff;"></span><span>moving</span></div>
-      <div class="lg-row"><span class="lg-dot" style="background:#39d0d8;"></span><span>weather</span></div>
-      <div class="lg-row"><span class="lg-dot" style="background:#ffad42;"></span><span>object / item</span></div>
-      <div class="lg-row"><span class="lg-dot" style="background:#c58cff;border-radius:3px;"></span><span>digipeater / gateway (square)</span></div>
-      <div class="lg-row"><span>&#9711;</span><span>Dashed rim = alternate symbol table</span></div>
-      <div class="lg-row"><span>?</span><span>A character = a symbol not drawn here</span></div>
-      ` : kind === 'avdata' ? `
+      ${kind === 'airsea' ? airSeaLegend() : kind === 'aprs' ? `${legAprsHtml()}` : kind === 'avdata' ? `
 ${legAv}
       ` : kind === 'vormap' ? `
 ${legVor}
       ` : kind === 'sondes' ? `
 ${legSd}
-      ` : kind === 'ism' ? `
-      <div class="lg-sec">ISM · MESH NODES</div>
-      <div class="lg-row"><span class="lg-dot" style="background:#67ea94;"></span><span>Meshtastic</span></div>
-      <div class="lg-row"><span class="lg-dot" style="background:#ff9f43;"></span><span>MeshCore</span></div>
-      <div class="lg-row"><span>&#9711;</span><span>Hollow = not heard for 15 min</span></div>
-      <div class="lg-row"><span>&#8962;</span><span>Your receiver</span></div>
-      ` : kind === 'navtex' || kind === 'ais' || kind === 'dsc' ? `
+      ` : kind === 'ism' ? `${legIsmHtml()}` : kind === 'navtex' || kind === 'ais' || kind === 'dsc' ? `
 ${legShip}
       ` : isHfdl ? `
       <div class="lg-sec">AIRCRAFT AGE</div>
