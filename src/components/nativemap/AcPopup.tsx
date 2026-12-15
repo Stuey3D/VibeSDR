@@ -19,13 +19,20 @@ const CHAR = 0.6;    // Menlo's advance, em — the key column is as wide as its
 export default function AcPopup(p: {
   model: AcCardModel; at: { x: number; y: number } | null; mapW: number; mapH: number;
   folded: boolean; onFold: () => void; onClose: () => void;
+  /** ★★★ 12-15 the room MapChrome gives the cards (itemCardRoom: clear of the chips, the LIST and the bars) — the card rides
+   *  its aircraft but never leaves it; past its edge it slides along it (its tip then points from the edge) */
+  area?: { t: number; r: number; b: number; l: number };
 }) {
   const { height: winH } = useWindowDimensions();
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   if (!p.at) return null;
   const t = T(), m = p.model;
   const ink = (a: number) => `rgba(${t.ink},${a})`, hi = (a: number) => `rgba(${t.hi},${a})`, bg = `rgba(${t.bg},0.96)`;
-  const place = size ? popupPlace(p.at, size.w, size.h + TIP, p.mapW, p.mapH) : null;
+  const place0 = size ? popupPlace(p.at, size.w, size.h + TIP, p.mapW, p.mapH) : null;
+  const A = p.area;
+  const place = place0 && size && A ? { ...place0,
+    x: Math.max(A.l, Math.min(p.mapW - A.r - size.w, place0.x)),
+    y: Math.max(A.t, Math.min(p.mapH - A.b - size.h - TIP, place0.y)) } : place0;
   const anchor: PopAnchor = place?.anchor ?? 'bottom';
   const open = (u: string) => { void Linking.openURL(u).catch(() => {}); };
   const keyW = Math.ceil(Math.max(0, ...m.rows.filter((r) => !r.sec).map((r) => r.k.length)) * 13 * CHAR) + 10;

@@ -547,6 +547,10 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
     setItemCard(it ? { key: sel, html: it._cd || '', f: it._f || '' } : null);
     placeItem();
   }, [sel, cardTick, rest]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // ★★★ 12-15 MapChrome hears the card open / shut (the item's or the aircraft's): with no room beside the LIST it folds under it
+  const cardOpen = !!itemCard || !!acCard;
+  useEffect(() => { pr.current.onMessage({ t: 'itemCard', open: cardOpen }); }, [cardOpen]);
+  useEffect(() => () => pr.current.onMessage({ t: 'itemCard', open: false }), []);   // eslint-disable-line react-hooks/exhaustive-deps
   const itemCardView = () => {
     if (!itemCard) return null;
     const tr = itemCard.f ? trOk.current.get(itemCard.f) : undefined, W = size.current.w, H = size.current.h;
@@ -816,6 +820,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
         case '__trkRoute': if (cfg.routes) trkRoute(a[0] == null ? null : String(a[0])); return;   // ★★★ 12-15 the LIST's ROUTE key
         case '__ndbSelect': setNdbSel(String(a[0] ?? '')); return;
         case '__trkSelect': choose(typeof a[0] === 'string' && a[0] ? a[0] : null); return;
+        case '__cardShut': choose(null); return;   // ★★★ 12-15 the folded LIST's chip pressed: the card gives way
         case '__trkListW': { const w = Number(a[0]) || 0, h = Number(a[1]) || 0; obst.current = w > 0 && h > 0 ? { w: w + 20, h: h + 20 } : null;
           setListFoot((o) => (o.w === w && o.h === h ? o : { w, h })); return; }
         case '__cardsFitTo': group.current = String(a[0] ?? ''); az.current?.reset(); if (auto.current === 'on' && !snapMode()) fitNow(); return;
@@ -1005,7 +1010,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
         </Src>
       </MLMap>
       {itemCardView()}
-      {acCard && <AcPopup model={acCard} at={popAt} mapW={size.current.w} mapH={size.current.h} folded={folded}
+      {acCard && <AcPopup model={acCard} at={popAt} mapW={size.current.w} mapH={size.current.h} folded={folded} area={area}
         onFold={() => setFolded((f) => !f)} onClose={() => choose(null)} />}
       {!!note && <View pointerEvents="none" style={st.note}><Text style={st.noteTxt}>{note}</Text></View>}
       {/* ★★ the tier's ceiling, said on the map — never a silent cut (the lists keep every row) */}

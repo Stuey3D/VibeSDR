@@ -1888,12 +1888,16 @@ if(KIND==='ais'||KIND==='aprs'||KIND==='dsc'||KIND==='ism'||KIND==='navtex'||KIN
     var mm=GLVM?GLVM.map:map,c=mm.getCenter(),z=mm.getZoom(),gl=!!(mm.getCanvas);
     var mpp=40075016.686*Math.cos((c.lat||0)*Math.PI/180)/((gl?512:256)*Math.pow(2,z));
     var o={t:'cardsState',auto:auto,aircraft:!!cs&&ac,rings:!!(cs&&cs.rings),range:!!(cs&&cs.range),rangeOffered:!!(cs&&cs.rangeOffered),
-      labels:!cs||cs.labels!==false,mpp:Math.round(mpp*100)/100};
+      labels:!cs||cs.labels!==false,mpp:Math.round(mpp*100)/100,
+      card:!!document.querySelector('.vtl-card:not([hidden]),.maplibregl-popup,.leaflet-popup')};   // ★★★ 12-15 an item card is open (the LIST's fold)
     var sig=JSON.stringify(o);if(!force&&sig===cardsSig)return;cardsSig=sig;trkPost(o);}catch(e){}}
   window.__cardsTell=cardsTell;
   window.__cardsArea=function(t,r,b,l){var s=document.documentElement.style;s.setProperty('--caT',(Math.max(0,Number(t)||0))+'px');
     s.setProperty('--caR',(Math.max(0,Number(r)||0))+'px');s.setProperty('--caB',(Math.max(0,Number(b)||0))+'px');s.setProperty('--caL',(Math.max(0,Number(l)||0))+'px');};
   window.__cardsBr=function(px){document.documentElement.style.setProperty('--cardsBrB',(Math.max(0,Number(px)||0))+'px');};
+  /* ★★★ 12-15 the folded LIST's chip pressed while an item card is open: the card shuts (its × does the same) */
+  window.__cardShut=function(){try{var l=trkLayer;if(l&&l.select){l.select(null);trkSelFit(null);trkPost({t:'trkSel',key:null});}}catch(e){console.error('tracks shut',e);}
+    try{if(acLayer&&acLayer.deselect)acLayer.deselect();}catch(e){console.error('aircraft shut',e);}cardsTell(true);};
   setInterval(function(){if(document.visibilityState!=='hidden')cardsTell(false);},1000);
   (function(){var mm=GLVM?GLVM.map:map;try{mm.on('moveend',function(){cardsTell(false);});
     /* ★ a tap on the map folds the open card (the web's rule) — a tap, not a drag */
@@ -2460,9 +2464,9 @@ ${CARDS ? `
 /* ★★★ beta97 THE CARDS' BRIDGE (every map off the track host): MAP CONTROLS' AUTO / FIT / ⌖, the KEY, zoom, the scale, the
  *  credits' place, a map tap — through each kind's __mapAuto / __pageFocus / __digiKey */
 (function(){
-  var sig='';
+  var sig='',popOpen=false;
   function tell(force){try{var a=window.__mapAuto,st=a?a.state():{on:false,paused:false};var c=map.getCenter(),z=map.getZoom(),gl=!!window.__GL;
-    var o={t:'cardsState',auto:st.on?(st.paused?'paused':'on'):'off',aircraft:false,autoOk:!!a,mpp:Math.round(40075016.686*Math.cos((c.lat||0)*Math.PI/180)/((gl?512:256)*Math.pow(2,z))*100)/100};
+    var o={t:'cardsState',auto:st.on?(st.paused?'paused':'on'):'off',aircraft:false,autoOk:!!a,mpp:Math.round(40075016.686*Math.cos((c.lat||0)*Math.PI/180)/((gl?512:256)*Math.pow(2,z))*100)/100,card:popOpen};
     var s2=JSON.stringify(o);if(!force&&s2===sig)return;sig=s2;rnPost(o);}catch(e){}}
   window.__cardsCtl=function(k){try{var a=window.__mapAuto;
     if(k==='auto'&&a)a.toggle();else if(k==='fit'&&a)a.fit();
@@ -2475,6 +2479,14 @@ ${CARDS ? `
   window.__cardsBr=function(px){document.documentElement.style.setProperty('--cardsBrB',(Math.max(0,Number(px)||0))+'px');};
   setInterval(function(){if(document.visibilityState!=='hidden')tell(false);},1000);
   try{map.on('moveend',function(){tell(false);});map.on('click',function(){rnPost({t:'mapTap'});});}catch(e){}
+  /* ★★★ 12-15 a popup (a spot's, a station's, an aircraft's) is this page's item card: it opens inside the room React Native
+   *  gives the cards (the map pans it clear of the chips and the LIST — Leaflet's autoPan padding), React Native hears it
+   *  open / shut (the LIST folds under it where there is no room beside it), and the folded LIST's chip shuts it */
+  try{map.on('popupopen',function(){popOpen=true;tell(true);});map.on('popupclose',function(){popOpen=false;tell(true);});}catch(e){}
+  window.__cardsArea=function(t,r,b,l){try{var P=L.Popup.prototype.options;P.autoPan=true;
+    P.autoPanPaddingTopLeft=L.point(Math.max(0,Number(l)||0),Math.max(0,Number(t)||0));
+    P.autoPanPaddingBottomRight=L.point(Math.max(0,Number(r)||0),Math.max(0,Number(b)||0));}catch(e){}};
+  window.__cardShut=function(){try{map.closePopup();}catch(e){}};
 })();` : ''}
 </script>
 </body></html>`;
@@ -2889,6 +2901,10 @@ export default function MapOverlay(
   const [cardsCtl, setCardsCtl] = useState<MapCtlState>({ auto: 'on', aircraft: false });
   const [cardsMpp, setCardsMpp] = useState(0);
   const [mapTapSeq, setMapTapSeq] = useState(0);
+  /* ★★★ 12-15 an item's own card is open on the map (the native map's 'itemCard' message, the page's cardsState.card): MapChrome
+   *  folds the LIST under it where there is no room beside the list (itemCardRoom), and brings it back when it shuts */
+  const [itemCardOpen, setItemCardOpen] = useState(false);
+  useEffect(() => { setItemCardOpen(false); }, [kind, visible]);
   const [legendItems, setLegendItems] = useState<LegendItem[]>([]);
   const [creditsOn, setCreditsOn] = useState(true);   // ★★★ beta97 the credits (the page shows them as the map opens)   // ★★★ beta97 the KEY fold (the page's legend, read)
   /** ★★★ beta97 the AMATEUR map's statistics, from the page (digiStats — the STATS card) */
@@ -3322,9 +3338,11 @@ export default function MapOverlay(
                             rx: !!(rxLat || rxLon) });   // ★★ 12-14 RINGS greyed without the receiver's place
               const mpp = Number(q.mpp);
               if (Number.isFinite(mpp) && mpp > 0 && mpp < 1e6) setCardsMpp(mpp);
+              if (typeof q.card === 'boolean') setItemCardOpen(q.card);   // ★★★ 12-15 the WebView page's item card / popup
               return;
             }
             if (m && (m as any).t === 'mapTap') { setMapTapSeq((n) => n + 1); return; }
+            if (m && (m as any).t === 'itemCard') { setItemCardOpen((m as any).open === true); return; }   // ★★★ 12-15 the fold
             if (m && (m as any).t === 'credits') { setCreditsOn((m as any).on === true); return; }   // ★★★ beta97 the (i)
             if (m && (m as any).t === 'legend') { setLegendItems(legendClean((m as any).items)); return; }   // ★★★ beta97 the KEY fold's items
             if (m && (m as any).t === 'amStats') { setAmStats(amStatsClean(m)); return; }
@@ -3718,6 +3736,7 @@ export default function MapOverlay(
               onZoom={(d) => pageCall('__cardsZoom', d)}
               mapTapSeq={mapTapSeq} onBrTop={(px) => pageCall('__cardsBr', px)}
               onItemCardArea={(a) => pageCall('__cardsArea', Math.round(a.top), Math.round(a.right), Math.round(a.bottom), Math.round(a.left))}
+              itemOpen={itemCardOpen} onItemShut={() => pageCall('__cardShut')}
               onFootprint={(w, h) => pageCall('__amListWH', Math.round(w), Math.round(h), Math.round((safeInsets?.left ?? 0) + w))} />
           );
         })()}
@@ -3766,6 +3785,7 @@ export default function MapOverlay(
             onZoom={(d) => pageCall('__cardsZoom', d)}
             mapTapSeq={mapTapSeq} onBrTop={(px) => pageCall('__cardsBr', px)}
             onItemCardArea={(a) => pageCall('__cardsArea', Math.round(a.top), Math.round(a.right), Math.round(a.bottom), Math.round(a.left))}
+            itemOpen={itemCardOpen} onItemShut={() => pageCall('__cardShut')}
             onFootprint={(w, h) => pageCall('__amListWH', Math.round(w), Math.round(h), Math.round((safeInsets?.left ?? 0) + w))} />
         )}
         {/* ★★★ beta97 THE MAP CONTROL CARDS (MapChrome) — every track map's chrome: the ✕, SERVERS, TUNE, LAYERS, STATS,
@@ -3775,7 +3795,7 @@ export default function MapOverlay(
                         lockWhy={dialLock?.why ?? ''} onLocked={(why) => dialLock?.onDialLocked(why)} exitLocked={exitLocked} onExit={closeGuarded} leaveServer={leaveServer}
                         winW={winW} winH={winH} insets={safeInsets ?? { top: 0, bottom: 0, left: 0, right: 0 }} ink={ink}
                         ctl={cardsCtl} mpp={cardsMpp} mapTapSeq={mapTapSeq} legendItems={legendItems} creditsOn={creditsOn} pageCall={pageCall} onFootprint={trkFootprint}
-                        selected={trkSel} onFocus={trkFocus}
+                        selected={trkSel} onFocus={trkFocus} itemOpen={itemCardOpen}
                         card={useNative && nativeCard ? { ...nativeCard, onClose: () => { pageCall('__trkSelect', null); setNativeCard(null); } } : null}
                         budget={useNative ? nativeBudget : ''} noWf={useNative && !tierParams(tierNow).wfDrawer}
                         route={kind === 'ism' && trkSel && trk.items.some((it) => it.key === trkSel && !!(it as { _rt?: unknown })._rt)
@@ -3841,6 +3861,8 @@ function MapCardsHost(p: {
   ndb: NdbBodyInput | null;
   /** ★★★ 12-14 the native map's item card (MapChrome's host card), "N of M on the map", and no waterfall drawer (low tier) */
   card?: (NativeCard & { onClose: () => void }) | null; budget?: string; noWf?: boolean;
+  /** ★★★ 12-15 the map's own item card is open (the fold rule) */
+  itemOpen?: boolean;
 }) {
   probeRender('MapCardsHost');   // ★ dev only (mapProbe)
   const t = p.trk;
@@ -3923,6 +3945,8 @@ function MapCardsHost(p: {
         onZoom={(d) => p.pageCall('__cardsZoom', d)}
         mapTapSeq={p.mapTapSeq} notice={feedNotice(p.feedWarn)} onBrTop={(px) => p.pageCall('__cardsBr', px)}
         onItemCardArea={(a) => p.pageCall('__cardsArea', Math.round(a.top), Math.round(a.right), Math.round(a.bottom), Math.round(a.left))}
+        /* ★★★ 12-15 a selection IS its card on the track maps (the track card, the aircraft card) — and the page / native map says so too */
+        itemOpen={!!p.itemOpen || !!p.selected} onItemShut={() => p.pageCall('__cardShut')}
         onFootprint={(w, h) => p.onFootprint(w, h)} />
       {nb.card}
       {nb.dialog}
