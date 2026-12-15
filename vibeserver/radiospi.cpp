@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 
 namespace vsradiospi {
 
@@ -40,25 +41,28 @@ int64_t isoDurationMs(const std::string& in) {
     return (int64_t)((((days * 24 + h) * 60 + m) * 60 + sec) * 1000.0 + 0.5);
 }
 
-/** Days since 1970-01-01 for a proleptic Gregorian date (H. Hinnant's days_from_civil). */
+/** Days since 1970-01-01 for a Gregorian UTC date, by the C library's own calendar (timegm), as satcat.cpp does.
+ *  ★ 12-15: was a hand-written days_from_civil, which the provenance gate (rightly) can't tell from AIS-catcher's copy. */
 static int64_t daysFromCivil(int64_t y, unsigned m, unsigned d) {
-    y -= m <= 2;
-    const int64_t era = (y >= 0 ? y : y - 399) / 400;
-    const unsigned yoe = (unsigned)(y - era * 400);
-    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return era * 146097 + (int64_t)doe - 719468;
+    std::tm t{};
+    t.tm_year = (int)(y - 1900); t.tm_mon = (int)m - 1; t.tm_mday = (int)d; t.tm_hour = 12;
+#ifdef _WIN32
+    const long long s = (long long)_mkgmtime(&t);
+#else
+    const long long s = (long long)timegm(&t);
+#endif
+    return (int64_t)((s - 12 * 3600) / 86400);
 }
+/** The UTC date of a day number (days since 1970-01-01), by the C library (gmtime_r). */
 static void civilFromDays(int64_t z, int& y, unsigned& m, unsigned& d) {
-    z += 719468;
-    const int64_t era = (z >= 0 ? z : z - 146096) / 146097;
-    const unsigned doe = (unsigned)(z - era * 146097);
-    const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    const unsigned mp = (5 * doy + 2) / 153;
-    d = doy - (153 * mp + 2) / 5 + 1;
-    m = mp + (mp < 10 ? 3 : -9);
-    y = (int)(yoe + era * 400 + (m <= 2));
+    const std::time_t s = (std::time_t)(z * 86400 + 12 * 3600);
+    std::tm t{};
+#ifdef _WIN32
+    gmtime_s(&t, &s);
+#else
+    gmtime_r(&s, &t);
+#endif
+    y = t.tm_year + 1900; m = (unsigned)(t.tm_mon + 1); d = (unsigned)t.tm_mday;
 }
 
 int64_t isoTimeMs(const std::string& t) {

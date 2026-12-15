@@ -1,6 +1,6 @@
 # Provenance scan (generated)
 
-Generated 2026-12-07T14:56:19.531Z by `scripts/check-provenance.mjs` at e7b9cf3f6c — 3295 of our files against 66 upstreams in 4s.
+Generated 2026-12-15T02:33:39.779Z by `scripts/check-provenance.mjs` at fa4e0c4f06 — 3485 of our files against 66 upstreams in 4s.
 Read docs/v12/PROVENANCE.md for what the numbers mean. **A score is a lead, not a verdict** — read both sides before calling a pair a copy.
 
 Thresholds: longestRegion ≥ 80 · codeTokens ≥ 250 · codeTokensMinLongest ≥ 40 · tableTokens ≥ 300 · constShared ≥ 8 · strings ≥ 6 · keys ≥ 0 · palettes ≥ 1 (any one flags).
@@ -12,7 +12,7 @@ Thresholds: longestRegion ≥ 80 · codeTokens ≥ 250 · codeTokensMinLongest �
 
 ## Detail of flagged pairs
 
-## Below threshold, allowlisted or permissive (top 250 of 2346 by score)
+## Below threshold, allowlisted or permissive (top 250 of 2437 by score)
 
 | | surface | ours | upstream | licence | code tok | longest | table tok | consts | strings | keys | palette | score |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -42,6 +42,7 @@ Thresholds: longestRegion ≥ 80 · codeTokens ≥ 250 · codeTokensMinLongest �
 |  | ios-lib | `android/app/src/main/cpp/decoders/digimodes/wspr_decoder.cpp` | sdrpp-brown: `decoder_modules/ft8_decoder/src/ft8_etc/nhash.cpp` | GPL-3.0-or-later | 130 | 72 | 0 | 0 | 0 | 0 | 0 | 202 |
 | allow | ios-lib | `android/app/src/main/cpp/vibe_dab_charset.h` | welle.io: `src/backend/charsets.cpp` | GPL-2.0-or-later | 0 | 0 | 403 | 0 | 0 | 0 | 0 | 202 |
 | perm. | ios-lib | `android/app/src/main/cpp/vibe_dab_charset.h` | abracadabra: `src/dabtables.cpp` | MIT | 0 | 0 | 403 | 0 | 0 | 0 | 0 | 202 |
+|  | server-web | `web/client/src/main.ts` | ka9q_ubersdr: `static/app.js` | GPL-3.0-or-later | 160 | 33 | 0 | 0 | 0 | 0 | 0 | 193 |
 | allow | ios-lib | `android/app/src/main/cpp/vibedsp/hiss_ease.h` | ka9q_ubersdr: `static/v2/src/lib/dsp/biquad.js` | GPL-3.0-or-later | 95 | 95 | 0 | 0 | 0 | 0 | 0 | 190 |
 | allow | ios-lib | `android/app/src/main/cpp/vibe_dab_mp2_tables.h` | satdump: `plugins/xrit_support/DecompWT/Bitlevel.h` | GPL-3.0-or-later | 0 | 0 | 369 | 0 | 0 | 0 | 0 | 185 |
 |  | server-web | `handheld-ui/src/vts_core.h` | ubersdr_navtex: `src/navtex_rx_from_ubersdr.cpp` | GPL-3.0-or-later | 108 | 76 | 0 | 0 | 0 | 0 | 0 | 184 |
@@ -81,7 +82,6 @@ Thresholds: longestRegion ≥ 80 · codeTokens ≥ 250 · codeTokensMinLongest �
 |  | app-js | `src/services/imaAdpcm.ts` | ka9q_ubersdr: `kiwi/ima_adpcm.js` | GPL-3.0-or-later | 37 | 37 | 164 | 0 | 0 | 0 | 0 | 156 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_dab_service.h` | ubersdr_navtex: `src/navtex_rx_from_ubersdr.cpp` | GPL-3.0-or-later | 105 | 51 | 0 | 0 | 0 | 0 | 0 | 156 |
 |  | app-js | `src/services/satPreview.ts` | kiwi-offload: `bridge/kgps_core.h` | GPL-3.0-or-later | 106 | 50 | 0 | 0 | 0 | 0 | 0 | 156 |
-| perm. | app-js | `src/components/UsbSdrIcon.tsx` | abracadabra: `src/l10n/AbracaDABra_fr.ts` | MIT | 78 | 78 | 0 | 0 | 0 | 0 | 0 | 156 |
 |  | ios-lib | `android/app/src/main/cpp/vibedsp/rds.cpp` | gqrx: `src/dsp/rds/parser_impl.cc` | GPL-3.0-or-later | 113 | 41 | 0 | 0 | 0 | 0 | 0 | 154 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_rx888_caps.h` | sdrpp: `source_modules/sddc_source/libsddc/src/usb_interface.h` | GPL-3.0-or-later | 87 | 66 | 0 | 0 | 0 | 0 | 0 | 153 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_rx888_caps.h` | sdrpp-brown: `source_modules/sddc_source/libsddc/src/usb_interface.h` | GPL-3.0-or-later | 87 | 66 | 0 | 0 | 0 | 0 | 0 | 153 |
@@ -106,13 +106,14 @@ Thresholds: longestRegion ≥ 80 · codeTokens ≥ 250 · codeTokensMinLongest �
 |  | ios-lib | `android/app/src/main/cpp/decoders/time_decoder.cpp` | ubersdr-ntp: `src/clock/WwvDecoder.cpp` | GPL-3.0-or-later | 97 | 51 | 0 | 0 | 0 | 0 | 0 | 148 |
 |  | ios-lib | `android/app/src/main/cpp/decoders/time_decoder.cpp` | ais-catcher: `Source/Utilities/Convert.cpp` | GPL-3.0-or-later | 74 | 74 | 0 | 0 | 0 | 0 | 0 | 148 |
 |  | ios-lib | `android/app/src/main/cpp/decoders/balloon_ssdv.h` | ssdv: `ssdv.c` | GPL-3.0-or-later | 44 | 44 | 115 | 0 | 0 | 0 | 0 | 146 |
-|  | server-web | `web/client/src/main.ts` | ka9q_ubersdr: `static/app.js` | GPL-3.0-or-later | 111 | 33 | 0 | 0 | 0 | 0 | 0 | 144 |
 | allow | ios-swift | `spike/WristSDR/WristSDR/ImaAdpcm.swift` | kiwi-offload: `kweb/src/codec.hpp` | GPL-3.0-or-later | 0 | 0 | 288 | 0 | 0 | 0 | 0 | 144 |
 |  | ios-lib | `android/app/src/main/cpp/decoders/balloon_ukhas.h` | ais-catcher: `Source/Aviation/Basestation.cpp` | GPL-3.0-or-later | 72 | 72 | 0 | 0 | 0 | 0 | 0 | 144 |
 |  | server-web | `handheld-ui/src/map_data.h` | ubersdr_navtex: `src/navtex_rx_from_ubersdr.cpp` | GPL-3.0-or-later | 92 | 50 | 0 | 0 | 0 | 0 | 0 | 142 |
 |  | server-web | `vibeserver/test-sitora.cpp` | sdrpp-brown: `decoder_modules/tinycw_decoder/src/tinycw_calls.h` | GPL-3.0-or-later | 71 | 71 | 0 | 0 | 0 | 0 | 0 | 142 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_lrpt_image.h` | ssdv: `ssdv.c` | GPL-3.0-or-later | 0 | 0 | 279 | 0 | 0 | 0 | 0 | 140 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_ism_weather2.h` | rtl_433: `src/devices/fineoffset.c` | GPL-2.0-or-later | 0 | 0 | 27 | 7 | 0 | 0 | 0 | 139 |
+|  | ios-lib | `android/app/src/main/cpp/tef_weak.h` | ubersdr-ntp: `src/clock/WwvDecoder.cpp` | GPL-3.0-or-later | 69 | 69 | 0 | 0 | 0 | 0 | 0 | 138 |
+|  | ios-lib | `android/app/src/main/cpp/tef_weak.h` | ubersdr-clock: `src/WwvDecoder.cpp` | GPL-3.0-or-later | 69 | 69 | 0 | 0 | 0 | 0 | 0 | 138 |
 |  | server-web | `handheld-ui/src/dec_box.h` | satdump: `src-core/angelscript/lib/as_compiler.cpp` | GPL-3.0-or-later | 68 | 68 | 0 | 0 | 0 | 0 | 0 | 136 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_rx888_caps.h` | fldigi: `src/rigcontrol/rigsupport.cxx` | GPL-3.0-or-later | 66 | 66 | 0 | 0 | 0 | 0 | 0 | 132 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_rx888_caps.h` | satdump: `src-core/libs/muparserx/mpTypes.h` | GPL-3.0-or-later | 66 | 66 | 0 | 0 | 0 | 0 | 0 | 132 |
@@ -122,6 +123,12 @@ Thresholds: longestRegion ≥ 80 · codeTokens ≥ 250 · codeTokensMinLongest �
 |  | ios-lib | `android/app/src/main/cpp/vibe_rs41.h` | radiosonde_auto_rx: `demod/mod/rs41_sgm.c` | GPL-3.0-or-later | 34 | 34 | 125 | 0 | 0 | 0 | 0 | 131 |
 |  | ios-swift | `spike/WristSDR/WristSDR/UberClient.swift` | ka9q_ubersdr: `clients/capacitor/ios/UberSdrPlugin/sources/HostChannel.swift` | GPL-3.0-or-later | 86 | 45 | 0 | 0 | 0 | 0 | 0 | 131 |
 |  | server-web | `vibeserver/test-utf8.cpp` | ubersdr_navtex: `src/mqtt_selftest.cpp` | GPL-3.0-or-later | 65 | 65 | 0 | 0 | 0 | 0 | 0 | 130 |
+|  | ios-lib | `android/app/src/main/cpp/tef_weak.h` | ubersdr-ntp: `src/clock/Dcf77Decoder.cpp` | GPL-3.0-or-later | 65 | 65 | 0 | 0 | 0 | 0 | 0 | 130 |
+|  | ios-lib | `android/app/src/main/cpp/tef_weak.h` | ubersdr-ntp: `src/clock/MsfDecoder.cpp` | GPL-3.0-or-later | 65 | 65 | 0 | 0 | 0 | 0 | 0 | 130 |
+|  | ios-lib | `android/app/src/main/cpp/tef_weak.h` | ubersdr-ntp: `src/clock/WwvbDecoder.cpp` | GPL-3.0-or-later | 65 | 65 | 0 | 0 | 0 | 0 | 0 | 130 |
+|  | ios-lib | `android/app/src/main/cpp/tef_weak.h` | ubersdr-clock: `src/Dcf77Decoder.cpp` | GPL-3.0-or-later | 65 | 65 | 0 | 0 | 0 | 0 | 0 | 130 |
+|  | ios-lib | `android/app/src/main/cpp/tef_weak.h` | ubersdr-clock: `src/MsfDecoder.cpp` | GPL-3.0-or-later | 65 | 65 | 0 | 0 | 0 | 0 | 0 | 130 |
+|  | ios-lib | `android/app/src/main/cpp/tef_weak.h` | ubersdr-clock: `src/WwvbDecoder.cpp` | GPL-3.0-or-later | 65 | 65 | 0 | 0 | 0 | 0 | 0 | 130 |
 |  | server-web | `vibeserver/faad2-drm-bench/faad2-drm-bench.c` | ubersdr_wsprd: `scripts/wsprd-sim.c` | GPL-3.0-or-later | 65 | 65 | 0 | 0 | 0 | 0 | 0 | 130 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_lora_crypto.h` | ais-catcher: `Source/IO/Protocol.cpp` | GPL-3.0-or-later | 65 | 65 | 0 | 0 | 0 | 0 | 0 | 130 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_dab_uep.h` | welle.io: `src/backend/dab-constants.cpp` | GPL-2.0-or-later | 0 | 0 | 257 | 0 | 0 | 0 | 0 | 129 |
@@ -164,6 +171,7 @@ Thresholds: longestRegion ≥ 80 · codeTokens ≥ 250 · codeTokensMinLongest �
 | allow | app-js | `src/services/DecoderClient.ts` | ka9q_ubersdr: `static/extensions/whisper/main.js` | GPL-3.0-or-later | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 120 |
 | allow | app-js | `src/services/DecoderClient.ts` | ka9q_ubersdr: `static/v2/src/extensions/protocol.js` | GPL-3.0-or-later | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 120 |
 |  | server-web | `web/client/src/decoders.ts` | ka9q_ubersdr: `dxcluster_websocket.go` | GPL-3.0-or-later | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 120 |
+|  | app-js | `src/components/AboutOverlay.tsx` | ka9q_ubersdr: `clients/electron/monitor/multi_monitor.js` | GPL-3.0-or-later | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 120 |
 |  | app-js | `src/constants/faceplate.ts` | ka9q_ubersdr: `clients/electron/monitor/multi_monitor.js` | GPL-3.0-or-later | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 120 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_adsb_commb.h` | dump1090: `net_io.c` | GPL-2.0-or-later (mixed BSD) | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 120 |
 |  | server-web | `vibeserver/main.cpp` | ubersdr_ndb: `src/main.cpp` | unstated (all rights reserved by default) | 82 | 36 | 0 | 0 | 0 | 0 | 0 | 118 |
@@ -184,6 +192,7 @@ Thresholds: longestRegion ≥ 80 · codeTokens ≥ 250 · codeTokensMinLongest �
 |  | ios-lib | `android/app/src/main/cpp/vibe_bgdecode.h` | ubersdr_navtex: `src/navtex_ident_rules.h` | GPL-3.0-or-later | 55 | 55 | 0 | 0 | 0 | 0 | 0 | 110 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_callsign_entity.h` | ubersdr_navtex: `src/navtex_ident_rules.h` | GPL-3.0-or-later | 55 | 55 | 0 | 0 | 0 | 0 | 0 | 110 |
 |  | ios-lib | `android/app/src/main/cpp/decoders/time_decoder.cpp` | ubersdr_navtex: `src/navtex_rx_from_ubersdr.cpp` | GPL-3.0-or-later | 55 | 55 | 0 | 0 | 0 | 0 | 0 | 110 |
+|  | ios-lib | `android/app/src/main/cpp/vibe_ndb_heard.h` | ubersdr_navtex: `src/navtex_rx_from_ubersdr.cpp` | GPL-3.0-or-later | 55 | 55 | 0 | 0 | 0 | 0 | 0 | 110 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_sonde_manch.h` | ubersdr_navtex: `src/navtex_rx_from_ubersdr.cpp` | GPL-3.0-or-later | 55 | 55 | 0 | 0 | 0 | 0 | 0 | 110 |
 |  | server-web | `vibeserver/bench-frontend.cpp` | kiwi-offload: `kweb/src/dsp.hpp` | GPL-3.0-or-later | 55 | 55 | 0 | 0 | 0 | 0 | 0 | 110 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_ais_service.h` | ais-catcher: `Source/Services/UiFormat.cpp` | GPL-3.0-or-later | 55 | 55 | 0 | 0 | 0 | 0 | 0 | 110 |
@@ -197,7 +206,6 @@ Thresholds: longestRegion ≥ 80 · codeTokens ≥ 250 · codeTokensMinLongest �
 |  | server-web | `web/mapkit/vibemap.js` | ubersdr_navtex: `src/navtex_ident_bayes.h` | GPL-3.0-or-later | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
 |  | server-web | `scripts/lib/place-labels.mjs` | ubersdr_navtex: `src/navtex_ident_rules.h` | GPL-3.0-or-later | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
 |  | server-web | `web/mapkit/vibemap.js` | ubersdr_navtex: `src/navtex_ident_rules.h` | GPL-3.0-or-later | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
-|  | ios-lib | `android/app/src/main/cpp/vibe_avi_msglog.h` | ubersdr_navtex: `src/navtex_rx_from_ubersdr.cpp` | GPL-3.0-or-later | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
 |  | app-js | `src/services/OwrxAdapter.ts` | ubersdr_qsstv: `ubersdr_qsstv/static/app.js` | GPL-3.0-or-later | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
 |  | app-js | `src/services/adsbTypes.ts` | ubersdr_qsstv: `ubersdr_qsstv/static/app.js` | GPL-3.0-or-later | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
 |  | server-web | `vibeserver/faad2-drm-bench/faad2-drm-bench.c` | ubersdr-drm: `src/main-ubersdr.cpp` | GPL-2.0-or-later (Dream) | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
@@ -217,13 +225,14 @@ Thresholds: longestRegion ≥ 80 · codeTokens ≥ 250 · codeTokensMinLongest �
 |  | ios-lib | `android/app/src/main/cpp/decoders/digimodes/wspr_decoder.cpp` | wdsp: `wdsp 2.11/Source/analyzer.c` | GPL-2.0-or-later | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
 |  | ios-lib | `android/app/src/main/cpp/decoders/jtty_decoder.cpp` | wdsp: `wdsp 2.11/Source/analyzer.c` | GPL-2.0-or-later | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
 |  | ios-lib | `android/app/src/main/cpp/decoders/drm/drm_receiver.cpp` | wdsp: `wdsp 2.11/Source/extrapolate.c` | GPL-2.0-or-later | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
+|  | app-js | `src/mapkit/spotFeatures.ts` | ka9q_ubersdr: `static/v2/src/lib/ndb.js` | GPL-3.0-or-later | 53 | 53 | 0 | 0 | 0 | 0 | 0 | 106 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_ndb_suspect.h` | ubersdr_ndb: `static/timeline.js` | unstated (all rights reserved by default) | 53 | 53 | 0 | 0 | 0 | 0 | 0 | 106 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_dab_fft.h` | sdrpp-brown: `decoder_modules/tinycw_decoder/src/tinycw_fft.h` | GPL-3.0-or-later | 67 | 39 | 0 | 0 | 0 | 0 | 0 | 106 |
 | perm. | app-js | `src/services/directories.ts` | abracadabra: `src/charts/linechartitem.cpp` | MIT | 53 | 53 | 0 | 0 | 0 | 0 | 0 | 106 |
-|  | server-web | `web/client/src/controlColours.ts` | ka9q_ubersdr: `static/v2/src/lib/uiColors.js` | GPL-3.0-or-later | 27 | 27 | 0 | 4 | 0 | 0 | 0 | 104 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_adsb.h` | ubersdr_navtex: `src/navtex_ident_bayes.h` | GPL-3.0-or-later | 67 | 37 | 0 | 0 | 0 | 0 | 0 | 104 |
 |  | ios-lib | `android/app/src/main/cpp/decoders/psk_skimmer.cpp` | ubersdr_qsstv: `src/drmrx/demodulator.cpp` | GPL-3.0-or-later | 62 | 42 | 0 | 0 | 0 | 0 | 0 | 104 |
 |  | ios-lib | `android/app/src/main/cpp/decoders/psk_skimmer.cpp` | qsstv: `src/drmrx/demodulator.cpp` | GPL-3.0-or-later | 62 | 42 | 0 | 0 | 0 | 0 | 0 | 104 |
+|  | server-web | `vibeserver/radiospi.cpp` | ka9q_ubersdr: `clients/soapy_driver/SoapyUberSDR.cpp` | GPL-3.0-or-later | 67 | 35 | 0 | 0 | 0 | 0 | 0 | 102 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_sbs.h` | ubersdr-ntp: `src/CivilTime.h` | GPL-3.0-or-later | 51 | 51 | 0 | 0 | 0 | 0 | 0 | 102 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_sbs.h` | ubersdr-clock: `src/CivilTime.h` | GPL-3.0-or-later | 51 | 51 | 0 | 0 | 0 | 0 | 0 | 102 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_sbs.h` | ubersdr-clock: `src/main.cpp` | GPL-3.0-or-later | 51 | 51 | 0 | 0 | 0 | 0 | 0 | 102 |
@@ -249,7 +258,6 @@ Thresholds: longestRegion ≥ 80 · codeTokens ≥ 250 · codeTokensMinLongest �
 |  | server-web | `vibeserver/faad2-drm-bench/faad2-drm-bench.c` | dump1090: `faup1090.c` | GPL-2.0-or-later (mixed BSD) | 50 | 50 | 0 | 0 | 0 | 0 | 0 | 100 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_rx888_caps.h` | satdump: `src-core/libs/muparser/muParserTokenReader.h` | GPL-3.0-or-later | 50 | 50 | 0 | 0 | 0 | 0 | 0 | 100 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_navtex_map.h` | ubersdr_navtex: `src/navtex_ident_rules.h` | GPL-3.0-or-later | 49 | 49 | 0 | 0 | 0 | 0 | 0 | 98 |
-|  | ios-lib | `android/app/src/main/cpp/vibe_adsb_delta.h` | ubersdr_navtex: `src/navtex_rx_from_ubersdr.cpp` | GPL-3.0-or-later | 49 | 49 | 0 | 0 | 0 | 0 | 0 | 98 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_port_names.h` | ubersdr_ndb: `src/main.cpp` | unstated (all rights reserved by default) | 63 | 35 | 0 | 0 | 0 | 0 | 0 | 98 |
 |  | server-web | `vibeserver/gen-sat-preview-fixture.cpp` | ubersdr_ndb: `src/main.cpp` | unstated (all rights reserved by default) | 49 | 49 | 0 | 0 | 0 | 0 | 0 | 98 |
 |  | server-web | `vibeserver/main.cpp` | ubersdr_wsprd: `wasm/check-wspr-api.mjs` | GPL-3.0-or-later | 52 | 46 | 0 | 0 | 0 | 0 | 0 | 98 |
@@ -258,14 +266,6 @@ Thresholds: longestRegion ≥ 80 · codeTokens ≥ 250 · codeTokensMinLongest �
 |  | ios-lib | `android/app/src/main/cpp/vibe_navtex_map.h` | sdrpp-brown: `decoder_modules/dabplus_decoder/src/cli.cpp` | GPL-3.0-or-later | 62 | 36 | 0 | 0 | 0 | 0 | 0 | 98 |
 |  | ios-lib | `android/app/src/main/cpp/decoders/time_decoder.cpp` | ais-catcher: `Source/Tracking/Journal.cpp` | GPL-3.0-or-later | 65 | 32 | 0 | 0 | 0 | 0 | 0 | 97 |
 |  | server-web | `image/r36s/native/vibe-usbcap.c` | rtl_433: `src/http_server.c` | GPL-2.0-or-later | 48 | 48 | 0 | 0 | 0 | 0 | 0 | 96 |
-|  | server-web | `handheld-ui/src/vts.h` | ka9q_ubersdr: `clients/python/ax25decode.py` | GPL-3.0-or-later | 48 | 48 | 0 | 0 | 0 | 0 | 0 | 96 |
-|  | ios-lib | `android/app/src/main/cpp/vibe_station_store.h` | ubersdr_navtex: `src/navtex_ident_rules.h` | GPL-3.0-or-later | 48 | 48 | 0 | 0 | 0 | 0 | 0 | 96 |
-|  | server-web | `handheld-ui/src/kb/controller_keyboard.cpp` | ubersdr_navtex: `src/navtex_rx_from_ubersdr.cpp` | GPL-3.0-or-later | 48 | 48 | 0 | 0 | 0 | 0 | 0 | 96 |
-|  | server-web | `vibeserver/test-iq-decoders.cpp` | ubersdr-drm: `src/main-ubersdr.cpp` | GPL-2.0-or-later (Dream) | 54 | 42 | 0 | 0 | 0 | 0 | 0 | 96 |
-|  | server-web | `tools/sstv_synth.h` | wdsp: `wdsp 2.11/Source/emnr.c` | GPL-2.0-or-later | 48 | 48 | 0 | 0 | 0 | 0 | 0 | 96 |
-| perm. | server-web | `vibeserver/main.cpp` | abracadabra: `src/charts/linechartitem.cpp` | MIT | 48 | 48 | 0 | 0 | 0 | 0 | 0 | 96 |
-|  | ios-lib | `android/app/src/main/cpp/vibe_dab_receiver.h` | fldigi: `src/logbook/qso_db.cxx` | GPL-3.0-or-later | 63 | 32 | 0 | 0 | 0 | 0 | 0 | 95 |
-|  | app-js | `src/services/imaAdpcm.ts` | csdr: `src/lib/adpcm.cpp` | GPL-3.0-or-later | 58 | 37 | 0 | 0 | 0 | 0 | 0 | 95 |
 
 ## Upstreams
 
