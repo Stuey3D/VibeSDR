@@ -7,14 +7,13 @@
  *
  * Run: node --no-warnings scripts/test_faceplate_meters.ts   (run-tests.sh does)
  */
-import { needleSettleS } from '../src/constants/meters';
 import {
   portraitDeck, compactKeyHitSlop, sqlClosedOf, type MeterKind,
   VU_SEGMENTS, VU_LABELS, VU_THRESHOLDS, LED_SPEC, RING_OPEN, RING_CLOSED, ledColourOf, ringSegment, vuPos,
   phi, edgeBrightness, segmentTarget, makeWindow, pushSample, eyeStep, steadyLit, meterTick, METER_MIN_FRAME_MS,
   scalePointX, needleX, needleSpring, peakNeedleStep, DB_PER_SEG,
   METER_SCALES, meterPos, meterReading, formatReading, sMeterText, scaleMeterValues, makeScaledMeterState,
-  meterUnitOf, type MeterUnit,
+  meterUnitOf, type MeterUnit, needleSettleS,
 } from '../src/constants/meters.ts';
 import * as METERS_MOD from '../src/constants/meters.ts';
 import { nixieGeometry, nixieSpec, stackHeight, TUBE_DESIGN, PIP_H, COLLAR_H, COLLAR_SHOWN, GLASS_GAIN } from '../src/constants/nixie.ts';
