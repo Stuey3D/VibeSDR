@@ -263,11 +263,15 @@ public:
         for (int w = 0; w < workers_; ++w) pool_.emplace_back([this, w] { work_(w + 1); });
     }
     ~Runner() {
+        /* ★★ 12-15 the bank thread FIRST, the workers after it. Stopping both at once let a worker woken for a share see
+         *  wstop_ and leave without counting itself done — the bank thread then waited in cutHops_ for busy_ == 0 forever and
+         *  this join with it (the shim's vibe-dab-lr tick hung holding dabLrOpMtx_ when a multiplex closed on the bank front).
+         *  With the workers still running, the bank thread's last block completes, it sees stop_ and returns. */
         { std::lock_guard<std::mutex> lk(m_); stop_ = true; }
         cv_.notify_all();
+        if (thr_.joinable()) thr_.join();
         { std::lock_guard<std::mutex> lk(wm_); wstop_ = true; }
         wcv_.notify_all();
-        if (thr_.joinable()) thr_.join();
         for (auto& t : pool_) if (t.joinable()) t.join();
     }
     Runner(const Runner&) = delete; Runner& operator=(const Runner&) = delete;

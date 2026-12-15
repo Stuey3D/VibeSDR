@@ -15,6 +15,8 @@
 #include <thread>
 #include <mutex>
 #include <climits>
+#include <atomic>
+#include <cstdlib>
 
 using namespace vibedab;
 static int fails = 0, passes = 0;
@@ -143,6 +145,31 @@ int main() {
         double pt = 0, pr = 0; toneSnr(got[13], 200e3, pt, pr);
         ok(10 * std::log10(pt / pr) > 40, "…and a block's tone is pure through the threads (" + std::to_string(10 * std::log10(pt / pr)) + " dB, 25 neighbours present)");
         std::printf("  runner 56 MS/s × 26 blocks, 3 workers + the bank thread: kept up in real time (%.2f s for %.1f s of capture)\n", wall, secs);
+    }
+    /* ── ★★ 12-15 a runner DESTROYED WHILE IT CUTS (the shim drops its bank when a multiplex closes, mid-stream): a worker woken
+     *  by the destructor's stop instead of its share never counted itself done, so the bank thread waited for it forever and
+     *  ~Runner joined that thread forever — the shim's vibe-dab-lr tick hung holding dabLrOpMtx_ (test-server-dab-wide-lr,
+     *  bank front: "everyone gone" never closed 11A, the server stuck at shutdown). A watchdog turns a hang into a FAIL. ── */
+    {
+        const double rate = 8e6;
+        const auto x = tones(rate, 0.05, { { 1e6, 0.3 } }, 5);
+        std::atomic<int> done{0};
+        const int rounds = 300;
+        std::thread wd([&] {
+            for (int i = 0; i < 600 && done.load() < rounds; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            if (done.load() < rounds) { std::printf("  FAIL ★ a runner destroyed mid-cut hangs (round %d of %d stuck for 60 s)\n", done.load() + 1, rounds); std::fflush(stdout); std::_Exit(1); }
+        });
+        for (int round = 0; round < rounds; ++round) {
+            bank::Runner r(rate, 3);
+            std::vector<bank::Runner::Out> outs;
+            for (int k = 0; k < 4; ++k) outs.push_back({ k, -2.5e6 + k * 1.712e6, [](const float*, size_t, size_t) {}, nullptr });
+            r.setOutputs(outs);
+            for (size_t i = 0; i < x.size() / 2; i += 16384) r.feed(x.data() + 2 * i, std::min<size_t>(16384, x.size() / 2 - i));
+            if (round % 3) std::this_thread::sleep_for(std::chrono::microseconds(200 * (round % 7)));
+            done.fetch_add(1);
+        }
+        wd.join();
+        ok(done.load() == rounds, "★ a runner destroyed while its threads cut never hangs (" + std::to_string(rounds) + " rounds, 3 workers)");
     }
     // ── the costs (for the record; the benchmark measures them on the box) ──
     for (double rate : { 8e6, 16e6, 32e6, 56e6 }) {
