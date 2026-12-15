@@ -6,14 +6,15 @@
  * OWN arrival rings once it lands (adsblayer ring / tracklayer ring — never a second set, never twice), a breathing glow on
  * it and its station, and the latest pill at the foot.
  *
- *   · ONE CAMERA OWNER: a flight pauses the auto fit (VibeAutoFit) — the MAP chip and AUTO say "held by SNAP"; AUTO / FIT
- *     (the auto fit's own keys) hand the view back until the next decode; SNAP off resumes it.
+ *   · AUTO IS SNAP (Stuart 12-15): while there is HFDL / DSC on the map the MAP card's AUTO key (the auto fit's button) is
+ *     SNAP's — on = follow the latest, off = the camera stays put — and the auto fit is held (paused) so nothing else moves
+ *     the camera; FIT frames everything once and the hold comes straight back. None on the map: AUTO is the auto fit again.
  *   · NOTHING MOVES UNDER A FLIGHT: the data that arrives while it flies waits (TrackView.feed asks deferFeed) and is drawn
  *     as the camera lands.
  *   · A HAND ON THE MAP (pointer down, wheel) holds SNAP for SNAP_HOLD_MS — the pill and the glow still follow.
  */
 import {
-  SnapTracker, snapCands, snapFrame, snapPillWords, snapStored, SNAP_STORE, SNAP_LABEL, SNAP_WORDS_ON, SNAP_WORDS_OFF, SNAP_HFDL_RGB, HFDL_PAD_PT,
+  SnapTracker, snapCands, snapFrame, snapPillWords, snapStored, SNAP_STORE, SNAP_PRIME_MS, SNAP_WHAT, AUTO_FOLLOW_LABEL, SNAP_HFDL_RGB, HFDL_PAD_PT,
   type SnapCand,
 } from '../../../src/mapkit/mapSnap';
 
@@ -25,7 +26,6 @@ export interface WebSnapHost {
   af: () => any;                        // eslint-disable-line @typescript-eslint/no-explicit-any
   acLayer: () => any;                   // eslint-disable-line @typescript-eslint/no-explicit-any
   layer: () => any;                     // eslint-disable-line @typescript-eslint/no-explicit-any
-  rx: () => { lat: number; lon: number } | null;
   /** an item's aircraft address (the ADS-B layer draws it), else undefined */
   hexOf: (key: string) => string | undefined;
   /** the foot's obstacles in client px (the LIST drawer / column, the chips, the bottom-right stack) */
@@ -63,8 +63,9 @@ const reduced = () => { try { return matchMedia('(prefers-reduced-motion: reduce
 export class WebSnap {
   private tr = new SnapTracker();
   on = true;
-  /** the auto fit is paused by SNAP (FIT / AUTO take it back) */
-  held = false;
+  /** ★★★ AUTO is SNAP: there is HFDL / DSC on the map to follow (the auto fit is held) */
+  mode = false;
+  private bornAt = Date.now();
   private flyUntil = 0;
   private deferred: any[] | null = null;   // eslint-disable-line @typescript-eslint/no-explicit-any
   private latest: SnapCand | null = null;
@@ -83,33 +84,50 @@ export class WebSnap {
     this.pill.innerHTML = '<button type="button"><span class="tf"></span><span class="tg"></span><span class="ta"></span></button>';
     (this.pill.firstChild as HTMLButtonElement).onclick = () => { const c = this.latest; if (!c) return; this.selAfter = c.key; this.fly(c); };
     h.host.appendChild(this.pill);
-    h.btn.textContent = SNAP_LABEL;
-    h.btn.onclick = () => this.toggle();
-    this.btnSync(false);
+    // ★ AUTO pressed while it is SNAP's: caught before the auto fit's own click (capture, on its row)
+    h.btn.parentElement?.addEventListener('click', (e) => {
+      if (!this.mode || !(e.target instanceof Node) || !h.btn.contains(e.target)) return;
+      e.stopPropagation(); this.toggle();
+    }, true);
   }
-  private btnSync(any: boolean) {
+  /** AUTO's words while it is SNAP's */
+  words(): string {
+    return this.on ? `${AUTO_FOLLOW_LABEL} is on \u2014 the camera goes to the newest ${SNAP_WHAT} as it is heard; press to stop following`
+      : `${AUTO_FOLLOW_LABEL} is off \u2014 the camera stays where it is; press to follow the newest ${SNAP_WHAT}`;
+  }
+  /** the AUTO key drawn as SNAP's (over the auto fit's own paint) — or handed back */
+  private paint() {
     const b = this.h.btn;
-    b.hidden = !any;   // ★ no HFDL / DSC on this map: no key (AGENTS.md — no dead controls)
-    b.setAttribute('aria-pressed', String(this.on)); b.classList.toggle('on', this.on);
-    b.title = this.on ? SNAP_WORDS_ON : SNAP_WORDS_OFF;
+    if (!this.mode) { if (b.dataset.snap) { delete b.dataset.snap; b.textContent = 'AUTO'; } return; }
+    b.dataset.snap = '1'; b.textContent = AUTO_FOLLOW_LABEL;
+    b.classList.toggle('on', this.on); b.classList.remove('paused');
+    b.setAttribute('aria-pressed', String(this.on)); b.title = this.words();
   }
   toggle() {
     this.on = !this.on;
     try { localStorage.setItem(SNAP_STORE, this.on ? '1' : '0'); } catch { /* private */ }
-    this.btnSync(true);
-    if (!this.on) this.release(true);
+    this.paint(); this.h.changed();
   }
-  /** SNAP lets the camera go: the auto fit carries on */
-  release(resume: boolean) {
-    if (!this.held) return;
-    this.held = false;
-    if (resume) { try { const st = this.h.af()?.state?.(); if (st?.on && st.paused) this.h.af().resume(); } catch (e) { console.error('[snap] resume', e); } }
-    this.h.changed();
+  /** the auto fit held while AUTO is SNAP's — FIT's one frame (or anything else) let it run: hold it again */
+  private hold() {
+    try { const af = this.h.af(), st = af?.state?.(); if (st?.on && !st.paused) af.pause(); } catch (e) { console.error('[snap] hold', e); }
   }
-  /** the auto fit changed by itself (its AUTO / FIT key pressed): running again = SNAP's hold is over */
+  /** HFDL / DSC came or went: AUTO becomes SNAP's (the opening frame stays the auto fit's) or the auto fit again */
+  private setMode(any: boolean) {
+    if (any === this.mode) return;
+    this.mode = any;
+    try {
+      const af = this.h.af();
+      if (any) { if (Date.now() - this.bornAt < SNAP_PRIME_MS) af?.fitNow?.(); else this.hold(); }
+      else { const st = af?.state?.(); if (st?.on && st.paused) af.resume(); }
+    } catch (e) { console.error('[snap] mode', e); }
+    this.hold();
+    this.paint(); this.h.changed();
+  }
+  /** the auto fit changed (its paint ran): keep it held, keep AUTO SNAP's */
   afChanged() {
-    if (!this.held) return;
-    try { const st = this.h.af()?.state?.(); if (st && (!st.on || !st.paused)) { this.held = false; this.h.changed(); } } catch { /* none */ }
+    if (!this.mode) return;
+    this.hold(); this.paint();
   }
   touch() { this.tr.touch(Date.now()); }
   get flying(): boolean { return Date.now() < this.flyUntil; }
@@ -122,7 +140,7 @@ export class WebSnap {
   /** the items drawn (the map's own feed) */
   items(items: readonly unknown[]) {
     const r = this.tr.update(snapCands(items), Date.now());
-    this.btnSync(r.any);
+    this.setMode(r.any);
     this.latest = r.latest;
     this.pillSync();
     if (!r.arrived) { this.glowSync(); return; }
@@ -132,12 +150,8 @@ export class WebSnap {
   private fly(c: SnapCand) {
     const map = this.h.map(), L = this.h.L();
     if (!map || !L) { this.selNow(); return; }
-    const f = snapFrame(c, this.h.rx());
-    // ★ the auto fit holds (paused) while SNAP has the camera — it would glide straight back out
-    try {
-      const af = this.h.af(), st = af?.state?.();
-      if (st?.on) { if (!st.paused) af.pause(); if (!this.held) { this.held = true; this.h.changed(); } }
-    } catch (e) { console.error('[snap] hold', e); }
+    const f = snapFrame(c);
+    this.hold();   // ★ nothing else moves the camera while AUTO follows
     const ms = reduced() ? 0 : f.ms;
     this.flyUntil = Date.now() + ms + 400;
     let landed = false;
@@ -227,9 +241,9 @@ export class WebSnap {
   reset() {
     for (const g of this.glows) { try { g.remove(); } catch { /* gone */ } }
     this.glows = []; this.glowKey = '';
-    this.tr = new SnapTracker(); this.latest = null; this.held = false; this.deferred = null; this.flyUntil = 0;
+    this.tr = new SnapTracker(); this.latest = null; this.deferred = null; this.flyUntil = 0; this.bornAt = Date.now();
+    this.mode = false; this.paint();
     clearTimeout(this.landT); clearInterval(this.ageT); this.ageT = 0;
     this.pill.hidden = true;
-    this.btnSync(false);
   }
 }

@@ -58,7 +58,7 @@ ok(/amStatsTell\(st,ak\);/.test(mo) && /button:null,what:'station shown'/.test(m
 // ── HFDL's AUTO follows the latest flight; SET MY LOCATION is a MAP CONTROLS row (no map draws its own control) ──
 {
   const mc = readFileSync('src/components/MapChrome.tsx', 'utf8');
-  ok(/export const AUTO_FOLLOW_LABEL = 'AUTO \\u00b7 follow latest';/.test(mc) && /words=\{autoWords\(c\.auto, !!m\.autoFollow\)\}/.test(mc) && /\{m\.autoFollow && <Text style=\{\[styles\.keyTxt/.test(mc),
+  ok(/export const AUTO_FOLLOW_LABEL = 'AUTO \\u00b7 follow latest';/.test(mc) && /words=\{autoWords\(c\.auto, !!m\.autoFollow \|\| !!c\.snap/.test(mc) && /\{\(m\.autoFollow \|\| !!c\.snap\) && <Text style=\{\[styles\.keyTxt/.test(mc),
      'AUTO · follow latest: the card’s label and its spoken words (the controller’s hint) when AUTO follows');
   ok(/\{p\.map\.autoFollow && <Text style=\{s\.helpNote\}>/.test(mc), 'HELP says AUTO follows the newest flight on that map');
   ok(/autoFollow: kind === 'hfdl'/.test(mo), 'the HFDL map’s AUTO is the follow-latest one (SNAP)');

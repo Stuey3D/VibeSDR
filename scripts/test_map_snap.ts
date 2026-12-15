@@ -3,13 +3,13 @@
 //   · which items it follows: HFDL positions and DSC calls — never ADS-B, VDL2, ACARS or ADS-C (the real builders);
 //   · which decode flies: the opening's data is history; a new key or a moved one, newer than the latest and fresh; a
 //     person's hand holds the camera for SNAP_HOLD_MS (the pill still follows);
-//   · no key without something to follow (`any`), the framing (aircraft + its station / ship + receiver / the point), the
+//   · AUTO is SNAP only with something to follow (`any`), the framing (aircraft + its station / a ship alone / the point), the
 //     pill's words and place;
 //   · the native map, the chrome and the web view are wired to it (the source's own lines).
 import { readFileSync } from 'fs';
 import {
   SnapTracker, snapCands, snapFrame, snapPillWords, snapPillPlace, snapStored, hfdlViaStation, hfdlStationAt,
-  SNAP_HOLD_MS, SNAP_PRIME_MS, SNAP_FRESH_MS, SNAP_BOX_MS, SNAP_PT_MS, type SnapCand,
+  AUTO_FOLLOW_LABEL, SNAP_HOLD_MS, SNAP_PRIME_MS, SNAP_FRESH_MS, SNAP_BOX_MS, SNAP_PT_MS, type SnapCand,
 } from '../src/mapkit/mapSnap';
 import { HFDL_SNAP_MAX_GL, HFDL_FLY_GL, hfdlSnapBox } from '../src/mapkit/hfdlFeatures';
 import { avPlaneItems, avCompose, type AvPlane, type AvStation } from '../src/services/aviationMap';
@@ -79,19 +79,17 @@ r = tr.update([cand('h', T0 + 7000 + SNAP_HOLD_MS + 50)], T0 + 31_000);
 ok(!r.arrived, 'an item back after a layer was off and on is not news');
 tr = new SnapTracker();
 r = tr.update([], T0);
-ok(!r.any && !r.latest, 'no HFDL / DSC on this map: no SNAP key');
+ok(!r.any && !r.latest, 'no HFDL / DSC on this map: AUTO stays the auto fit');
 
 // ── 3. the framing, the pill ──
 const hf: SnapCand = { ...cand('x', T0, 40, -40), gs: { lat: 64.1, lon: -21.9 } };
-let f = snapFrame(hf, { lat: 51, lon: 0 });
+let f = snapFrame(hf);
 eq(f.pts, hfdlSnapBox({ lat: 40, lon: -40 }, { lat: 64.1, lon: -21.9 }), 'HFDL: the aircraft AND its station (the UberSDR snap box)');
 ok(f.maxZoom === HFDL_SNAP_MAX_GL && f.ms === SNAP_BOX_MS, 'no closer than the UberSDR map\'s SNAP zoom, its 0.9 s');
-f = snapFrame(cand('y', T0, 40, -40), { lat: 51, lon: 0 });
+f = snapFrame(cand('y', T0, 40, -40));
 ok(!f.pts && f.zoom === HFDL_FLY_GL && f.ms === SNAP_PT_MS, 'HFDL without a known station: the point at the UberSDR map\'s fly zoom');
-f = snapFrame(cand('z', T0, 50, -5, 'dsc'), { lat: 51, lon: 0 });
-eq(f.pts, hfdlSnapBox({ lat: 50, lon: -5 }, { lat: 51, lon: 0 }), 'DSC: the ship and the receiver that heard it');
-f = snapFrame(cand('z', T0, 50, -5, 'dsc'), null);
-ok(!f.pts && f.zoom === HFDL_FLY_GL, 'DSC with no receiver place: the point');
+f = snapFrame({ ...cand('z', T0, 50, -5, 'dsc'), gs: { lat: 51, lon: 0 } });
+ok(!f.pts && f.zoom === HFDL_FLY_GL && f.at.lat === 50 && f.at.lon === -5 && f.ms === SNAP_PT_MS, 'DSC: the ship ALONE, zoomed in at the UberSDR fly zoom (Stuart 12-15)');
 eq(snapPillWords({ ...hf, cs: 'ETH758', via: 'Riverhead, New York, USA', t: T0 - 7000 }, T0), 'ETH758 via Riverhead, New York, USA · 7s ago', 'the pill');
 eq(snapPillWords({ ...hf, cs: 'ETH758', via: 'Riverhead, New York, USA', t: T0 - 7000 }, T0, 320), 'ETH758 via Riverhead · 7s ago', 'a narrow map: the station\'s first part');
 eq(snapPillWords({ ...cand('d', T0 - 120_000, 0, 0, 'dsc'), cs: 'MMSI 235012345' }, T0), 'MMSI 235012345 · 2m ago', 'a DSC pill');
@@ -99,22 +97,25 @@ const ins = { left: 0, right: 0, bottom: 34 };
 eq(snapPillPlace({ mapW: 400, mapH: 800, listW: 0, listH: 0, insets: ins }), { bottom: 34, left: 10, right: 52 }, 'no LIST: the foot, in the safe area, clear of the zoom stack');
 eq(snapPillPlace({ mapW: 400, mapH: 800, listW: 400, listH: 300, insets: ins }), { bottom: 318, left: 10, right: 52 }, 'a drawer across the foot: above it');
 eq(snapPillPlace({ mapW: 1400, mapH: 800, listW: 420, listH: 700, insets: ins }), { bottom: 34, left: 430, right: 52 }, 'a side-column LIST: beside it, at the foot (never mid-screen)');
-ok(snapStored(null) && snapStored('1') && !snapStored('0'), 'SNAP on by default, remembered');
+ok(snapStored(null) && snapStored('1') && !snapStored('0'), 'AUTO follows by default, remembered');
+ok(AUTO_FOLLOW_LABEL === 'AUTO \u00b7 follow latest' && /export const AUTO_FOLLOW_LABEL = 'AUTO \\u00b7 follow latest';/.test(readFileSync('src/components/MapChrome.tsx', 'utf8')), 'AUTO\'s label = the UberSDR HFDL map\'s, app and web');
 
 // ── 4. wired where it must be (and nowhere it must not) ──
 eq(TRACK_KINDS.filter((k) => trackKindCfg(k).snap), ['dsc', 'airsea'], 'SNAP on the Air & Sea map and the DSC map only');
 const ntm = readFileSync('src/components/nativemap/NativeTrackMap.tsx', 'utf8');
 ok(/if \(Date\.now\(\) < snapFlyUntil\.current\) return;/.test(ntm), 'native: no rebuild during a SNAP flight');
-ok(/if \(snapHeld\.current && snapOnRef\.current\) return;/.test(ntm), 'native: the auto fit holds while SNAP has the camera');
+ok(/if \(snapMode\(\) && !firstFit\.current\) return;/.test(ntm), 'native: AUTO is SNAP — the auto fit never moves the camera (its opening frame excepted)');
+ok(/if \(k === 'auto' && snapMode\(\)\)/.test(ntm) && !/k === 'snap'/.test(ntm), 'native: AUTO toggles following; no SNAP key');
 ok(/snapTr\.current\.touch\(Date\.now\(\)\)/.test(ntm), 'native: a hand on the map holds SNAP');
-ok(/\.\.\.\(cfg\.snap && snapAnyRef\.current \? \{ snap:/.test(ntm), 'native: the key only while there is something to follow');
+ok(/auto: sn \?\? auto\.current, aircraft: cfg\.acKeys, \.\.\.\(sn \? \{ snap: sn \} : \{\}\)/.test(ntm), 'native: AUTO reads as SNAP only while there is something to follow');
 ok(/glide\(center, zoom, false, ms\)/.test(ntm) && /easing: 'ease'/.test(ntm), 'native: MapLibre\'s own ease (the UberSDR map\'s)');
 const chrome = readFileSync('src/components/MapChrome.tsx', 'utf8');
-ok(/\{!!c\.snap && <Key label=\{SNAP_LABEL\}/.test(chrome), 'the MAP card draws SNAP only when the map says it has one');
+ok(/autoWords\(c\.auto, !!m\.autoFollow \|\| !!c\.snap, c\.snap \? SNAP_WHAT : 'flight'\)/.test(chrome) && !/SNAP_LABEL/.test(chrome), 'the MAP card: AUTO follows the latest HFDL / DSC, no separate SNAP key');
 const web = readFileSync('web/client/src/mapChrome.ts', 'utf8'), webSnap = readFileSync('web/client/src/mapSnapWeb.ts', 'utf8');
 ok(/snapCands\(items\)/.test(webSnap) && /map\.flyToBounds\(/.test(webSnap) && /map\.flyTo\(/.test(webSnap), 'web: the same rule, flown with the map\'s own animation');
 ok(/if \(this\.snap\?\.deferFeed\(items\)\) return;/.test(web) && /this\.snap\?\.items\(items\)/.test(web), 'web: nothing is fed to the map under a flight');
-ok(/b\.hidden = !any;/.test(webSnap), 'web: no SNAP key without something to follow');
+ok(/btn: this\.fitBtn,/.test(web) && !/snapBtn/.test(web) && /this\.setMode\(r\.any\)/.test(webSnap), 'web: AUTO is SNAP while there is something to follow; no separate key');
+ok(/if \(!this\.mode \|\| !\(e\.target instanceof Node\)/.test(webSnap) && /e\.stopPropagation\(\); this\.toggle\(\);/.test(webSnap), 'web: AUTO\'s press toggles following before the auto fit sees it');
 ok(/this\.snap\?\.touch\(\)/.test(web), 'web: a hand on the map holds SNAP');
 ok(/mixed: true, snap: true/.test(readFileSync('web/client/src/main.ts', 'utf8')), 'web: the Air & Sea view has SNAP');
 ok(/ring\(/.test(readFileSync('web/mapkit/adsblayer.js', 'utf8')) && /ring: ring/.test(readFileSync('web/mapkit/tracklayer.js', 'utf8')), 'web: the layers\' own arrival rings, reused');
