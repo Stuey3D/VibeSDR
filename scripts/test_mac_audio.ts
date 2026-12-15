@@ -140,7 +140,10 @@ const bar = readFileSync('src/components/ControlsBar.tsx', 'utf8');
 const mutedStrokes = /const AUDIO_MUTED_STROKES: IconStroke\[\] = \[([\s\S]*?)\];/.exec(bar)?.[1] ?? '';
 ok('the muted legend is ring + slash + the speaker', /MUTE_RING/.test(mutedStrokes) && /MUTE_SLASH/.test(mutedStrokes)
    && /MUTE_BODY/.test(mutedStrokes) && /MUTE_W1/.test(mutedStrokes) && /MUTE_W2/.test(mutedStrokes));
-ok('…in the LEGEND colour — no stroke carries a colour of its own (never red)', !/color\s*:/.test(mutedStrokes));
+// ★ 828615bb9 (Stuart 12-14, blue VFD skin: "hard to spot that it is muted"): the muted legend is now RED on every
+//   faceplate — every stroke carries MUTE_RED, none a colour of its own.
+ok('…in MUTE_RED on every stroke (red on every faceplate, Stuart 12-14)',
+   (mutedStrokes.match(/\{ path:/g) || []).length === 5 && (mutedStrokes.match(/color: MUTE_RED\b/g) || []).length === 5);
 ok('the slash runs top-left to bottom-right', /MakeFromSVGString\('M3\.707 3\.707L16\.293 16\.293'\)/.test(bar));
 eq('both deck speaker keys draw AudioKeyLegend with the Mac mute',
    (bar.match(/<AudioKeyLegend size=\{ICON_SZ\} progress=\{p\} asRecord=\{audioAsRecord\} muted=\{macMuted\} \/>/g) || []).length, 2);
