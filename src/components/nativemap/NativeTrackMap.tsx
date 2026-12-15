@@ -139,7 +139,18 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
     const grew = ingestAircraft(store.current, p.items, Date.now(), p.tier.trailPts, { lr: liveRange.current, centre: liveCentreOf(p.rx, rangeData) });
     if (grew && !liveTimer.current) liveTimer.current = setTimeout(() => { liveTimer.current = null; setLiveV((x) => x + 1); }, 1500);
   }, [p.items, p.tier.trailPts]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const rest = useMemo(() => p.items.filter((i) => !i._adsb), [p.items]);
+  /* ★★ 12-15 THE ITEMS UNDER THE AIRCRAFT KEEP THEIR ARRAY while they are the same objects (an aircraft report changes only
+   *  the aircraft): the sea areas, trails, arcs and the build were all keyed on it and redone for every aircraft batch —
+   *  the 900 sea areas' signature (every polygon stringified) twice a second (scripts/bench_native_maps_render.ts). */
+  const restPrev = useRef<TrackItem[]>([]);
+  const rest = useMemo(() => {
+    const r = p.items.filter((i) => !i._adsb), o = restPrev.current;
+    if (r.length === o.length && r.every((x, i) => x === o[i])) return o;
+    restPrev.current = r; return r;
+  }, [p.items]);
+  /** ★★ 12-15 the receiver by value: the host hands a new { lat, lon } every render, and the range / rings / arcs were
+   *  rebuilt (and the range outline re-sent) on each one */
+  const rx = useMemo(() => p.rx, [p.rx?.lat, p.rx?.lon]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ── ★★★ 12-15 SNAP (mapSnap.ts — the UberSDR HFDL map's, here for HFDL and DSC positions): each NEW one flies the camera
    *  to it, its glow and pill follow, rings on arrival. Remembered on this device. The key only while there is something to
@@ -247,7 +258,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
     const q = pr.current, now = Date.now(), v = view.current, z = v?.zoom ?? 3;
     lastBuildAt.current = now;
     const acAll = [...store.current.values()];
-    const b = budget(acAll, rest, q.tier.maxMarkers, { selected: selRef.current, rx: q.rx });
+    const b = budget(acAll, restRef.current, q.tier.maxMarkers, { selected: selRef.current, rx: q.rx });
     if (b.words !== budgetWords.current) { budgetWords.current = b.words; q.onBudget(b.words); setBudgetShown(b.words); }
     const vb: [number, number, number, number] | null = v ? padBox(v) : null;
     /* ★★★ 12-14 ZOOMED IN, ONLY WHAT IS NEAR THE VIEW (Stuart's Mac, a pan: the JS thread 53 % busy, mostly turning numbers
@@ -354,7 +365,10 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
     }
     // ★ the selected aircraft's card follows its live values
     if (isAc(selRef.current)) { setCardTick((x) => x + 1); placePop(); }
-  }, [rest, prefs.labels, scale]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [prefs.labels, scale]);   // eslint-disable-line react-hooks/exhaustive-deps
+  //   ★★★ 12-15 the items through restRef, never a dependency: keyed on them, `build` was a new function for every report, so
+  //   the effect below built at once for every batch (mid camera move and mid SNAP flight too) and the clock was restarted
+  //   each time — the rule just below did nothing. Now a report only marks the map stale, as it says.
   /* ★★★ 12-14 NEW DATA WAITS FOR THE MAP'S OWN CLOCK — EVERYTHING MOVES TOGETHER (Stuart's Mac, 658, ~400 aircraft: the JS
    *  thread ~50 % busy with the map open, ~16 % shut; Stuart: "can you not schedule the updates so they all move
    *  together"). The once-a-second rule held the TIMER, but every batch from the server (several a second) changed
@@ -426,12 +440,12 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
   const trails = useMemo(() => keepSame(trailsLast, allTrailFeatures(rest, sel, p.tier.trailPts) as any), [rest, sel, p.tier.trailPts]);   // eslint-disable-line react-hooks/exhaustive-deps
   const rxFc = useMemo(() => rxFeature(p.rx), [p.rx?.lat, p.rx?.lon]);   // eslint-disable-line react-hooks/exhaustive-deps
   const selTrailFc = useMemo(() => selTrailFeature(selTrail), [selTrail]);
-  const arcs = useMemo(() => keepSame(arcsLast, arcFeatures(rest, p.rx) as any), [rest, p.rx]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const rings = useMemo(() => (prefs.rings ? ringFeatures(p.rx, view.current) : { lines: EMPTY_FC, labels: EMPTY_FC }), [prefs.rings, p.rx, viewTick]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const arcs = useMemo(() => keepSame(arcsLast, arcFeatures(rest, rx) as any), [rest, rx]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const rings = useMemo(() => (prefs.rings ? ringFeatures(rx, view.current) : { lines: EMPTY_FC, labels: EMPTY_FC }), [prefs.rings, rx, viewTick]);   // eslint-disable-line react-hooks/exhaustive-deps
   //   ★★ 12-15 (Stuart, the mesh map: "the NM rings can stay but the ADSB pink ring is not required") the ADS-B RANGE
   //   outline belongs to the aircraft maps only; the NM rings stay on every map
   const adsbRange = p.kind == null || p.kind === 'airsea' || p.kind === 'avdata';
-  const range = useMemo(() => (adsbRange && prefs.range ? rangeFeatures(p.rx, rangeData, prefs.rangeAll, liveRange.current) : EMPTY_FC), [adsbRange, prefs.range, prefs.rangeAll, p.rx, rangeData, liveV]);
+  const range = useMemo(() => (adsbRange && prefs.range ? rangeFeatures(rx, rangeData, prefs.rangeAll, liveRange.current) : EMPTY_FC), [adsbRange, prefs.range, prefs.rangeAll, rx, rangeData, liveV]);
   const [night, setNight] = useState(() => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [nightRing(new Date())] } }) as GeoJSON.Feature);
   useEffect(() => { const t = setInterval(() => setNight({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [nightRing(new Date())] } }), 60_000); return () => clearInterval(t); }, []);
   /* ★★★ 12-14 THE NIGHT AND THE SHAPES ARE SENT ONLY WHEN THEY CHANGE (Stuart's Mac: VibeSDR alone at 9 W zooming in). The
