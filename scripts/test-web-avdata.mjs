@@ -87,12 +87,15 @@ await session('avd', CLIP, 136850000, 96100000, 'wfm', async ({ ev, send, shot, 
   // ★★★ beta96 (b96-mapchat) the band is a row of the map's TUNE list (data-tune="av:vdl2"), as test-web-avmap picks it
   ok(await until(`!!document.querySelector('.trkView:not([hidden]) .tunePop [data-tune="av:vdl2"]')`, 8000), 'the TUNE list offers VDL2');
   await ev(`(() => { const r = document.querySelector('.trkView:not([hidden]) .tunePop [data-tune="av:vdl2"]'); if (r && r.getAttribute('aria-checked') !== 'true') r.click(); return !!r; })()`);
-  // ★★ beta96 the AIR & SEA map opens on MESSAGES for the DATALINK; the aircraft are its AIRCRAFT tab
+  // ★★★ 12-14 (4f2f06206, Stuart) the DATALINK map opens on the AIRCRAFT list (was MESSAGES since beta96): the MESSAGES tab is
+  //     drawn once the log holds one — pressed as soon as it is there, then the feed as before
+  await until(`(() => { const t = document.querySelector('.trkView:not([hidden]) .trkList .hd .tab[data-tab="messages"]'); if (t && t.getAttribute('aria-selected') !== 'true') t.click(); return t?.getAttribute('aria-selected') === 'true'; })()`, 45000);
   ok(await until(`document.querySelectorAll('.trkView:not([hidden]) .trkRow.trkMsg').length >= 3`, 30000), 'MESSAGES: the datalink feed');
   await ev(`document.querySelector('.trkView:not([hidden]) .trkList .hd .tab[data-tab="aircraft"]')?.click()`);
   ok(await until(`document.querySelectorAll('.trkView:not([hidden]) .trkRow').length >= 5`, 30000), `aircraft listed: ${await ev(`[...document.querySelectorAll('.trkView:not([hidden]) .trkRow b')].map(x => x.textContent).join(' | ')`)}`);
   const rows = await ev(`document.querySelector('.trkView:not([hidden]) .rows')?.textContent`) || '';
-  ok(/FR1234[\s\S]{0,40}?EI-EST · 4CA97B · VDL2/.test(rows), `a row (its FL | NM pill after the flight, Stuart 13:10): the flight, then registration · ICAO address · the source (the AVIATION MAP's list) — ${rows.slice(0, 200)}`);
+  // ★ the operator's name after the ICAO address where the aircraft table knows it (fe317f7d7, beta91: "Ryanair")
+  ok(/FR1234[\s\S]{0,40}?EI-EST · 4CA97B · (?:[^·]+ · )?VDL2/.test(rows), `a row (its FL | NM pill after the flight, Stuart 13:10): the flight, then registration · ICAO address · the source (the AVIATION MAP's list) — ${rows.slice(0, 200)}`);
   ok(/^AVIATION & MARITIME · DATALINK$/.test(await ev(`document.querySelector('.trkView:not([hidden]) .ttl')?.textContent`) || ''), 'the view is the AIR & SEA map, DATALINK live');
   ok(!/TEST MESSAGE BODY/.test(rows), '★ no message text without the owner\'s opt-in');
   ok(/VDL2 136\.\d+ MHz · \d+ aircraft/.test(await ev(`document.querySelector('.trkView:not([hidden])')?.textContent`) || ''), 'the status names the band and the count');
