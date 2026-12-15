@@ -232,10 +232,17 @@ export function dscCard(p: DscPin, rx: LatLon | null, now: number, wrap: 'web' |
   const body = `<div class="t"><b>DSC ${esc(DSC_WORDS[Math.max(0, Math.min(3, p.level))].toUpperCase())}</b></div>${rows.join('')}<div class="raw" style="white-space:pre-wrap">${esc(p.line)}</div>`;
   return wrap === 'app' ? `<div class="trkCard"><div style="white-space:normal;max-width:320px">${body}</div></div>` : `<div class="trkCard">${body}</div>`;
 }
+/** '#E8C547' → '232,197,71' (SNAP's glow and rings) */
+export function hexRgb(h: string): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(h); if (!m) return '255,211,77';
+  const n = parseInt(m[1], 16); return `${(n >> 16) & 255},${(n >> 8) & 255},${n & 255}`;
+}
 export function dscPinItems(pins: DscPin[], rx: LatLon | null, now: number, wrap: 'web' | 'app' = 'web'): TrackItem[] {
   return pins.slice(0, clientMapRows()).map((p) => ({
     key: p.key, lat: p.lat, lon: p.lon, _ic: dscIcon(p.level), _lb: p.who ? `MMSI ${p.who}` : `DSC ${DSC_WORDS[Math.max(0, Math.min(3, p.level))]}`,
     _cd: dscCard(p, rx, now, wrap), _f: p.f,
+    // ★★★ 12-15 SNAP follows DSC positions (mapSnap.ts)
+    _snap: { kind: 'dsc' as const, t: p.t * 1000, cs: p.who ? `MMSI ${p.who}` : `DSC ${DSC_WORDS[Math.max(0, Math.min(3, p.level))]}`, rgb: hexRgb(DSC_PIN_COLOURS[Math.max(0, Math.min(3, p.level))]) },
     // ★ a distress or urgency call is never hidden by the declutter
     _rk: p.level >= 3 ? 3e13 : p.level === 2 ? 2.5e13 : 4e11, _aria: `DSC ${DSC_WORDS[Math.max(0, Math.min(3, p.level))]}${p.who ? ' from MMSI ' + p.who : ''}. Press Enter for the call.`,
   } as TrackItem));

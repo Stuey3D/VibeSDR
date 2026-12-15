@@ -12376,7 +12376,7 @@ function asViewOpts() {
     // ★ the track layer's zooms are the shipping map's (its items are ships, NAVTEX, HFDL stations — the aircraft are the
     //   ADS-B layer's, with its own label rules)
     labelZoom: 3, focusZoom: 6, nautical: true, profile: 'airsea',
-    aircraft: true, mixed: true, imageBase: asImageBase(),   // ★★ b96-rangefeed a door's primary radio's on a door page
+    aircraft: true, mixed: true, snap: true, imageBase: asImageBase(),   // ★★ b96-rangefeed a door's primary radio's on a door page
     liveIds: ['chatPanel'],   // ★ ADS-B mode's CHAT key is in this map's top bar: its panel stays reachable, over the map
     onTuneRefused: (why: string) => showPill(why, 5000),   // ★★★ beta96 a TUNE row this radio cannot run: the server's reason
     labelRank: (it: any) => it._rk ?? 0,

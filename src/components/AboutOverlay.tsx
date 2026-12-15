@@ -51,6 +51,8 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★★ 12-15 SNAP (mapSnap.ts): the key's place checked — MapChrome MapCard (beside AUTO / FIT), web mapChrome.ts fitSect
+  { v: 'V12 (experimental)', detail: 'SNAP ON YOUR OWN SERVER\u2019S MAPS \u2014 the fly-to from a public server\u2019s HFDL map now runs on the AIR & SEA map (app and web page) and on the DSC box\u2019s map. Each time a new HFDL position or DSC call with a position is decoded, the map glides to it: an HFDL aircraft framed with the ground station it was heard via, a DSC ship with your receiver. The aircraft or ship glows, rings pulse once it lands, and a pill at the foot says what it was (\u201cETH758 via Reykjavik \u00b7 7s ago\u201d; tap it to go back there). SNAP is a key in the MAP card (MAP CONTROLS on the web page) beside AUTO and FIT, on by default and remembered on this device; it only shows where there is HFDL or DSC to follow. ADS-B never moves it, and nor do VDL2 and ACARS. While SNAP has the view the auto fit waits; FIT or AUTO takes it back until the next decode. Touch the map and it holds off for a few seconds.' },
   // ★★ 12-14 receiver-parity: every place named checked against the source — TunerScreen demod sheet (TEF BANDWIDTH /
   //    DE-EMPHASIS / RF AGC), MenuSheet VIBESERVER (SERVER ADMIN · SETUP · LOCK) + display sliders (Fill Opacity under Peak
   //    Scale), LocalHardwarePanel GAIN — RX888, AdvRdsPanel AfRow, AudioSheet (AUTO BW moved, VFO mono line, WFM rows).

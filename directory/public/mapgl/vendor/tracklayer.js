@@ -687,6 +687,7 @@
     function pulse(key) {
       var e = items.get(String(key));
       if (!e) return;
+      e.pulseAt = Date.now();
       setTimeout(function () { var cur = items.get(String(key)); if (cur) setCls(cur.mk, 'vtl-pulse', true); }, 40);
       clearTimeout(e.pulseT);
       e.pulseT = setTimeout(function () { var cur = items.get(String(key)); if (cur) setCls(cur.mk, 'vtl-pulse', false); }, 3600);
@@ -697,6 +698,14 @@
       select(String(key), false);
       var z = Math.max(map.getZoom(), opts.focusZoom || 10);
       map.flyTo([e.lat, e.lon], z, { duration: 0.9 });
+      pulse(key);
+      return true;
+    }
+    /** ★★★ 12-15 SNAP's arrival (src/mapkit/mapSnap.ts): the same three rings a newly heard item gets — not again while
+     *  they are still running from its arrival (no double pulse). */
+    function ring(key) {
+      var e = items.get(String(key));
+      if (!e || (e.pulseAt && Date.now() - e.pulseAt < 3600)) return false;
       pulse(key);
       return true;
     }
@@ -742,6 +751,7 @@
       if (card.parentNode) card.parentNode.removeChild(card);
     }
     return { update: update, select: function (k) { select(k == null ? null : String(k), false); }, focus: focus, fit: fit, points: points, receiver: function () { return rx; },
+             ring: ring,   // ★★★ 12-15 SNAP's arrival rings
              viewBox: viewBox,   // ★ beta95 [s, w, n, e] the padded view the _vb items are judged against (null = unknown)
              setReceiver: setReceiver, destroy: destroy, selected: function () { return sel; },
              refreshCard: function () { cardHtml = ''; renderCard(); }, cardEl: function () { return cardBody; } };

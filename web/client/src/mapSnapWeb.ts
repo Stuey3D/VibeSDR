@@ -1,0 +1,235 @@
+/**
+ * mapSnapWeb.ts — ★★★ 12-15 SNAP on the web's AIR & SEA map (TrackView, mapChrome.ts): the app's (NativeTrackMap +
+ * src/mapkit/mapSnap.ts — the one rule), drawn with this page's map. Each NEW HFDL / DSC position: the map's own camera
+ * animation (the compat map's flyToBounds = MapLibre fitBounds with a duration, as the UberSDR HFDL page flies on the GPU
+ * map; Leaflet's flyToBounds on the fallback) to the aircraft + its ground station (the ship + the receiver), the layers'
+ * OWN arrival rings once it lands (adsblayer ring / tracklayer ring — never a second set, never twice), a breathing glow on
+ * it and its station, and the latest pill at the foot.
+ *
+ *   · ONE CAMERA OWNER: a flight pauses the auto fit (VibeAutoFit) — the MAP chip and AUTO say "held by SNAP"; AUTO / FIT
+ *     (the auto fit's own keys) hand the view back until the next decode; SNAP off resumes it.
+ *   · NOTHING MOVES UNDER A FLIGHT: the data that arrives while it flies waits (TrackView.feed asks deferFeed) and is drawn
+ *     as the camera lands.
+ *   · A HAND ON THE MAP (pointer down, wheel) holds SNAP for SNAP_HOLD_MS — the pill and the glow still follow.
+ */
+import {
+  SnapTracker, snapCands, snapFrame, snapPillWords, snapStored, SNAP_STORE, SNAP_LABEL, SNAP_WORDS_ON, SNAP_WORDS_OFF, SNAP_HFDL_RGB, HFDL_PAD_PT,
+  type SnapCand,
+} from '../../../src/mapkit/mapSnap';
+
+export interface WebSnapHost {
+  host: HTMLElement;
+  btn: HTMLButtonElement;
+  map: () => any;                       // eslint-disable-line @typescript-eslint/no-explicit-any
+  L: () => any;                         // eslint-disable-line @typescript-eslint/no-explicit-any
+  af: () => any;                        // eslint-disable-line @typescript-eslint/no-explicit-any
+  acLayer: () => any;                   // eslint-disable-line @typescript-eslint/no-explicit-any
+  layer: () => any;                     // eslint-disable-line @typescript-eslint/no-explicit-any
+  rx: () => { lat: number; lon: number } | null;
+  /** an item's aircraft address (the ADS-B layer draws it), else undefined */
+  hexOf: (key: string) => string | undefined;
+  /** the foot's obstacles in client px (the LIST drawer / column, the chips, the bottom-right stack) */
+  chrome: () => Array<{ l: number; t: number; r: number; b: number }>;
+  /** the open LIST card's rect (client px), or null */
+  listRect: () => { l: number; t: number; r: number; b: number } | null;
+  insetB: () => number;
+  /** the held data, drawn now (the camera landed) */
+  refeed: (items: any[]) => void;     // eslint-disable-line @typescript-eslint/no-explicit-any
+  select: (key: string) => void;
+  /** the auto fit's state changed (the MAP chip) */
+  changed: () => void;
+}
+
+let cssDone = false;
+function addCss() {
+  if (cssDone) return;
+  cssDone = true;
+  const st = document.createElement('style');
+  st.textContent = '.snapGlowMk{pointer-events:none !important;z-index:0}'
+    + '.snapGlow{position:absolute;left:50%;top:50%;width:40px;height:40px;margin:-20px 0 0 -20px;border-radius:50%;pointer-events:none;'
+    + 'background:radial-gradient(circle,rgba(var(--sc),0) 28%,rgba(var(--sc),.75) 46%,rgba(var(--sc),0) 72%);animation:snapBreath 1.2s ease-in-out infinite;will-change:opacity}'
+    + '.snapGlow.gs{width:48px;height:48px;margin:-24px 0 0 -24px}'
+    + '@keyframes snapBreath{0%,100%{opacity:.25}50%{opacity:.9}}'
+    + '@media (prefers-reduced-motion:reduce){.snapGlow{animation:none;opacity:.6}}'
+    + '.snapPill{position:absolute;z-index:5;display:flex;justify-content:center;pointer-events:none;transition:bottom .2s ease,left .2s ease}'
+    + '.snapPill button{pointer-events:auto;display:flex;align-items:baseline;gap:8px;max-width:100%;overflow:hidden;white-space:nowrap;background:rgba(9,6,2,.93);'
+    + 'border:1px solid rgba(255,180,60,.30);border-radius:20px;padding:6px 14px;font:14px/1.2 ui-monospace,Menlo,monospace;letter-spacing:1px;color:rgb(255,180,60);cursor:pointer}'
+    + '.snapPill .tg{font-size:13px;color:rgba(255,180,60,.70);overflow:hidden;text-overflow:ellipsis;min-width:0}'
+    + '.snapPill .ta{font-size:12px;color:rgba(255,180,60,.60)}';
+  document.head.appendChild(st);
+}
+const reduced = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
+
+export class WebSnap {
+  private tr = new SnapTracker();
+  on = true;
+  /** the auto fit is paused by SNAP (FIT / AUTO take it back) */
+  held = false;
+  private flyUntil = 0;
+  private deferred: any[] | null = null;   // eslint-disable-line @typescript-eslint/no-explicit-any
+  private latest: SnapCand | null = null;
+  private glows: any[] = [];               // eslint-disable-line @typescript-eslint/no-explicit-any
+  private glowKey = '';
+  private pill: HTMLElement;
+  private ageT = 0;
+  private landT = 0;
+  /** the pill pressed: its item's card opens once the camera lands (the layers' own focus would move the camera too) */
+  private selAfter = '';
+  constructor(private h: WebSnapHost) {
+    addCss();
+    try { this.on = snapStored(localStorage.getItem(SNAP_STORE)); } catch { this.on = true; }
+    this.pill = document.createElement('div');
+    this.pill.className = 'snapPill'; this.pill.hidden = true;
+    this.pill.innerHTML = '<button type="button"><span class="tf"></span><span class="tg"></span><span class="ta"></span></button>';
+    (this.pill.firstChild as HTMLButtonElement).onclick = () => { const c = this.latest; if (!c) return; this.selAfter = c.key; this.fly(c); };
+    h.host.appendChild(this.pill);
+    h.btn.textContent = SNAP_LABEL;
+    h.btn.onclick = () => this.toggle();
+    this.btnSync(false);
+  }
+  private btnSync(any: boolean) {
+    const b = this.h.btn;
+    b.hidden = !any;   // ★ no HFDL / DSC on this map: no key (AGENTS.md — no dead controls)
+    b.setAttribute('aria-pressed', String(this.on)); b.classList.toggle('on', this.on);
+    b.title = this.on ? SNAP_WORDS_ON : SNAP_WORDS_OFF;
+  }
+  toggle() {
+    this.on = !this.on;
+    try { localStorage.setItem(SNAP_STORE, this.on ? '1' : '0'); } catch { /* private */ }
+    this.btnSync(true);
+    if (!this.on) this.release(true);
+  }
+  /** SNAP lets the camera go: the auto fit carries on */
+  release(resume: boolean) {
+    if (!this.held) return;
+    this.held = false;
+    if (resume) { try { const st = this.h.af()?.state?.(); if (st?.on && st.paused) this.h.af().resume(); } catch (e) { console.error('[snap] resume', e); } }
+    this.h.changed();
+  }
+  /** the auto fit changed by itself (its AUTO / FIT key pressed): running again = SNAP's hold is over */
+  afChanged() {
+    if (!this.held) return;
+    try { const st = this.h.af()?.state?.(); if (st && (!st.on || !st.paused)) { this.held = false; this.h.changed(); } } catch { /* none */ }
+  }
+  touch() { this.tr.touch(Date.now()); }
+  get flying(): boolean { return Date.now() < this.flyUntil; }
+  /** TrackView.feed: true = held until the camera lands */
+  deferFeed(items: any[]): boolean {   // eslint-disable-line @typescript-eslint/no-explicit-any
+    if (!this.flying) return false;
+    this.deferred = items;
+    return true;
+  }
+  /** the items drawn (the map's own feed) */
+  items(items: readonly unknown[]) {
+    const r = this.tr.update(snapCands(items), Date.now());
+    this.btnSync(r.any);
+    this.latest = r.latest;
+    this.pillSync();
+    if (!r.arrived) { this.glowSync(); return; }
+    if (r.fly && this.on) this.fly(r.arrived);
+    else { this.glowSync(); this.ring(r.arrived); }
+  }
+  private fly(c: SnapCand) {
+    const map = this.h.map(), L = this.h.L();
+    if (!map || !L) { this.selNow(); return; }
+    const f = snapFrame(c, this.h.rx());
+    // ★ the auto fit holds (paused) while SNAP has the camera — it would glide straight back out
+    try {
+      const af = this.h.af(), st = af?.state?.();
+      if (st?.on) { if (!st.paused) af.pause(); if (!this.held) { this.held = true; this.h.changed(); } }
+    } catch (e) { console.error('[snap] hold', e); }
+    const ms = reduced() ? 0 : f.ms;
+    this.flyUntil = Date.now() + ms + 400;
+    let landed = false;
+    const land = () => { if (landed) return; landed = true; clearTimeout(this.landT); this.flyUntil = 0; this.landed(c); };
+    try { map.once('moveend', land); } catch { /* none */ }
+    this.landT = window.setTimeout(land, ms + 700);
+    const pt = (x: number, y: number) => (L.point ? L.point(x, y) : { x, y });
+    // ★ the LIST drawer's height kept clear (the fit's own obstacle rule)
+    const lr = this.h.listRect(), hr = this.h.host.getBoundingClientRect();
+    const padB = HFDL_PAD_PT + (lr && lr.r - lr.l > hr.width * 0.5 ? Math.max(0, hr.bottom - lr.t) : 0);
+    const padL = HFDL_PAD_PT + (lr && lr.r - lr.l <= hr.width * 0.5 ? Math.max(0, lr.r - hr.left) : 0);
+    try {
+      // ★ Leaflet zooms (the compat map's offset): the GL zoom + 1
+      if (f.pts) map.flyToBounds(L.latLngBounds(f.pts.map((p) => [p.lat, p.lon])), { maxZoom: f.maxZoom + 1, duration: ms / 1000, animate: ms > 0,
+                                                                                       paddingTopLeft: pt(padL, HFDL_PAD_PT), paddingBottomRight: pt(HFDL_PAD_PT, padB) });
+      else map.flyTo([c.lat, c.lon], f.zoom + 1, { duration: ms / 1000, animate: ms > 0 });
+    } catch (e) { console.error('[snap] fly', e); land(); }
+  }
+  private landed(c: SnapCand) {
+    const d = this.deferred;
+    this.deferred = null;
+    if (d) { try { this.h.refeed(d); } catch (e) { console.error('[snap] refeed', e); } }
+    this.glowSync();
+    this.ring(c);
+    this.selNow();
+  }
+  private selNow() { const k = this.selAfter; this.selAfter = ''; if (k) { try { this.h.select(k); } catch (e) { console.error('[snap] select', e); } } }
+  /** ★ the layers' own arrival rings — never a second set, never twice (they skip one still ringing) */
+  private ring(c: SnapCand) {
+    try {
+      const hex = this.h.hexOf(c.key);
+      if (hex) this.h.acLayer()?.ring?.(hex); else this.h.layer()?.ring?.(c.key);
+    } catch (e) { console.error('[snap] ring', e); }
+  }
+  private glowSync() {
+    const c = this.latest, map = this.h.map(), L = this.h.L();
+    const k = c && map && L ? `${c.key}|${c.lat}|${c.lon}|${c.gs ? c.gs.lat + ',' + c.gs.lon : ''}` : '';
+    if (k === this.glowKey) return;
+    this.glowKey = k;
+    for (const g of this.glows) { try { g.remove(); } catch { /* gone */ } }
+    this.glows = [];
+    if (!c || !k) return;
+    const rgb = c.rgb || SNAP_HFDL_RGB;
+    const put = (lat: number, lon: number, gs: boolean) => {
+      try {
+        const icon = L.divIcon({ className: 'snapGlowMk', html: `<div class="snapGlow${gs ? ' gs' : ''}" style="--sc:${rgb}"></div>`, iconSize: [0, 0] });
+        this.glows.push(L.marker([lat, lon], { icon, interactive: false, keyboard: false, zIndexOffset: -1000 }).addTo(map));
+      } catch (e) { console.error('[snap] glow', e); }
+    };
+    put(c.lat, c.lon, false);
+    if (c.kind === 'hfdl' && c.gs) put(c.gs.lat, c.gs.lon, true);
+  }
+  private pillSync() {
+    const c = this.latest;
+    this.pill.hidden = !c;
+    if (!c) { clearInterval(this.ageT); this.ageT = 0; return; }
+    const w = this.h.host.clientWidth || 1000;
+    const words = snapPillWords(c, Date.now(), w), i = words.lastIndexOf(' · ');
+    const head = words.slice(0, i), age = words.slice(i + 3), v = head.indexOf(' via ');
+    (this.pill.querySelector('.tf') as HTMLElement).textContent = v >= 0 ? head.slice(0, v) : head;
+    (this.pill.querySelector('.tg') as HTMLElement).textContent = v >= 0 ? head.slice(v + 1) : '';
+    (this.pill.querySelector('.ta') as HTMLElement).textContent = age;
+    (this.pill.firstChild as HTMLElement).setAttribute('aria-label', `Latest ${c.kind === 'hfdl' ? 'flight' : 'DSC position'}: ${words}. Show it`);
+    if (!this.ageT) this.ageT = window.setInterval(() => this.pillSync(), 15_000);
+    this.place();
+  }
+  /** ★ the pill's place: the foot, inside the safe area; above a drawer LIST, beside a column; clear of the corner chips */
+  place() {
+    if (this.pill.hidden) return;
+    const m = this.h.host.getBoundingClientRect();
+    if (!m.width) return;
+    let bottom = Math.max(10, this.h.insetB() + 10);
+    const lr = this.h.listRect();
+    if (lr && lr.r - lr.l > m.width * 0.5) bottom = Math.max(bottom, Math.round(m.bottom - lr.t + 10));
+    const y1 = m.bottom - bottom, y0 = y1 - 40, mid = m.left + m.width / 2;
+    let left = m.left + 10, right = m.right - 10;
+    for (const o of this.h.chrome()) {
+      if (o.b <= y0 || o.t >= y1) continue;                 // not in the pill's band
+      if ((o.l + o.r) / 2 < mid) left = Math.max(left, o.r + 8); else right = Math.min(right, o.l - 8);
+    }
+    if (right - left < 160) { left = m.left + 10; right = m.right - 10; }
+    this.pill.style.bottom = `${Math.round(bottom)}px`;
+    this.pill.style.left = `${Math.round(left - m.left)}px`;
+    this.pill.style.right = `${Math.round(m.right - right)}px`;
+  }
+  /** the map went away */
+  reset() {
+    for (const g of this.glows) { try { g.remove(); } catch { /* gone */ } }
+    this.glows = []; this.glowKey = '';
+    this.tr = new SnapTracker(); this.latest = null; this.held = false; this.deferred = null; this.flyUntil = 0;
+    clearTimeout(this.landT); clearInterval(this.ageT); this.ageT = 0;
+    this.pill.hidden = true;
+    this.btnSync(false);
+  }
+}

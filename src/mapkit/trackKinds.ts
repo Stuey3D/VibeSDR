@@ -57,6 +57,9 @@ export interface TrackKindCfg {
   routes: boolean;
   /** the MAP card's aircraft keys (RINGS · RANGE · LABELS): the ADS-B layer owns the camera (avdata) */
   acKeys: boolean;
+  /** ★★★ 12-15 SNAP (mapSnap.ts): the camera follows each new HFDL / DSC position — the maps that draw them (Air & Sea, the
+   *  DSC box's map). The key only shows while the map has something SNAP can follow. */
+  snap: boolean;
   /** MapChrome's scale bar in NM (the aviation / marine maps) — MapCardsHost's own rule, here for the tests */
   nm: boolean;
 }
@@ -86,6 +89,7 @@ export function trackKindCfg(kind: TrackKind): TrackKindCfg {
     focusOnSelect: kind === 'ism',
     routes: kind === 'ism',
     acKeys: kind === 'avdata',
+    snap: kind === 'airsea' || kind === 'dsc',
     nm: kind === 'airsea' || kind === 'avdata' || kind === 'vormap' || kind === 'ais' || kind === 'navtex' || kind === 'dsc',
   };
 }

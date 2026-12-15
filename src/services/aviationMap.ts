@@ -20,7 +20,8 @@ import type { TrackItem, TrackRow } from './tracks';
 import { avFix, avRoute, type AvAircraft, type AvReport } from './aviation';
 import { radiosOf } from './mapScope';
 import { cleanAdsbInfo, flagEmoji, routeShort, ADSB_DATA_CREDIT, adsbCreditHtml, type AdsbInfo, type AdsbRoute } from './adsbInfo';
-import { clientMapRows } from '../utils/mapCeiling';   // ★★ beta98-2 the host's map ceiling (4 096 … 32 768), never a fixed count
+import { clientMapRows } from '../utils/mapCeiling';
+import { hfdlViaStation, hfdlStationAt, SNAP_HFDL_RGB, type SnapInfo } from '../mapkit/mapSnap';   // ★★★ 12-15 SNAP   // ★★ beta98-2 the host's map ceiling (4 096 … 32 768), never a fixed count
 
 export const AVIATION_TITLE = 'AVIATION MAP';
 
@@ -408,10 +409,19 @@ export function avPlaneAdsb(p: AvPlane): AvAdsbShape | null {
     ...(p.offsite ? { offsite: true as const } : {}),
   };
 }
-export function avPlaneItems(planes: AvPlane[], rx: LatLon | null, wrap: 'web' | 'app' = 'web'): TrackItem[] {
+/** ★★★ 12-15 SNAP's mark (mapSnap.ts): an aircraft whose POSITION came by HFDL — never ADS-B, VDL2, ACARS or ADS-C — with
+ *  the ground station it was heard via (its name from `via`, its place from the stations heard) and when the fix was made. */
+export function avPlaneSnap(p: AvPlane, stations: readonly AvStation[] = [], now = Date.now()): SnapInfo | undefined {
+  if (p.posSrc !== 'HFDL' || p.lat == null || p.lon == null || p.lastSeen) return undefined;
+  const via = hfdlViaStation(p.via);
+  return { kind: 'hfdl', t: now - Math.max(0, p.posAge ?? 0) * 1000, cs: avName(p), ...(via ? { via } : {}), gs: hfdlStationAt(via, stations), rgb: SNAP_HFDL_RGB };
+}
+export function avPlaneItems(planes: AvPlane[], rx: LatLon | null, wrap: 'web' | 'app' = 'web', stations: readonly AvStation[] = []): TrackItem[] {
+  const now = Date.now();
   return planes.filter((p) => p.lat != null && p.lon != null).slice(0, clientMapRows()).map((p) => ({
     key: `a:${p.key}`, lat: p.lat as number, lon: p.lon as number, _ic: avPlaneIcon(p), _lb: avName(p), _cd: avPlaneCard(p, rx, wrap),
     _adsb: avPlaneAdsb(p),   // ★ beta90 the ADS-B layer draws it (TrackView aircraft:true / the app's aviation page)
+    ...(p.posSrc === 'HFDL' ? { _snap: avPlaneSnap(p, stations, now) } : {}),   // ★★★ 12-15 SNAP follows HFDL positions
     // ★ the declutter: a fresh fix's name above a faded one's; stations and airports' names yield to aircraft
     _rk: 5e11 - Math.min(p.posAge ?? 1e6, 1e6),
     _aria: `${avName(p)}: heard on ${p.src.join(', ')}${p.lastSeen ? `; its ADS-B position was last seen at ${p.lastSeen} UTC` : ''}. Press Enter for the card.`,
@@ -526,7 +536,7 @@ export function avShown(live: AvReport | null, shared: SharedAircraft | null, fo
 /** ★★ ONE COMPOSITION for both clients: the items, the list's rows (sections when several layers), the status line. */
 export function avCompose(live: AvReport | null, shared: SharedAircraft | null, focus: AvFocus, layers: AvLayers, rx: LatLon | null, wrap: 'web' | 'app' = 'web') {
   const { planes, adsbGone, stations, present, shown } = avShown(live, shared, focus, layers);
-  const items: TrackItem[] = [...avPlaneItems(shown, rx, wrap)];
+  const items: TrackItem[] = [...avPlaneItems(shown, rx, wrap, stations)];
   if (avOn('stations', present, layers)) items.push(...avStationItems(stations, wrap));
   const note = avAdsbNote(planes, shared?.adsb, adsbGone, focus);
   return { planes: shown, items, rows: avPlaneRows(shown, rx), status: avMapStatus(shown, note), present, toggles: avToggles(present), profile: avProfile(present, layers),
