@@ -31655,8 +31655,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             {
                 std::lock_guard<std::mutex> lk(clientMtx);
                 SessionAudioFx& f = sessionFx_[ses];
-                if (fm) { changed = !f.nbSet || f.nbOn != on; f.nbSet = true; f.nbOn = on; }
-                else    { changed = !f.nbxSet || f.nbxOn != on; f.nbxSet = true; f.nbxOn = on; }
+                /* ★ changed = what hwinfo REPORTS changes: before their first choice it reports the shared pipeline's value
+                 *  (sendHwInfo: nbSet ? nbOn : the dial's), so a first message that repeats it is no change and gets no answer
+                 *  (test-server-vfo-dsp "30 unchanged nr / notch / nbx"; the choice is still pinned as theirs) */
+                if (fm) { changed = (f.nbSet ? f.nbOn : nbOn.load()) != on;   f.nbSet = true;  f.nbOn = on; }
+                else    { changed = (f.nbxSet ? f.nbxOn : nbxOn.load()) != on; f.nbxSet = true; f.nbxOn = on; }
             }
             if (changed) deferHwInfo(sock);
             return true;
