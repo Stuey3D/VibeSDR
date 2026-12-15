@@ -62,17 +62,17 @@ const SNIFF = `(() => { window.__rows = []; const O = WebSocket;
 const COLUMNS = `(() => { const h = window.__vibeWf(); if (!h) return null; const wf = h.wf; const cv = document.getElementById('wf');
   const W = cv.width, H = cv.height, wfH = wf.wf.height, top = H - wfH; const d = cv.getContext('2d').getImageData(0, top, W, wfH).data;
   const at = (o, x) => { const p = o + x * 4; return d[p] * 2 + d[p + 1] + d[p + 2]; };
-  const cols = [], ls = [], rs = [], lh = [], rh = [], blank = []; for (let y = 0; y < wfH; y++) { let best = -1, bx = 0, lo = 1e9; const o = y * W * 4;
+  const cols = [], ls = [], rs = [], lh = [], rh = [], blank = [], pk = []; for (let y = 0; y < wfH; y++) { let best = -1, bx = 0, lo = 1e9; const o = y * W * 4;
     let sum = 0; for (let x = 2; x < W - 2; x++) { const v = at(o, x); sum += v; if (v < lo) lo = v; if (v > best) { best = v; bx = x; } }
     blank.push(best - lo < 30);
     let l = bx, r = bx; while (l > 2 && at(o, l - 1) >= best - 24) l--; while (r < W - 3 && at(o, r + 1) >= best - 24) r++;
-    const lit = best - sum / (W - 4) > 120; cols.push(lit ? Math.round((l + r) / 2) : -1); ls.push(lit ? l : -1); rs.push(lit ? r : -1);
+    const lit = best - sum / (W - 4) > 120; cols.push(lit ? Math.round((l + r) / 2) : -1); pk.push(best - lo); ls.push(lit ? l : -1); rs.push(lit ? r : -1);
     // ★ The carrier's HALF-brightness extent: rows blend 50/50 into the next (the soft vertical look), so a moving trail's
     //   row is part one row's carrier and part the next's — its visible width is where it stands half way above the floor.
     const half = lo + (best - lo) / 2; let hl = bx, hr = bx;
     while (hl > 2 && at(o, hl - 1) >= half) hl--; while (hr < W - 3 && at(o, hr + 1) >= half) hr++;
     lh.push(lit ? hl : -1); rh.push(lit ? hr : -1); }
-  return { W, wfH, cols, ls, rs, lh, rh, blank }; })()`;
+  return { W, wfH, cols, ls, rs, lh, rh, blank, pk }; })()`;
 
 /** Rows (y, newest first) whose column jumps away from BOTH neighbours by more than `px` the same way — a torn row (it
  *  leaves the trail and comes back). Except a trail that TURNS (the fast spin reversing: 1118 1174 1196 1178 1136): it
@@ -158,7 +158,14 @@ try {
   ok(MODE === 'webgl' ? await ev('!!window.__vibeWf().wf.gl') : await ev('!window.__vibeWf().wf.gl'), `drawing with the ${MODE} renderer`);
   // ★ The needle, its passband and the RF-centre line are drawn over the waterfall — hide them so the brightest pixel is the carrier.
   // ★ …and the scale stamps (a1e272deb): an overlay whose labels are brighter than the carrier in their rows
-  await ev(`(() => { const { wf, spec } = window.__vibeWf(); wf._drawVfo = () => {}; wf._drawStamps = () => {}; spec.followVfo = true;
+  // ★ …and the LOOK this test was written against (12-02 changed both defaults, both on purpose — the page is right):
+  //   · the palette gqrx, whose brightness rises with the level: COLUMNS reads the carrier as the brightest plateau
+  //     (2R+G+B). Jet's TOP is dark red (4e6316d02) — 2R+G+B peaks on the yellow/cyan shoulders either side, so the
+  //     "carrier" read as one shoulder or the other row to row: a false zig-zag, 9–11 FAILs;
+  //   · the brightness the old default (stored 0, the slider's −5): +5 became the default (7f9d5ecc4, "see the grain on
+  //     the noise floor"), and that grain is bright enough to read as LIT in every noise-only row (62/62, was 4/60), so
+  //     a speck near the carrier's column counted as "the carrier" in the zoomed-away rows (0–5 rows, run to run).
+  await ev(`(() => { const { wf, spec } = window.__vibeWf(); wf.setPalette('gqrx'); wf.applySettings({ wfBrightness: 0 }); wf._drawVfo = () => {}; wf._drawStamps = () => {}; spec.followVfo = true;
     spec.tune(${CENTRE}); spec.zoom(${CENTRE}, ${SPAN} / (spec.cfg.binCount || 1024)); return true; })()`);
   await sleep(10000);  // a straight trail to start from — it fills the lower part of the picture (the resize check reads it)
 
@@ -340,7 +347,11 @@ try {
       // ★ the OLDEST rows of the phase are the zoom-in's ease (drawn at in-between, wider views — they may show the
       //   carrier, rightly): the newest 60 % are the settled zoom
       const y1 = y0 + Math.round((y1all - y0) * 0.6);
-      const r = lit(pic, y0, y1, colAt(CARRIER, pic.W), 12);
+      // ★ The carrier, where a row really holds it, stands 456–1020 (2R+G+B) above its row's floor; the zoomed-in noise
+      //   floor's grain — lifted by the +5 default brightness (7f9d5ecc4), on purpose — reaches ~225 in every noise-only
+      //   row and once in a while lands within 12 px of the carrier's column (measured 12-15: hits 130, noise max 224).
+      //   So "shows the carrier" here = lit there AND at least 300 above the floor: a speck is not the carrier.
+      const r = lit({ ...pic, cols: pic.cols.map((c, y) => (pic.pk[y] >= 300 ? c : -1)) }, y0, y1, colAt(CARRIER, pic.W), 12);
       // ★★ "the same waterfall, just less sharp" (Stuart's review of v1): the layer's floor matches the detailed rows' in dB
       //    (in the view, and outside it on this flat band), the filled rows' floor LOOKS like the detailed rows' floor beside
       //    it, and the carrier in the filled rows is a thin line, not a blob.
