@@ -85,14 +85,3 @@ function worstRowWidth(pin: HTMLElement): number {
   return w;
 }
 
-/** ★★ b101 the passband readout (Stuart 12-01): "5K L|U 5K" (AM ±5 kHz), "50Hz L|U 2.4K" (USB 50–2400 Hz) — each edge's
- *  distance from the dial, below (L) and above (U); under 1 kHz in Hz, else kHz to one place without a trailing ".0". */
-export function bwEdgeText(hz: number): string {
-  const a = Math.abs(Math.round(hz));
-  if (a < 1000) return `${a}Hz`;
-  return `${(a / 1000).toFixed(1).replace(/\.0$/, '')}K`;
-}
-export function bwReadText(low: number, high: number): string {
-  if (!Number.isFinite(low) || !Number.isFinite(high)) return '';
-  return `${bwEdgeText(low)} L|U ${bwEdgeText(high)}`;
-}

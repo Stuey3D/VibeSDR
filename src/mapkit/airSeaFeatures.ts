@@ -319,10 +319,6 @@ export function hash(s: string): string {
   return (h >>> 0).toString(36);
 }
 
-/** tracklayer's zooms are Leaflet's (256 px tiles); MapLibre's are one less. AIR & SEA: labels from 3, focus 6. */
-export const LABEL_ZOOM_GL = 2;
-export const FOCUS_ZOOM_GL = 5;
-
 export interface ItemDrawn { key: string; lat: number; lon: number; label: string; pri: number; rank: number; w: number; h: number; hasIcon: boolean }
 /** ★ The item features: icon (by spec key), its rotation and opacity, its label, its rank. Items whose box is out of view
  *  (_vb) are skipped as the page skips them; _mz hides the icon below that zoom (Leaflet → GL). */

@@ -28,7 +28,6 @@ import { NavCtx, NavRow, NavRing, useNavButton, useNavFocus, useNavRange, usePan
 import { DECODER_FONT } from './DecoderShell';
 import { scrollLane } from '../constants/popupTokens';
 import ModeIcon from './ModeIcon';
-import SectionIcon from './SectionIcon';
 import { SnrChip } from './SnrChip';
 import EdgeChip, { HealthTabIcon, ClockTabIcon } from './EdgeChip';
 import MapMiniWaterfall, { type MwfFrame, type MwfStore } from './MapMiniWaterfall';

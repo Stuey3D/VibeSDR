@@ -42,6 +42,4 @@ export function nativeHfdlMap(): HfdlMod | null {
   try { hfdlMod = require('./NativeHfdlMap') as HfdlMod; } catch { hfdlMod = null; }
   return hfdlMod;
 }
-/** ★ 12-14's name for the same door (the AIR & SEA map was the first kind drawn natively). */
-export const nativeAirSea = nativeTrackMap;
 export type { NativeTrackHandle, NativeAirSeaHandle, NativeCard } from './NativeTrackMap';

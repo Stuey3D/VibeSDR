@@ -6,7 +6,7 @@
  * the WebView hands every http(s) tap to it. The fold key (–/+) folds it to its name; × closes it.
  * Not carried: the Planespotters photo (the page's own fetch per card).
  * ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Image, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { AC_CREDIT, adsb, popupPlace, type AcCardModel, type PopAnchor } from '../../mapkit/airSeaFeatures';
 

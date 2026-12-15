@@ -21,8 +21,6 @@ export function mwfStoreNew(): MwfStore { return { cols: 0, rows: 0, ring: new U
 export type MwfFrame = { bins: Float32Array; centreHz: number; spanHz: number };
 
 const GAP = 255;
-/** The grey gap line's index (the time the drawer was hidden). */
-export const GAP_ROW = GAP;
 export const LEVEL_IDX = 70, LEVEL_SPAN_DB = 40;
 /** ★★★ beta97 hotfix (Stuart, TestFlight 589 on the Mac: "full-saturation rainbow speckle") THE PALETTE IS RGBA — getColorLUT
  *  gives FOUR bytes an entry; this read it three at a time, so every level picked bytes straddling two entries and a

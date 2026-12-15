@@ -7,7 +7,7 @@
  * ★ The report is parsed, and the rows, items and fix are worked out, by the app's own code (src/services/vorMap.ts — one
  *   rule, two readers). Everything escaped here.
  */
-import { esc, mhz, vorAgo, vorFixLine, vorIdentWhy, vorMapRowsOrdered, vorMapStatus, vorName, vorRange, vorReading, vorStationWords, VORMAP_EMPTY,
+import { esc, mhz, vorAgo, vorFixLine, vorIdentWhy, vorMapRowsOrdered, vorName, vorRange, vorReading, vorStationWords, VORMAP_EMPTY,
          type VorMapReport } from '../../../src/services/vorMap';
 
 export { vorMapItems, vorMapStatus, vorMapSanitise, vorFixLine } from '../../../src/services/vorMap';
@@ -31,5 +31,4 @@ export const VORMAP_LEGEND = '<div><svg width="18" height="16" viewBox="0 0 22 2
   + '<div><svg width="14" height="16" viewBox="0 0 18 20"><path d="M9 1 16 18 9 14 2 18Z" fill="#ffb000" stroke="#000"/></svg> ILS localiser</div>'
   + '<div><svg width="16" height="16" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" fill="none" stroke="#7cff8a" stroke-width="2"/></svg> FIX — where radials cross, and how sure</div>'
   + '<div>Faded: not heard this sweep</div>';
-export { vorMapStatus as vorStatus };
 export const VORMAP_ROW_CSS = '.trkRow.vorOld{opacity:0.55}.vorFixLine{color:#7cff8a;font-weight:600}';

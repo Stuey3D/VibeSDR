@@ -1476,8 +1476,6 @@ export type VibeRadio = {
   reachable: boolean;
 };
 
-export type VibeDirectory = { name: string; radios: VibeRadio[] };
-
 /** The base URL for one radio behind a front door.
  *  ★ Everything in the client appends to its base URL, so addressing a radio is entirely a matter
  *    of handing it the right one — there is no per-request plumbing to thread through. */

@@ -31,7 +31,7 @@ import React, { useMemo, useRef, useEffect, useState, useCallback } from 'react'
 import { DIGI_MODE_STYLE, DIGI_MARKER_RIM, digiModeStyle, spotsListModes, digiModeFamily } from '../utils/digiModes';
 import type { LogRadio } from '../utils/logRadio';   // ★ beta92 the digi map's radio filter
 import { AppState, Linking, Modal, Platform, ScrollView, StyleSheet, View, Text, TouchableOpacity, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
-import { useOverlay, usePanelNav, NavRow, NavRing, useNavButton, useNavFocus } from './PanelNav';
+import { useOverlay, NavRow, NavRing, useNavButton, useNavFocus } from './PanelNav';
 import { tuneOffered } from '../services/airSeaTune';   // ★★★ 12-09 one TUNE rule with the web
 import MapChrome, { type MapSharedProps, type MapTuneProps, type MapCardsIn, type MapCtlState, type MapLayerRow, type MapStatsSection } from './MapChrome';   // ★★★ beta97 THE MAP CONTROL CARDS
 import { useAdsbBody, type AdsbBodyInput } from './AdsbLiveList';
@@ -386,7 +386,6 @@ function buildHtml(
   /* ★★ THE AIRCRAFT MAPS SHARE ONE LOOK: ADS-B wears HFDL's amber-black page, its 'aero' basemap and its chrome.
    *  `aero` is the look; `isHfdl` stays for what is HFDL's alone (SNAP, the ground stations, the flight toast). */
   const aero = isHfdl;
-  const isSpots = kind === 'digi' || kind === 'cw';
   /* ★★★ THE MAP'S MENUS FOLLOW THE USER'S COLOURS (Stuart, 2026-10-12: "yes colours apply everywhere"; the map:
    *  "to change the colour of the map means youd have to exit its screen anyway"). They were HFDL amber and spots
    *  green. Now TEXT (titles, counts, labels, popups, stats) = the text colour (`T.x`); KEYS, selectors, borders,

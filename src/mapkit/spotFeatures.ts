@@ -32,7 +32,6 @@ const pt = (lon: number, lat: number, properties: Record<string, unknown>, id?: 
   ({ type: 'Feature', ...(id != null ? { id } : {}), properties, geometry: { type: 'Point', coordinates: [lon, lat] } });
 
 export { amKeepOf };
-export type SpotKind = 'digi' | 'cw';
 
 // ── the page's tables ───────────────────────────────────────────────────────────────────────────────────────────────
 /** skin BAND_COLOUR — CW's markers are coloured by band (the digital ones by mode). */

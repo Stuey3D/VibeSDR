@@ -5,7 +5,7 @@
  * under the notch or the home indicator). On a wide map (≥ 700 × 500) it opens beside what was tapped and rides the camera
  * with it, as the track maps' card does (NativeTrackMap itemCardView); narrow, it sits in the top-right of that room.
  */
-import React, { useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { PopCard } from '../../mapkit/spotFeatures';
 

@@ -7,7 +7,7 @@
  *    track map with its sources (which would hand MapLibre nothing new, but still re-render the whole tree each tick). The
  *    breath and the rings hold still while SNAP's camera flies (`flying()`): nothing changes on the map during a flight.
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Src, Lyr } from './mlSource';
 import { snapAge, snapVia, SNAP_RING_MS, SNAP_RING_REPEATS, SNAP_HFDL_RGB, type SnapCand } from '../../mapkit/mapSnap';
