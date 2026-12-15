@@ -12,7 +12,7 @@ import type { PopCard } from '../../mapkit/spotFeatures';
 export interface CardArea { t: number; r: number; b: number; l: number }
 
 export default function PopCardView(p: { card: PopCard; at: { x: number; y: number } | null; area: CardArea; w: number; h: number;
-  onKey?: (id: string) => void; onClose: () => void }) {
+  onKey?: (id: string) => void; onClose: () => void; theme?: { bg: string; border: string } }) {
   const { card, area, w: W, h: H } = p;
   const hRef = useRef(140);
   const [, bump] = useState(0);
@@ -30,7 +30,7 @@ export default function PopCardView(p: { card: PopCard; at: { x: number; y: numb
   const words = [card.title, card.sub, ...card.lines.map((l) => l.t), ...(card.table ?? []).map((r) => r[0] + ' ' + r[1])].filter(Boolean).join('. ');
   return (
     <View onLayout={(e) => { const h = e.nativeEvent.layout.height; if (h > 0 && Math.abs(h - hRef.current) > 1) { hRef.current = h; bump((x) => x + 1); } }}
-      style={[st.card, { top: pos.top, right: pos.right, width: cw, maxHeight: maxH }]} accessibilityLabel={words}>
+      style={[st.card, p.theme && { backgroundColor: p.theme.bg, borderColor: p.theme.border }, { top: pos.top, right: pos.right, width: cw, maxHeight: maxH }]} accessibilityLabel={words}>
       <ScrollView contentContainerStyle={st.sc} bounces={false} automaticallyAdjustContentInsets={false} contentInsetAdjustmentBehavior="never">
         <Text style={[st.title, { color: card.titleColour, fontSize: card.titleSize ?? 15 }]} numberOfLines={2}>{card.title}</Text>
         {!!card.sub && <Text style={[st.line, { color: card.ink, opacity: 0.7 }]}>{card.sub}</Text>}
