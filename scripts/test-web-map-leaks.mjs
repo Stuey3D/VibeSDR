@@ -61,7 +61,7 @@ async function radioDatalink(p, url) {
   await sleep(2500);
   await p.ev(`document.getElementById('mMode')?.click()`);
   await sleep(600);
-  await p.ev(`localStorage.setItem('vibesdr.airSeaLast', 'av'); document.getElementById('mModeAirSea')?.click(); /* ★★★ 12-09 AIR & SEA LIVE asks first: pick the mode on TUNE */ (async () => { for (let i = 0; i < 200; i++) { const b = document.querySelector('.tunePop [data-tune^="av:"]:not([aria-disabled])'); if (b) { b.click(); return true; } await new Promise((r) => setTimeout(r, 50)); } return false; })()`);
+  await p.ev(`localStorage.setItem('vibesdr.airSeaLast', 'av'); document.getElementById('mModeAirSea')?.click(); /* ★★★ 12-09 AIR & SEA LIVE asks first: pick the mode on TUNE */ (async () => { for (let i = 0; i < 200; i++) { const b = document.querySelector('.tunePop [data-tune="av:vdl2"]:not([aria-disabled])'); if (b) { b.click(); return true; } await new Promise((r) => setTimeout(r, 50)); } return false; })()`);
   return p.until(`!!${V}`, 10000);
 }
 
@@ -102,6 +102,10 @@ async function radioDatalink(p, url) {
       await p.ev(`document.getElementById('mMode')?.click(); 1`); await sleep(600);
       await p.ev(`localStorage.setItem('vibesdr.airSeaLast', '${m}'); document.getElementById('mModeAirSea')?.click(); 1`);
       if (!(await p.until(`!!${V}`, 12000))) { console.log(`   (${m}: no map — not offered here)`); continue; }
+      // ★★★ 12-09 (c7ab9dffa) AIR & SEA LIVE asks first — nothing is tuned until a TUNE row is picked (without this every
+      //     mode below was checked with NO mode running: the drawer empty, ADS-B's credit never drawn)
+      { const sel = { adsb: '[data-tune="adsb"]', ais: '[data-tune^="ais"]', av: '[data-tune="av:vdl2"]', sd: '[data-tune^="sd:"]' }[m];
+        await p.ev(`(async () => { for (let i = 0; i < 200; i++) { const b = document.querySelector('.tunePop ${sel}:not([aria-disabled])'); if (b) { if (b.getAttribute('aria-checked') !== 'true') b.click(); return true; } await new Promise((r) => setTimeout(r, 50)); } return false; })()`); }
       await sleep(8000);
       await p.ev(`(() => { const b = ${V}.querySelector('[data-cbtn="list"]'); if (b && b.getAttribute('aria-expanded') !== 'true') b.click(); return 1; })()`); await sleep(1500);
       const mode = await p.ev(`${V}.querySelector('.trkTop .rate')?.textContent || ''`);
