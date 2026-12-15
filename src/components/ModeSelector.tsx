@@ -1748,7 +1748,6 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
   const currentInOthers = others.find(m => m.id === current);
   const activeDecInOthers = activeDecoder ? others.find(m => m.id === activeDecoder) : undefined;
   // The carrier label for the "Decoding X over Y" caption (e.g. USB).
-  const carrierLabel = (common.find(m => m.id === current) ?? list.find(m => m.id === current))?.label.toUpperCase() ?? String(current).toUpperCase();
 
   // Remember the spot: when the dropdown opens, jump to the active decoder so
   // the user lands where they were instead of scrolling a long list.

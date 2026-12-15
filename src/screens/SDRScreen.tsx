@@ -723,7 +723,6 @@ function chatTs(rfc: string): string {
 
 // ── Component ──────────────────────────────────────────────────────────────────
 
-
 // V4 local hardware (RTL-SDR) demodulator list — includes WFM (broadcast FM),
 // which HF UberSDR servers don't offer.
 // SAM omitted — the on-device DSP (VibeDSP) has no synchronous-AM demodulator yet.
@@ -3027,7 +3026,6 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  server 1). null where two servers cannot work at all (dualMix.dualEligible): the audio path is then untouched. */
   const dualMyId = dualCan ? (dualSideId ?? sessionUuid) : null;
   dualIdRef.current = dualMyId;
-
 
   // ── SDR state ─────────────────────────────────────────────────────────────
 
@@ -12041,19 +12039,6 @@ export default function SDRScreen({ route, navigation }: Props) {
   // Touches on RNGH surfaces (waterfall, drums) bypass the JS responder chain,
   // so interaction is marked BOTH in the root capture handler (catches all
   // Pressable UI) and at the top of each gesture callback below.
-  const IDLE_DIVISOR = 3; // skin default-waterfall parity
-
-  // ── Idle hand-back: give a SHARED receiver's slot back when nobody is there ──
-  // ★ Separate from the 30 s powersave above, which only slows the spectrum and
-  //   MUST keep working exactly as it does — this ends the session outright, so it
-  //   is deliberately far less trigger-happy and always asks first.
-  // ★★ Why it has to exist: our Kiwi keepalive runs at 1 Hz for ever, which DEFEATS
-  //   the server's own "are you still there" kick. An app left running in a pocket
-  //   held a public receiver's only slot until the process died. That is the exact
-  //   discourtesy that gets third-party clients blocked.
-  const IDLE_RELEASE_MS = 30 * 60_000;  // no interaction at all for half an hour
-  const IDLE_RELEASE_WARN_MS = 60_000;  // then a full minute to say "still here"
-
   const lastInteractRef = useRef(Date.now());
   const idleActiveRef   = useRef(false);
   /** Last moment a watch or an open analyser counted as someone watching — the
@@ -12062,10 +12047,6 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** ★ Last time a decoder actually PRODUCED something. See the idle-release effect below.
    *  Starts at 0, not now(): "no decoder has ever produced anything" must not read as recent. */
   const lastDecodeRef   = useRef(0);
-  /** How long a decoder's output keeps counting as presence. Generous because SSTV and WEFAX are
-   *  slow by nature — a frame can be minutes between visible progress — but far short of the
-   *  30-minute release, so an abandoned phone still hands the slot back. */
-  const DECODE_ACTIVE_MS = 5 * 60_000;
   // ★★ STAMPED FROM EVERY DECODER'S OUTPUT, whatever shape that output takes: text lines
   // (RTTY/NAVTEX/Morse/Whisper), an image growing a line at a time (SSTV/WEFAX — its info string
   // carries the line count, so it changes as the picture builds), FT8/CW spot rows, and ADS-B
@@ -12204,7 +12185,6 @@ export default function SDRScreen({ route, navigation }: Props) {
     setSmoothTune(v);
     AsyncStorage.setItem('lsv_smooth_tune', v ? '1' : '0').catch(() => {});
   }, []);
-
 
   /** ★ The DATA control needs a server that can be ASKED for fewer frames (VibeServer, UberSDR, Kiwi/Web-888). OpenWebRX
    *  has no rate lever, so there it is not drawn (AGENTS.md: no control that is dead on one radio). Every speed key is

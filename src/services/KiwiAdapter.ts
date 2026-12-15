@@ -30,12 +30,6 @@ import { ImaAdpcmDecoder, decodeKiwiWaterfallFrame } from './imaAdpcm';
 import { getKiwiIdent, sanitizeIdent } from './kiwiIdent';
 import { withKiwiProxyPort } from '../utils/kiwiProxy';
 
-const Vibe = NativeModules.VibePowerModule as {
-  startExternalAudio?: (rate: number, pauseMode?: string) => void;
-  pushExternalPcm?: (b64: string, rate: number, channels: number) => void;
-  stopExternalAudio?: () => void;
-} | undefined;
-
 // Native decoder sidecar (decodes the backend audio for the client decoders).
 const VibeLocal = NativeModules.VibeLocalSDR as {
   feedDecoderPcm?: (b64: string, rate: number) => void;

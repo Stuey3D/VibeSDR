@@ -23,7 +23,7 @@ import { GhostGrid, VfdFilaments } from './VfdParts';
 import { SegBarSpans, SEG_CLEAR } from './SegLowerDText';
 import { rgba, FONT_HYPER, FONT_DOTO, FONT_SEG14 } from '../constants/faceplate';
 import {
-  cellWindow, cellWindowLeft, flagToIso, segGhost, segHasLowerD, segLitText, steppedOffset, toSegCells, toSegRun, toUpperDisplay,
+  cellWindow, flagToIso, segGhost, segHasLowerD, segLitText, steppedOffset, toSegCells, toSegRun, toUpperDisplay,
   vfdStripText, VFD_PAUSE_MS, VFD_STEP_MS,
 } from '../constants/displayText';
 import { vtsIdText, vtsJoin, vtsLineSegments, vtsStationText, type VtsIdLabel } from '../services/vtsLine';
@@ -602,8 +602,6 @@ function VfdStrip({ style, rgb, core, glow, text, cellW, loop, restartKey, onPas
   }, [restartKey, count, n, loop, still]);
   const win = still && count > n ? vfdEllipsize(run.cells, n, seg) : cellWindow(run.cells, n, offset, seg ? '!' : ' ');
   const winText = win.join('');
-  const left = cellWindowLeft(count, n);
-  const shift = count <= n ? -left : Math.max(0, Math.min(offset, count - n));
   const common = vfdFont(seg);
   const lit = { color: core, textShadowColor: glow, textShadowRadius: 4, textShadowOffset: { width: 0, height: 0 } };
   return (

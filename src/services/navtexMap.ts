@@ -190,7 +190,6 @@ export function navSlot(b1: string): string {
   const m = i * 10;
   return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 }
-const pct = (a: number, b: number) => (b > 0 ? Math.round((100 * a) / b) : 0);
 /** ★★ The WHY of one letter (Stuart's request: the reasons behind confident / likely / ambiguous): how it was named, how
  *  many stations share the letter and band and which are nearest, the schedule slot, the night path; for a "?" the
  *  candidates with shares from distance alone (the resolver's own prior, 1 / (1 + (d / 800 km)²)). */

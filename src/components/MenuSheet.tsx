@@ -32,8 +32,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
 import Slider from '@react-native-community/slider';
 import { paletteLabel, paletteNamesByLabel } from '../assets/colormapUtils';
-import { RTTY_PRESETS, type RttySettings } from '../services/DecoderClient';
-import { RTTY_BAUD_ROWS, RTTY_PARITIES, RTTY_SHIFTS, rttyStops, RTTY_ENCODING_LABELS } from '../utils/rttySpec';
+import { type RttySettings } from '../services/DecoderClient';
 import {
   searchStations, type ServerBookmark, type ServerBand
 } from '../services/stations';
@@ -64,7 +63,7 @@ import {
 } from './PopupShell';
 import { Canvas, LinearGradient, Rect, vec } from '@shopify/react-native-skia';
 import { isLegacyPackage, openLegacyNotice } from './LegacyPackageNotice';
-import { TABLET_MIN_SIDE, useUiScale } from '../hooks/useUiScale';
+import { useUiScale } from '../hooks/useUiScale';
 import { IS_TV } from '../utils/tv';
 import { usePortraitScheme, setPortraitScheme, type PortraitScheme } from '../services/portraitScheme';
 import type { Textures } from '../constants/assetDensity';
@@ -489,21 +488,7 @@ function menuC(pt: PopupTokens) {
 const { height: SCREEN_H } = Dimensions.get('window');
 const SHEET_H = Math.min(SCREEN_H * 0.88, 700);
 
-// Bookmark scope colours (key shown above the saved list)
-const BM_GLOBAL_C = 'rgba(110,200,255,0.95)';  // all instances — cyan
-const BM_LOCAL_C  = '#ffe566';                 // this instance — gold
-
-
 // ── Helpers ───────────────────────────────────────────────────────────────────
-
-function fmtHz(hz: number) {
-  return hz >= 1000 ? (hz / 1000).toFixed(1) + ' kHz' : hz + ' Hz';
-}
-
-function fmtRecTime(s: number) {
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
-  return `${h}:${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}`;
-}
 
 // ── Server-side NR (DSP insert) descriptors — shapes match the server's
 //    dsp_filters paramInfo/filterInfo JSON (all values are strings on the wire)
@@ -520,43 +505,6 @@ export interface DspFilterDesc {
   name:         string;
   description?: string;
   params?:      DspParamDesc[];
-}
-
-function fmtParamName(n: string) {
-  return n.replace(/_/g, ' ').toUpperCase();
-}
-function dspStep(min: number, max: number) {
-  const r = max - min;
-  if (r <= 1)   return 0.01;
-  if (r <= 10)  return 0.1;
-  if (r <= 100) return 1;
-  return Math.pow(10, Math.floor(Math.log10(r)) - 2);
-}
-function fmtDspVal(v: number, step: number) {
-  return v.toFixed(step < 0.1 ? 2 : step < 1 ? 1 : 0);
-}
-
-function StepSlider({
-  value, min, max, step, format, onChange,
-}: {
-  value: number; min: number; max: number; step: number;
-  format: (v: number) => string; onChange: (v: number) => void;
-}) {
-  const styles = usePopupStyles(makeStyles);
-  const clamp = (v: number) => Math.min(max, Math.max(min, v));
-  return (
-    <View style={styles.stepSlider}>
-      <TouchableOpacity style={styles.stepSliderBtn} hitSlop={8}
-        onPress={() => onChange(clamp(value - step))}>
-        <Text style={styles.stepSliderBtnTxt}>−</Text>
-      </TouchableOpacity>
-      <Text style={styles.stepSliderVal}>{format(value)}</Text>
-      <TouchableOpacity style={styles.stepSliderBtn} hitSlop={8}
-        onPress={() => onChange(clamp(value + step))}>
-        <Text style={styles.stepSliderBtnTxt}>+</Text>
-      </TouchableOpacity>
-    </View>
-  );
 }
 
 // ── Sub-components ─────────────────────────────────────────────────────────────
@@ -1283,86 +1231,9 @@ function ICloudRow() {
   </>);
 }
 
-function OptRow({ children }: { children: React.ReactNode }) {
-  const styles = usePopupStyles(makeStyles);
-  return <View style={[styles.btnRow, styles.optRow]}>{children}</View>;
-}
-
-function SegBtn({ label, active, onPress }: { label: string; active: boolean; onPress: () => void; key?: React.Key }) {
-  const styles = usePopupStyles(makeStyles);
-  const pt = usePopupTheme();
-  if (pt.metal) {
-    return <PopupKey label={label} active={active} pip onPress={onPress} height={32} fontSize={11} style={{ minWidth: 54 }} />;
-  }
-  return (
-    <TouchableOpacity style={[styles.btn, active && styles.btnActive]} onPress={onPress} hitSlop={4} activeOpacity={0.7}>
-      <Text style={[styles.btnText, active && styles.btnTextActive]}>{label}</Text>
-    </TouchableOpacity>
-  );
-}
-
 // ── Decoder settings (skin v6.3.2 lsv-mp-dec-settings-panel, REAL wiring) ─────
 // RTTY: preset/shift/baud/encoding/invert; WEFAX: LPM. Settings live in the
 // menu (not the decoder panel); changing one while running re-attaches.
-
-function RttySettingsRows({ s, onChange }: { s: RttySettings; onChange: (s: RttySettings) => void }) {
-  const presetKey = Object.entries(RTTY_PRESETS).find(([, p]) =>
-    p.shift === s.shift && p.baud === s.baud && p.encoding === s.encoding && p.inverted === s.inverted && !!p.auto === !!s.auto
-    && (p.stop ?? 1.5) === (s.stop ?? 1.5) && !p.usos === !s.usos)?.[0] ?? '';
-  // ★ The full manual spec (utils/rttySpec.ts). A hand-picked value turns AUTO off; under AUTO nothing manual is lit.
-  const set = (patch: Partial<RttySettings>) => onChange({ ...s, ...patch, auto: false });
-  const man = !s.auto;
-  const ascii = s.encoding === 'ASCII', sitor = s.encoding === 'CCIR476';
-  return (
-    <>
-      <SubLabel label="Preset" />
-      <OptRow>{([['auto', 'AUTO'], ['ham', 'HAM'], ['weather', 'WX'], ['sitor-b', 'SITOR-B']] as const).map(([k, l]) => (
-        <SegBtn key={k} label={l} active={presetKey === k} onPress={() => onChange({ ...RTTY_PRESETS[k] })} />
-      ))}</OptRow>
-      <SubLabel label="Shift (Hz)" />
-      <OptRow>{RTTY_SHIFTS.map(v => (
-        <SegBtn key={v} label={String(v)} active={man && s.shift === v} onPress={() => set({ shift: v })} />
-      ))}</OptRow>
-      <SubLabel label="Baud" />
-      {RTTY_BAUD_ROWS.map((row, i) => (
-        <OptRow key={i}>{row.map(v => (
-          <SegBtn key={v} label={String(v)} active={man && s.baud === v} onPress={() => set({ baud: v })} />
-        ))}</OptRow>
-      ))}
-      <SubLabel label="Encoding" />
-      <OptRow>{(['ITA2', 'ASCII', 'CCIR476'] as const).map(v => (
-        <SegBtn key={v} label={RTTY_ENCODING_LABELS[v]} active={man && s.encoding === v}
-                onPress={() => set({ encoding: v, ...(v === 'ASCII' && (s.stop ?? 1.5) === 1.5 ? { stop: 1 } : {}) })} />
-      ))}</OptRow>
-      {ascii && (<>
-        <SubLabel label="Data bits" />
-        <OptRow>{([7, 8] as const).map(v => (
-          <SegBtn key={v} label={String(v)} active={man && (s.dataBits ?? 7) === v} onPress={() => set({ dataBits: v })} />
-        ))}</OptRow>
-        <SubLabel label="Parity" />
-        <OptRow>{RTTY_PARITIES.map(([v, l]) => (
-          <SegBtn key={v} label={l} active={man && (s.parity ?? 'N') === v} onPress={() => set({ parity: v })} />
-        ))}</OptRow>
-      </>)}
-      {!sitor && (<>
-        <SubLabel label="Stop bits" />
-        <OptRow>{rttyStops(s.encoding).map(v => (
-          <SegBtn key={v} label={String(v)} active={man && (s.stop ?? (ascii ? 1 : 1.5)) === v} onPress={() => set({ stop: v })} />
-        ))}</OptRow>
-      </>)}
-      <OptRow>
-        <Btn label={s.inverted ? 'INVERT: ON' : 'INVERT: OFF'} active={s.inverted}
-             onPress={() => set({ inverted: !s.inverted })} />
-      </OptRow>
-      {s.encoding === 'ITA2' && (
-        <OptRow>
-          <Btn label={s.usos ? 'UNSHIFT ON SPACE: ON' : 'UNSHIFT ON SPACE: OFF'} active={!!s.usos}
-               onPress={() => set({ usos: !s.usos })} />
-        </OptRow>
-      )}
-    </>
-  );
-}
 
 // ── Main component ─────────────────────────────────────────────────────────────
 
@@ -1454,9 +1325,6 @@ function MenuSheetBody({
   const { width: winW, height: winH } = useWindowDimensions();
   const sheetInsets = useSafeAreaInsets();
   const isLandscape = winW > winH;
-  // Tablets (iPad) have the vertical room for the decoder panel + menu section
-  // in landscape; phones don't, so client decoders stay portrait-only there.
-  const isTablet = Math.min(winW, winH) >= TABLET_MIN_SIDE;
   const sheetH = Math.min(winH * 0.88, 700);
   // Inner dropdown scroll lists (search results, profile/DAB/colormap) carry a
   // fixed maxHeight that fits portrait but overflows the much shorter landscape
@@ -1819,7 +1687,6 @@ function MenuSheetBody({
             {/* NEARBY STATION / VTS skip relocated to FreqModal (§4.1) — it belongs with
                the frequency you're tuning, not in settings. */}
 
-
             {/* ── SPECTRUM / WATERFALL ───────────────────────────── */}
             <SectionLabel label="SPECTRUM / WATERFALL" icon="spectrum" />
             {/* Zoom row — flex:1 buttons so they share the width evenly and the
@@ -1853,7 +1720,6 @@ function MenuSheetBody({
               </BtnRow>
             )}
             </>)}
-
 
             {dispSettingsOpen && (
               <View style={styles.subPanel}>
@@ -2219,7 +2085,6 @@ function MenuSheetBody({
             )}
 
             {!dispSettingsOpen && !bookmarksOpen && !custOpen && (<>
-
 
             {/* SERVER MAPS relocated to ModeSelector (§4.4) — same "what's on this
                signal" family as the decoders. */}

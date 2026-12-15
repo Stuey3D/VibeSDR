@@ -455,7 +455,6 @@ export default function TunerScreen({ route, navigation }: Props) {
   // back, or the only way to see 65.8 again would be to find the storage key.
   const [dialCollapsed, setDialCollapsed] = useState(false);
   const fmLo = dialCollapsed ? FMDX_DIAL_VIEW_LO : fmLoFull;
-  const extended = fmLo < FMDX_DIAL_VIEW_LO;
   /** Clamp to what the RADIO can reach, not to what the dial happens to show —
    *  the dial can only learn to grow if we let the tune out of the band first.
    *  ★ With a declared range we clamp to THAT instead: there is no point letting
@@ -1974,7 +1973,6 @@ export default function TunerScreen({ route, navigation }: Props) {
   useEffect(() => { setEnBadge(!!vt && tefMains.on); }, [vt, tefMains.on]);
   useEffect(() => () => { setNrBadgeText(''); setEnBadge(false); }, []);
 
-  const ps = st?.ps?.trim() || (paused ? 'Paused' : connected ? '' : 'Connecting…');
 
   /* ★★ V12 TWO SERVERS AT ONCE — this screen's part (src/services/dualServer.ts), as SDRScreen's.
    *  ★ Its card facts — the frequency, the station — are copied into the pairing while it is in front. */
@@ -2043,7 +2041,6 @@ export default function TunerScreen({ route, navigation }: Props) {
     return { key: vtsKeyRef.current, name, nameShown, rt: rt || undefined, id: pi || undefined, idLabel: 'PI',
              kind: 'station-on', hold: true, badge: 'RDS', flag, logoUrl: logo ?? undefined, annunciators: ann };
   }, [st, logo]);
-  const sigNorm = Math.min(1, Math.max(0, (st?.sig ?? 0) / 70));
   /** ★★ 12-14 a VibeServer TEF's deck text + unit (the web's: Adaptive NR's SNR in SNR, else the S-reading; BLANK with no
    *  reading). FM-DX: null — its dBf, as before. */
   const tefDeck = useMemo<{ label: string; unit: MeterUnit } | null>(() => {
@@ -2987,7 +2984,6 @@ function OptToggle({ label, on, onPress, styles, navOn }: { label: string; on: b
     </TouchableOpacity>
   );
 }
-
 
 function makeStyles(t: ThemeTokens) {
   const F = t.font;

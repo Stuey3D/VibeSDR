@@ -661,7 +661,6 @@ function benchProfileBlocks(j: any): { head: string; lines: string[]; usb?: stri
   return out;
 }
 
-
 /* ★★★ beta96 the NEW-MODE rule lives in ../utils/newModes (the server's vibe_decoder_reach.h newModesState): a switch an
  *  update added stays OFF on a restricted or single-mode radio until the owner ticks it. docs/v12/NEW-MODES-OFF.md */
 export { newModeOff } from '../utils/newModes';
@@ -2648,8 +2647,6 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     return () => { cancelled = true; };
   }, [running]);
 
-
-
   /** ★★ FETCH THE SHORTWAVE SCHEDULE ON DEMAND. It already happens at start-up; this only makes
    *  it visible and repeatable, because a silent step is indistinguishable from a broken one —
    *  nobody could tell "no schedule" from "the phone had no signal that day".
@@ -2803,7 +2800,6 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   const mapIsmBands = bgReachNow.ismOk && bgCaps ? bgCaps.ismBands : [];
   const mapOffered = !!radio && keepFacts.avail.some((a) => a.hw);
   const mapLandOn = mapOffered && mapOn && mapChosen.length > 0;
-  const mapKeepOn = mapLandOn && mapKeep;
   const mapLost = mapOn && keepParse(mapModes).length > 0 && !mapChosen.length;
   /** Write the map; the ADS-B pair mirrors it (an older engine reads the same ADS-B landing). */
   const setMap = (on: boolean, modes: string, _keep?: boolean, which: KeepMap = mapWhich, bg: string = bgWhole) => {
@@ -4218,7 +4214,6 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                 you turn the listing off.
               </Text>
             ) : null}
-
 
             {/* Bookmarks. The server LEARNS stations from RDS as clients tune, so the
                 list grows on its own — which means it also needs a way to be emptied,
@@ -6782,7 +6777,6 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     const tones = (t === 'server' ? serverSecs : radioSecs).filter((s) => !!s.body).map((s) => redOf(s).tone);
     return tones.includes('red') ? 'red' : tones.includes('amber') ? 'amber' : 'green';
   };
-
 
   // ── Config view ───────────────────────────────────────────────────────────
   return (

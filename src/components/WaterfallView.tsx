@@ -757,7 +757,6 @@ function WaterfallView({
   // same points/sec scroll regardless of orientation.
   const rows      = Math.min(1024, Math.max(64, Math.round(wfH)));   // cap the ring memory/copy cost
   const wfRenderH = wfH + Math.ceil(wfH / rows) + 2; // hide bottom-edge judder
-  const rowH      = wfRenderH / rows;
   /* ★★ A ROW IS A WHOLE NUMBER OF DEVICE PIXELS (2026-10-13, Galaxy Tab A9: "a little shimmer on the waterfall … UberSDR
    *  also has it in their webclient in GPU mode"). One row per POINT is 1.33 device px on the Tab (213 dpi), so rows came
    *  out 1, 1, 2, 1, 1, 2 … px tall — and as the waterfall scrolls every row changes height as it crosses the pattern:
@@ -1224,7 +1223,6 @@ function WaterfallView({
   const SPEC_PX_STEP = 2;
   const peakPtsPool = useRef<{ x: number; y: number }[]>([]);
 
-
   // Keep the worklet's view of the layout current.
   useEffect(() => {
     uSpecW.value = width; uSpecTop.value = wfTop; uSpecHt.value = specH;
@@ -1516,7 +1514,6 @@ function WaterfallView({
    *  display links ask for what they always did (worklets' 60–120 on ProMotion) under the FRAME RATE cap, and the pacing
    *  is the one that was right before: whole rows on the display's beat at rest, the 120 Hz gesture mode while
    *  interacting. The native setSteadyRefresh stays, unused. */
-
 
   /** Build the waterfall texture from the ring as it stands and hand it to the shader. */
   const publishRing = useCallback(() => {

@@ -61,37 +61,6 @@ export interface ThemeTokens {
   sectionColor:    string;
 }
 
-// ── Amber theme — from [data-theme="amber"] in mockup ─────────────────────────
-const AMBER: ThemeTokens = {
-  name:           'amber',
-  font:           'Nixie One',
-  fontBold:       'Nixie One',   // Nixie One has no separate bold file; weight handled by fontWeight
-  barBg:          'rgba(10,8,4,0.84)',
-  barBorder:      'rgba(255,160,0,0.22)',
-  barInnerGlow:   'rgba(255,160,0,0.07)',
-  btnBg:          'rgba(20,10,0,0.75)',
-  pillBg:         'rgb(20,10,0)',
-  btnBorder:      'rgba(255,160,0,0.35)',
-  btnText:        '#ffb833',
-  btnActiveBg:    'rgba(255,200,0,0.10)',
-  btnActiveBdr:   'rgba(255,229,102,0.55)',
-  btnActiveText:  '#ffe566',
-  freqColor:      '#ffb833',
-  freqGlowColor:  '#ffaa00',
-  unitColor:      '#886600',
-  freqSize:       26,
-  freqWidth:      148,
-  modeColor:      '#ffb833',
-  modeSize:       14,
-  modeLs:         1.5,
-  snrColor:       'rgba(255,160,0,0.50)',
-  btnSize:        13,
-  clockColor:     'rgba(255,160,0,0.25)',
-  notifTxtColor:  '#ffb833',
-  notifBorder:    'rgba(255,160,0,0.45)',
-  sectionColor:   'rgba(255,160,0,0.50)',
-};
-
 // ── White theme — from [data-theme="white"] in mockup ─────────────────────────
 const WHITE: ThemeTokens = {
   name:           'white',

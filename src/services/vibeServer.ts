@@ -753,8 +753,6 @@ export async function publishStations(): Promise<void> {
 // and the decoded RDS name. It has no storage of its own, so the app persists them,
 // exactly as it does the station list.
 
-const BM_KEY = 'vs_learned_bookmarks';
-
 /**
  * Bookmark persistence now lives in the SHIM (setBookmarksPath), not here.
  *
@@ -1479,11 +1477,6 @@ export type VibeRadio = {
 };
 
 export type VibeDirectory = { name: string; radios: VibeRadio[] };
-
-const asRanges = (v: any): [number, number][] =>
-  Array.isArray(v) ? v.filter(r => Array.isArray(r) && r.length >= 2)
-                      .map(r => [Number(r[0]), Number(r[1])] as [number, number])
-                   : [];
 
 /** The base URL for one radio behind a front door.
  *  ★ Everything in the client appends to its base URL, so addressing a radio is entirely a matter

@@ -35,9 +35,7 @@ import { BlurView } from 'expo-blur';
 import SectionIcon from './SectionIcon';
 import {
   Canvas,
-  Group,
   LinearGradient,
-  Path,
   Rect,
   Skia,
   vec,
@@ -553,10 +551,6 @@ function Unit({ id, onUnit, gap = 0, children }:
 const SHRINK_PATH = Skia.Path.MakeFromSVGString('M3 3l5 5M8 4.5V8H4.5M17 3l-5 5M12 4.5V8h3.5M3 17l5-5M8 15.5V12H4.5M17 17l-5-5M12 15.5V12h3.5')!;
 const EXPAND_PATH = Skia.Path.MakeFromSVGString('M8 8L3 3M3 6.5V3h3.5M12 8l5-5M17 6.5V3h-3.5M8 12l-5 5M3 13.5V17h3.5M12 12l5 5M17 13.5V17h-3.5')!;
 const CHAT_PATH   = Skia.Path.MakeFromSVGString('M3 4.5A1.5 1.5 0 0 1 4.5 3h11A1.5 1.5 0 0 1 17 4.5v8A1.5 1.5 0 0 1 15.5 14H7l-4 3V4.5Z')!;
-const SHARE_LINES = Skia.Path.MakeFromSVGString('M13.3 5L6.7 9M13.3 15L6.7 11')!;
-const SHARE_C1    = Skia.Path.MakeFromSVGString('M15 4m-1.8 0a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0')!;
-const SHARE_C2    = Skia.Path.MakeFromSVGString('M15 16m-1.8 0a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0')!;
-const SHARE_C3    = Skia.Path.MakeFromSVGString('M5 10m-1.8 0a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0')!;
 // Speaker: cone body (fill) + two concentric sound-wave arcs (authored 20×20)
 const SPEAKER_BODY = Skia.Path.MakeFromSVGString('M3 8H6L10 4V16L6 12H3Z')!;
 const SPEAKER_W1   = Skia.Path.MakeFromSVGString('M12.5 8a3 3 0 0 1 0 4')!;
@@ -2148,22 +2142,6 @@ function Cog({ size, progress }: { size: number; progress?: SharedValue<number> 
 
 // ── Share icon canvas ─────────────────────────────────────────────────────────
 
-function ShareIcon({ size, color }: { size: number; color: string }) {
-  // Paths are authored in a 20×20 space — scale to the canvas, otherwise
-  // small buttons (SE landscape) clip the icon edges
-  const k = size / 20;
-  return (
-    <Canvas pointerEvents="none" style={{ width: size, height: size }}>
-      <Group transform={[{ scale: k }]}>
-        <Path path={SHARE_LINES} color={color} strokeWidth={1.6 / k} style="stroke" strokeCap="round" />
-        <Path path={SHARE_C1}    color={color} strokeWidth={1.6 / k} style="stroke" />
-        <Path path={SHARE_C2}    color={color} strokeWidth={1.6 / k} style="stroke" />
-        <Path path={SHARE_C3}    color={color} strokeWidth={1.6 / k} style="stroke" />
-      </Group>
-    </Canvas>
-  );
-}
-
 function ChatIcon({ size, progress, legend }: { size: number; progress?: SharedValue<number>; legend?: typeof LAMP_OFF_LEGEND }) {
   return <DomeIcon size={size} k={size / 20} strokes={CHAT_STROKES} progress={progress} legend={legend} />;
 }
@@ -2360,7 +2338,6 @@ function PortraitBar({ freqStr, unit, chanTag, chanMain, modeLabel, snrText, con
   const DRUM_H     = s.r(60);
   const ROW_GAP    = s.r(7);
   const COL_GAP    = s.r(8);
-  const BAR_PAD_H  = s.r(12);
   // ★ Silver/black keys sit in the mockup's 58 pt slot with a 54 pt cap (§4.1, bar meter); the
   //   default key stays today's 44 pt minimum (a11y minimum touch target — was 36, misses).
   const isCap      = ct.dome.look === 'cap';

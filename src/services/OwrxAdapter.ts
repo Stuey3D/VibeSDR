@@ -19,18 +19,9 @@ import type { SDRMode, SDRStatus } from './UberSDRClient';
 import type {
   SDRBackend, BackendCallbacks, BackendCapabilities, BackendKind, ProfileInfo, Aircraft,
 } from './SDRBackend';
-import { NativeModules } from 'react-native';
 import { decodeOwrxFftFrame, OwrxAudioDecoder } from './owrxAdpcm';
 import { USER_AGENT } from '../constants/version';
 import { guard, noteFault, msgKind } from './faultLog';
-
-const Vibe = NativeModules.VibePowerModule as {
-  startExternalAudio?: (rate: number, pauseMode?: string) => void;
-  pushExternalPcm?: (b64: string, rate: number, channels: number) => void;
-  /** ★ Widen the player's cushion for a decoder that emits in blocks. 0 = analogue default. */
-  setAudioBurstDepth?: (ms: number) => void;
-  stopExternalAudio?: () => void;
-} | undefined;
 
 import { bytesToBase64 } from './base64';   // ★ the shared pair-table encoder
 import { ExtAudioOut } from './extAudioOut';   // ★ V12 two servers: main player or second voice

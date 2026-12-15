@@ -517,14 +517,6 @@ function decodeEye(src: string, want: number): Uint8Array | null {
   return o >= want ? out : null;
 }
 
-/** The three component colours — cool end on purpose: this panel already speaks green/amber/red
- *  for QUALITY and its chrome is amber, so a warm trace would read as a verdict. */
-const EYE_COLOURS: Array<[number, number, number]> = [
-  [ 80, 230, 255],   // pilot  — cyan
-  [255,  90, 210],   // stereo — magenta
-  [150, 165, 255],   // RDS    — blue-lavender: violet at 170,110 vanished into the magenta (Stuart, 2026-09-14)
-];
-
 /** ★★★ SCOPE VIEW — three boxes, one per component, each band drawn ALONE from its own grid in
  *  the colour of the panel's verdict for it (the web's drawMpxEye, ported 2026-09-14 after the
  *  app was found still on the overlaid composite: "wrong scope in the app"). Nothing is

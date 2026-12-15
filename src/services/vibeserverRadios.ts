@@ -274,11 +274,6 @@ export function describeRadio(r: VibeRadio): string {
  *    room. These are the wrist's, where the budget is a ~128 px row.
  * ──────────────────────────────────────────────────────────────────────────── */
 
-/** A frequency, as short as it can be said without lying. */
-function shortHz(hz: number): string {
-  const [n, u] = hzParts(hz);
-  return n + u;
-}
 function hzParts(hz: number): [string, string] {
   if (!isFinite(hz) || hz <= 0) return ['?', ''];
   if (hz < 1e6) return [trim(hz / 1e3), 'kHz'];
