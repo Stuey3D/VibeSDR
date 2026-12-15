@@ -427,6 +427,10 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
 
   // ── the slower layers: shapes, trails, arcs (items change), rings (the view moves), range (data / prefs) ──
   const shapesLast = useRef<{ sig: string; v: ReturnType<typeof shapeFeatures> } | null>(null);
+  /* ★★ 12-15 the shapes only see the zoom through their minZoom (shapeFeatures): they are made again when the zoom crosses
+   *  one, not after every settled pan — 900 sea areas cost ~4 ms of building + signature on each (bench_native_maps.ts) */
+  const shapeMinZ = useMemo(() => [...new Set(rest.map((i) => Number((i._sh as { minZoom?: unknown } | undefined)?.minZoom)).filter((z) => Number.isFinite(z)))], [rest]);
+  const shapeZoomKey = shapeMinZ.filter((mz) => (view.current?.zoom ?? 3) < mz - 1).join(',');
   const shapes = useMemo(() => {
     const v = shapeFeatures(rest, sel, view.current?.zoom ?? 3);
     const sig = fcSig(v.fills, 1e-6) + '|' + fcSig(v.lines, 1e-6) + '|' + fcSig(v.points, 1e-6);
@@ -434,7 +438,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
     if (last && last.sig === sig) return last.v;
     shapesLast.current = { sig, v };
     return v;
-  }, [rest, sel, viewTick]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rest, sel, shapeZoomKey]);   // eslint-disable-line react-hooks/exhaustive-deps
   // ★★ 12-14 kept when unchanged, like the shapes (see the night's note): rebuilt per data batch, sent only on a change
   const keepSame = <T extends { features: any[] },>(ref: { current: { sig: string; v: T } | null }, v: T): T => {
     const sig = fcSig(v, 1e-6), last = ref.current;
