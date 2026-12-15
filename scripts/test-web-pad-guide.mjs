@@ -3,7 +3,8 @@
 // web/client/src/padGuide.ts, src/utils/padGuide.ts), in a real (headless, MUTED) browser against the real vibeserver
 // and a fake radio. The pad is SIMULATED, as in test-web-gamepad.mjs.
 //
-//  SELECT opens the guide and SELECT closes it; back closes it (○ on two sticks, L on buttons); it opens on the layout
+//  ★ 12-11 (487a6c546, Stuart): SELECT is FINE now — the guide is opened from MENU (its CONTROLLER GUIDE key), and SELECT
+//  still CLOSES an open guide so nobody is stuck in it. The menu key opens the guide and SELECT closes it; back closes it (○ on two sticks, L on buttons); it opens on the layout
 //  in use and follows a HOLD START switch while open; the D-pad left / right moves between the tabs; the menu's
 //  CONTROLLER GUIDE key opens it; the layout follows the WINDOW (three columns with leader lines, then the pad over a
 //  list with no lines). SHOTS=<dir> also saves screenshots at each window size, for a look.
@@ -103,6 +104,8 @@ const size = (p, width, height) => p.call("Emulation.setDeviceMetricsOverride", 
 const isOpen = (p) => p.js(`document.getElementById("padGuide").classList.contains("open")`);
 const tab = (p) => p.js(`document.querySelector("#pgTabs button.on")?.dataset.g || ""`);
 const title = (p) => p.js(`document.getElementById("pgTitle").textContent`);
+/** ★ the guide lives in MENU since 487a6c546 (SELECT = FINE): open it with the menu's CONTROLLER GUIDE key */
+const openGuide = async (p) => { await p.js(`document.getElementById("padGuide").classList.contains("open") || document.getElementById("btnPadGuide").click(); 1`); };
 const lineCount = (p) => p.js(`((document.querySelector("#pgLines path")?.getAttribute("d") || "").match(/M/g) || []).length`);
 
 try {
@@ -118,15 +121,20 @@ try {
   await sleep(300);
   await size(p, 1200, 900);
 
-  // ── SELECT opens it, on the layout in use (a two-stick pad) ──
+  // ── the menu key opens it, on the layout in use (a two-stick pad); SELECT does not (FINE since 487a6c546) ──
   ok(!(await isOpen(p)), "the guide starts closed");
   await press(p, 8);
-  ok(await p.until(`document.getElementById("padGuide").classList.contains("open")`, 3000), "SELECT opens the controller guide");
+  await sleep(400);
+  ok(!(await isOpen(p)), "SELECT with the guide closed does not open it (SELECT = FINE since 487a6c546; the guide is in MENU)");
+  await press(p, 8);                                                   // FINE back as it was
+  await openGuide(p);
+  ok(await p.until(`document.getElementById("padGuide").classList.contains("open")`, 3000), "the menu's CONTROLLER GUIDE key opens the controller guide");
   ok((await tab(p)) === "sticks" && (await title(p)) === "TWO ANALOGUE STICKS", "…on the TWO STICKS tab (the pad in use has two sticks)");
   await sleep(400);
   ok(await p.js(`document.getElementById("pgGuide").classList.contains("pgCols3")`), "wide window: three columns");
-  // ★ 8 since 769c4a844 (V12 VFO A/B): TOP BUTTON — VFO A ↔ B joined the TWO STICKS labels (src/utils/padGuide.ts).
-  ok((await lineCount(p)) === 8, `…with a leader line to each of the 8 labels (${await lineCount(p)})`);
+  // ★ 8 since 769c4a844 (V12 VFO A/B): TOP BUTTON — VFO A ↔ B joined the TWO STICKS labels (src/utils/padGuide.ts);
+  //   10 since dc9cdea39 (11-30, the lists in pages): L — PAGE BACK and R — PAGE ON.
+  ok((await lineCount(p)) === 10, `…with a leader line to each of the 10 labels (${await lineCount(p)})`);
   ok(await p.js(`document.querySelectorAll("#pgPad svg circle").length > 10 && !!document.querySelector(".pgLab.back")`), "the drawing and the labels are there, BACK coloured as back");
   await shot(p, "1200x900-sticks");
   // A line ends beside its number: check the first one lands within a few px of the number's edge.
@@ -154,22 +162,22 @@ try {
   // ── SELECT closes it; BACK closes it ──
   await press(p, 8);
   ok(await p.until(`!document.getElementById("padGuide").classList.contains("open")`, 3000), "SELECT again closes it");
-  await press(p, 8);
-  ok(await p.until(`document.getElementById("padGuide").classList.contains("open")`, 3000), "SELECT opens it again");
+  await openGuide(p);
+  ok(await p.until(`document.getElementById("padGuide").classList.contains("open")`, 3000), "the menu key opens it again");
   await press(p, 1);
   ok(await p.until(`!document.getElementById("padGuide").classList.contains("open")`, 3000), "BACK (○) closes it");
   ok(Math.abs((await freq(p)) - f0) < 1e-6, "…and none of that tuned the radio");
 
   // ── HOLD START while it is open: the tab follows the switch ──
-  await press(p, 8);
+  await openGuide(p);
   await p.until(`document.getElementById("padGuide").classList.contains("open")`, 3000);
   await hold(p, 9, 1200);
   ok(await p.until(`document.querySelector("#pgTabs button.on")?.dataset.g === "buttons"`, 3000), "HOLD START with the guide open: it follows to BUTTONS");
   await press(p, 4);                                                   // now L1 = back
   ok(await p.until(`!document.getElementById("padGuide").classList.contains("open")`, 3000), "…and back is now L, which closes it");
-  await press(p, 8);
+  await openGuide(p);
   ok(await p.until(`document.getElementById("padGuide").classList.contains("open")`, 3000) && (await tab(p)) === "buttons",
-     "SELECT now opens it on BUTTONS (the layout in use)");
+     "the menu key now opens it on BUTTONS (the layout in use)");
   await press(p, 8);
   await p.until(`!document.getElementById("padGuide").classList.contains("open")`, 3000);
 
@@ -187,14 +195,14 @@ try {
 
   // ── The layout follows the window ──
   await hold(p, 9, 1200);                                              // back to two sticks
-  await press(p, 8);
+  await openGuide(p);
   await p.until(`document.getElementById("padGuide").classList.contains("open")`, 3000);
   for (const [w, h, cls] of [[844, 390, "pgCols2"], [390, 844, "pgCols1"], [700, 900, "pgCols2"], [1440, 900, "pgCols3"]]) {
     await size(p, w, h);
     await sleep(400);
     const got = await p.js(`["pgCols1","pgCols2","pgCols3"].find(c => document.getElementById("pgGuide").classList.contains(c))`);
     const lines = await lineCount(p);
-    ok(got === cls && (cls === "pgCols3" ? lines === 8 : lines === 0), `${w}×${h}: ${cls}${cls === "pgCols3" ? ", with lines" : ", no leader lines"} (${got}, ${lines} lines)`);
+    ok(got === cls && (cls === "pgCols3" ? lines === 10 : lines === 0), `${w}×${h}: ${cls}${cls === "pgCols3" ? ", with lines" : ", no leader lines"} (${got}, ${lines} lines)`);
     ok(await p.js(`document.documentElement.scrollWidth <= innerWidth && document.getElementById("padGuide").scrollWidth <= document.getElementById("padGuide").clientWidth + 1`),
        `${w}×${h}: nothing runs off sideways`);
     await shot(p, `${w}x${h}-sticks`);
