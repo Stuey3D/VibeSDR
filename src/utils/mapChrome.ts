@@ -187,8 +187,14 @@ export function itemCardArea(g: ChromeGeom, o: { winW: number; winH: number; ins
   const right = Math.max(o.insets.right, ...rightCol.map((b) => o.winW - b.x)) + gap;
   // ★ the LIST at the foot: a full-width drawer, or one under the card's column, holds the card above it
   const listUnder = o.listShown && !g.list.side && (o.listW >= o.winW - right - 40);
-  const bottom = Math.max(o.insets.bottom, o.brTop, listUnder ? g.list.bottom + o.listH : 0) + gap;   // b102: the drawer stands on the bottom inset
-  return { top: corner + gap, right, bottom, left };
+  //   ★★ 12-15 (Stuart, Mac amateur map on 686: the station card still covered the LIST) a drawer at the foot that does NOT
+  //   span the card's column (the wide map's left-hand LIST, part height) is walled too: the card starts right of it when
+  //   there is room for a card there (≥ 220 pt), else it stands above it
+  const listBeside = o.listShown && !g.list.side && !listUnder && o.listW > 0;
+  const besideLeft = listBeside ? g.list.x + o.listW + gap : 0;
+  const fitsRight = listBeside && o.winW - Math.max(left, besideLeft) - right >= 220 * o.k;
+  const bottom = Math.max(o.insets.bottom, o.brTop, listUnder || (listBeside && !fitsRight) ? g.list.bottom + o.listH : 0) + gap;   // b102: the drawer stands on the bottom inset
+  return { top: corner + gap, right, bottom, left: fitsRight ? Math.max(left, besideLeft) : left };
 }
 
 /** ★★★ THE LAYOUT, from the window and the real insets. */
