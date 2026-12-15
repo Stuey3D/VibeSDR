@@ -88,7 +88,9 @@ for (const g of ['XK( QJ+ (Z KN VBT', 'R3( E (FQ + AR', '=( KN', 'KN', 'AR', '( 
 {
   const web = readFileSync(new URL('../web/client/index.html', import.meta.url), 'utf8');
   ok(/data-enc="ITA2">ITA2 5-BIT</.test(web) && /data-enc="ASCII">ASCII 7\/8-BIT</.test(web), 'web: ITA2 5-BIT / ASCII 7/8-BIT keys');
-  for (const f of ['MenuSheet', 'ModeSelector']) {
+  // ★ MenuSheet's RttySettingsRows was never drawn (orphaned) and went in the dead-code pass (984abcdf7, 12-15):
+  //   the app's RTTY settings live in ModeSelector only.
+  for (const f of ['ModeSelector']) {
     const t = readFileSync(new URL(`../src/components/${f}.tsx`, import.meta.url), 'utf8');
     ok(/label=\{RTTY_ENCODING_LABELS\[v\]\}/.test(t), `app ${f}: the encoding keys from RTTY_ENCODING_LABELS`);
   }
