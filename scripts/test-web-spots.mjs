@@ -381,13 +381,17 @@ try {
         if (onScreen > 0 && drawn.length >= onScreen) break;
         await sleep(250);
       }
-      ok(onScreen >= 3 && drawn.length >= onScreen && drawn.every((l) => Object.values(STYLE).some((st) => st.letter === l)),
+      ok(onScreen >= 3 && drawn.length >= onScreen && drawn.every((l) => Object.values(STYLE).some((st) => st.letter === l) || /^\d+k?$/.test(String(l))),   // ★ or a cluster's count (d53dd6d66)
          `map #${round}: GPU map: a letter is DRAWN on every circle in view (${drawn.length} letters on ${onScreen} circles: ${[...new Set(drawn)].join(' ')})`);
       // ★ The circles as DRAWN (the source's private _data is not a stable shape across MapLibre versions; this check had
       //   never run until the GPU map came up in this test, and failed on it).
       const feats = JSON.parse(await mev(`JSON.stringify(vm.map.queryRenderedFeatures({ layers: ['lc-circles'] }).map(f => [f.properties.fillColor, f.properties.label, f.properties.labelColor]))`) || '[]');
-      ok(feats.length >= 3 && feats.every(([c, l]) => Object.values(STYLE).some((st) => st.colour === String(c).toUpperCase() && st.letter === l)),
-         `map #${round}: GPU map: every circle carries its mode's fill and letter (${feats.map((f) => f.join('/')).join(' ')})`);
+      // ★★ 12-12 (d53dd6d66, Stuart): spots close together gather into a numbered CLUSTER badge below zoom 7 (digiMapShared
+      //    digiClusterStyle: fill #ece6d2, the count as its label) — a badge is not a mode's circle; every other circle is.
+      const isCluster = ([c, l]) => String(c).toUpperCase() === '#ECE6D2' && /^\d+k?$/.test(String(l));
+      const modeFeats = feats.filter((f) => !isCluster(f));
+      ok(modeFeats.length >= 3 && modeFeats.every(([c, l]) => Object.values(STYLE).some((st) => st.colour === String(c).toUpperCase() && st.letter === l)),
+         `map #${round}: GPU map: every circle carries its mode's fill and letter, cluster badges aside (${feats.map((f) => f.join('/')).join(' ')})`);
     } else {
       const ls = JSON.parse(await mev(`JSON.stringify([...document.querySelectorAll('.mkl b')].map(b => [b.textContent, getComputedStyle(b).color]))`) || '[]');
       ok(ls.length >= 3 && ls.every(([l]) => Object.values(STYLE).some((st) => st.letter === l)), `map #${round}: Leaflet fallback: each marker carries its mode's letter (${ls.map((x) => x[0]).join(' ')})`);
