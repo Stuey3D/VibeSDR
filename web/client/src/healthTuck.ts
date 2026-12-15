@@ -188,5 +188,3 @@ export function healthTuckLevel(worst: number, colour: string): void {
   apply();
 }
 
-/** For the tests: the state as a string. */
-export function healthTuckState(): string { return `${pref}/${boxOpen ? 'box' : 'nobox'}/${hot ? 'hot' : 'cool'}`; }

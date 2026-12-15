@@ -21,23 +21,8 @@ export function avStatus(r: AvReport | null): string {
     + (avAppsText(r) ? ` · ${avAppsText(r)}` : '')
     + avGainText(r) + (r.dropped ? ' · fell behind' : '');
 }
-export function avRows(r: AvReport | null): string {
-  if (!r) return '<div class="trkEmpty">Taking the receiver to the aircraft datalink…</div>';
-  if (!r.aircraft.length) return `<div class="trkEmpty">Listening on every ${esc(r.bandName)} channel. Aircraft appear here as they are heard — ACARS and VDL2 are bursts, so a quiet minute is normal; a receiver near an airport or under a flight path hears the most.</div>`;
-  return r.aircraft.map((a, i) => {
-    const second = esc(avDetail(a));
-    const body = a.text ? `<small class="avText">${esc(a.text)}</small>` : '';
-    return `<div class="trkRow${a.lat == null ? ' nopos' : ''}" role="button" tabindex="0" data-key="${esc(avKey(a, i))}">`
-      + `<span class="id"><b>${esc(avLine(a))}</b><small>${second}</small>${body}</span>`
-      + `<span class="sp">${esc(avAge(a.age))}</span><span class="rg">${a.lat == null ? '<span class="dim">no position</span>' : ''}</span></div>`;
-  }).join('');
-}
 /** The map's items: the aircraft that reported a position. */
 export function avItems(r: AvReport | null): Array<AvAircraft & { key: string }> {
   if (!r) return [];
   return r.aircraft.map((a, i) => ({ ...a, key: avKey(a, i) })).filter((a) => a.lat != null && a.lon != null);
-}
-/** The top bar's band control (TrackView ranges). */
-export function avRanges(bands: AvBand[]): Array<{ id: string; label: string; words: string }> {
-  return bands.map((b) => ({ id: b.id, label: b.name, words: `${b.name}: ${b.region}` }));
 }

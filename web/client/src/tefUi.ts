@@ -131,7 +131,6 @@ export function parseTefRds(m: Record<string, unknown>): TefRds {
   };
 }
 
-
 // ── state ───────────────────────────────────────────────────────────────────────────────────
 let host: TefHost | null = null;
 let tefLogoWant = '';   // the logo URL last asked for (the <img>'s own src is the resolved form)
@@ -917,8 +916,6 @@ export function tefStereoLit(pilot: boolean): boolean {
 }
 let pilotNow = false;
 function stLight() { document.getElementById('mStereo')?.classList.toggle('on', tefStereoLit(pilotNow)); }
-/** The programme is reaching us in stereo (measured) — the ST chip's second witness. */
-export function tefAudioStereo(): boolean { return audioStereo; }
 function drawSa(now: number, dt: number) {
   if (!sa || sa.style.display === 'none' || !host) return;
   const an = host.analysers();

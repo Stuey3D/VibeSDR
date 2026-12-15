@@ -60,7 +60,6 @@ const ZOOM_EVERY = 380;       // ms between zoom steps while the right stick is 
 const MIN_Z = 1, MAX_Z = 12, START_Z = 8;
 
 let openNow = false;
-export function mapPickOpen(): boolean { return openNow; }
 
 function injectStyle() {
   if (document.getElementById('hhMapStyle')) return;

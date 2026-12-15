@@ -108,8 +108,3 @@ export function heartbeat(everyMs: number, fn: () => void): () => void {
   };
 }
 
-/** Which clock is running (tests and the diagnostics): 'worker', 'window', or '' when nothing subscribes. */
-export function heartbeatClock(): 'worker' | 'window' | '' {
-  if (!subs.size) return '';
-  return worker && ticking ? 'worker' : fallback !== null ? 'window' : '';
-}

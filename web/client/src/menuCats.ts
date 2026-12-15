@@ -135,9 +135,6 @@ export function addMenuCat(id: string, title: string, before: Node | null): HTML
 /** The body of category `id` (null if there is none). */
 export function menuCatBody(id: string): HTMLElement | null { return cats.find((c) => c.id === id)?.body ?? null; }
 
-/** Which category is open ('' = none). */
-export function openMenuCat(): string { return openId; }
-
 /** Open category `id` (folding the others), or fold everything with ''. Remembered like a press. */
 export function setMenuCat(id: string) { setOpen(id, true); }
 
