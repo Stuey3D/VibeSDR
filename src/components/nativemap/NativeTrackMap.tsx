@@ -19,11 +19,10 @@
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { Image, NativeModules, PixelRatio, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { PixelRatio, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Camera, GeoJSONSource, Images, Layer, Map as MLMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
 import type { TrackItem } from '../../services/tracks';
 import type { AdsbMapPrefs } from '../../services/adsbTypes';
-import { ensureMapglPack, mapglDir, bundlePackUris } from '../../services/mapglPack';
 import { nightRing, prepareNativeStyle } from '../../mapkit/nativeMapStyle';
 import {
   adsb, EMPTY_FC, ingestAircraft, aircraftFeatures, acImageSvg, acTrail, acCardModel, acWhere, tones, itemFeatures, shapeFeatures,
@@ -40,15 +39,7 @@ import { acRaster, assetAsData, itemRaster, svgRaster } from './iconRaster';
 import HtmlCard, { cardTitle, cardWords } from './HtmlCard';
 import AcPopup from './AcPopup';
 
-const STYLE_SRC = require('../../../assets/mapgl/vibemap-style.json');
-/** ★ the basemap's own SDF glyphs (the airports, heliports, ports) — the ones vibemapgl.js registers on the web map */
-//   ★ drawn at 2 px a point, as the web adds them (pixelRatio 2) — a plain require would read them as 1x, twice the size
-const at2x = (m: number) => ({ source: { uri: Image.resolveAssetSource(m).uri, scale: 2 }, sdf: true });
-const BASE_ICONS: Record<string, { source: unknown; sdf: boolean }> = {
-  'vs-airport': at2x(require('../../../assets/mapgl/icons/vs-airport.png')),
-  'vs-heli': at2x(require('../../../assets/mapgl/icons/vs-heli.png')),
-  'vs-port': at2x(require('../../../assets/mapgl/icons/vs-port.png')),
-};
+import { BASE_ICONS, STYLE_SRC, resolveUrls, type Urls } from './basemap';
 
 export interface NativeTrackHandle { call: (fn: string, ...args: unknown[]) => void }
 export type NativeAirSeaHandle = NativeTrackHandle;
@@ -79,22 +70,6 @@ export interface NativeTrackProps {
   onReady?: () => void;
   /** the first seconds' frames say this device struggles — the host steps the tier down once */
   onSlow: () => void;
-}
-
-interface Urls { basic: string; relief: string | null; runways: string | null; glyphs: string }
-async function resolveUrls(): Promise<Urls> {
-  if (Platform.OS === 'android') {
-    const mod = NativeModules.VibePowerModule as { mapglBundleDir?: () => Promise<string> } | undefined;
-    if (!mod?.mapglBundleDir) throw new Error('no map bundle');
-    const abs = (await mod.mapglBundleDir()).replace(/\/+$/, '');
-    return { basic: 'pmtiles://asset://mapgl/vibemap-basic.pmtiles', relief: 'pmtiles://asset://mapgl/vibemap-relief.pmtiles',
-             runways: 'pmtiles://asset://mapgl/vibemap-runways.pmtiles', glyphs: 'file://' + abs + '/fonts/{fontstack}/{range}.pbf' };
-  }
-  await ensureMapglPack();
-  const packs = bundlePackUris();
-  const u = (n: string) => { const p = packs.get(n); if (!p) throw new Error('no pack ' + n); return 'pmtiles://' + (p.startsWith('file://') ? p : 'file://' + p); };
-  const docs = mapglDir().uri.replace(/\/+$/, '');
-  return { basic: u('vibemap-basic.pmtiles'), relief: u('vibemap-relief.pmtiles'), runways: u('vibemap-runways.pmtiles'), glyphs: docs + '/fonts/{fontstack}/{range}.pbf' };
 }
 
 const HYST = { slack: 0.3, inHyst: 0.6, inHold: 4000, centreFrac: 0.12, centreHold: 3000, minGap: 1500 };   // mapAutoFit.ts AUTOFIT_HYST
