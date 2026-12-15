@@ -21,6 +21,7 @@
 //   {"type":"hfdl_status","data":{"msgs":N,"bursts":N,"detections":N}}   at most every 2 s, when it changed
 #pragma once
 #include "vibe_avi_service.h"
+#include "vibe_hfdl_systable.h"
 #include "vibedsp/vibedsp.h"
 
 #include <chrono>
@@ -126,8 +127,13 @@ private:
         lastIq_ = &dm == dmIq_.get();
         if (dial_) dm.setChannel(0, dial_());
         const double now = nowS();
+        /* ★★ hfdl-systable (Stuart 12-13): what the ground stations say about the frequency list — the squitter's table
+         *  version and in-use masks, and the system table itself — into the server's one store (vibe_hfdl_systable.h), which
+         *  takes up a newer table only when it is complete, frame-checked and named by the squitters. */
+        if (!dm.spduSink) dm.spduSink = [](const uint8_t* b, size_t n, int, double, double) { vibehfdl::systable::store().onSquitter(b, n, nowS()); };
         dm.feed(y, k, [&](const vibehfdl::Message& m) {
             ++msgs_;
+            if (!m.raw.empty()) vibehfdl::systable::store().onPdu(m.raw.data(), m.raw.size(), now, m.hz);
             if (serverRate_) vibeavshare::hfdlCounter().heard((int64_t)(now * 1000));   // ★★ b101 the server's HFDL msg/min
             tr_.addHfdl(m, now);
             if (out_.text) out_.text(line(m) + "\n");

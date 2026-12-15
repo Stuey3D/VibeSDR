@@ -6,7 +6,8 @@
 //     ID 12 is out of service (no name: it shows as its number).
 //   • Position: the public coordinates of each site's town, rounded to 0.1° (display only, never used for maths).
 //     The authoritative positions and the complete frequency lists are the network's own system table (HFNPDU 0xD0);
-//     none has been captured yet, so no frequency table lives here — see docs/v12/CLEAN-FINAL.md for how to build one.
+//     none has been captured yet. The frequency table in use (v52, or a newer one learnt from the air) and the squitter
+//     that names its version live in vibe_hfdl_systable.h (hfdl-systable 12-13).
 //   • Active frequencies (kHz, USB dial; the carrier is 1440 Hz above — ITU-R M.1458): what the airframes.io API
 //     listed as active on the fetch date — a SNAPSHOT that changes through the day, kept for information only.
 #pragma once

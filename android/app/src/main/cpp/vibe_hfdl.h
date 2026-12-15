@@ -210,6 +210,7 @@ struct Message {
     std::string flight;
     double lat = NAN, lon = NAN;
     int assignedId = -1;               ///< a logon confirm's (uplink): the aircraft ID the ground station gave this ICAO
+    std::vector<uint8_t> raw;          ///< a system table HFNPDU (0xD0) only: its bytes from the 0xFF (vibe_hfdl_systable.h)
     bool hasAcars = false, acarsCrcOk = false;
     vibeacars::Block acars;
     // the burst
@@ -247,6 +248,7 @@ inline int lpduOwnLen(int type) {
 inline void parseHfnpdu(const uint8_t* h, size_t n, Message& m) {
     if (n < 2 || h[0] != 0xFF) return;
     m.hfnpdu = h[1];
+    if (h[1] == 0xD0) { m.raw.assign(h, h + n); return; }      // ★ the system table: vibe_hfdl_systable.h reads it
     if ((h[1] == 0xD1 || h[1] == 0xD5) && n >= 15) {
         size_t a = 2, e = 8;                                       // the flight: six characters, spaces trimmed
         while (a < e && h[a] == ' ') ++a;
@@ -340,7 +342,7 @@ inline std::vector<Message> parseMpdu(const uint8_t* b, size_t n) {
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 //  ONE CHANNEL
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-struct Stats { uint64_t detections = 0, noM1 = 0, bursts = 0, pdus = 0, crcBad = 0, messages = 0, rescued = 0; };
+struct Stats { uint64_t detections = 0, noM1 = 0, bursts = 0, pdus = 0, crcBad = 0, messages = 0, rescued = 0, spdus = 0; };
 
 /** An in-place radix-2 FFT of 512 points (the frequency rescue's carrier search). */
 inline void fft512(cf32* a) {
@@ -369,6 +371,9 @@ public:
         for (int k = 1; k < kALen; ++k) bb_[size_t(k - 1)] = float(a[size_t(k)] * a[size_t(k - 1)]);
     }
     void setChannel(int c, double hz) { chan_ = c; hz_ = hz; }
+    /** A ground station's squitter (SPDU), CRC good: its 64 bytes + 2 check bytes, the channel, its dial (Hz), the burst's
+     *  time. Empty = squitters give nothing, as before (vibe_hfdl_systable.h reads them). */
+    std::function<void(const uint8_t*, size_t, int, double, double)> spduSink;
     const Stats& stats() const { return st_; }
 
     template <class Out> void feed(const cf32* z, int n, Out&& out) {
@@ -797,7 +802,8 @@ private:
         if (gain().multi && !fullyGood_(best)) {
             auto keyOf = [](const Message& m) {
                 char k[96]; std::snprintf(k, sizeof k, "%d/%d/%d/%06X/%d/", m.lpduType, m.srcId, m.dstId, m.icao, m.hfnpdu);
-                return std::string(k) + m.flight + "/" + m.acars.msgNo + "/" + m.acars.text + "/" + std::to_string(m.lat);
+                return std::string(k) + m.flight + "/" + m.acars.msgNo + "/" + m.acars.text + "/" + std::to_string(m.lat) + "/" +
+                       std::string(m.raw.begin(), m.raw.end());   // ★ two system-table parts differ only in their bytes
             };
             std::vector<std::string> have; for (auto& m : best.msgs) have.push_back(keyOf(m));
             struct C { float mu; int taps; bool ddOff, bidir; int iter; };
@@ -814,6 +820,7 @@ private:
             }
         }
         (void)pass;
+        if (best.kind == 1) { st_.spdus++; if (spduSink) spduSink(best.bytes.data(), 66, chan_, hz_, burstT_); }   // ★ a squitter, CRC good
         if (best.msgs.empty()) st_.crcBad++;
         if (debug()) {
             std::fprintf(stderr, "  [hfdl ch%d t=%.2f] mode %d (%d bit/s %c), A coh %.2f, M1 %.2f/%.2f, f %+.1f Hz, probe SNR %.1f dB\n", chan_, burstT_, mode,
@@ -877,6 +884,7 @@ public:
     template <class Out> void feed(const cf32* iq, size_t n, Out&& out) {
         mc_.feed(iq, n, [&](int c, const cf32* z, int k) { demod_[size_t(c)]->feed(z, k, out); });
     }
+    void setSpduSink(const std::function<void(const uint8_t*, size_t, int, double, double)>& f) { for (auto& d : demod_) d->spduSink = f; }
     const vibeavi::MultiChannel& front() const { return mc_; }
     const Demod& demod(size_t c) const { return *demod_[c]; }
     size_t channels() const { return demod_.size(); }

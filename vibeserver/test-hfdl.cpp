@@ -129,6 +129,9 @@ static int wav(int argc, char** argv) {
     const double rate = cu8 ? std::atof(argv[3]) : 192000;
     std::vector<uint8_t> b8(2 * 65536);
     vibehfdl::Receiver rx(rate, centre, dial);
+    // ★ HFDL_SPDU=1: every CRC-good squitter's bytes in hex (the system-table work, vibe_hfdl_systable.h)
+    if (std::getenv("HFDL_SPDU")) rx.setSpduSink([](const uint8_t* b, size_t n, int, double hz, double t) {
+        std::printf("SPDU %.0f %.2f ", hz / 1e3, t); for (size_t i = 0; i < n; ++i) std::printf("%02x", b[i]); std::printf("\n"); });
     std::vector<int16_t> buf(2 * 65536);
     std::vector<cf32> z(65536);
     size_t samples = 0; int n = 0;
