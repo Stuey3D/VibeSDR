@@ -283,7 +283,20 @@ int main(int argc, char** argv) {
          *  spread) — so each type has its own colour threshold, read off this sweep. */
         if (!quick && meds.count(15) && meds.count(30) && meds[15] > -90) CHECK(std::fabs((meds[30] - meds[15]) - 15) <= 2, "%s: the reported SNR moves with the signal (%.1f → %.1f dB for 15 → 30)", kind, meds[15], meds[30]);
         CHECK(got[20] >= secs - 6, "%s: 20 dB gave %d positions", kind, got[20]);
-        CHECK(got[12] >= secs - 8, "%s: 12 dB gave %d positions", kind, got[12]);
+        /* ★ 12-15 the 12 dB bar is judged on the MEAN of 12 noise seeds, not one: a single seed sat on the threshold (M10 14 on
+         *  b103 sources, 11 after the causal-channel comb fix 60495ce81) while 12 seeds showed no real loss (M10 147 vs 151,
+         *  M20 166 vs 168, DFM 112 vs 100) — same bar (secs − 8), no longer a coin toss */
+        if (!quick) {
+            int sum = 0;
+            for (uint32_t k = 0; k < 12; ++k) {
+                std::vector<Sim> ss(1); ss[0].kind = kind; ss[0].offHz = 297e3; ss[0].snrDb = 12; ss[0].seed = 3;
+                const Result r = simulate(fs, hw, ss, secs, k == 0 ? 112u : 1000u + 37u * k);
+                sum += goodOf(r, ss[0]); wrong += r.wrong;
+            }
+            std::printf("   %s 12 dB over 12 seeds: mean %.2f positions\n", kind, sum / 12.0);
+            CHECK(wrong == 0, "%s: %d wrong frames over the 12-seed 12 dB runs", kind, wrong);
+            CHECK(sum >= 12 * (secs - 8), "%s: 12 dB gave a mean of %.2f positions over 12 seeds", kind, sum / 12.0);
+        } else CHECK(got[12] >= secs - 8, "%s: 12 dB gave %d positions", kind, got[12]);
     }
     {
         // offsets, deviations, chip clock, DFM mode 3, DFM-17 and DFM-06 serial forms
