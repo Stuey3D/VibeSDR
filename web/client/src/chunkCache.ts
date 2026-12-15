@@ -51,6 +51,16 @@ function subtle(): SubtleCrypto | null {
 const here = (rel: string) => new URL(rel, import.meta.url).href;
 
 const loads = new Map<string, Promise<unknown>>();
+/** Store writes still on their way (chunkPut answers once IndexedDB has committed). */
+const puts = new Set<Promise<unknown>>();
+
+/** ★★ 12-15 Wait (at most `maxMs`) for this page's store writes to land. For a page about to REPLACE ITSELF — the Amateur
+ *  map tab's document.open() removes the store frame, and a write still in flight dies with it, so the next server would
+ *  fetch the map again. Never needed by a page that stays. */
+export async function chunkStoreSettled(maxMs: number): Promise<void> {
+  if (!puts.size) return;
+  await Promise.race([Promise.allSettled([...puts]), new Promise((r) => setTimeout(r, maxMs))]);
+}
 
 /** The chunk `name`, from the shared store if a verified copy is there, else as `fallback` loads it. */
 function cachedImport<T>(name: string, fallback: () => Promise<T>): Promise<T> {
@@ -90,7 +100,8 @@ async function viaStore<T>(name: string, fallback: () => Promise<T>): Promise<T>
       bytes = b;
       // ★ Saved for every other server. Not awaited: the map must not wait on the store.
       const copy = b.slice().buffer;
-      void storeRequest({ op: 'chunkPut', sha: entry.sha256, name, bytes: copy }, 5000, [copy]);
+      const put = storeRequest({ op: 'chunkPut', sha: entry.sha256, name, bytes: copy }, 5000, [copy]).catch(() => null);
+      puts.add(put); void put.finally(() => puts.delete(put));
     } catch { return fallback(); }
   }
 

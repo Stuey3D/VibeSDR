@@ -122,7 +122,7 @@ let resetPending = false;
  *  Drops this server's VIEW overrides only — bookmarks are not involved. */
 let viewPending = false;
 let frame: HTMLIFrameElement | null = null;
-/** Resolves when the store frame has loaded (set when portableReady creates it). */
+/** Resolves when the store frame has loaded (set by startFrame: portableReady, or portableStoreFrame in a view tab). */
 let frameLoaded: Promise<void> | null = null;
 let ready: Promise<boolean> | null = null;
 let seq = 0;
@@ -156,6 +156,34 @@ export async function storeRequest(msg: Record<string, unknown>, timeoutMs: numb
   return ask(msg, Math.max(1, timeoutMs - (performance.now() - t0)), transfer);
 }
 
+/** The store frame and its answer channel, made once — by portableReady (a radio page) or portableStoreFrame (a view
+ *  tab), whichever comes first; the other reuses it. */
+function startFrame(): Promise<void> {
+  if (frameLoaded) return frameLoaded;
+  window.addEventListener('message', (e) => {
+    if (e.origin !== DIRECTORY || !e.data || typeof e.data.id !== 'number') return;
+    const cb = waiting.get(e.data.id); if (cb) { waiting.delete(e.data.id); cb(e.data); }
+  });
+  frame = document.createElement('iframe');
+  frame.src = `${DIRECTORY}/store`;   // ★ the assets binding serves store.html here (a .html path 307s to it)
+  frame.style.display = 'none';
+  frame.setAttribute('aria-hidden', 'true');
+  frameLoaded = new Promise<void>((r) => { frame!.onload = () => r(); });
+  document.body.appendChild(frame);
+  return frameLoaded;
+}
+
+/** ★★ 12-15 THE VIEW TABS (?view=amateur | airsea) GET THE SHARED CHUNK CACHE TOO — the frame, and NOTHING ELSE of
+ *  portable settings. Since the maps moved into their own tab (11-30/12-02) the map's ~100 KB renderer was loaded in a page
+ *  that never made the store frame, so storeRequest() answered null and every server's map tab fetched it afresh
+ *  (test-web-chunk-cache). A view tab owns no settings, so it must not run portableReady: that reads the master view and
+ *  MOVES THIS ORIGIN'S EPOCHS (vsPortableEpoch / vsPortableViewEpoch) and adopts the controller mappings — done here, a map
+ *  tab would consume a "save for all" / RESET on the radio page's behalf and the radio page's next load would keep its
+ *  stale overrides. The chunk ops (chunkGet / chunkPut) are store.html's own handler; no settings op is ever sent. */
+export function portableStoreFrame(): void {
+  if (onVibeDomain() && typeof document !== 'undefined' && document.body) void startFrame();
+}
+
 /** Load MASTER once. Resolves false (and changes nothing) off the VibeSDR domain, or if the store does not
  *  answer in time — a blocked or slow store must never hold up the radio. */
 export function portableReady(): Promise<boolean> {
@@ -167,18 +195,7 @@ export function portableReady(): Promise<boolean> {
      *  copy is only what we already knew, so it must never drop anything. */
     const copy = readCopy();
     if (copy) master = { view: copy.view, bookmarks: null, resetAt: copy.resetAt, viewAt: copy.viewAt, clearedAt: 0, controllers: null, ls: {} };
-    window.addEventListener('message', (e) => {
-      if (e.origin !== DIRECTORY || !e.data || typeof e.data.id !== 'number') return;
-      const cb = waiting.get(e.data.id); if (cb) { waiting.delete(e.data.id); cb(e.data); }
-    });
-    frame = document.createElement('iframe');
-    frame.src = `${DIRECTORY}/store`;   // ★ the assets binding serves store.html here (a .html path 307s to it)
-    frame.style.display = 'none';
-    frame.setAttribute('aria-hidden', 'true');
-    const loaded = new Promise<void>((r) => { frame!.onload = () => r(); });
-    frameLoaded = loaded;
-    document.body.appendChild(frame);
-    await Promise.race([loaded, new Promise((r) => setTimeout(r, 2000))]);
+    await Promise.race([startFrame(), new Promise((r) => setTimeout(r, 2000))]);
     const got = await ask({ op: 'get' });
     if (!got || !got.data) {
       if (copy) console.warn('portable settings: store did not answer; using this server\'s copy of the master view');

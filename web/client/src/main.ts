@@ -31,7 +31,7 @@ import { drawOutline, outlineOn, setOutlineOn } from './lrptOutlineDom';
 import { LRPT_PICK_KEY, LrptRows, lrptChoices, lrptPickHint, lrptPickLabel, nextLrptPick, parseLrptChanFrame, pickFromStored, pickToStored, resolveLrptView, type LrptPick, type LrptView as LrptChanView } from '../../../src/utils/lrptChannels';
 import { bandPixels, lrptFitNow, lrptViewHint, lrptViewToggle, mapOutline, sameGaps, squashPlan, turnedTop, type LrptGap, type LrptView, type SquashPlan } from '../../../src/utils/lrptGaps';
 import { healthTuckBody, healthTuckLevel, healthTuckOnMap } from './healthTuck';
-import { portableReady, masterView, honourReset, onVibeDomain, saveViewForAll, clearViewForAll, VIEW_KEYS, portableCtlAdopted } from './portable';
+import { portableReady, portableStoreFrame, masterView, honourReset, onVibeDomain, saveViewForAll, clearViewForAll, VIEW_KEYS, portableCtlAdopted } from './portable';
 import { initMenuCats, revealServerUnlock } from './menuCats';
 import { lanOfferFromPage, lanHopAtBoot, offerLanOnSplash } from './lanHop';
 import { isWfSpeedSetting, loadWfSpeed, speedNumbers, DATA_FLOOR_FPS, dataModeFromWebRate, linkModeFor, lowDataRungFor, type DataMode, type WfSpeedSetting } from '../../../src/assets/wfSpeedCap.ts';
@@ -365,7 +365,7 @@ const HH = () => hhMod.now()!;
  *  WHEN A MAP OPENS (openSpotsMap): ~98 KB that most listeners never use, so it is its own file and
  *  the page does not carry it (build-web.mjs splits every import() into one). */
 import { probeMapGL } from './mapgl';
-import { loadVibemapSource } from './chunkCache';
+import { loadVibemapSource, chunkStoreSettled } from './chunkCache';
 import { LEAFLET_ASSET } from './leafletAsset';
 import { BALLOON_AUTO, BALLOON_BAUDS, BALLOON_BITS, BALLOON_HINT, BALLOON_POLARITY, BALLOON_SHIFTS, BALLOON_SPACINGS, balloonLine, balloonMerge, balloonParams,
          balloonPicture, balloonPictureText, balloonPinLabel, balloonSanitise, balloonStatus, balloonWhen, type BalloonPayload, type BalloonReport, type BalloonSettings } from '../../../src/services/balloons';   // ★ V12 balloons
@@ -8342,6 +8342,7 @@ async function bootViewTab(view: 'airsea' | 'amateur'): Promise<void> {
   document.title = view === 'airsea' ? 'VibeSDR \u2014 Air & Sea Map' : 'VibeSDR \u2014 Amateur Map';
   document.getElementById('splash')?.classList.add('hidden');   // ★ index.html drew the landing at first paint
   initKeyboard();   // ★ the map's keys (Escape, the pad)
+  portableStoreFrame();   // ★★ 12-15 the shared CHUNK CACHE (the map's renderer from any server's visit) — never the settings (portable.ts)
   try {
     const r = await fetch(readAuthUrl(P('/vibeserver/radios')), { cache: 'no-store' });
     const dir = r.ok ? await r.json() : null;
@@ -20878,6 +20879,7 @@ async function amateurTabBuild(): Promise<void> {
   /* ★★ THE PAGE REPLACES THIS ONE. document.open() clears the landing's document and every listener this page's code put
    *  on it and on the window; what is left of main.ts here is idle (no radio was started, and its few timers find no
    *  landing to draw — refreshBandConditions is skipped in a viewer tab). */
+  await chunkStoreSettled(3000);   // ★★ 12-15 the renderer's copy for every other server lands BEFORE the store frame goes with this page
   document.open();
   document.write(html);
   document.close();

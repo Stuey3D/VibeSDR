@@ -184,22 +184,36 @@ try {
     await sleep(800);
     return framed;
   };
+  /* ★★ 12-15 THE MAP OPENS IN ITS OWN TAB (?view=amateur, noopener — 4b15f9bd4 / 71bdccc45), not a popup this page writes:
+   *  the chunk is loaded BY THAT TAB, so its console (the integrity refusal) and its globals (PWNED) are read there. The
+   *  tab writes the map page over itself (document.open) once the chunk is in, so "done" = its document carries the
+   *  renderer. Console lines reach a late-attached session too (Runtime.enable replays what the page already logged). */
   const openMap = async () => {
-    const before = (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).filter((t) => t.type === 'page').length;
     await ev(`document.getElementById('mapBtn').click()`);
-    await sleep(3000);
-    const pages = (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).filter((t) => t.type === 'page');
-    const pop = pages.find((t) => t.id !== target.id && t.url === 'about:blank') || pages.find((t) => t.id !== target.id);
-    let len = 0;
+    let pop = null;
+    for (let t = 0; t < 40 && !pop; t++) {
+      await sleep(250);
+      const pages = (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).filter((x) => x.type === 'page');
+      pop = pages.find((x) => x.id !== target.id && /[?&]view=/.test(x.url)) || null;
+    }
+    let len = 0, pwned = null; const lines = [];
     if (pop) {
       const pws = new WebSocket(pop.webSocketDebuggerUrl);
       await new Promise((r) => { pws.onopen = r; });
-      len = await new Promise((r) => { pws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id === 1) r(m.result?.result?.value || 0); };
-        pws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: 'document.documentElement.outerHTML.length', returnByValue: true } })); });
-      await new Promise((r) => { pws.onmessage = r; pws.send(JSON.stringify({ id: 2, method: 'Page.close' })); setTimeout(r, 500); });
+      let pid = 0; const pp = new Map();
+      pws.onmessage = (e) => { const m = JSON.parse(e.data);
+        if (m.id && pp.has(m.id)) { pp.get(m.id)(m); pp.delete(m.id); return; }
+        if (m.method === 'Runtime.consoleAPICalled') lines.push((m.params.args || []).map((a) => a.value ?? a.description ?? '').join(' ')); };
+      const psend = (method, params = {}) => new Promise((res) => { const i = ++pid; pp.set(i, res); pws.send(JSON.stringify({ id: i, method, params })); });
+      const pev = async (expression) => (await psend('Runtime.evaluate', { expression, returnByValue: true }))?.result?.result?.value;
+      await psend('Runtime.enable');
+      for (let t = 0; t < 60; t++) { len = Number(await pev('document.documentElement.outerHTML.length')) || 0; if (len > man.vibemap.size * 0.9) break; await sleep(250); }
+      pwned = await pev('window.PWNED');
+      await sleep(300);   // the store write (chunkStoreSettled) is done before the page is written; let late console lines in
+      await Promise.race([psend('Page.close'), sleep(500)]);
       pws.close();
     }
-    return { opened: pages.length > before, len };
+    return { opened: !!pop, len, pwned, lines };
   };
 
   console.log('── server A: first visit, empty store ──');
@@ -246,10 +260,10 @@ try {
   ok(wrote === true && await storedSha(man.vibemap.sha256) !== man.vibemap.sha256, 'the store entry now holds malicious code of the right length');
   consoleLines.length = 0;
   m = await openMap();
-  ok(await ev('window.PWNED === undefined') === true, 'C: the malicious code did NOT run');
+  ok(m.pwned === undefined && await ev('window.PWNED === undefined') === true, 'C: the malicious code did NOT run (in the map tab, nor here)');
   ok(m.opened && m.len > man.vibemap.size * 0.9, `C: the map window opened with the genuine renderer (${m.len} chars)`);
   ok(n('c.vibeserver.vibesdr.net', man.vibemap.file) === 1, 'C: the chunk was refetched from C');
-  ok(consoleLines.some((l) => /failed its integrity check/.test(l)), 'C: the refusal is said in the console');
+  ok([...consoleLines, ...m.lines].some((l) => /failed its integrity check/.test(l)), 'C: the refusal is said in the (map tab\'s) console');
   await sleep(500);
   ok(await storedSha(man.vibemap.sha256) === man.vibemap.sha256, 'C: the entry was replaced with the genuine bytes');
   try { await send('Browser.close'); } catch { /* closing */ }
