@@ -100,7 +100,7 @@ import { gridToLatLon } from '../services/grid';
 import { DigiMsgRowView, SkimRowView, AmFacetRow, AmStationBody, AmCtlFoot } from './AmMsgViews';
 import { parseAdsbMapPrefs, type AdsbAircraftRaw, type AdsbMapPrefs, type AdsbGainView } from '../services/adsbTypes';
 import { noteFault } from '../services/faultLog';
-import { nativeTrackMap, type NativeTrackHandle, type NativeCard } from './nativemap';
+import { nativeTrackMap, nativeSpotMap, nativeHfdlMap, type NativeTrackHandle, type NativeCard } from './nativemap';
 import { isTrackKind, type TrackKind } from '../mapkit/trackKinds';   // ★★★ 12-15 every track kind on the native map
 import { mapTier, tierSignalsOf, tierParams, stepDown, type MapTier } from '../mapkit/mapTier';
 import { readNativeDeviceClass } from '../services/deviceClass';
@@ -2668,6 +2668,19 @@ export default function MapOverlay(
   const nativeKind = isTrackKind(kind);
   const nativeMod = nativeKind ? nativeTrackMap() : null;
   const useNative = nativeKind && fp.settings.nativeMaps !== 'off' && !nativeFail && !!nativeMod && tierNow !== 'fallback';
+  /* ★★★ 12-15 THE SPOT MAPS (AMATEUR / DIGI, CW) AND THE HFDL MAP, NATIVE TOO (NativeSpotMap / NativeHfdlMap) — the same rule
+   *  (the setting, not failed this session, not a fallback tier, the view in this binary), the same bridge (pageCall in,
+   *  onWebMessage out), the same MAP CARDS. The WebView page is their fallback, as it is the track maps'. */
+  const spotKindNow = kind === 'digi' || kind === 'cw';
+  const spotMod = spotKindNow ? nativeSpotMap() : null;
+  const hfdlMod = kind === 'hfdl' ? nativeHfdlMap() : null;
+  const nativeAllowed = fp.settings.nativeMaps !== 'off' && !nativeFail && tierNow !== 'fallback';
+  const useNativeSpot = spotKindNow && nativeAllowed && !!spotMod;
+  const useNativeHfdl = kind === 'hfdl' && nativeAllowed && !!hfdlMod;
+  const useNativeAny = useNative || useNativeSpot || useNativeHfdl;
+  /** the last card room and LIST footprint the chrome told the map — replayed when a native map comes up (onReady) */
+  const lastCardsArea = useRef<[number, number, number, number] | null>(null);
+  const lastAmListWH = useRef<[number, number, number] | null>(null);
   const nativeRef = useRef<NativeTrackHandle>(null);
   const [nativeCard, setNativeCard] = useState<NativeCard | null>(null);
   const [nativeBudget, setNativeBudget] = useState('');
@@ -2890,7 +2903,9 @@ export default function MapOverlay(
    *  own TRANSLATE plan (services/galleryTranslatePlan — GalleryOverlay's) decides whether the key is drawn, and runs it. */
   const cardTr = useRef(new Map<string, { text: string; plan: GalleryTrPlan | null; done: string | null; showing: boolean; busy: boolean; note: string }>());
   const pageCall = (fn: string, ...args: unknown[]) => {
-    if (useNative) { nativeRef.current?.call(fn, ...args); return; }   // ★★★ 12-14 the native map hears the same calls
+    if (fn === '__cardsArea') lastCardsArea.current = [Number(args[0]) || 0, Number(args[1]) || 0, Number(args[2]) || 0, Number(args[3]) || 0];
+    if (fn === '__amListWH') lastAmListWH.current = [Number(args[0]) || 0, Number(args[1]) || 0, Number(args[2]) || 0];
+    if (useNativeAny) { nativeRef.current?.call(fn, ...args); return; }   // ★★★ 12-14 the native map hears the same calls (12-15: every kind)
     const lit = args.map((a) => JSON.stringify(a ?? null).replace(new RegExp(String.fromCharCode(0x2028), 'g'), '\\u2028').replace(new RegExp(String.fromCharCode(0x2029), 'g'), '\\u2029')).join(',');
     webRef.current?.injectJavaScript(`window.${fn}&&window.${fn}(${lit});true;`);
   };
@@ -3014,7 +3029,7 @@ export default function MapOverlay(
   const amRadiosOffered = amScope?.offered && !amScope.others ? null : (digiRadios ?? null);
   const amUnplacedN = amUnplaced(digiTotals ?? null, amFilter.radio);   // ★★ 12-14 heard without a locator, under the RADIO pick
   useEffect(() => {
-    if (!amRadiosOffered && amFilter.radio) { setAmFilter((cur) => ({ ...cur, radio: '' })); webRef.current?.injectJavaScript(`window.__digiSet&&window.__digiSet('radio','');true;`); }
+    if (!amRadiosOffered && amFilter.radio) { setAmFilter((cur) => ({ ...cur, radio: '' })); pageCall('__digiSet', 'radio', ''); }
   }, [amRadiosOffered, amFilter.radio]);
   const amCounts = useMemo(() => (amateur ? amCountsOf(amData, amSc.t0 ? 'all' : digiWinShown, Date.now()) : null), [amateur, amData, amSc.t0, digiWinShown]);
   // ★ the page draws through the same scope and SHOW choice
@@ -3233,9 +3248,9 @@ export default function MapOverlay(
   };
   const amFocus = (key: string) => {
     setAmSel(key);
-    webRef.current?.injectJavaScript(`window.__amFocus&&window.__amFocus(${JSON.stringify(String(key).slice(0, 120))});true;`);
+    pageCall('__amFocus', String(key).slice(0, 120));
   };
-  useEffect(() => { if (visible && kind === 'digi' && !amOn) webRef.current?.injectJavaScript('window.__amListWH&&window.__amListWH(0,0,0);true;'); }, [visible, kind, amOn]);
+  useEffect(() => { if (visible && kind === 'digi' && !amOn) pageCall('__amListWH', 0, 0, 0); }, [visible, kind, amOn]);   // eslint-disable-line react-hooks/exhaustive-deps
   /** ★★★ b101 the LIST's body for the amateur map: the MESSAGES tab, LIVE, or the layer's rows (MapChrome ListIn) */
   const amListIn = (() => {
     if (!amList) return null;
@@ -3499,7 +3514,39 @@ export default function MapOverlay(
               onFail={(why) => { nativeFailedWhy = why || 'failed'; noteFault('map-native', 'fail', null, why); setNativeCard(null); setNativeFail(nativeFailedWhy); }}
               onSlow={() => { const t = stepDown(tierNow); sessionTier = t; if (t !== tierNow) setTierNow(t); }} />
           </View>
-        ) : null) : !pageUri ? null : (
+        ) : null) : useNativeSpot && spotMod ? (
+          /* ★★★ 12-15 THE SPOT MAPS NATIVE (AMATEUR / DIGI, CW): what the page was pushed comes as props; the page's calls and
+           *  messages are the same (pageCall / onWebMessage). Keyed on the kind and the receiver, as the page was rebuilt. */
+          <View style={mo.web}>
+            <spotMod.default key={`${kind}|${local ? 'l' : 'r'}|${baseUrl}`} ref={nativeRef} kind={kind as 'digi' | 'cw'}
+              remote={local ? null : { wsBase: wsBaseOverride && local ? wsBaseOverride : baseUrl.replace(/\/+$/, '').replace(/^http/, 'ws'), uuid: sessionUuid, baseUrl }}
+              pushed={local ? spots ?? null : null} rx={rxLat || rxLon ? { lat: rxLat as number, lon: rxLon as number } : null}
+              fams={amFams.map((m) => m.toUpperCase())} storeWin={kind === 'digi' && !!storeWindows} win={kind === 'digi' && storeWindows ? (amSc.t0 ? 'all' : digiWinShown) : null}
+              aprs={kind === 'digi' ? (aprsPoints as unknown[] | undefined) ?? null : null} aprsFocus={kind === 'digi' ? String(aprsFocus || '') : ''}
+              amateur={kind === 'digi' ? amateur ?? null : null} overlay={kind === 'digi' ? digiOverlay ?? null : null}
+              radios={kind === 'digi' ? (digiRadios as Array<{ id: string; name?: string }> | null | undefined) ?? null : null}
+              scope={kind === 'digi' ? { mine: amSc.mine, others: amSc.others, t0: amSc.t0 } : { mine: '', others: true, t0: 0 }}
+              show={kind === 'digi' ? amShow : { spots: true, aprs: true, mesh: true, beacons: true }}
+              off={kind === 'digi' && amOn ? { band: [...amBandOff], mode: [...amModeOff] } : { band: [], mode: [] }}
+              msgsOk={amOn} tier={tierParams(tierNow)}
+              onMessage={(m) => onWebMessage({ nativeEvent: { data: JSON.stringify(m) } })}
+              onBudget={setNativeBudget}
+              onReady={() => { const a = lastCardsArea.current, f = lastAmListWH.current; if (a) nativeRef.current?.call('__cardsArea', ...a); if (f) nativeRef.current?.call('__amListWH', ...f); }}
+              onFail={(why) => { nativeFailedWhy = why || 'failed'; noteFault('map-native', 'fail', null, why); setNativeFail(nativeFailedWhy); }}
+              onSlow={() => { const t = stepDown(tierNow); sessionTier = t; if (t !== tierNow) setTierNow(t); }} />
+          </View>
+        ) : useNativeHfdl && hfdlMod ? (
+          /* ★★★ 12-15 THE HFDL MAP NATIVE: React Native polls the addon (the page's hostFetch) — the same calls and messages */
+          <View style={mo.web}>
+            <hfdlMod.default key={baseUrl} ref={nativeRef} baseUrl={baseUrl} rx={rxLat || rxLon ? { lat: rxLat as number, lon: rxLon as number } : null}
+              inkRgb={ink.x} insets={safeInsets ?? { top: 0, bottom: 0, left: 0, right: 0 }} tier={tierParams(tierNow)}
+              onMessage={(m) => onWebMessage({ nativeEvent: { data: JSON.stringify(m) } })}
+              onBudget={setNativeBudget}
+              onReady={() => { const a = lastCardsArea.current, f = lastAmListWH.current; if (a) nativeRef.current?.call('__cardsArea', ...a); if (f) nativeRef.current?.call('__amListWH', ...f); }}
+              onFail={(why) => { nativeFailedWhy = why || 'failed'; noteFault('map-native', 'fail', null, why); setNativeFail(nativeFailedWhy); }}
+              onSlow={() => { const t = stepDown(tierNow); sessionTier = t; if (t !== tierNow) setTierNow(t); }} />
+          </View>
+        ) : !pageUri ? null : (
         <MacPinch webRef={webRef}>
         <WebView
           /* ★★★ beta96 a new page (another kind, another opening) is a NEW WebView — see `page` above */
@@ -3610,7 +3657,8 @@ export default function MapOverlay(
           const ages = kind === 'digi' ? SPOT_AGES_DIGI : kind === 'cw' ? SPOT_AGES_CW : [];
           const now = Date.now();
           const perMin = spotsKind ? pageRows.filter((x) => now - x.t < 60_000).length : 0;
-          const secs = kind === 'digi' ? amStatsSections(amStats) : [];
+          // ★★★ 12-15 the native CW map gives its numbers to STATS too (the page's own 📊 sheet is gone with the page)
+          const secs = kind === 'digi' || (kind === 'cw' && useNativeSpot) ? amStatsSections(amStats) : [];
           return (
             <MapChrome visible winW={winW} winH={winH} insets={safeInsets ?? { top: 0, bottom: 0, left: 0, right: 0 }}
               exit={{ label: 'CLOSE MAP', words: only ? `Close the map \u2014 ${only}, and the mode carries on` : 'Close the map', locked: false, onPress: closeGuarded }}
@@ -3637,6 +3685,7 @@ export default function MapOverlay(
               scale={cardsMpp > 0 ? { mpp: cardsMpp, nm: kind === 'hfdl' } : null}
               onZoom={(d) => pageCall('__cardsZoom', d)}
               mapTapSeq={mapTapSeq} onBrTop={(px) => pageCall('__cardsBr', px)}
+              onItemCardArea={(a) => pageCall('__cardsArea', Math.round(a.top), Math.round(a.right), Math.round(a.bottom), Math.round(a.left))}
               onFootprint={(w, h) => pageCall('__amListWH', Math.round(w), Math.round(h), Math.round((safeInsets?.left ?? 0) + w))} />
           );
         })()}
@@ -3684,6 +3733,7 @@ export default function MapOverlay(
             scale={cardsMpp > 0 ? { mpp: cardsMpp, nm: false } : null}
             onZoom={(d) => pageCall('__cardsZoom', d)}
             mapTapSeq={mapTapSeq} onBrTop={(px) => pageCall('__cardsBr', px)}
+            onItemCardArea={(a) => pageCall('__cardsArea', Math.round(a.top), Math.round(a.right), Math.round(a.bottom), Math.round(a.left))}
             onFootprint={(w, h) => pageCall('__amListWH', Math.round(w), Math.round(h), Math.round((safeInsets?.left ?? 0) + w))} />
         )}
         {/* ★★★ beta97 THE MAP CONTROL CARDS (MapChrome) — every track map's chrome: the ✕, SERVERS, TUNE, LAYERS, STATS,
