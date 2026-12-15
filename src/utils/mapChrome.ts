@@ -181,7 +181,9 @@ export function itemCardArea(g: ChromeGeom, o: { winW: number; winH: number; ins
   }
   const leftCol = boxes.filter((b) => b.x < o.winW / 2), rightCol = boxes.filter((b) => b.x >= o.winW / 2);
   const corner = Math.max(o.insets.top, ...boxes.filter((b) => b.y <= g.safe.t + 1).map((b) => b.y + b.h), g.pill.at === 'top' ? g.pill.y + g.pill.h : 0);
-  const left = Math.max(o.insets.left, ...leftCol.map((b) => b.x + b.w)) + gap;
+  //   ★★ 12-15 (Stuart, Mac amateur map: the station card opened OVER the LIST column) — a LIST shown as a SIDE column is a
+  //   wall too: the card's room starts right of it, as the short layout's already did
+  const left = Math.max(o.insets.left, ...leftCol.map((b) => b.x + b.w), o.listShown && g.list.side ? g.list.x + o.listW : 0) + gap;
   const right = Math.max(o.insets.right, ...rightCol.map((b) => o.winW - b.x)) + gap;
   // ★ the LIST at the foot: a full-width drawer, or one under the card's column, holds the card above it
   const listUnder = o.listShown && !g.list.side && (o.listW >= o.winW - right - 40);
