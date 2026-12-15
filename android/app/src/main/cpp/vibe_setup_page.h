@@ -8751,7 +8751,9 @@ function govOffer() {
     //     the row goes, and the saved value is "leave the system setting alone". The page's own rule — never offer a
     //     control whose every use is a no-op.
     const row = $("govRow"); if (row) row.style.display = "none";
-    if ([...gsel.options].some(o => o.value === "default")) gsel.value = "default";
+    /* ★★ b104 the saved value is KEPT, not switched to "default": with no governor to set, every value is the same no-op,
+     *  but changing it here made the first Save on every Mac ask to restart the whole server "for cpuGovernor" — a
+     *  setting the owner cannot even see (test-setup-feed-test, 12-15). The server never applies it on such a box anyway. */
     return;
   }
   { const row = $("govRow"); if (row && !(hw && hw.container)) row.style.display = ""; }   // ★★★ b104 shown only now: it has a list
