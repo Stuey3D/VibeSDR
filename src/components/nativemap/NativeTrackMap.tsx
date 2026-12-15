@@ -1,7 +1,12 @@
 /**
- * NativeAirSeaMap.tsx — ★★★ THE AIR & SEA MAP ON MAPLIBRE NATIVE (VibeSDR-v12-native-maps-plan.md). It replaces the
- * WebView page for MapOverlay kind 'airsea' only; every other map kind stays on the WebView, and so does this one when
- * the native map cannot start (onFail — the host then loads the WebView map for the session).
+ * NativeTrackMap.tsx — ★★★ THE TRACK MAPS ON MAPLIBRE NATIVE (VibeSDR-v12-native-maps-plan.md). It replaces the WebView
+ * page for every MapOverlay TRACK kind — 'airsea' (12-14, the first), and (12-15) 'aprs', 'dsc', 'ism' and the legacy
+ * per-mode kinds 'ais', 'navtex', 'sondes', 'avdata', 'vormap'. The amateur / CW / HFDL maps stay on the WebView, and so
+ * does any kind when the native map cannot start (onFail — the host then loads the WebView map for the session).
+ * ★★★ ONE MAP, A TABLE PER KIND (src/mapkit/trackKinds.ts): the page's own per-kind track-layer options — the basemap
+ *     profile, label / focus zooms, clusters and yielding pills, the sea areas by view, a selection holding the view,
+ *     ISM's ROUTE / HEARD BY lines, the aviation map's aircraft keys. AIR & SEA is the table's `legacy` row: drawn exactly
+ *     as it was on 12-14 (Stuart tested it all day) — every new behaviour is gated on !cfg.legacy.
  *
  * ★★★ THE SAME BRIDGE AS THE PAGE. MapOverlay and MapCardsHost talk to it exactly as they talk to the page: the same
  *     function names through `call(fn, …args)` (__trkPush is the items prop instead), and the same messages back through
@@ -23,10 +28,14 @@ import { nightRing, prepareNativeStyle } from '../../mapkit/nativeMapStyle';
 import {
   adsb, EMPTY_FC, ingestAircraft, aircraftFeatures, acImageSvg, acTrail, acCardModel, acWhere, tones, itemFeatures, shapeFeatures,
   allTrailFeatures, arcFeatures, selTrailFeature, ringFeatures, rangeFeatures, parseRange, newLiveRange, liveCentreOf, rxFeature, rxSvg, budget, fitPoints,
-  fitCamera, fcSig, placeAcLabels, placeItemLabels, ITEM_LABEL_PX, PLACE_LAYERS, isMajorCity, type CityName, acLabel, project, mppOf, FOCUS_ZOOM_GL, LABEL_ZOOM_GL, ndbFeatures, airSeaLegend,
+  fitCamera, fcSig, placeAcLabels, placeItemLabels, ITEM_LABEL_PX, PLACE_LAYERS, isMajorCity, type CityName, acLabel, project, mppOf, ndbFeatures, airSeaLegend,
   type AcStore, type AcCardModel, type RangeData, type View as MapView, type NdbFeedBeacon,
 } from '../../mapkit/airSeaFeatures';
 import { frameVerdict, type TierParams } from '../../mapkit/mapTier';
+import { trackKindCfg, type TrackKind } from '../../mapkit/trackKinds';
+import { declutterTrack, clusterZoomsIn, clusterBadgeFeatures, clusterPillSvg, meshRouteFeatures, meshRouteTicks, meshRouteFitPts, type DeclutterOut } from '../../mapkit/trackFeatures';
+import { trackLegendItems } from '../../mapkit/trackLegend';
+import type { MeshRoute } from '../../utils/meshRoute';
 import { acRaster, assetAsData, itemRaster, svgRaster } from './iconRaster';
 import HtmlCard, { cardTitle, cardWords } from './HtmlCard';
 import AcPopup from './AcPopup';
@@ -41,13 +50,17 @@ const BASE_ICONS: Record<string, { source: unknown; sdf: boolean }> = {
   'vs-port': at2x(require('../../../assets/mapgl/icons/vs-port.png')),
 };
 
-export interface NativeAirSeaHandle { call: (fn: string, ...args: unknown[]) => void }
+export interface NativeTrackHandle { call: (fn: string, ...args: unknown[]) => void }
+export type NativeAirSeaHandle = NativeTrackHandle;
 export interface NativeCard { key: string; title: string; words: string; body: React.ReactNode }
 
-export interface NativeAirSeaProps {
+export interface NativeTrackProps {
+  /** ★★★ 12-15 which track map (trackKinds.ts) — default 'airsea'. The host keys the map on it: a new kind is a new map. */
+  kind?: TrackKind;
   items: TrackItem[];
   rx: { lat: number; lon: number } | null;
-  profile: string;
+  /** the basemap profile (trk.profile) — absent: the kind's own (trackKinds.ts) */
+  profile?: string;
   /** the radio's /adsb/ (range outline, trails) — null = none (on-device sessions) */
   imageBase: string | null;
   adsbPrefs: AdsbMapPrefs;
@@ -91,10 +104,11 @@ const FONT = ['JetBrains Mono Regular'], FONT_B = ['JetBrains Mono Bold'];
 
 type Auto = 'on' | 'paused' | 'off';
 
-const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(function NativeAirSeaMap(p, ref) {
+const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function NativeTrackMap(p, ref) {
+  const cfg = useMemo(() => trackKindCfg(p.kind ?? 'airsea'), [p.kind]);
   const [urls, setUrls] = useState<Urls | null>(null);
-  const [profile, setProfile] = useState(p.profile || 'airsea');
-  useEffect(() => { setProfile(p.profile || 'airsea'); }, [p.profile]);
+  const [profile, setProfile] = useState(p.profile || cfg.profile);
+  useEffect(() => { setProfile(p.profile || cfg.profile); }, [p.profile, cfg.profile]);
   const onFailRef = useRef(p.onFail); onFailRef.current = p.onFail;
   useEffect(() => { let live = true; resolveUrls().then((u) => { if (live) setUrls(u); }, (e) => onFailRef.current('pack: ' + String(e?.message ?? e))); return () => { live = false; }; }, []);
   const style = useMemo(() => {
@@ -172,12 +186,26 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
       }).catch(() => {});
       return () => { live = false; };
     }
-    p.trail(sel).then((pts) => { if (live) setSelTrail((Array.isArray(pts) ? pts : []).filter((q) => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1])).slice(-400)); }, () => {});
+    // ★★★ 12-15 (not Air & Sea) tracklayer drawTrail: no dashed trail where the item's whole track is drawn already (_trk —
+    //   the sondes), and the trail runs on to where the item is now
+    if (!cfg.legacy && (restRef.current.find((i) => i.key === sel) as { _trk?: unknown } | undefined)?._trk) return () => { live = false; };
+    p.trail(sel).then((pts) => {
+      if (!live) return;
+      const arr = (Array.isArray(pts) ? pts : []).filter((q) => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1])).slice(-400);
+      if (!cfg.legacy && arr.length) {
+        const cur = restRef.current.find((i) => i.key === sel), l = arr[arr.length - 1];
+        if (cur && Number.isFinite(cur.lat) && Number.isFinite(cur.lon) && (l[0] !== cur.lat || l[1] !== cur.lon)) arr.push([cur.lat, cur.lon]);
+      }
+      setSelTrail(arr);
+    }, () => {});
     return () => { live = false; };
   }, [sel]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── THE FRAME: every 1/hz s — the aircraft (glided), the items, the budget, the labels ──
-  const [frame, setFrame] = useState<{ ac: any; it: any; nb: { b: any; u: any } | null } | null>(null);
+  const [frame, setFrame] = useState<{ ac: any; it: any; cl: any; nb: { b: any; u: any } | null } | null>(null);
+  /** ★★★ 12-15 the track layer's last declutter (clusters, given-way pills, names) — not Air & Sea's */
+  const decl = useRef<DeclutterOut | null>(null);
+  const forceLabels = useRef(false);
   const acLabelled = useRef<Set<string>>(new Set());
   // ★ the basemap's major city names on screen (refreshed when the camera settles) — every label keeps off them
   const cities = useRef<CityName[]>([]);
@@ -205,7 +233,7 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
     images.current = { ...images.current, [id]: { source: { uri: r.uri, scale: r.scale } } };
     return true;
   };
-  const sent = useRef<{ acS: string; itS: string; ac: any; it: any; nb: { b: any; u: any } | null } | null>(null);
+  const sent = useRef<{ acS: string; itS: string; clS: string; ac: any; it: any; cl: any; nb: { b: any; u: any } | null } | null>(null);
   const nbMemo = useRef<{ src: unknown; un: unknown; show: unknown; nb: { b: any; u: any } } | null>(null);
   const lastBuildAt = useRef(0);
   const movingAt = useRef(0);
@@ -229,8 +257,10 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
     const it = itemFeatures(b.items, { selected: selRef.current, zoom: z, view: vb });
     // ★ labels: decided at most twice a second (adsblayer LABEL_EVERY_MS), sticky, capped by the tier — the aircraft by the
     //   layer's rule, the items' names by the tracklayer's (its own pass, from Leaflet zoom 3), each as the WebView does
-    if (v && now - lastLabelAt.current >= 500) {
-      lastLabelAt.current = now;
+    // ★★★ 12-15 (not Air & Sea) a settled move places the names and the clusters again at once — the clock may not build
+    //   again for seconds zoomed out, and a cluster must split as soon as the zoom has changed
+    if (v && (now - lastLabelAt.current >= 500 || (!cfg.legacy && forceLabels.current))) {
+      lastLabelAt.current = now; forceLabels.current = false;
       const M = adsb().maths;
       const acs = prefs.labels || isAc(selRef.current)
         ? b.ac.filter((s) => prefs.labels || s.key === selRef.current).map((s) => {
@@ -238,15 +268,33 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
           return { key: s.key, lat: w.lat, lon: w.lon, lines: [l.name, l.alt], sel: s.key === selRef.current, em: !!M.emergencyOf(s.a) };
         }) : [];
       acLabelled.current = placeAcLabels(v, acs, q.rx, acLabelled.current, q.tier.labels, cities.current);
-      itemLabelled.current = z >= LABEL_ZOOM_GL ? placeItemLabels(v, it.drawn, selRef.current, q.rx, cities.current) : new Map(
-        selRef.current ? [[selRef.current, 'r' as const]] : []);
+      if (cfg.legacy) {
+        itemLabelled.current = z >= cfg.labelZoomGL ? placeItemLabels(v, it.drawn, selRef.current, q.rx, cities.current) : new Map(
+          selRef.current ? [[selRef.current, 'r' as const]] : []);
+      } else {
+        /* ★★★ 12-15 THE TRACK LAYER's OWN DECLUTTER (tracklayer declutter): the clusters (ISM's nodes at 18 pt, the NAVTEX
+         *  warnings, the met pills at every zoom), an icon hidden below its _mz no obstacle and nameless, the names, then the
+         *  yielding pills last — trackFeatures.ts declutterTrack */
+        const selK = selRef.current, byKey = new Map(b.items.map((i) => [i.key, i as TrackItem & { _cl?: unknown; _y?: unknown; _mz?: number }]));
+        const din = it.drawn.map((d) => {
+          const src = byKey.get(d.key), g = src ? cfg.clusterOf(src) : '';
+          return { ...d, group: g, yields: !!src?._y || (!!g && cfg.yieldGroups.includes(g)), zhid: src?._mz != null && z < src._mz - 1 && d.key !== selK };
+        });
+        const labelsOn = z >= cfg.labelZoomGL;
+        const dc = declutterTrack(v, din, { selected: selK, rx: q.rx, cities: cities.current, labelsOn,
+                                            clusters: cfg.clusters ? { zoomGL: cfg.clusterZoomGL, px: cfg.clusterPx, always: cfg.clusterAlways } : null });
+        if (!labelsOn && selK) dc.labels.set(selK, 'r');   // ★ the selected one's name, as below the label zoom on Air & Sea
+        decl.current = dc;
+        itemLabelled.current = dc.labels;
+      }
     }
     const ac = aircraftFeatures(b.ac, now, { selected: selRef.current, animate: q.tier.animate, labelled: acLabelled.current });
+    const drawnBy = new Map(it.drawn.map((d) => [d.key, d]));
     for (const f of it.fc.features) {
       const pp = f.properties as any, side = itemLabelled.current.get(pp.k);
       pp.L = side ? 1 : 0;
       // ★ .vtl-lb: 3 px clear of the icon's box, right of it or (when that side is taken) left
-      const d = it.drawn.find((x) => x.key === pp.k), gap = ((d?.hasIcon ? d.w / 2 : 0) + 3) / ITEM_LABEL_PX;
+      const d = drawnBy.get(pp.k), gap = ((d?.hasIcon ? d.w / 2 : 0) + 3) / ITEM_LABEL_PX;
       pp.lo = side === 'l' ? [-gap, 0] : [gap, 0];
       pp.la = side === 'l' ? 'right' : 'left';
     }
@@ -262,6 +310,17 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
       if (selRef.current) added = addImage(id + '-s', () => itemRaster(sp, scale, true)) || added;
     }
     for (const f of it.fc.features) { const pp = f.properties as any; if (pp.sel && pp.img) pp.img = pp.img + '-s'; }
+    // ★★★ 12-15 the gathered and the given-way are not drawn; the standing marker carries the count (.vtl-cl)
+    let cl: any = EMPTY_FC;
+    if (!cfg.legacy && decl.current) {
+      const dc = decl.current, selK = selRef.current;
+      if (dc.hidden.size) it.fc.features = it.fc.features.filter((f) => { const k = (f.properties as any).k; return k === selK || !dc.hidden.has(k); });
+      if (dc.heads.size) {
+        const cb = clusterBadgeFeatures(dc.heads, drawnBy);
+        for (const w of cb.widths) added = addImage('cl-pill-' + w, () => svgRaster('cl-pill-' + w, clusterPillSvg(w), w + 3, 18, scale)) || added;
+        cl = cb.fc;
+      }
+    }
     let nb: { b: any; u: any } | null = null;
     if (q.ndb) {
       // ★★ 12-14 the beacons only change with their feed: made again only then (the same objects otherwise — nothing sent)
@@ -281,11 +340,11 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
      *  Now a layer whose drawing is the same (places to half a pixel at this zoom, every drawn property) keeps its old
      *  object, which React does not send again; nothing changed at all = no render. */
     const qd = 180 / (512 * Math.pow(2, z));
-    const acS = fcSig(ac.fc, qd), itS = fcSig(it.fc, qd), last = sent.current;
-    const acOut = last && last.acS === acS ? last.ac : ac.fc, itOut = last && last.itS === itS ? last.it : it.fc;
-    if (!last || acOut !== last.ac || itOut !== last.it || nb !== last.nb) {
-      sent.current = { acS, itS, ac: acOut, it: itOut, nb };
-      setFrame({ ac: acOut, it: itOut, nb });
+    const acS = fcSig(ac.fc, qd), itS = fcSig(it.fc, qd), clS = cl.features.length ? fcSig(cl, qd) : '', last = sent.current;
+    const acOut = last && last.acS === acS ? last.ac : ac.fc, itOut = last && last.itS === itS ? last.it : it.fc, clOut = last && last.clS === clS ? last.cl : cl;
+    if (!last || acOut !== last.ac || itOut !== last.it || nb !== last.nb || clOut !== last.cl) {
+      sent.current = { acS, itS, clS, ac: acOut, it: itOut, cl: clOut, nb };
+      setFrame({ ac: acOut, it: itOut, cl: clOut, nb });
     }
     // ★ the selected aircraft's card follows its live values
     if (isAc(selRef.current)) { setCardTick((x) => x + 1); placePop(); }
@@ -395,14 +454,15 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
     };
     let item: string | null = null, itemD = Infinity;
     for (const f of fs) { const k = keyOf(f); if (!k) continue; const d = dist(f); if (item === null || d < itemD) { item = k; itemD = d; } }
-    if (!m || !at) { if (item) choose(item); return; }
+    if (!m || !at) { if (item) activate(item); return; }
     const R = 22;
     m.queryRenderedFeatures([[at[0] - R, at[1] - R], [at[0] + R, at[1] + R]], { layers: ['nm-ac'] })
       .then((hits) => {
         let ac: string | null = null, acD = Infinity;
         for (const h of hits) { const k = keyOf(h); if (!k) continue; const d = dist(h); if (d < acD) { acD = d; ac = k; } }
-        choose(ac && acD <= itemD ? ac : item ?? ac);
-      }, () => { if (item) choose(item); });
+        const k = ac && acD <= itemD ? ac : item ?? ac;
+        if (k === item && item) activate(item); else choose(k);
+      }, () => { if (item) activate(item); });
   };
   // ── THE AIRCRAFT'S CARD: adsblayer's popup, anchored to the aircraft (AcPopup) — the WebView's, not MapChrome's slot ──
   const [acCard, setAcCard] = useState<AcCardModel | null>(null);
@@ -474,6 +534,12 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
           {tr && <Text accessibilityRole="button" onPress={() => p.onMessage({ t: 'trkTr', f: itemCard.f })}
             style={[st.trKey, tr.showing && st.trOn]}>{tr.busy ? 'TRANSLATING…' : tr.showing ? 'ORIGINAL' : 'TRANSLATE'}</Text>}
           {tr?.note ? <Text style={st.trNote}>{tr.note}</Text> : null}
+          {/* ★★★ 12-15 ISM: the card's ROUTE / HEARD BY key (meshRouteButtonHtml — the page's .vmrBtn, a React Native key here) */}
+          {cfg.routes && rtsRef.current.has(itemCard.key) && (() => {
+            const lb = rtsRef.current.get(itemCard.key)?.label === 'HEARD BY' ? 'HEARD BY' : 'ROUTE', on = route?.key === itemCard.key;
+            return <Text accessibilityRole="button" accessibilityState={{ selected: on }} onPress={() => trkRoute(itemCard.key)}
+              style={[st.trKey, on && st.trOn]}>{on ? 'HIDE ' + lb : lb}</Text>;
+          })()}
         </ScrollView>
         <Pressable onPress={() => choose(null)} style={st.vtlX} hitSlop={4} accessibilityRole="button" accessibilityLabel="Close">
           <Text style={st.vtlXt}>{'\u00d7'}</Text>
@@ -485,7 +551,95 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
     setSel(k);
     if (tell) pr.current.onMessage({ t: 'trkSel', key: k });
     if (k) { const it = rest.find((i) => i.key === k); if (it?._f) pr.current.onMessage({ t: 'trkCard', f: it._f, title: (it._lb || '').slice(0, 80) }); }
+    if (cfg.legacy) return;
+    // ★★★ 12-15 the page's onSelect (a tap on the map, the card closed): the selection holds the view (trkSelFit); ISM — another
+    //   node or none clears the route, a node flies in (focus) and draws its ROUTE / HEARD BY lines (trkRouteOn)
+    if (cfg.selHold) holdSel(k);
+    if (cfg.routes && tell) {
+      if (routeKey.current && k !== routeKey.current) trkRoute(null);
+      if (k) { if (cfg.focusOnSelect) flyToItem(k); routeOn(k); }
+    }
   };
+  /* ★★★ 12-15 A SELECTION HOLDS THE VIEW (the page's trkSelFit, beta96 — Stuart's ISM recording: a node picked, then the next
+   *  refresh glided back out): any selection pauses the auto fit until FIT, or until the selection is cleared (it resumes). */
+  const held = useRef(false);
+  const holdSel = (k: string | null) => {
+    if (k) { if (auto.current !== 'off') { if (auto.current === 'on') { auto.current = 'paused'; tell(true); } held.current = true; } return; }
+    if (!held.current) return;
+    held.current = false;
+    if (auto.current === 'paused') { auto.current = 'on'; az.current?.reset(); fitNow(); tell(true); }
+  };
+  /** tracklayer focus(): fly in to the item at the kind's focus zoom at least (0.9 s) */
+  const flyToItem = (k: string) => {
+    const it = restRef.current.find((i) => i.key === k), v = view.current;
+    if (!it || !Number.isFinite(it.lat) || !Number.isFinite(it.lon)) return;
+    pause(); glide({ lat: it.lat, lon: it.lon }, Math.max(v?.zoom ?? 0, cfg.focusZoomGL), false, 900);
+  };
+  /** a box of points framed (MapLibre's fitBounds: pad pt round them, no closer than maxZoom) — a person's choice of view */
+  const frame2 = (pts: Array<{ lat: number; lon: number }>, pad: number, maxZoom: number, ms: number) => {
+    const v = view.current;
+    if (!v || pts.length < 1) return;
+    const cam = adsb().maths.cameraFor({ points: pts, rx: null, fit: true, w: Math.max(80, v.w), h: Math.max(80, v.h), pad, tileSize: 512, minZoom: 1.5, maxZoom });
+    if (!cam) return;
+    pause(); glide(cam.center, cam.zoom, false, ms);
+  };
+  /* ★★★ 12-15 A GATHERED MARKER ZOOMS IN (tracklayer activate): below the cluster zoom (or an always-group's pill) a tap on
+   *  the one carrying the count frames it and its members instead of opening a card; anything else is chosen. */
+  const activate = (k: string | null) => {
+    const v = view.current, dc = decl.current;
+    if (k && v && !cfg.legacy && dc) {
+      const it = restRef.current.find((i) => i.key === k) as (TrackItem & { _cl?: unknown }) | undefined;
+      const g = it ? cfg.clusterOf(it) : '';
+      if (clusterZoomsIn(v, k, dc.heads, g, cfg.clusterZoomGL, cfg.clusterAlways)) {
+        const keys = new Set([k, ...(dc.heads.get(k) ?? [])]);
+        const pts = restRef.current.filter((i) => keys.has(i.key) && Number.isFinite(i.lat) && Number.isFinite(i.lon)).map((i) => ({ lat: i.lat, lon: i.lon }));
+        frame2(pts, 90, cfg.clusterAlways.includes(g) ? Math.min(12, v.zoom + 2.5) : cfg.clusterZoomGL, pr.current.tier.animate ? 900 : 0);
+        return;
+      }
+    }
+    choose(k);
+  };
+  // ── ★★★ 12-15 ISM: THE MESH ROUTE (MESH_ROUTE_JS) — the selected node's ROUTE / HEARD BY lines, a hop every 300 ms ──
+  const rtsRef = useRef<Map<string, MeshRoute>>(new Map());
+  rtsRef.current = useMemo(() => (cfg.routes ? new Map(rest.filter((i) => (i as { _rt?: unknown })._rt).map((i) => [i.key, (i as unknown as { _rt: MeshRoute })._rt])) : new Map<string, MeshRoute>()), [rest, cfg.routes]);
+  const routeKey = useRef<string | null>(null);
+  const [route, setRoute] = useState<{ key: string; rt: MeshRoute } | null>(null);
+  const [routeTick, setRouteTick] = useState(0);
+  const trkRoute = (k: string | null) => {
+    const had = routeKey.current, same = k != null && had === k;
+    const rt = k != null && !same ? rtsRef.current.get(k) : undefined;
+    routeKey.current = rt && k ? k : null;
+    setRoute(rt && k ? { key: k, rt } : null);
+    if (had !== routeKey.current) pr.current.onMessage({ t: 'trkRoute', key: routeKey.current });
+    // ★ the view: the WHOLE PATH, a moment after the press so it follows (and replaces) the fly to the node
+    if (rt) { const pts = meshRouteFitPts(rt); if (pts.length > 1) setTimeout(() => { if (routeKey.current === k) frame2(pts, 48, 10, pr.current.tier.animate ? 800 : 0); }, 60); }
+  };
+  /** b98-2 the lines come with the card: a node newly chosen draws its lines at once */
+  const routeOn = (k: string) => { if (routeKey.current !== k && rtsRef.current.has(k)) trkRoute(k); };
+  useEffect(() => {
+    const n = meshRouteTicks(route?.rt ?? null);
+    if (!n) { setRouteTick(0); return; }
+    if (!pr.current.tier.animate) { setRouteTick(n); return; }   // ★ reduce motion / a low tier: drawn at once
+    let t = 1; setRouteTick(1);
+    const iv = setInterval(() => { t++; setRouteTick(t); if (t >= n) clearInterval(iv); }, 300);
+    return () => clearInterval(iv);
+  }, [route]);
+  const routeFc = useMemo(() => {
+    const r = meshRouteFeatures(route?.rt ?? null, routeTick);
+    let added = false;
+    for (const im of r.images) added = addImage(im.id, () => svgRaster(im.id, im.svg, im.w, im.h, scale)) || added;
+    if (added) setTimeout(() => setImagesV((x) => x + 1), 0);
+    return r;
+  }, [route, routeTick]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /** ★★★ 12-15 a row chosen before its item was on the map (the APRS box, a gallery's DSC row): focused when it arrives */
+  const wantFocus = useRef<string | null>(null);
+  const api = useRef<NativeTrackHandle | null>(null);
+  useEffect(() => {
+    const k = wantFocus.current;
+    if (!k || !rest.some((i) => i.key === k && Number.isFinite(i.lat) && Number.isFinite(i.lon))) return;
+    wantFocus.current = null;
+    setTimeout(() => api.current?.call('__trkFocus', k), 80);
+  }, [rest]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── THE CAMERA: the shared auto fit (FIT TO's layer + the receiver), ADS-B's hysteresis, a person's move pauses it ──
   const inset = () => {
@@ -512,12 +666,12 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
     const cc = M.unmerc(c.x - (ins.l - ins.r) / 2 / ws, c.y - (ins.t - ins.b) / 2 / ws);
     return { center: { lat: cc.lat, lon: cc.lon }, zoom: cam.zoom, pts };
   };
-  const glide = (center: { lat: number; lon: number }, zoom: number, jump = false) => {
-    busyUntil.current = Date.now() + (jump ? 100 : GLIDE_MS + 100);
+  const glide = (center: { lat: number; lon: number }, zoom: number, jump = false, ms = GLIDE_MS) => {
+    busyUntil.current = Date.now() + (jump ? 100 : ms + 100);
     const c = camRef.current;
     if (!c) return;
     if (jump) c.jumpTo({ center: [center.lon, center.lat], zoom });
-    else c.easeTo({ center: [center.lon, center.lat], zoom, duration: pr.current.tier.animate ? GLIDE_MS : 0, easing: 'ease' });
+    else c.easeTo({ center: [center.lon, center.lat], zoom, duration: pr.current.tier.animate ? ms : 0, easing: 'ease' });
   };
   const fitNow = () => { const t = target(); if (t) { glide(t.center, t.zoom - HYST.slack, firstFit.current); firstFit.current = false; az.current?.reset(); } };
   useEffect(() => {
@@ -543,7 +697,7 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
   const sig = useRef('');
   const tell = (force = false) => {
     const v = view.current;
-    const o = { t: 'cardsState', auto: auto.current, aircraft: false, rings: !!prefs.rings, range: !!prefs.range, rangeOffered: !!rangeData || liveRange.current.n > 0,
+    const o = { t: 'cardsState', auto: auto.current, aircraft: cfg.acKeys, rings: !!prefs.rings, range: !!prefs.range, rangeOffered: !!rangeData || liveRange.current.n > 0,
                 labels: prefs.labels !== false, mpp: v ? Math.round(mppOf(v) * 100) / 100 : 0 };
     const s = JSON.stringify(o);
     if (!force && s === sig.current) return;
@@ -551,19 +705,23 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
   };
   useEffect(() => { tell(true); }, [prefs.rings, prefs.range, prefs.labels, rangeData, liveV > 0]);   // eslint-disable-line react-hooks/exhaustive-deps
   const legendOn = useRef(false);
-  const sendLegend = () => pr.current.onMessage({ t: 'legend', items: airSeaLegend(!!prefs.rangeAll, !!prefs.range && (!!rangeData || liveRange.current.n > 0)) });
+  const sendLegend = () => {
+    const ac = () => airSeaLegend(!!prefs.rangeAll, !!prefs.range && (!!rangeData || liveRange.current.n > 0));
+    // ★★★ 12-15 the kind's own KEY (the page's #legbody, trackLegend.ts), then the ADS-B layer's where it draws (avdata)
+    pr.current.onMessage({ t: 'legend', items: cfg.legacy ? ac() : [...trackLegendItems(cfg.kind), ...(cfg.acKeys ? ac() : [])] });
+  };
   useEffect(() => { if (legendOn.current) sendLegend(); }, [prefs.rangeAll, prefs.range, rangeData, liveV > 0]);   // eslint-disable-line react-hooks/exhaustive-deps
   const setPrefs = (patch: Partial<AdsbMapPrefs>) => pr.current.onMessage({ t: 'adsbPrefs', prefs: { ...pr.current.adsbPrefs, ...patch } });
 
   // ── THE BRIDGE: the page's function names ──
-  useImperativeHandle(ref, () => ({
+  useImperativeHandle(ref, () => (api.current = {
     call: (fn: string, ...a: unknown[]) => {
       const v = view.current;
       switch (fn) {
         case '__cardsCtl': {
           const k = String(a[0]);
           if (k === 'auto') { auto.current = auto.current === 'on' ? 'off' : 'on'; if (auto.current === 'on') { az.current?.reset(); fitNow(); } }
-          else if (k === 'fit') { auto.current = 'on'; fitNow(); }
+          else if (k === 'fit') { auto.current = 'on'; held.current = false; fitNow(); }
           else if (k === 'centre') { const rx = pr.current.rx; if (rx && v) { pause(); glide(rx, v.zoom); } }
           else if (k === 'rings') setPrefs({ rings: !prefs.rings });
           else if (k === 'range') setPrefs({ range: !prefs.range });
@@ -573,26 +731,28 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
         case '__cardsZoom': if (v) { pause(); camRef.current?.zoomTo(Math.max(0, Math.min(14, v.zoom + (Number(a[0]) > 0 ? 1 : -1))), { duration: 300 }); } return;
         case '__trkFocus': case '__ndbFocus': {
           const k = String(a[0] ?? '');
-          if (fn === '__ndbFocus') { const b = pr.current.ndb?.beacons.find((x) => x.key === k); if (b) { setNdbSel(k); pause(); glide(b, Math.max(v?.zoom ?? 0, FOCUS_ZOOM_GL)); } return; }
+          if (fn === '__ndbFocus') { const b = pr.current.ndb?.beacons.find((x) => x.key === k); if (b) { setNdbSel(k); pause(); glide(b, Math.max(v?.zoom ?? 0, cfg.focusZoomGL)); } return; }
           const s = [...store.current.values()].find((x) => x.key === k);
           const at = s ? acWhere(s, Date.now(), pr.current.tier.animate) : rest.find((i) => i.key === k);
           choose(k, false);
-          if (!at) return;
+          if (!at) { if (!cfg.legacy) wantFocus.current = k; return; }   // ★★★ 12-15 the page's trkWantFocus: found when it comes
+          if (cfg.routes) routeOn(k);   // ★★★ b98-2 a row's node: its lines too
           if (s) {
             // ★ an aircraft: adsblayer focus() — its card opens where it is; the map pans (same zoom) only if it is
             //   within 40 px of an edge or past it, and that pan is a person's choice of view, so auto pauses
             if (v) { const q = project(v, at.lat, at.lon); if (Math.abs(q.x - v.w / 2) > v.w / 2 - 40 || Math.abs(q.y - v.h / 2) > v.h / 2 - 40) { pause(); glide({ lat: at.lat, lon: at.lon }, v.zoom); } }
             return;
           }
-          // ★ an item: tracklayer focus() — fly to it at the focus zoom at least
-          pause(); glide({ lat: at.lat, lon: at.lon }, Math.max(v?.zoom ?? 0, FOCUS_ZOOM_GL));
+          // ★ an item: tracklayer focus() — fly to it at the focus zoom at least (0.9 s on the page; Air & Sea's own glide kept)
+          pause(); glide({ lat: at.lat, lon: at.lon }, Math.max(v?.zoom ?? 0, cfg.focusZoomGL), false, cfg.legacy ? GLIDE_MS : 900);
           return;
         }
+        case '__trkRoute': if (cfg.routes) trkRoute(a[0] == null ? null : String(a[0])); return;   // ★★★ 12-15 the LIST's ROUTE key
         case '__ndbSelect': setNdbSel(String(a[0] ?? '')); return;
         case '__trkSelect': choose(typeof a[0] === 'string' && a[0] ? a[0] : null); return;
         case '__trkListW': { const w = Number(a[0]) || 0, h = Number(a[1]) || 0; obst.current = w > 0 && h > 0 ? { w: w + 20, h: h + 20 } : null; return; }
         case '__cardsFitTo': group.current = String(a[0] ?? ''); az.current?.reset(); if (auto.current === 'on') fitNow(); return;
-        case '__trkFit': auto.current = 'on'; fitNow(); tell(true); return;
+        case '__trkFit': auto.current = 'on'; held.current = false; fitNow(); tell(true); return;
         case '__trkProfile': if (typeof a[0] === 'string') setProfile(a[0]); return;
         case '__trkNote': setNote(String(a[0] ?? '')); return;
         case '__cardsKey': legendOn.current = !!a[0]; if (a[0]) sendLegend(); return;
@@ -636,11 +796,12 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
     if (isAc(selRef.current)) placePop();   // ★ the card rides the camera with its aircraft
     else if (selRef.current) placeItem();    // ★★ 12-14 and an item's, where it is anchored (a wide map)
     if (done) {
+      if (!cfg.legacy) forceLabels.current = true;
       build();   // ★★ 12-14 a settled move draws at once (the view's own aircraft / items — zoomed in they are kept to it)
       setViewTick((x) => x + 1); tell();
       setTimeout(readCities, 250);
       const vb = padBox(view.current);
-      pr.current.onMessage({ t: 'trkView', b: vb.map((x) => Math.round(x / 2) * 2) });
+      if (cfg.seaView) pr.current.onMessage({ t: 'trkView', b: vb.map((x) => Math.round(x / 2) * 2) });   // ★ 12-15 the shipping maps' only
     }
   };
 
@@ -739,6 +900,37 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
             layout={{ 'text-field': ['get', 'lb'], 'text-font': FONT_B, 'text-size': 10.5, 'text-anchor': ['get', 'la'] as any, 'text-offset': ['array', 'number', 2, ['get', 'lo']] as any, 'text-allow-overlap': true, 'text-ignore-placement': true }}
             paint={{ 'text-color': '#e8eef5', 'text-halo-color': '#000', 'text-halo-width': 1.4 }} />
         </GeoJSONSource>
+        {/* ★★★ 12-15 the gathered markers' counts (.vtl-cl) — over the icons */}
+        {!cfg.legacy && (
+          <GeoJSONSource id="nm-items-cl" data={frame?.cl ?? EMPTY_FC}>
+            <Layer id="nm-items-cl" type="symbol"
+              layout={{ 'icon-image': ['get', 'img'], 'icon-offset': ['array', 'number', 2, ['get', 'off']] as any, 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+                        'text-field': ['get', 't'], 'text-font': FONT_B, 'text-size': 10, 'text-offset': ['array', 'number', 2, ['get', 'toff']] as any,
+                        'text-allow-overlap': true, 'text-ignore-placement': true }}
+              paint={{ 'text-color': '#111111' }} />
+          </GeoJSONSource>
+        )}
+        {/* ★★★ 12-15 ISM: the node's ROUTE / HEARD BY (MESH_ROUTE_JS) — lines, arrowheads, hop badges, over the nodes */}
+        {cfg.routes && (
+          <>
+            <GeoJSONSource id="nm-route-l" data={routeFc.lines}>
+              <Layer id="nm-route-solid" type="line" filter={['==', ['get', 'd'], 0]} layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'] }} />
+              <Layer id="nm-route-dash" type="line" filter={['==', ['get', 'd'], 1]} paint={{ 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'], 'line-dasharray': [8 / 3, 2] }} />
+              <Layer id="nm-route-gap" type="line" filter={['==', ['get', 'd'], 2]} paint={{ 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'], 'line-dasharray': [1, 3.5] }} />
+            </GeoJSONSource>
+            <GeoJSONSource id="nm-route-a" data={routeFc.arrows}>
+              <Layer id="nm-route-a" type="symbol" layout={{ 'icon-image': ['get', 'img'], 'icon-rotate': ['get', 'rot'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true }}
+                paint={{ 'icon-opacity': ['get', 'op'] }} />
+            </GeoJSONSource>
+            <GeoJSONSource id="nm-route-b" data={routeFc.badges}>
+              <Layer id="nm-route-b" type="symbol"
+                layout={{ 'icon-image': ['get', 'img'], 'icon-offset': ['array', 'number', 2, ['get', 'off']] as any, 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+                          'text-field': ['get', 't'], 'text-font': FONT_B, 'text-size': 10, 'text-offset': ['array', 'number', 2, ['get', 'toff']] as any,
+                          'text-allow-overlap': true, 'text-ignore-placement': true }}
+                paint={{ 'text-color': ['get', 'tc'] }} />
+            </GeoJSONSource>
+          </>
+        )}
         <GeoJSONSource id="nm-rx" data={rxFc}>
           <Layer id="nm-rx" type="symbol" layout={{ 'icon-image': 'rx', 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'icon-ignore-placement': true }} />
         </GeoJSONSource>
@@ -752,7 +944,7 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
     </View>
   );
 });
-export default NativeAirSeaMap;
+export default NativeTrackMap;
 
 /** The view's box [s, w, n, e], padded by half a screen each way (the page's trkView, the _vb test). */
 function padBox(v: MapView): [number, number, number, number] {

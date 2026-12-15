@@ -1,5 +1,5 @@
 /**
- * airSeaFeatures.ts — ★★★ THE NATIVE AIR & SEA MAP's FEATURES (src/components/nativemap/NativeAirSeaMap.tsx): what the
+ * airSeaFeatures.ts — ★★★ THE NATIVE AIR & SEA MAP's FEATURES (src/components/nativemap/NativeTrackMap.tsx — every track kind): what the
  * WebView page's two layers draw — web/mapkit/adsblayer.js (the aircraft, rings, range outline, trail) and
  * web/mapkit/tracklayer.js (every other item: ships, DSC, NAVTEX, VOR, NDB, sondes, airports' stations…) — as GeoJSON for
  * MapLibre Native's sources.

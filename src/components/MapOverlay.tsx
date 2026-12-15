@@ -100,7 +100,8 @@ import { gridToLatLon } from '../services/grid';
 import { DigiMsgRowView, SkimRowView, AmFacetRow, AmStationBody, AmCtlFoot } from './AmMsgViews';
 import { parseAdsbMapPrefs, type AdsbAircraftRaw, type AdsbMapPrefs, type AdsbGainView } from '../services/adsbTypes';
 import { noteFault } from '../services/faultLog';
-import { nativeAirSea, type NativeAirSeaHandle, type NativeCard } from './nativemap';
+import { nativeTrackMap, type NativeTrackHandle, type NativeCard } from './nativemap';
+import { isTrackKind, type TrackKind } from '../mapkit/trackKinds';   // ★★★ 12-15 every track kind on the native map
 import { mapTier, tierSignalsOf, tierParams, stepDown, type MapTier } from '../mapkit/mapTier';
 import { readNativeDeviceClass } from '../services/deviceClass';
 import type { Aircraft } from '../services/SDRBackend';
@@ -2658,18 +2659,25 @@ export default function MapOverlay(
   }, [kind, ndbPrefs]);
   if (ndbPrefs && !ndbPrefsAtBuild.current) ndbPrefsAtBuild.current = ndbPrefs;
   const ndbPrefsReady = !!ndbPrefs;
-  /* ★★★ 12-14 THE NATIVE AIR & SEA MAP: kind 'airsea', the NATIVE MAPS setting on (the default), not a TV, the native map in
-   *  this binary, the device not a fallback tier, and it has not failed this session. Otherwise the WebView map, as before.
-   *  It hears the SAME calls the page hears (pageCall) and answers with the same messages (onWebMessage). */
+  /* ★★★ 12-14 THE NATIVE AIR & SEA MAP — ★★★ 12-15 every TRACK kind (AIR & SEA, APRS, DSC, ISM and the legacy per-mode kinds;
+   *  src/mapkit/trackKinds.ts): the NATIVE MAPS setting on (the default), not a TV, the native map in this binary, the device
+   *  not a fallback tier, and it has not failed this session. Otherwise the WebView map, as before. It hears the SAME calls
+   *  the page hears (pageCall) and answers with the same messages (onWebMessage), so MapChrome is the WebView map's. */
   const [nativeFail, setNativeFail] = useState(nativeFailedWhy);
   const [tierNow, setTierNow] = useState<MapTier>(() => nativeTierNow());
-  const nativeMod = kind === 'airsea' ? nativeAirSea() : null;
-  const useNative = kind === 'airsea' && fp.settings.nativeMaps !== 'off' && !nativeFail && !!nativeMod && tierNow !== 'fallback';
-  const nativeRef = useRef<NativeAirSeaHandle>(null);
+  const nativeKind = isTrackKind(kind);
+  const nativeMod = nativeKind ? nativeTrackMap() : null;
+  const useNative = nativeKind && fp.settings.nativeMaps !== 'off' && !nativeFail && !!nativeMod && tierNow !== 'fallback';
+  const nativeRef = useRef<NativeTrackHandle>(null);
   const [nativeCard, setNativeCard] = useState<NativeCard | null>(null);
   const [nativeBudget, setNativeBudget] = useState('');
   const [nativeAdsbPrefs, setNativeAdsbPrefs] = useState<AdsbMapPrefs | null>(null);
   useEffect(() => { if (adsbPrefsReady && !nativeAdsbPrefs) setNativeAdsbPrefs(adsbPrefsRef.current ?? parseAdsbMapPrefs(null)); }, [adsbPrefsReady]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /* ★★★ 12-15 the aviation map's (avdata) ADS-B toggles: the layer's defaults each opening, never stored (the page's own rule —
+   *  only AIR & SEA remembers them); the other kinds draw no aircraft keys */
+  const [kindAcPrefs, setKindAcPrefs] = useState<AdsbMapPrefs>(() => parseAdsbMapPrefs(null));
+  useEffect(() => { if (!visible) setKindAcPrefs(parseAdsbMapPrefs(null)); }, [visible, kind]);
+  const nativePrefsNow = kind === 'airsea' ? nativeAdsbPrefs : kindAcPrefs;
   useEffect(() => { if (!visible) { setNativeCard(null); setNativeBudget(''); } }, [visible]);
   const html = useMemo(
     () => (kind && glOk !== null && (kind !== 'airsea' || (adsbPrefsReady && ndbPrefsReady))
@@ -2932,7 +2940,7 @@ export default function MapOverlay(
   useEffect(() => { if (visible) pushTrk(trk?.items); }, [kind, visible, trk?.items]); // eslint-disable-line react-hooks/exhaustive-deps
   // ★ V12 2026-11-16 the AVIATION MAP's AIRPORTS layer (the basemap profile), live
   useEffect(() => { if (visible && trk?.profile) pageCall('__trkProfile', trk.profile); }, [visible, kind, trk?.profile]); // eslint-disable-line react-hooks/exhaustive-deps
-  const nativeItems = useMemo(() => (useNative && trk ? trk.items.map((it) => { const g = fitGroupOf(it as never); return g && (it as { _fg?: string })._fg !== g ? { ...it, _fg: g } : it; }) : []),
+  const nativeItems = useMemo(() => (useNative && trk ? (kind !== 'airsea' ? trk.items : trk.items.map((it) => { const g = fitGroupOf(it as never); return g && (it as { _fg?: string })._fg !== g ? { ...it, _fg: g } : it; })) : []),
                               [useNative, trk?.items]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [trkSel, setTrkSel] = useState<string | null>(null);
   /** ★★ beta96 the mesh route shown on the 'ism' page (its key) — the list's ROUTE key lights with it */
@@ -3341,6 +3349,7 @@ export default function MapOverlay(
             }
             if (m && (m as any).t === 'adsbPrefs') {
               const pr = parseAdsbMapPrefs(JSON.stringify((m as any).prefs ?? null));
+              if (kind !== 'airsea') { setKindAcPrefs(pr); return; }   // ★★★ 12-15 the aviation map's: this opening only (the page's rule)
               adsbPrefsRef.current = pr;
               setNativeAdsbPrefs(pr);
               AsyncStorage.setItem(ADSB_PREFS_KEY, JSON.stringify(pr)).catch(() => {});
@@ -3476,12 +3485,13 @@ export default function MapOverlay(
               {'The map could not be prepared on this device.\n' + packError}
             </Text>
           </View>
-        ) : useNative && nativeMod ? (nativeAdsbPrefs ? (
-          /* ★★★ 12-14 THE NATIVE AIR & SEA MAP — no WebView, no page, no JSON pushes: the items and the NDB feed as props */
+        ) : useNative && nativeMod ? (nativePrefsNow ? (
+          /* ★★★ 12-14 THE NATIVE TRACK MAP (12-15: every track kind) — no WebView, no page, no JSON pushes: the items and the NDB
+           *  feed as props. ★ Keyed on the kind: a mode changed under the open map is a new map, as the WebView's new page was. */
           <View style={mo.web}>
-            <nativeMod.default ref={nativeRef} items={nativeItems} rx={rxLat || rxLon ? { lat: rxLat as number, lon: rxLon as number } : null}
-              profile={trk?.profile ?? 'airsea'} imageBase={local ? null : (radioUrl || baseUrl).replace(/\/+$/, '') + '/adsb/'}
-              adsbPrefs={nativeAdsbPrefs} ndb={nativeNdb} tier={tierParams(tierNow)}
+            <nativeMod.default key={kind} ref={nativeRef} kind={kind as TrackKind} items={nativeItems} rx={rxLat || rxLon ? { lat: rxLat as number, lon: rxLon as number } : null}
+              profile={trk?.profile} imageBase={local ? null : (radioUrl || baseUrl).replace(/\/+$/, '') + '/adsb/'}
+              adsbPrefs={nativePrefsNow} ndb={nativeNdb} tier={tierParams(tierNow)}
               trail={(k) => trkRef.current?.trail(k) ?? Promise.resolve([])}
               onMessage={(m) => onWebMessage({ nativeEvent: { data: JSON.stringify(m) } })}
               onCard={setNativeCard} onBudget={setNativeBudget}
