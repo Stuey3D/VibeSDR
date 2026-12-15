@@ -152,7 +152,8 @@ console.log('the web page and the app wire it alike');
   ok(/decoders\.attach\(mode, \{ \.\.\.a\.entry\.params \} as DecoderParams, 'A', a\.entry\.ext\)/.test(web), 'web: joins with the server\'s extension and parameters, on VFO A');
   ok(/extension_name: this\.extOverride \|\| EXT\[mode\]/.test(wdec), 'web: the decoder socket sends the server\'s extension when following');
   ok(/startShared\(type, roomJoin\.ext, roomJoin\.params\)/.test(app) && /extension_name: this\.follow\.ext, params: this\.follow\.params/.test(dc), 'app: joins with the server\'s extension and parameters');
-  ok(/const v = roomJoin \? 'A'/.test(app), 'app: the room\'s decoder runs on VFO A');
+  // ★ cc32e7d70 (Stuart 12-13): PAGE runs on VFO A as well — `roomJoin || type === 'paging' ? 'A'`
+  ok(/const v = roomJoin (\|\| type === 'paging' )?\? 'A'/.test(app), 'app: the room\'s decoder runs on VFO A');
   ok(/function stopDecoder\(\) \{\s*\/\/[^\n]*\n\s*try \{ roomFollow\.noteClosed\('decoder', activeDec\)/.test(web), 'web: every close of the box is remembered');
   ok(/const closeDecoder = useCallback\(\(\) => \{\s*\/\/[^\n]*\n\s*roomFollowRef\.current\.noteClosed\('decoder', activeDecRef\.current\)/.test(app), 'app: every close of the box is remembered');
   ok(/roomFollow\.noteOwnOpen\('decoder'/.test(web) && /roomFollowRef\.current\.noteOwnOpen\('decoder'/.test(app), 'both: a press is the listener\'s own');
