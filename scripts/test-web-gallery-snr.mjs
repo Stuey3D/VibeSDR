@@ -127,7 +127,10 @@ try {
       t: r.querySelector('.n')?.firstChild?.textContent || '', chip: r.querySelector('.capChip .snrChip')?.textContent || '',
       band: (r.querySelector('.capChip .snrChip')?.className || '').replace('snrChip', '').trim(), ours: !!r.querySelector('.capChip .capOurs'),
       fill: r.querySelector('.capChip .snrChip') ? getComputedStyle(r.querySelector('.capChip .snrChip')).backgroundColor : '',
-      origin: r.querySelector('.n .tag')?.textContent || '', beside: (() => { const c = r.querySelector('.capChip'); const p = c && c.previousElementSibling; return p && p.classList.contains('tag') ? p.textContent : ''; })() })))`));
+      origin: r.querySelector('.n .tag')?.textContent || '', beside: (() => { const c = r.querySelector('.capChip'); let p = c && c.previousElementSibling;
+        // ★ 12-04 (7560b4e68, Stuart) the item's distance sits once between them — a plain "82 km" chip or the DX badge
+        if (p && (p.classList.contains('dxTag') || /^[0-9][0-9,.]* (km|mi)$/.test(p.textContent || ''))) p = p.previousElementSibling;
+        return p && p.classList.contains('tag') ? p.textContent : ''; })() })))`));
     const by = (s) => rows.find((r) => r.t.includes(s)) || {};
     ok(by('Martin M2').chip === '17 dB' && by('Martin M2').band === 'green' && by('Martin M2').ours, `SSTV: 17 dB green chip + ⚠ (${JSON.stringify(by('Martin M2'))})`);
     ok(by('Martin M2').fill === 'rgb(61, 187, 95)', 'the chip is filled with THE SNR chip\'s green');
@@ -159,7 +162,9 @@ try {
     const ih = geo.ib - geo.it;
     ok(geo.ot !== null && Math.abs((geo.ot - geo.it) - ih * 160 / 256) <= 1.5, `the striped run sits at line 160 of 256 (${(geo.ot - geo.it).toFixed(1)} px of ${ih.toFixed(1)})`);
     {   // a tap on the strip at line 50's height names it (the fade)
-      const x = (geo.sl + geo.sr) / 2, y = geo.it + ih * 50.5 / 256;
+      // ★ whole pixels: chrome-headless-shell (43a0c3fe7) delivers the press at an integer clientY, so 50.5 lines down from a
+      //   top at y.14 landed on line 50's last pixel — the line's middle, rounded, is the pixel the browser will use
+      const x = Math.round((geo.sl + geo.sr) / 2), y = Math.round(geo.it + ih * 50.5 / 256);
       await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
       await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
       ok(await until(`/^Line 51 · 2 dB \\(red\\)/.test(document.getElementById('galCapAt').textContent)`, 2000),
