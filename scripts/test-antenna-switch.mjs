@@ -164,7 +164,7 @@ try {
   ok(await until(() => c.radio()?.antennaLocked === true), 'hwinfo says the aerial is locked');
   const before = c.radio()?.antenna;
   c.send({ type: 'antenna', antenna: before === 'Sky Loop' ? 'VHF Vertical' : 'Sky Loop' });
-  ok(await until(() => c.notices().some((w) => /fixed the aerial/.test(w))), 'a listener is refused, and told why');
+  ok(await until(() => c.notices().some((w) => /locked the aerial/.test(w))), 'a listener is refused, and told why');
   ok(c.radio()?.antenna === before, '…and the antenna has not moved');
   c.close();
 } finally {
