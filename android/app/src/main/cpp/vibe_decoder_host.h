@@ -426,6 +426,11 @@ public:
         /** ★ A listener's AUDIO frequency → RF (their dial and mode: USB dial + a, LSB dial − a, this server's CW
          *  dial + a − 600). Empty = dial + audio. A skimmer's IQ carries its own centre. */
         std::function<double(double)> rfOfAudio;
+        /** ★★ b104 WHERE THE DECODER TAP IS CENTRED, minus the dial (Hz). The tap is cut on the channel's own centre: the
+         *  dial, except the shared dial's CW, whose channel is mixed bw/2 below it (the shim's demodOffset, so the USB
+         *  demodulator makes a carrier on the dial a 600 Hz tone) — there the carrier already sits at +600 Hz in the tap.
+         *  Empty = 0 (the tap on the dial). Read with rfOfAudio once a second. */
+        std::function<double()> tapOffsetHz;
         /** ★★★ b101 The mode the decoder hears through ("usb", "am", "nfm" …); empty = unknown (a background VFO: SSB).
          *  SELCAL reads the decoder tap only off FM — an FM channel's IQ is not its audio's spectrum. */
         std::function<std::string()> modeOf;
@@ -3412,6 +3417,12 @@ private:
             lk.lock();
         }
     }
+    /** ★★ b104 the tap's centre minus the dial (Env::tapOffsetHz; 0 when not given or implausible). */
+    double tapOffset_() const {
+        if (!env_.tapOffsetHz) return 0.0;
+        const double o = std::round(env_.tapOffsetHz());
+        return std::fabs(o) < 5000 ? o : 0.0;
+    }
     /** ★★★ b101 One decoder-tap block → analytic audio at 12 kS/s → the HF data decoder running here. The sideband and
      *  CW's BFO are read from the host's own rfOfAudio (the listener's dial and mode, a background VFO's) once a second:
      *  audio a ↔ tap frequency rfOfAudio(a) − dial = sign·a + bfo. decMtx_ held (the decode thread). */
@@ -3425,7 +3436,7 @@ private:
                 sign = r1 >= r0 ? 1 : -1;
                 if (env_.dialHz) { const double d = env_.dialHz(); bfo = std::round(r0 - d); if (!(std::fabs(bfo) < 5000)) bfo = 0; }
             }
-            hfFront_.setMapping(sign, bfo);
+            hfFront_.setMapping(sign, bfo - tapOffset_());   // ★★ b104 the tap's own centre (Env::tapOffsetHz)
             if (env_.modeOf) { const std::string md = env_.modeOf(); hfFm_.store(md.find("fm") != std::string::npos, std::memory_order_relaxed); }
         }
         const vibedsp::cf32* x = reinterpret_cast<const vibedsp::cf32*>(iq);
@@ -3471,7 +3482,7 @@ private:
                 std::string(tapAudioCw(md) ? "CW" : "SSB") + " receiver) — the listener's filter, AUTO, AGC, NR, notch and squelch are not in front of it");
             else if (!ok && tapSsb_.load(std::memory_order_relaxed)) log("decoder input: the listener's audio (" + md + " is not served by the tap)");
             tapSsb_.store(ok, std::memory_order_relaxed);
-            audFront_.setMapping(sign, bfo);
+            audFront_.setMapping(sign, bfo - tapOffset_());   // ★★ b104 the tap's own centre (Env::tapOffsetHz); the pitch below stays −bfo
             const double fw = env_.filterHz ? env_.filterHz() : 0.0;
             tapAudio_.setForMode(tapAudioCw(md), -bfo, fw > 0 ? 0.5 * fw : 0.0);   // ★ CW: the listener's filter width, clamped
         }
@@ -3506,6 +3517,7 @@ private:
                   const double r0 = env_.rfOfAudio(0.0), r1 = env_.rfOfAudio(1000.0);
                   sign = r1 >= r0 ? 1 : -1;
                   if (env_.dialHz) { bfo = std::round(r0 - env_.dialHz()); if (!(std::fabs(bfo) < 5000)) bfo = 0; }
+                  bfo -= tapOffset_();   // ★★ b104 in the tap's own frame (Env::tapOffsetHz)
               }
               radar_.signalBandUsb(bfo, sign < 0);
           } }

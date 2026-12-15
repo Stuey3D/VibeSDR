@@ -40709,6 +40709,16 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 return dial + a;
             };
         }
+        /* ★★ b104 THE SHARED DIAL'S CW TAP IS NOT ON THE DIAL: its channel is mixed at dial + demodOffset (−bw/2, setBandwidth
+         *  and the mode change), and the decoder tap is cut from that channel — a carrier on the dial already sits at +600 Hz
+         *  in it. Without this the host's CW BFO went on top: ONE SIGNAL heard G4ABC at ~1200 Hz, on the edge of its window
+         *  (test-server-cw: weak copy, the spot's RF +600 Hz out — "flaky" since b101). Only the one pipeline's own dial: a
+         *  listener's own channel (clientRetune) and VFO B are cut on their dial. */
+        if (session.empty() && !onB) e.tapOffsetHz = [this, modeOf] {
+            const std::string md = modeOf();
+            if (md == "cw" || md == "cwu" || md == "cwl" || md == "cwr") return -std::min(paramsFor(md).bandwidth, sampleRate * 0.8) * 0.5;
+            return 0.0;
+        };
         /* ★ DEVELOPER CAPTURE ONLY (vibe_dec_dump.h, VIBE_DEC_AUDIO_DUMP — docs/v12/APRS-ON-AIR-2.md): the words the
          *  capture's .txt carries once a second — what this host's audio went through. The applied tuner gain each second
          *  (VibeAGC's steps show as it changing line to line), its target, and the overload backoff's step count. Built only while the variable is set;
