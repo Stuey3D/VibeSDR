@@ -10,12 +10,11 @@
 import { meshSuspectWords, meshMarkSuspects } from '../../../src/utils/meshPlausible';
 import { ISM_CARD_ROWS, ismCardNotListed, ismWithNotListed, ismNotListed, ismMergeCeiling } from '../../../src/utils/ismCaps';   // ★★★ 12-14 the caps, one rule with the app
 import { snrChipHtml, ismSnrMode, loraSnrMode } from '../../../src/utils/snrColour';   // ★ beta96 the colour-coded SNR per message
-import { meshName, meshPlausible, meshKm, meshDist, meshRelays, meshRoute, meshFurthest, meshFarText, meshHopsForRule, meshRouteButtonHtml, meshSortRows, meshHeardBy, meshNodeLines, meshNbrs, meshIsDirect, type MeshNbr,
-         type MeshKnown, type MeshRoute, type MeshSort } from '../../../src/utils/meshRoute';
+import { meshName, meshPlausible, meshKm, meshDist, meshRelays, meshRoute, meshFurthest, meshFarText, meshHopsForRule, meshRouteButtonHtml, meshSortRows, meshHeardBy, meshNodeLines, meshIsDirect, type MeshKnown, type MeshRoute, type MeshSort } from '../../../src/utils/meshRoute';
 // ★★ b101 web trim: the report's types and its sanitiser live in ismWire.ts — the spectrum socket needs them on every visit,
 //    the rest of this file (the ISM box, the lists, the map's cards) only once ISM or a mesh map is opened (main.ts ismMod).
 export * from './ismWire';
-import { ismSanitise, LORA_KINDS, NODE_TYPES, ISM_UNITS_EVENT, type IsmDevice, type IsmMsg, type IsmLora, type IsmRecord, type IsmBand,
+import { LORA_KINDS, NODE_TYPES, ISM_UNITS_EVENT, type IsmDevice, type IsmBand,
          type IsmUnk, type IsmSteady, type IsmReport, type IsmUnits } from './ismWire';
 
 

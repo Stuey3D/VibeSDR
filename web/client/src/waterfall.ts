@@ -56,11 +56,11 @@ import { wideVfoFill } from '../../../src/utils/wideVfo.ts';
 import { listenLabel, rfCentreLabel } from '../../../src/utils/wfMarkerLabels.ts';   // ★ one wording, web + app (b101 12-05)
 import { WIDE_TEX, wideExtent, wideRowInto, rowInCapture, percentile, floorAt, floorIdx, cellsOf, denseRow, encodeM, type WideRow, type DenseRow } from './wfWide';
 import { newGlideScratch, easedRowAt, joinedRowAt, newRowEase, rowView, type RowView } from './wfGlide';
-import { STAMP_MIN_GAP_LABELS, newStampState, stampAlpha, stampJump, stampNoteRow, stampPrune, stampReset, stampSettleRows, stampSweepRows, stampsShown, stampTicks, stampColour, stampTimeLabel }
+import { STAMP_MIN_GAP_LABELS, newStampState, stampAlpha, stampNoteRow, stampPrune, stampReset, stampSettleRows, stampSweepRows, stampsShown, stampTicks, stampColour, stampTimeLabel }
   from '../../../src/utils/wfStamps.ts';
 import { tickStep, fmtTick } from './freqScale';
 import { labelMaxFor } from '../../../src/utils/knownSignals.ts';   // ★★ b101 more labels where there is room
-import { labelLayout, labelStems, knownLabelHit, LABEL_HIT_MIN_H, LABEL_HIT_PAD_X, KNOWN_LABEL_COLOUR, KNOWN_LABEL_BOX, DX_LABEL_COLOUR, isDxLabel, SAT_LABEL_COLOUR, isSatLabel, knownLabelColour, type KnownSignal, type PlacedLabel, type BlockedBox }
+import { labelStems, knownLabelHit, LABEL_HIT_MIN_H, LABEL_HIT_PAD_X, KNOWN_LABEL_COLOUR, KNOWN_LABEL_BOX, DX_LABEL_COLOUR, isDxLabel, isSatLabel, knownLabelColour, type KnownSignal, type PlacedLabel }
   from '../../../src/utils/knownSignals.ts';
 import { orbOverlayLayout, ORB_OVERLAY_COLOUR, ORB_GUESS_COLOUR, ORB_SLICE_LABEL, type OrbOverlay } from '../../../src/utils/orbcommView';   // ★★ 2026-11-24
 import { tunedPick, tunedLabelX, vfoLabelLayout, utcMinutes, type Passband, type TunedRow, type TunedPick, type VfoLabelPlan, type VfoBlockedBox } from '../../../src/utils/tunedStation.ts';

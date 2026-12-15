@@ -27,7 +27,7 @@ import { CtlEngine, loadStore, saveStoreText, exportProfile, exportAll, importJs
 import { mergeCtlStores } from '../../../src/utils/settingsFile';   // ★★ b100 the settings file's import adds
 import { LearnWizard, ruleText as ruleTextRaw, quickActions, suggestLayout, controlName, rowTargets, typeOfBinding, TYPE_WORDS, WHEN_CHOICES, plainControlName, plainDetected,
          type Action, type ControlRow, type CtlType, type Detected } from '../../../src/utils/controllers/wizard';
-import { OutputPump, VIBESDR_DISPLAY, MACKIE_LCD, deriveLines, type OutputState, type OutputTemplate } from '../../../src/utils/controllers/output';
+import { OutputPump, VIBESDR_DISPLAY, MACKIE_LCD, deriveLines, type OutputState } from '../../../src/utils/controllers/output';
 import { PRESETS, presetFor, presetProfile } from '../../../src/utils/controllers/presets';
 import { setPadExtension, padAct, noteControllerDrive, noteHandInput, onDriveInput, pushBack } from './gamepad';
 import type { KeyAction } from '../../../src/utils/keyActions';

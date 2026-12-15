@@ -8,7 +8,7 @@
  *   only where the server sent it: the owner's opt-in, on the owner's own session — or every listener's when the owner made
  *   it public ("avdata+public", b104). Everything is escaped here.
  */
-import { avAge, avAppsText, avRateText, avCard, avDetail, avGainText, avIcon, avKey, avLine, type AvBand, type AvReport, type AvAircraft } from '../../../src/services/aviation';
+import { avAppsText, avRateText, avCard, avGainText, avIcon, avKey, type AvReport, type AvAircraft } from '../../../src/services/aviation';
 export { avCard, avIcon, avKey };
 
 function esc(s: unknown): string {

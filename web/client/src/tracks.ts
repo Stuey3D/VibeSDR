@@ -23,7 +23,7 @@ export { esc, ago, type LatLon } from './mapText';
 
 // ── the report shapes and their sanitisers: trackWire.ts (12-13 — why there) ───────────────────────────────────────
 export * from './trackWire';
-import type { AisVessel, AisMet, AisNotice, AisReport, AprsStation, AprsList } from './trackWire';
+import type { AisVessel, AisMet, AisReport, AprsStation, AprsList } from './trackWire';
 
 // ── shared formatting ──────────────────────────────────────────────────────────────────────────────────────────────
 const D2R = Math.PI / 180;

@@ -11,7 +11,7 @@ import { ismNotListed, ismNotListedWords } from '../../../src/utils/ismCaps';
 import { SEC_WORDS } from '../../../src/services/listSections';   // ★★★ 12-14 the mixed lists' headings, one set with the app   // ★★★ 12-14 the ISM caps' "Not listed: N" (one rule with the app)
 import { cleanupStripText, type CleanupStatus } from '../../../src/services/decoderInput';   // ★★★ b101 the clean-up strip
 import { psAsName, psDisplay, psPlaceholder } from '../../../src/utils/psPlaceholder';   // ★ "* RDS * (No Station Name)" (12-03)
-import { syncReads, bwReadText, bwEdgeText } from './deckStatus';   // ★★ b101 the readings' shared outline
+import { syncReads } from './deckStatus';   // ★★ b101 the readings' shared outline
 import { dabOnlyFrom } from './dabOnly';
 import { onlyModeFrom, onlyModeNote, onlyModeWhy } from './onlyMode';   // ★★ V12 the only mode — any whole-radio mode (the app reads the same)   // ★★ V12 DAB only — the rule (the app's src/services/dabOnly.ts reads the same)
 import { portLabel, portNamesFrom, coverageFrom, useAerialList, aerialRows, aerialStatus, bandInputsFrom, bandInputRows, switchChip } from '../../../src/utils/antennaPortNames';
@@ -154,7 +154,7 @@ import { lazyModule, lazyNotice, setLazyNotice } from './lazy/lazyModule';   // 
 /** ★★ b100 page diet: SATELLITE's window (satellites.ts — the timetable, the half-globe, PASS PREVIEW, the sky plot, the
  *  constellation card: ~45 KB of gzip) is fetched the first time a satellite message or key needs it (satPanelGet). */
 const satMod = lazyModule(() => import('./satellites'), 'SATELLITE');
-import { fmtSpotTimeSec, bearingDeg, spotDetailParts, spotMsgLines } from '../../../src/utils/spotDetail';   // ★★★ b101 EXPAND / EXPLAIN, shared with the amateur map's MESSAGES
+import { bearingDeg, spotDetailParts, spotMsgLines } from '../../../src/utils/spotDetail';   // ★★★ b101 EXPAND / EXPLAIN, shared with the amateur map's MESSAGES
 import { SatStepKeeper, satAnchorX, satFollowCentreHz, satViewMove, satClickDialHz, satPassbandOf, spotBandCell, spotViaText, type SatPassband } from '../../../src/services/satTune';   // ★★★ beta97 tuning inside a pass
 import { satSingleWatch, SAT_SINGLE_WHY, type SatHybridInfo } from '../../../src/services/satSingle';   // ★★★ beta96 single mode: satellites   // ★★★ V12 SATELLITE mode — the window (timetable, pick box, half-globe, AUTO DOPPLER)
 import { satDataGive, satLocatorSquare, satPlaceStoreKey, SAT_DATA_DONE, SAT_DATA_FETCHING } from '../../../src/services/satPlace';   // ★★ b101 VibeServer Simple
@@ -201,7 +201,7 @@ import { padListRow, padListRebuild } from './padList';
 import { initPadKeyboard, kbField } from './padKeyboard';
 import { showPadGuide } from './padGuide';
 import { startTutorial, tutorialSeen, endTutorial } from './lazy/tourLazy';   // ★★ b100 page diet: the tour on first use
-import { Waterfall, setRenderScale, renderDpr } from './waterfall';
+import { Waterfall, renderDpr } from './waterfall';
 import { earTags, needleAlpha, decStartVfo, decTagFor } from './vfoAB';
 import { binauralRows, binauralWant, layerSet, tuneStage, type Binaural, type StereoKind } from './binauralModes';   // ★★ b101
 /** ★★ b101 BINAURAL TUNING's offset + pan code (binauralTuning.ts and the app's binauralOffset.ts) — fetched the first time it goes on. */
@@ -222,18 +222,17 @@ import { buildBookmarkHoverIndex, bookmarkAt, newBookmarkHit, type BookmarkHover
 import { dabServiceStereo, dabLicensedTail, dabTxSpecsTail } from '../../../src/services/dabTypes';
 import { DabBlockStepper, DabAskGuard, DAB_STEP_SETTLE_MS } from '../../../src/services/dabStepper';
 import { hopStrip, ismHopIndex, ismHopStrip, spotsHopIndex, spotsHopStrip, spotsShortName, type HopStrip } from '../../../src/services/hopKeys';
-import { parseDabScan, parseFmScan, dabScanKey, dabUnscannedLine, dabScanMayTune, scanLocked, scanLockLine, SCAN_LOCK_FLIP_MS, dabScanRows, dabScanLine, dabScanOthersLine, dabScanQuality, dabScanCount, dabScanMHz, dabScanToggle,
+import { parseDabScan, parseFmScan, dabScanKey, dabUnscannedLine, dabScanMayTune, scanLockLine, SCAN_LOCK_FLIP_MS, dabScanRows, dabScanLine, dabScanOthersLine, dabScanQuality, dabScanCount, dabScanMHz, dabScanToggle,
          type DabScanState } from '../../../src/services/dabBandScan';
 import { DabQualityMeter, dabWithPlayback, type DabQuality } from '../../../src/utils/dabQuality';
 import { cuPct, dabCuSegments } from '../../../src/utils/dabCapacity';
-import { airbandStepFrom, snapToStep, airbandChannel, airbandEntry, airbandPassband,
+import { airbandStepFrom, airbandChannel, airbandEntry, airbandPassband,
          type AirDesig, type AirChannel } from '../../../src/utils/airband';
 import { limiter } from '../../../src/utils/limit';
 import { addToHist, crispLevels, crispLine, fillLostLines, newHist } from '../../../src/utils/wefaxCrisp';
 import { tuneHintLabel } from '../../../src/utils/tuneHint';
 import { rttyTonesLabel, type RttyTones } from '../../../src/utils/rttyTones';   // ★★ b101 RTTY's tone line (0x09)
 import { rttyFraming, RTTY_WEATHER, type RttyParity } from '../../../src/utils/rttySpec';
-import { radioPasses } from '../../../src/utils/logRadio';
 import { orbAttachParams } from '../../../src/services/orbAttach';
 import { orbOverlayFrom, orbLabelPlan } from '../../../src/utils/orbcommView';
 import { xpdrListen, xpdrOverlayFrom } from '../../../src/services/xpdr';   // ★★★ beta94 the transponder finder (its slice + arrows, LISTEN)   // ★★ 2026-11-24 the ORBCOMM slice on the waterfall   // ★★ 2026-11-24 ORBCOMM (the SATELLITE pick's attach + max_carriers)
@@ -284,7 +283,6 @@ type DigiShared = { digiAprsPoints: typeof import('../../../src/utils/digiMapSha
 import type { AmLayer, AmMeshPoint, AmBeaconPoint } from '../../../src/utils/amateurMap';   // ★★ 12-13 its code comes with a map tab: digiSharedMod
 import { aprsCardParse, aprsStoredMerge, aprsWithStored, APRS_CARD_SLOT, APRS_CARDS_MAX, type AprsStoredStation } from '../../../src/utils/aprsStored';   // ★★ b101 the remembered APRS (HF and VHF)   // ★★★ beta96 stage 7 THE AMATEUR MAP
 import { bandLabelPieces } from '../../../src/utils/bandLabelPiece';   // ★ beta95 the band strip's label room (the app's rule)
-import { MAP_AUTOFIT_JS } from '../../../src/utils/mapAutoFit';   // ★★★ beta92 ONE auto fit for every map — the ADS-B map's glide
 import { parseVoices, voiceMarks, voiceSkimMsg, type VoiceList } from '../../../src/services/voiceSkim';   // ★★★ b101 the HF VOICE SKIMMER
 import { bandSkimTitle, bandSkimPassband, bandSkimLabels, withSkimLabels, bandSkimPending, bandSkimSignalFor, bandSkimText, BAND_SKIM_WAITING, type BandSkim, type BandSkimSignal } from '../../../src/services/bandSkim';   // ★★ beta92 the BAND SKIMMER
 import { digiModeStyle, digiModeFamily, spotsListModes, readSpotBands, spotBandAt, stepSpotBand, landingSpotBand, bandPassband, type SpotBand } from '../../../src/utils/digiModes';
@@ -310,7 +308,7 @@ import { shareFromBookmark, type ShareOut } from '../../../src/services/chatShar
 import { mediaSkipEnabled, dialAlone } from '../../../src/services/blindTuneGate';
 import { DecoderClient, type Spot, type DecoderMode, type DecoderParams, type CwList, type CwSignal, type CwSpot, type SpotModeState } from './decoders';
 import { initChat, chatOpened, onSaid as chatSaid, onDial as chatDial,
-         onDialRefused as chatRefused, chatAvailable, onListenerCount as chatListeners } from './chat';
+         onDialRefused as chatRefused, onListenerCount as chatListeners } from './chat';
 import { askBannerText, askLocked, ASK_NUDGE_TEXT, sharedTunerText, dabFreePhase, dabFreeText, mapBarLine, type AskState } from '../../../src/services/dialChat';
 import { airSeaTuneRows, airSeaTuneChip, tuneOffered, airSeaLiveAction, AIR_SEA_ASK, TUNE_GROUP_LABEL, TUNE_ICON_PATH, ismTuneRows, ismTuneChip, type AirSeaTuneRow } from '../../../src/services/airSeaTune';
 import { radiosOf } from '../../../src/services/mapScope';
@@ -320,7 +318,7 @@ import { airSeaScope, airSeaLiveOk } from '../../../src/services/airSeaScope';  
 // ★ Through the doorway, so the panel's code is fetched only when an admin opens it (adminLazy.ts).
 import { initAdmin, closeAdmin, openAdmin, startAdminTicketRenewal } from './adminLazy';
 import { httpBase, wsBase, isValidServerHost, dataUrl, dataOrigin, assetOrigin, watchDirectFetches, relearnDirectHost } from './origin';
-import { saveAdminTicket, getAdminTicket, clearAdminTicket, inAdminMode, adminTicketQuery } from './adminticket';
+import { saveAdminTicket, clearAdminTicket, inAdminMode, adminTicketQuery } from './adminticket';
 
 /** True when THIS process is the front door — it owns no radio, so START and the PIN are
  *  meaningless here and ADMIN means 'unlock every radio', not 'connect as admin'. */
@@ -377,7 +375,7 @@ import { VOR_HINT, SARSAT_HINT, SARSAT_NOTE, vorSanitise, vorStateText, navCardS
 import { NCDXF_BANDS, NCDXF_HINT, NCDXF_FOLLOW_HINT, NCDXF_CALLS, ncdxfSanitise, ncdxfRows, ncdxfStatus, ncdxfStepColour, ncdxfFollowBand,
          ncdxfFollowAllowed, ncdxfFollowTunedAway, ncdxfBeaconOn, ncdxfSlot, type NcdxfReport } from '../../../src/services/ncdxf';   // ★ V12 NCDXF beacons
 import { JTTY_DIALS, JttySpots, jttySignalsFromJson, jttySpotFromJson, jttyTuneFor, renderJttyRows, renderJttySpots, type JttySignal } from './jtty';
-import { DSC_DISTRESS, DscCalls, dscFromJson, dscParams, dscTuneFor, renderDscRows, dscBandOf, dscBandLabel, dscBandChannels, dscChannelsForDial, dscChannelOn, dscTuneOffer, dscKeyTitle, dscBandBlocked, type DscCall, type DscPin, type DscChannel } from './dsc';
+import { DSC_DISTRESS, DscCalls, dscFromJson, dscParams, dscTuneFor, renderDscRows, dscBandOf, dscBandLabel, dscBandChannels, dscChannelsForDial, dscChannelOn, dscTuneOffer, dscKeyTitle, dscBandBlocked, type DscPin, type DscChannel } from './dsc';
 import { parseSitorStatus, sitorStatusText, SITORA_HINT, type SitorStatus } from '../../../src/services/sitora';
 import { SAME_HINT, SAME_IDLE, SELCAL_HINT, sameStateText, selcalStateText } from '../../../src/services/alertDecoders';   // ★ V12 EAS / SAME, SELCAL
 import { ALE_HINT, aleStateText, parseAleStatus } from '../../../src/services/aleDecoder';   // ★ V12 2G HF ALE

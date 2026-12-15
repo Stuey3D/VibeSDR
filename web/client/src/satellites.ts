@@ -29,11 +29,11 @@ import { satLocatorSquare, satSquare, SAT_PLACE_TITLE, SAT_PLACE_WEB_TEXT, SAT_P
          SAT_PLACE_BAD_LOCATOR, SAT_PLACE_NO_FIX, type SatPlaceReply } from '../../../src/services/satPlace';   // ★★ b101 VibeServer Simple
 import type { SatCap } from '../../../src/services/satellites';   // ★ beta96 the colour-coded SNR per packet
 import {
-  GLOBE_ARROW_PX, GLOBE_GLYPH, GLOBE_KEY_TEXT, GLOBE_RX_DOT, globeArrowPath, globeGlyph, globeLayers, satReadoutLayout, globeLandInk, SatReminders, globeLabels, satMapOffered, satRemindEnds, satRemindKeyText, SAT_REMIND_FORGET_WHAT, SAT_REMIND_SET_WHAT, satRemindLead,
+  GLOBE_KEY_TEXT, globeLayers, satReadoutLayout, SatReminders, globeLabels, satMapOffered, satRemindEnds, satRemindKeyText, SAT_REMIND_FORGET_WHAT, SAT_REMIND_SET_WHAT, satRemindLead,
   satRemindText, satRemindWhy, satTelemetryAbsentText, satTelemetryHead, satTelemetryHex, satTelemetryLine, satTelemetryMerge, satTxDetail, satUplinkText, satTxModeLabel,
   satMapOverlay, type SatMapOverlay, type SatReminder, type SatTelemetry,
   globeScene, satAltKm, satBoxSize, satPassQuality, satPassText, satCorrectedHz, satCountdownText, satCreditText, satHzText, satListEveryMs, satModeRows,
-  satStateWord, satSyncedText, satTxCreditText, satRowName, satWhenText, txText, txUse,
+  satStateWord, satSyncedText, satTxCreditText, satRowName, satWhenText, txUse,
   satCwTail, satDecView, satDecWord, satTextAppend, satViewShown, satViewSwitch, satVfoBLine, satVfoBOffers, SAT_VFOB_KEY, type SatVfoB,
   satBeaconText, SAT_BEACON_EMPTY, type SatBeaconList, txTuneHz,
   // ★★ beta94 SHOW — which satellites' passes the list shows (one set of rules with the app)
