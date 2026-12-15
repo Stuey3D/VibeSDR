@@ -17,6 +17,7 @@
  *    parent says why; TUNE's card fades while locked.
  *  ★ No dead controls (AGENTS.md): a card with nothing in it is not offered; RATE with one source is a reading.
  */
+import { probeRender } from '../mapkit/mapProbe';
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import Slider from '@react-native-community/slider';
@@ -243,6 +244,7 @@ function useK() { return useContext(KCtx); }
 type Transient = ChipId | 'help' | null;
 
 export default function MapChrome(p: MapChromeProps) {
+  probeRender('MapChrome');   // ★ dev only (mapProbe)
   const [card, setCard] = useState<Transient>(null);
   /* ★★★ 12-09 (Stuart) AIR & SEA LIVE's FIRST OPENING asks: TUNE opens by itself with "Use this radio to decode?" over the
    *  modes — the radio is still where the listener left it. Once: the question goes when the card shuts, and later opens of

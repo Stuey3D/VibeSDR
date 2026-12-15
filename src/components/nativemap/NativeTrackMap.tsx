@@ -22,6 +22,7 @@ import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo
 import { PixelRatio, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Camera, Images, Map as MLMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
 import { Src, Lyr } from './mlSource';
+import { probeRender } from '../../mapkit/mapProbe';
 import type { TrackItem } from '../../services/tracks';
 import type { AdsbMapPrefs } from '../../services/adsbTypes';
 import { nightRing, prepareNativeStyle } from '../../mapkit/nativeMapStyle';
@@ -86,6 +87,7 @@ const FONT = ['JetBrains Mono Regular'], FONT_B = ['JetBrains Mono Bold'];
 type Auto = 'on' | 'paused' | 'off';
 
 const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function NativeTrackMap(p, ref) {
+  probeRender('NativeTrackMap');   // ★ dev only (mapProbe)
   const cfg = useMemo(() => trackKindCfg(p.kind ?? 'airsea'), [p.kind]);
   const [urls, setUrls] = useState<Urls | null>(null);
   const [profile, setProfile] = useState(p.profile || cfg.profile);
@@ -1019,7 +1021,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
     </View>
   );
 });
-export default NativeTrackMap;
+export default React.memo(NativeTrackMap);
 
 /** The view's box [s, w, n, e], padded by half a screen each way (the page's trkView, the _vb test). */
 function padBox(v: MapView): [number, number, number, number] {

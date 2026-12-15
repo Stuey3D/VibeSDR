@@ -18,6 +18,7 @@ import { PixelRatio, Platform, Pressable, StyleSheet, Text, View } from 'react-n
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Camera, Images, Map as MLMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
 import { Src, Lyr } from './mlSource';
+import { probeRender } from '../../mapkit/mapProbe';
 import { nightRing } from '../../mapkit/nativeMapStyle';
 import { EMPTY_FC, fcSig, mppOf, project, rxFeature, rxSvg, type View as MapView } from '../../mapkit/airSeaFeatures';
 import { frameVerdict, onMapWords, type TierParams } from '../../mapkit/mapTier';
@@ -56,6 +57,7 @@ const SNAP_KEY = 'lsv_hfdl_snap';   // ★ the page's localStorage key, kept on 
 const MONO = Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' });
 
 const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function NativeHfdlMap(p, ref) {
+  probeRender('NativeHfdlMap');   // ★ dev only (mapProbe)
   const { style, firstSymbol } = useBasemapStyle('aero', p.onFail);
   const camRef = useRef<CameraRef>(null), mapRef = useRef<MapRef>(null);
   const pr = useRef(p); pr.current = p;
@@ -366,7 +368,7 @@ const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function Nat
     </View>
   );
 });
-export default NativeHfdlMap;
+export default React.memo(NativeHfdlMap);
 
 /** ★★ the page's fitToastStation: a long station shortens to its first part before it ellipsises (a narrow screen) */
 function shortStation(gs: string, w: number): string {

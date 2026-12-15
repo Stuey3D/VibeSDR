@@ -20,6 +20,7 @@ import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, use
 import { PixelRatio, Platform, StyleSheet, Text, View } from 'react-native';
 import { Camera, Images, Map as MLMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
 import { Src, Lyr } from './mlSource';
+import { probeRender } from '../../mapkit/mapProbe';
 import { nightRing } from '../../mapkit/nativeMapStyle';
 import { EMPTY_FC, fcSig, mppOf, project, rxFeature, rxSvg, type View as MapView } from '../../mapkit/airSeaFeatures';
 import { frameVerdict, onMapWords, type TierParams } from '../../mapkit/mapTier';
@@ -82,6 +83,7 @@ const MESH_INK = '#cfe8d5';
 type Sel = { k: string; what: 'spot' | 'aprs' | 'mesh' | 'bcn' | 'ov' } | null;
 
 const NativeSpotMap = forwardRef<NativeSpotHandle, NativeSpotProps>(function NativeSpotMap(p, ref) {
+  probeRender('NativeSpotMap');   // ★ dev only (mapProbe)
   const cw = p.kind === 'cw';
   const { style, firstSymbol } = useBasemapStyle('spots', p.onFail);
   const camRef = useRef<CameraRef>(null), mapRef = useRef<MapRef>(null), spotSrc = useRef<any>(null);
@@ -567,7 +569,7 @@ const NativeSpotMap = forwardRef<NativeSpotHandle, NativeSpotProps>(function Nat
     </View>
   );
 });
-export default NativeSpotMap;
+export default React.memo(NativeSpotMap);
 
 function nightFcOf(): GeoJSON.FeatureCollection {
   return { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [nightRing(new Date())] } }] };

@@ -182,13 +182,15 @@ function airsea(h: HostMode, zoom: number, sel: boolean, areasN = 0) {
   const areas = seaAreas(areasN);
   let items = [...aircraft(500, clock.now()), ...areas];
   const st = stableProps(h);
+  // ★ one ref callback, as MapOverlay's one ref object
+  const selRef = sel ? (x: any) => { if (x) (globalThis as any).__selectFirst = () => x.call('__trkFocus', 'adsb:400000'); } : undefined;
   return {
     dataMs: 500, zoom,
     tick: (t: number) => { items = [...aircraft(500, t), ...areas]; },
     select: sel ? (p: Probe) => p.mapProps && (globalThis as any).__selectFirst?.() : undefined,
     el: () => { st.reset(); return React.createElement(NativeTrackMap, { kind: 'airsea', items, rx: st.rx(), imageBase: null, adsbPrefs: prefs, ndb: null, tier: TIER_PARAMS.high,
       trail: st.trail, onMessage: st.fn(), onCard: st.fn(), onBudget: st.fn(), onFail: st.fn(), onSlow: st.fn(),
-      ref: sel ? (x: any) => { if (x) (globalThis as any).__selectFirst = () => x.call('__trkFocus', 'adsb:400000'); } : undefined } as any); },
+      ref: selRef } as any); },
   };
 }
 function digi(h: HostMode, card: boolean) {
@@ -197,6 +199,7 @@ function digi(h: HostMode, card: boolean) {
   const st = stableProps(h);
   const fams = ['FT8', 'FT4', 'WSPR', 'JS8'], scopeS = { mine: '', others: true, t0: 0 }, showS = { spots: true, aprs: true, mesh: true, beacons: true }, offS = { band: [], mode: [] };
   let burstAt = 0;
+  const cardRef = card ? (x: any) => { if (x) (globalThis as any).__spotFocus = () => x.call('__amFocus', 'mesh:5'); } : undefined;
   return {
     dataMs: 1000, zoom: 3,
     tick: (t: number) => {
@@ -213,7 +216,7 @@ function digi(h: HostMode, card: boolean) {
       aprs: null, aprsFocus: '', amateur: am, overlay: null, radios: null, scope: h === 'inline' ? { ...scopeS } : scopeS, show: h === 'inline' ? { ...showS } : showS,
       off: h === 'inline' ? { band: [], mode: [] } : offS, msgsOk: true, tier: TIER_PARAMS.high,
       onMessage: st.fn(), onBudget: st.fn(), onFail: st.fn(), onSlow: st.fn(),
-      ref: card ? (x: any) => { if (x) (globalThis as any).__spotFocus = () => x.call('__amFocus', 'mesh:5'); } : undefined } as any); },
+      ref: cardRef } as any); },
   };
 }
 

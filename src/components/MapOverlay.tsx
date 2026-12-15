@@ -103,6 +103,7 @@ import { noteFault } from '../services/faultLog';
 import { nativeTrackMap, nativeSpotMap, nativeHfdlMap, type NativeTrackHandle, type NativeCard } from './nativemap';
 import { isTrackKind, type TrackKind } from '../mapkit/trackKinds';   // ★★★ 12-15 every track kind on the native map
 import { mapTier, tierSignalsOf, tierParams, stepDown, type MapTier } from '../mapkit/mapTier';
+import { probeRender } from '../mapkit/mapProbe';
 import { readNativeDeviceClass } from '../services/deviceClass';
 import type { Aircraft } from '../services/SDRBackend';
 /* ★★★ V12 AIS / APRS: THE SHARED SHIP AND STATION LAYER, AS A STRING (web/mapkit/tracklayer.js — the web client's same
@@ -2678,6 +2679,9 @@ export default function MapOverlay(
   const useNativeSpot = spotKindNow && nativeAllowed && !!spotMod;
   const useNativeHfdl = kind === 'hfdl' && nativeAllowed && !!hfdlMod;
   const useNativeAny = useNative || useNativeSpot || useNativeHfdl;
+  /** ★★ 12-15 the MAP CARDS with a native map: no page to wait for (it is not built) — only for what the page waited for
+   *  (AIR & SEA's stored toggles) */
+  const nativeChromeOk = useNativeAny && (kind !== 'airsea' || (adsbPrefsReady && ndbPrefsReady));
   /** the last card room and LIST footprint the chrome told the map — replayed when a native map comes up (onReady) */
   const lastCardsArea = useRef<[number, number, number, number] | null>(null);
   const lastAmListWH = useRef<[number, number, number] | null>(null);
@@ -2692,14 +2696,17 @@ export default function MapOverlay(
   useEffect(() => { if (!visible) setKindAcPrefs(parseAdsbMapPrefs(null)); }, [visible, kind]);
   const nativePrefsNow = kind === 'airsea' ? nativeAdsbPrefs : kindAcPrefs;
   useEffect(() => { if (!visible) { setNativeCard(null); setNativeBudget(''); } }, [visible]);
+  /* ★★ 12-15 NO PAGE WHILE A NATIVE MAP DRAWS: the WebView page (a few hundred KB of HTML, the map pack unpacked, the file
+   *  written) was still made on every opening a native map was showing — the chrome waited for it. Now it is made only for
+   *  the WebView: a native map that fails (onFail → nativeFail) turns useNativeAny off and the page is built then, as before. */
   const html = useMemo(
-    () => (kind && glOk !== null && (kind !== 'airsea' || (adsbPrefsReady && ndbPrefsReady))
+    () => (kind && !useNativeAny && glOk !== null && (kind !== 'airsea' || (adsbPrefsReady && ndbPrefsReady))
       && (glOk === false || srvDetailBytes !== undefined) ? buildHtml(kind, baseUrl, sessionUuid,   // ★★★ b102 #77 the server asked first
       { local, wsBase: wsBaseOverride, rxLat, rxLon, gl: glOk, detail: glOk && detailSrc !== 'none', glBase,
         adsbPrefs: adsbPrefsRef.current ?? undefined, radioUrl, ndbPrefs: ndbPrefsAtBuild.current ?? undefined, spotModes, only, leave: leaveServer, storeWindows }, ink) : ''),
     // ★ adsbPrefsRef / ndbPrefsAtBuild are read at build time only (see above) — deliberately not dependencies.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [kind, baseUrl, radioUrl, sessionUuid, local, wsBaseOverride, rxLat, rxLon, glOk, glBase, ink, srvDetailBytes !== undefined, detailSrc, adsbPrefsReady, ndbPrefsReady, spotModes?.join(','), only, leaveServer, storeWindows],
+    [kind, useNativeAny, baseUrl, radioUrl, sessionUuid, local, wsBaseOverride, rxLat, rxLon, glOk, glBase, ink, srvDetailBytes !== undefined, detailSrc, adsbPrefsReady, ndbPrefsReady, spotModes?.join(','), only, leaveServer, storeWindows],
   );
   /* ★★★ THE PAGE IS WRITTEN TO DISK BESIDE THE MAP PACK AND LOADED FROM THERE.
    *
@@ -2955,8 +2962,16 @@ export default function MapOverlay(
   useEffect(() => { if (visible) pushTrk(trk?.items); }, [kind, visible, trk?.items]); // eslint-disable-line react-hooks/exhaustive-deps
   // ★ V12 2026-11-16 the AVIATION MAP's AIRPORTS layer (the basemap profile), live
   useEffect(() => { if (visible && trk?.profile) pageCall('__trkProfile', trk.profile); }, [visible, kind, trk?.profile]); // eslint-disable-line react-hooks/exhaustive-deps
-  const nativeItems = useMemo(() => (useNative && trk ? (kind !== 'airsea' ? trk.items : trk.items.map((it) => { const g = fitGroupOf(it as never); return g && (it as { _fg?: string })._fg !== g ? { ...it, _fg: g } : it; })) : []),
-                              [useNative, trk?.items]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /* ★★ 12-15 an item's FIT TO-tagged copy is made once per item (fgCopies): a new copy every report gave the map a new object
+   *  for every unchanged sea area / station, and it redid their shapes for each aircraft batch */
+  const fgCopies = useRef(new WeakMap<object, TrackItem>());
+  const nativeItems = useMemo(() => (useNative && trk ? (kind !== 'airsea' ? trk.items : trk.items.map((it) => {
+    const g = fitGroupOf(it as never);
+    if (!g || (it as { _fg?: string })._fg === g) return it;
+    const had = fgCopies.current.get(it);
+    if (had && (had as { _fg?: string })._fg === g) return had;
+    const c = { ...it, _fg: g }; fgCopies.current.set(it, c); return c;
+  })) : []), [useNative, trk?.items]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [trkSel, setTrkSel] = useState<string | null>(null);
   /** ★★ beta96 the mesh route shown on the 'ism' page (its key) — the list's ROUTE key lights with it */
   const [trkRouteKey, setTrkRouteKey] = useState<string | null>(null);
@@ -3478,6 +3493,34 @@ export default function MapOverlay(
             }
   };
 
+  /* ★★ 12-15 THE NATIVE MAPS' PROPS ARE THE SAME OBJECTS WHILE THEIR VALUES ARE (the maps are React.memo): this host renders
+   *  for many reasons that are not the map's (the screen's own state), and every one re-rendered the whole map with new
+   *  callbacks, a new receiver, new scope / filter objects. The callbacks forward to this render's own functions. */
+  const nativeFns = useRef<Record<string, (...a: any[]) => any>>({});   // eslint-disable-line @typescript-eslint/no-explicit-any
+  nativeFns.current = {
+    trail: (k: string) => trkRef.current?.trail(k) ?? Promise.resolve([]),
+    msg: (m: Record<string, unknown>) => onWebMessage({ nativeEvent: { data: JSON.stringify(m) } }),
+    // ★ the card room replayed too: the MAP CARDS no longer wait for a page, so they may have said it before the map was up
+    readyTrk: () => { const a = lastCardsArea.current; if (a) nativeRef.current?.call('__cardsArea', ...a); trkFootprint(trkListW.current, trkListH.current); if (trkRef.current?.focus) trkFocus(trkRef.current.focus); },
+    readyOther: () => { const a = lastCardsArea.current, f = lastAmListWH.current; if (a) nativeRef.current?.call('__cardsArea', ...a); if (f) nativeRef.current?.call('__amListWH', ...f); },
+    failTrk: (why: string) => { nativeFailedWhy = why || 'failed'; noteFault('map-native', 'fail', null, why); setNativeCard(null); setNativeFail(nativeFailedWhy); },
+    failOther: (why: string) => { nativeFailedWhy = why || 'failed'; noteFault('map-native', 'fail', null, why); setNativeFail(nativeFailedWhy); },
+    slow: () => { const t = stepDown(tierNow); sessionTier = t; if (t !== tierNow) setTierNow(t); },
+  };
+  const nativeCb = useMemo(() => {
+    const f = (n: string) => (...a: unknown[]) => nativeFns.current[n](...a);
+    return { trail: f('trail'), msg: f('msg'), readyTrk: f('readyTrk'), readyOther: f('readyOther'), failTrk: f('failTrk'), failOther: f('failOther'), slow: f('slow') };
+  }, []);
+  const nativeRx = useMemo(() => (rxLat || rxLon ? { lat: rxLat as number, lon: rxLon as number } : null), [rxLat, rxLon]);
+  const nativeInsets = useMemo(() => ({ top: safeInsets?.top ?? 0, bottom: safeInsets?.bottom ?? 0, left: safeInsets?.left ?? 0, right: safeInsets?.right ?? 0 }),
+                               [safeInsets?.top, safeInsets?.bottom, safeInsets?.left, safeInsets?.right]);
+  const nativeFams = useMemo(() => amFams.map((m) => m.toUpperCase()), [amFams]);
+  const nativeScope = useMemo(() => (kind === 'digi' ? { mine: amSc.mine, others: amSc.others, t0: amSc.t0 } : { mine: '', others: true, t0: 0 }), [kind, amSc.mine, amSc.others, amSc.t0]);
+  const nativeShow = useMemo(() => (kind === 'digi' ? amShow : { spots: true, aprs: true, mesh: true, beacons: true }), [kind, amShow]);
+  const nativeOff = useMemo(() => (kind === 'digi' && amOn ? { band: [...amBandOff], mode: [...amModeOff] } : { band: [] as string[], mode: [] as string[] }), [kind, amOn, amBandOff, amModeOff]);
+  const nativeRemote = useMemo(() => (local ? null : { wsBase: wsBaseOverride && local ? wsBaseOverride : baseUrl.replace(/\/+$/, '').replace(/^http/, 'ws'), uuid: sessionUuid, baseUrl }),
+                               [local, wsBaseOverride, baseUrl, sessionUuid]);
+
   if (!visible || !kind) return null;
 
   return (
@@ -3504,47 +3547,36 @@ export default function MapOverlay(
           /* ★★★ 12-14 THE NATIVE TRACK MAP (12-15: every track kind) — no WebView, no page, no JSON pushes: the items and the NDB
            *  feed as props. ★ Keyed on the kind: a mode changed under the open map is a new map, as the WebView's new page was. */
           <View style={mo.web}>
-            <nativeMod.default key={kind} ref={nativeRef} kind={kind as TrackKind} items={nativeItems} rx={rxLat || rxLon ? { lat: rxLat as number, lon: rxLon as number } : null}
+            <nativeMod.default key={kind} ref={nativeRef} kind={kind as TrackKind} items={nativeItems} rx={nativeRx}
               profile={trk?.profile} imageBase={local ? null : (radioUrl || baseUrl).replace(/\/+$/, '') + '/adsb/'}
-              adsbPrefs={nativePrefsNow} ndb={nativeNdb} tier={tierParams(tierNow)} insets={safeInsets ?? { top: 0, bottom: 0, left: 0, right: 0 }}
-              trail={(k) => trkRef.current?.trail(k) ?? Promise.resolve([])}
-              onMessage={(m) => onWebMessage({ nativeEvent: { data: JSON.stringify(m) } })}
+              adsbPrefs={nativePrefsNow} ndb={nativeNdb} tier={tierParams(tierNow)} insets={nativeInsets}
+              trail={nativeCb.trail as (k: string) => Promise<[number, number][]>} onMessage={nativeCb.msg}
               onCard={setNativeCard} onBudget={setNativeBudget}
-              onReady={() => { trkFootprint(trkListW.current, trkListH.current); if (trkRef.current?.focus) trkFocus(trkRef.current.focus); }}
-              onFail={(why) => { nativeFailedWhy = why || 'failed'; noteFault('map-native', 'fail', null, why); setNativeCard(null); setNativeFail(nativeFailedWhy); }}
-              onSlow={() => { const t = stepDown(tierNow); sessionTier = t; if (t !== tierNow) setTierNow(t); }} />
+              onReady={nativeCb.readyTrk} onFail={nativeCb.failTrk} onSlow={nativeCb.slow} />
           </View>
         ) : null) : useNativeSpot && spotMod ? (
           /* ★★★ 12-15 THE SPOT MAPS NATIVE (AMATEUR / DIGI, CW): what the page was pushed comes as props; the page's calls and
            *  messages are the same (pageCall / onWebMessage). Keyed on the kind and the receiver, as the page was rebuilt. */
           <View style={mo.web}>
             <spotMod.default key={`${kind}|${local ? 'l' : 'r'}|${baseUrl}`} ref={nativeRef} kind={kind as 'digi' | 'cw'}
-              remote={local ? null : { wsBase: wsBaseOverride && local ? wsBaseOverride : baseUrl.replace(/\/+$/, '').replace(/^http/, 'ws'), uuid: sessionUuid, baseUrl }}
-              pushed={local ? spots ?? null : null} rx={rxLat || rxLon ? { lat: rxLat as number, lon: rxLon as number } : null}
-              fams={amFams.map((m) => m.toUpperCase())} storeWin={kind === 'digi' && !!storeWindows} win={kind === 'digi' && storeWindows ? (amSc.t0 ? 'all' : digiWinShown) : null}
+              remote={nativeRemote}
+              pushed={local ? spots ?? null : null} rx={nativeRx}
+              fams={nativeFams} storeWin={kind === 'digi' && !!storeWindows} win={kind === 'digi' && storeWindows ? (amSc.t0 ? 'all' : digiWinShown) : null}
               aprs={kind === 'digi' ? (aprsPoints as unknown[] | undefined) ?? null : null} aprsFocus={kind === 'digi' ? String(aprsFocus || '') : ''}
               amateur={kind === 'digi' ? amateur ?? null : null} overlay={kind === 'digi' ? digiOverlay ?? null : null}
               radios={kind === 'digi' ? (digiRadios as Array<{ id: string; name?: string }> | null | undefined) ?? null : null}
-              scope={kind === 'digi' ? { mine: amSc.mine, others: amSc.others, t0: amSc.t0 } : { mine: '', others: true, t0: 0 }}
-              show={kind === 'digi' ? amShow : { spots: true, aprs: true, mesh: true, beacons: true }}
-              off={kind === 'digi' && amOn ? { band: [...amBandOff], mode: [...amModeOff] } : { band: [], mode: [] }}
+              scope={nativeScope} show={nativeShow} off={nativeOff}
               msgsOk={amOn} tier={tierParams(tierNow)}
-              onMessage={(m) => onWebMessage({ nativeEvent: { data: JSON.stringify(m) } })}
-              onBudget={setNativeBudget}
-              onReady={() => { const a = lastCardsArea.current, f = lastAmListWH.current; if (a) nativeRef.current?.call('__cardsArea', ...a); if (f) nativeRef.current?.call('__amListWH', ...f); }}
-              onFail={(why) => { nativeFailedWhy = why || 'failed'; noteFault('map-native', 'fail', null, why); setNativeFail(nativeFailedWhy); }}
-              onSlow={() => { const t = stepDown(tierNow); sessionTier = t; if (t !== tierNow) setTierNow(t); }} />
+              onMessage={nativeCb.msg} onBudget={setNativeBudget}
+              onReady={nativeCb.readyOther} onFail={nativeCb.failOther} onSlow={nativeCb.slow} />
           </View>
         ) : useNativeHfdl && hfdlMod ? (
           /* ★★★ 12-15 THE HFDL MAP NATIVE: React Native polls the addon (the page's hostFetch) — the same calls and messages */
           <View style={mo.web}>
-            <hfdlMod.default key={baseUrl} ref={nativeRef} baseUrl={baseUrl} rx={rxLat || rxLon ? { lat: rxLat as number, lon: rxLon as number } : null}
-              inkRgb={ink.x} insets={safeInsets ?? { top: 0, bottom: 0, left: 0, right: 0 }} tier={tierParams(tierNow)}
-              onMessage={(m) => onWebMessage({ nativeEvent: { data: JSON.stringify(m) } })}
-              onBudget={setNativeBudget}
-              onReady={() => { const a = lastCardsArea.current, f = lastAmListWH.current; if (a) nativeRef.current?.call('__cardsArea', ...a); if (f) nativeRef.current?.call('__amListWH', ...f); }}
-              onFail={(why) => { nativeFailedWhy = why || 'failed'; noteFault('map-native', 'fail', null, why); setNativeFail(nativeFailedWhy); }}
-              onSlow={() => { const t = stepDown(tierNow); sessionTier = t; if (t !== tierNow) setTierNow(t); }} />
+            <hfdlMod.default key={baseUrl} ref={nativeRef} baseUrl={baseUrl} rx={nativeRx}
+              inkRgb={ink.x} insets={nativeInsets} tier={tierParams(tierNow)}
+              onMessage={nativeCb.msg} onBudget={setNativeBudget}
+              onReady={nativeCb.readyOther} onFail={nativeCb.failOther} onSlow={nativeCb.slow} />
           </View>
         ) : !pageUri ? null : (
         <MacPinch webRef={webRef}>
@@ -3648,7 +3680,7 @@ export default function MapOverlay(
             (SPOTS · APRS where both), STATS (the spots' numbers), MAP CONTROLS (TIME, MODE, BAND, AUTO / FIT — HFDL's AUTO is
             SNAP —, ⌖, the KEY), the LIST (the page's rows), RATE (spots a minute). No SERVERS / TUNE / CHAT / waterfall: none of
             them holds the radio. */}
-        {!isTrkKind && !amCards && !!pageUri && !packError && (kind === 'digi' || kind === 'cw' || kind === 'hfdl') && (() => {
+        {!isTrkKind && !amCards && (!!pageUri || nativeChromeOk) && !packError && (kind === 'digi' || kind === 'cw' || kind === 'hfdl') && (() => {
           const spotsKind = kind === 'digi' || kind === 'cw';
           const aprsN = kind === 'digi' ? (aprsPoints ?? []).length : 0;
           const layers: MapLayerRow[] = kind === 'digi' && aprsN > 0 ? [
@@ -3690,7 +3722,7 @@ export default function MapOverlay(
           );
         })()}
         {/* ★★★ beta97 THE AMATEUR MAP ON THE MAP CARDS (the web's b97-maps-port): LAYERS · STATS · MAP CONTROLS · LIST · RATE · ✕ */}
-        {amCards && !!amList && !!pageUri && !packError && (
+        {amCards && !!amList && (!!pageUri || nativeChromeOk) && !packError && (
           <MapChrome visible winW={winW} winH={winH} insets={safeInsets ?? { top: 0, bottom: 0, left: 0, right: 0 }}
             exit={{ label: 'CLOSE MAP', words: 'Close the map', locked: false, onPress: closeGuarded }}
             servers={null} tune={null} chat={null} shared={null} lockWhy="" onLocked={() => {}} health={null} time={null} wf={null}
@@ -3738,7 +3770,7 @@ export default function MapOverlay(
         )}
         {/* ★★★ beta97 THE MAP CONTROL CARDS (MapChrome) — every track map's chrome: the ✕, SERVERS, TUNE, LAYERS, STATS,
             MAP, CHAT, RATE, HEALTH / TIME, the pill, LIST and the bottom-right group. One pad order. */}
-        {isTrkKind && !!trk && !!pageUri && !packError && (
+        {isTrkKind && !!trk && (!!pageUri || nativeChromeOk) && !packError && (
           <MapCardsHost kind={kind} trk={trk} cards={cards ?? null} only={only} shared={shared ?? null} tune={tune ?? null}
                         lockWhy={dialLock?.why ?? ''} onLocked={(why) => dialLock?.onDialLocked(why)} exitLocked={exitLocked} onExit={closeGuarded} leaveServer={leaveServer}
                         winW={winW} winH={winH} insets={safeInsets ?? { top: 0, bottom: 0, left: 0, right: 0 }} ink={ink}
@@ -3810,6 +3842,7 @@ function MapCardsHost(p: {
   /** ★★★ 12-14 the native map's item card (MapChrome's host card), "N of M on the map", and no waterfall drawer (low tier) */
   card?: (NativeCard & { onClose: () => void }) | null; budget?: string; noWf?: boolean;
 }) {
+  probeRender('MapCardsHost');   // ★ dev only (mapProbe)
   const t = p.trk;
   const listW = p.winW < 600 ? p.winW : Math.max(420, Math.min(640, p.winW * 0.3));
   const ab = useAdsbBody(p.adsb, p.ink, listW);
