@@ -1353,6 +1353,10 @@ add_executable(test-thread-rank "${CMAKE_CURRENT_SOURCE_DIR}/test-thread-rank.cp
 target_include_directories(test-thread-rank PRIVATE "${CPP_DIR}")
 vibe_sanitize(test-thread-rank)
 target_link_libraries(test-thread-rank PRIVATE Threads::Threads)
+# ★ 12-15 the Mac work group (vibeMacIqWorkgroup → AudioWorkIntervalCreate) lives in AudioToolbox
+if(APPLE)
+    target_link_libraries(test-thread-rank PRIVATE "-framework AudioToolbox")
+endif()
 add_test(NAME thread-rank COMMAND test-thread-rank)
 set_tests_properties(thread-rank PROPERTIES SKIP_RETURN_CODE 77)
 # ★★★ THE SERVER'S ZONE NAME (vibe_tz_id.h, 2026-11-12): the "tz" field a client uses to correct a stale device's
