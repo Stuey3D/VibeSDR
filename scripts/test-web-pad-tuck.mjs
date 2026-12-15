@@ -169,7 +169,14 @@ const fits = (p) => p.js(`(() => { const bad = []; const vw = innerWidth, vh = i
     const r = el.getBoundingClientRect(); if (!r.width || getComputedStyle(el).visibility === "hidden") continue;
     if (el.closest("#mVfoDial, #mZoomDial") && document.body.classList.contains("padTuck")) continue;
     if (r.left < c.left - 1 || r.right > c.right + 1) bad.push((el.id || el.className) + " outside the card");
-    if (el.scrollWidth > el.clientWidth + 2 && getComputedStyle(el).overflow !== "visible") bad.push((el.id || el.className) + " clipped");
+    /* ★ the peak-hold tick (#mPeak, cd714b1ed 12-02) spans the pill and moves by translateX of its own width, so it
+     *  widens the pill's scrollWidth by up to a whole pill wherever the peak sits — decoration the pill's overflow clips on
+     *  purpose, not a clipped readout. Measured without it. */
+    const pk = el.id === "mPill" ? document.getElementById("mPeak") : null, pkWas = pk ? pk.hidden : false;
+    if (pk) pk.hidden = true;
+    const sw = el.scrollWidth;
+    if (pk) pk.hidden = pkWas;
+    if (sw > el.clientWidth + 2 && getComputedStyle(el).overflow !== "visible") bad.push((el.id || el.className) + " clipped");
   }
   const f = document.getElementById("mFreq"); if (f.scrollWidth > f.clientWidth + 2) bad.push("mFreq clipped");
   // pill, stacks and dials never overlap one another
