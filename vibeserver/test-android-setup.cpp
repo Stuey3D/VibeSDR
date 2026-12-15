@@ -250,6 +250,8 @@ int main(int argc, char** argv) {
         for (auto& kv : pj.o) {
             const J* was = sj.get(kv.first);
             if (kv.first == "batteryResumeAt" || kv.first == "publicListed") continue;
+            // ★★★ 12-12 (23ca70916, Stuart) the owner's FM NR default is RETIRED: a saved ON is written back OFF, never kept
+            if (kv.first == "fmNr") { if (kv.second.t != J::Bool || kv.second.b) differs += "fmNr(retired: must be written OFF)=" + dump(kv.second) + " "; continue; }
             if (kv.first == "bgMode" && !was) {   // ★★★ b96-bgsplit derived on the first save from the phone's keep words (migration)
                 if (kv.second.t != J::Str || kv.second.s != (sj.get("adsbKeepRunning") && sj.get("adsbKeepRunning")->b && sj.get("landingAdsb") && sj.get("landingAdsb")->b ? "adsb" : ""))
                     differs += "bgMode(derived)=" + dump(kv.second) + " ";
