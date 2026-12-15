@@ -1241,7 +1241,7 @@ void Ft8SlotDecoder::decode(float* audio, int n, const Ft8SlotOptions& o, std::v
                 if (!fine_->ready()) fine_->ensure(audio, n);
                 viaFine = fineDecode(audio, n, cStart, cHz, o, msg, viaOsd, apKind, fineStart, fineF0, st, pass);
                 sm[Ft8SlotStats::kFine] += lap();
-                if (!viaFine) { failed_.push_back({ cHz, cStart }); continue; }
+                if (!viaFine) { failed_.push_back({ cHz, cStart }); if (o.onFineFail) o.onFineFail(pass, cStart, cHz, *fine_); continue; }
             } else if (!bpOk) {
                 if (o.osdMaxErrors <= 0 || c.score < o.osdMinScore) { failed_.push_back({ cHz, cStart }); continue; }
                 ++st.osdTried[pass - 1];
@@ -1287,6 +1287,7 @@ void Ft8SlotDecoder::decode(float* audio, int n, const Ft8SlotOptions& o, std::v
             out.push_back(r);
             if (o.ap && !apKind) o.ap->heard(msg, (o.apRepeat || o.apRepeatLearn) ? hz : -1.0f);     // ★ only what was heard without assumptions teaches the book
             decodedStart_.push_back(startSample);
+            if (o.onDecode) o.onDecode(pass, audio, n, out.size() - 1, startSample, hz);
             s.start = startSample; s.f0 = hz; s.snr = r.snr;
             if (r.snr >= o.subtractMinSnr) subs.push_back(s);
             ++found;

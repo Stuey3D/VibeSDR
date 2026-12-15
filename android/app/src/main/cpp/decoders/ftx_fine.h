@@ -78,6 +78,11 @@ public:
      *  groups of `group` symbols (1..4). */
     void llrGroup(int group, float* llr) const;
 
+    /** ★ ft8-nn (12-10): the LAST measure()'s matched-filter outputs, [symbol][tone] (frameSymbols() × tones()), real and
+     *  imaginary — the soft-symbol network's input. Read-only; nothing in the decoder depends on them being read. */
+    const float* symRe() const { return csR_.data(); }
+    const float* symIm() const { return csI_.data(); }
+    int tones() const { return ntones_; }
     int frameSymbols() const { return nn_; }
     int decimation() const { return dd_; }
     int basebandLength() const { return nd_; }

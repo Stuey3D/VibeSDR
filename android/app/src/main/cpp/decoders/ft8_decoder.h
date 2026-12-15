@@ -223,6 +223,12 @@ struct Ft8SlotOptions {
     bool apRepeat = false;           ///< detect repeats of what this dial heard in the last minute (FtxApBook::Rep)
     int  apRepeatMaxBpErr = 0;       ///< … for candidates BP took this close (0 = the default, kRepMaxBpErr)
     bool apRepeatLearn = false;      ///< keep repeats in the book even on a slot that does not detect them (loaded)
+    /** ★ ft8-nn (12-10, offline tools only): called for every candidate the second look did not decode, with the second
+     *  look itself (its spectrum is this pass's audio) and the coarse start sample / Hz it was given. Empty = nothing. */
+    std::function<void(int pass, double start, double f0, FtxFine& fine)> onFineFail;
+    /** ★ ft8-nn (offline tools only): called for every decode as it is accepted, with the audio AS THIS PASS SAW IT (the
+     *  earlier passes' decodes subtracted), its result index, start sample and Hz. Empty = nothing. */
+    std::function<void(int pass, const float* audio, int n, size_t index, double start, double f0)> onDecode;
     int fineOsdMaxBpErr = 0;         ///< the second look's OSD only after BP came this close (0 = the default)              ///< a near miss for AP: BP within this many checks (0 = the default; tests raise it)
     /** ★★ V12 12-11 (ft8-osd1; branch ft8-nn's docs/v12/FT8-NN.md "a free classical find"): the LAST resort of the second look — after
      *  OSD on the two- and three-symbol sets, the repeat and a-priori trials all failed — OSD on the ONE-symbol set, for
