@@ -11,7 +11,7 @@
  *     signed-in owner who opted in); this box draws what it was sent. MAP only for amateur positions (dvsigMapPoints).
  * ★ No dead controls: every key does something — a pin is sent to the server, the next report lights it.
  */
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { DecoderShell, DecoderHeader, DecoderTitle, DecoderKey, DecoderBody, DECODER_FONT, decoderBodyInset,
          useDecoderTokens, useDecoderStyles, type DecoderTokens } from './DecoderShell';

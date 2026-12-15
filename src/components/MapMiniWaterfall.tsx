@@ -23,7 +23,7 @@ import { DEFAULT_PALETTE, getColorLUT } from '../assets/colormapUtils';
 import { mwfCrop, mwfMinSpan, mwfDims, mwfDue, mwfX } from '../utils/mapChrome';
 import { mapWfLabelLayout, type MapWfModel } from '../utils/mapWfModel';
 import { estimateLabelWidth } from '../utils/knownSignals';
-import { GAP_ROW as GAP, mwfPaint, pushRow, mwfClampToCapture, type MwfStore, type MwfFrame } from '../utils/mapWfPaint';   // ★ the pure half (tested)
+import { mwfPaint, pushRow, mwfClampToCapture, type MwfStore, type MwfFrame } from '../utils/mapWfPaint';   // ★ the pure half (tested)
 export { mwfStoreNew, type MwfStore, type MwfFrame } from '../utils/mapWfPaint';
 import { DECODER_FONT } from './DecoderShell';
 

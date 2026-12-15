@@ -8,7 +8,7 @@
  * ★ The PIN half is drawn only where a PIN exists (Full); a Simple server has none (local network only).
  * Lite-safe: React Native only.
  */
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Text, View } from 'react-native';
 import TextInput from './TvTextInput';
 import ServerKey from './ServerKey';

@@ -20,7 +20,7 @@
  *    LinkBars' (the status row's link meter): the link colours on a plain display, the display's own colour
  *    with dim unlit segments on a VFD — one colour, as a VFD is.
  */
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { View, type LayoutChangeEvent } from 'react-native';
 import { useFaceplate } from '../contexts/FaceplateContext';
 import { LED, NEON_TEXT, rgba, screenOneWeight } from '../constants/faceplate';

@@ -20,7 +20,7 @@
  *   colour and glow on a lit display; Hyperlegible keeps the notice's own amber. The frequency pill's dark window
  *   behind it. Transparency OFF draws it opaque with no shadow (useSurface).
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, TouchableOpacity, type LayoutChangeEvent } from 'react-native';
 import { useFaceplate, useSurface } from '../contexts/FaceplateContext';
 import { NO_DROP_SHADOW } from '../constants/faceplate';

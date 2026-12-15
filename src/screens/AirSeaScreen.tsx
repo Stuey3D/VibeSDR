@@ -15,7 +15,7 @@
  * Reached from the server's landing (SDRScreen's radio list: AIR & SEA MAP) and from anything else through
  * openAirSeaScreen(navigation, …) — the menu's AIR & SEA entry beside GALLERY.
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';

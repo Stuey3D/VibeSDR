@@ -11,7 +11,7 @@
  * Matches the VibeSDR mockup spec-ratio-overlay design exactly.
  */
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated,
   StyleSheet,

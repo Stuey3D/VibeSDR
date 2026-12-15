@@ -26,7 +26,7 @@
  * worse than none. A user who tries something listed and gets nothing concludes the KEYBOARD is broken, not the
  * documentation.
  */
-import React, { useRef } from 'react';
+import { useRef } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
 import { useRepeatingKeys, noteTouchInteraction } from './PanelNav';

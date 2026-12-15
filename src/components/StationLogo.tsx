@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Image, StyleSheet } from 'react-native';
 import { LOGO_DECODE } from '../constants/logoDecode';
 import { resolveStationLogo } from '../services/stationLogoCache';

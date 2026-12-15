@@ -9,7 +9,7 @@
  *   and nothing about the iPhone's look or timing changes.
  * ★ The PNG is made once per SkImage (WeakMap — it goes when the image does) and decoded once by Android.
  */
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import { Image, Platform, type StyleProp, type ViewStyle } from 'react-native';
 import { Canvas, Image as SkImageNode, type SkImage } from '@shopify/react-native-skia';
 import { useSettledKey } from '../hooks/useSettledKey';

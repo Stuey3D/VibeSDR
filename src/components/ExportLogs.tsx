@@ -16,7 +16,6 @@
  *  app, Files/Drive to keep it as a file), Copy puts it on the clipboard for anything else.
  * ★ LOCAL ONLY, as before: assembled on demand, SHOWN first, sent only by the user. See diagnostics.ts.
  */
-import React from 'react';
 import { Alert, Share, Text, TouchableOpacity } from 'react-native';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
 import { buildDiagnostics } from '../services/diagnostics';

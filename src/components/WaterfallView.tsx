@@ -97,7 +97,7 @@ import { watchProvider } from '../services/watchProvider';
 import { BAND_PLAN_DRAW_ORDER, BAND_HEX, type Band } from '../constants/bandPlan';
 import { orbOverlayLayout, ORB_OVERLAY_COLOUR, ORB_GUESS_COLOUR, ORB_SLICE_LABEL, type OrbOverlay } from '../utils/orbcommView';   // ★★ 2026-11-24
 import { edgeLabelPlan, PassbandGlide, type EdgeInfo, type RowBox } from '../utils/edgeLabels';
-import { labelMaxFor, labelStems, estimateLabelWidth, estimateMeasure, knownLabelHit, isLabelTap, KNOWN_LABEL_COLOUR, KNOWN_LABEL_BOX, DX_LABEL_COLOUR, isDxLabel, dxDialHint, isTagLabel, VARA_TAG_HINT, isSatLabel, isIsmLabel, satLabelHint, SAT_LABEL_COLOUR, SAT_GUESS_COLOUR, knownLabelColour, type KnownSignal, type BlockedBox } from '../utils/knownSignals';
+import { labelMaxFor, labelStems, estimateLabelWidth, estimateMeasure, knownLabelHit, isLabelTap, KNOWN_LABEL_COLOUR, KNOWN_LABEL_BOX, DX_LABEL_COLOUR, isDxLabel, dxDialHint, isTagLabel, VARA_TAG_HINT, isSatLabel, isIsmLabel, satLabelHint, SAT_LABEL_COLOUR, SAT_GUESS_COLOUR, knownLabelColour, type KnownSignal } from '../utils/knownSignals';
 /** ★★★ 12-14 the signal labels' width estimate, as the native layout recognises it (knownSignals.ts estimateMeasure). */
 const LABEL_MEASURE = estimateMeasure(9, 3, 0.62);
 import { isSkimLabel, skimLabelHint } from '../services/bandSkim';   // ★★ beta92 the band skimmer's marks

@@ -6,7 +6,7 @@
  * labelled. Nothing to tune. Stored as ONE JSON list, exactly ServerConfig::aircraftFeeds (src/utils/aircraftFeeds.ts).
  * Also the standalone AIR & SEA map's limits ("Map viewers", "Map time limit") — AirSeaMapLimits below.
  */
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 // ★★★ b101-setup-parity a field a TV remote can get past (an Android 6 box traps D-pad focus in a plain EditText) — the same
 //     field ServerModeScreen uses; phones get the plain TextInput, untouched.

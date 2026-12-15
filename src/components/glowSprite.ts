@@ -10,7 +10,6 @@
  */
 
 import { useEffect, useMemo } from 'react';
-import { PixelRatio } from 'react-native';
 import { spritePixels } from '../constants/spriteSizing';
 import { assetPixelRatio } from '../constants/assetDensity';
 import { SpriteCache, type Built } from '../constants/spriteCache';

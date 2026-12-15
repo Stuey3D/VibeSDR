@@ -1,4 +1,3 @@
-import React from 'react';
 import { Modal, Pressable, ScrollView, Text, TouchableOpacity, View, StyleSheet, useWindowDimensions } from 'react-native';
 import type { ThemeTokens } from '../contexts/ThemeContext';
 import { scrollLane } from '../constants/popupTokens';

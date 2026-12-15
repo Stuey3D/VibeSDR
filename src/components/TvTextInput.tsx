@@ -12,7 +12,7 @@
  *  ★ The value is committed through the field's own onChangeText, then its onEndEditing / onSubmitEditing /
  *    onBlur — so callers that save on change or on blur behave exactly as they do with a keyboard.
  */
-import React, { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useState } from 'react';
 import { Modal, NativeModules, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 import type { PopupTokens } from '../constants/popupTokens';
 

@@ -35,7 +35,7 @@
  * The behaviour, which matters as much as the look: see useHoldSweep below — UNCHANGED.
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ViewStyle } from 'react-native';
 import { Canvas, Path, Skia, BlurMask, Image as SkImageNode, PaintStyle, StrokeCap, StrokeJoin,
   type SkImage, type SkPath } from '@shopify/react-native-skia';

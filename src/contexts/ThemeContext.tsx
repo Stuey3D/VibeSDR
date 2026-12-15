@@ -13,7 +13,7 @@
  * Menu wires setTheme('amber') / setTheme('white') to the AMBER/WHITE buttons.
  */
 
-import React, {
+import {
   createContext, useCallback, useContext, useMemo, type ReactNode,
 } from 'react';
 import { FaceplateProvider, useFaceplateSettings } from './FaceplateContext';

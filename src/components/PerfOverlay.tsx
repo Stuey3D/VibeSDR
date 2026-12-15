@@ -7,7 +7,7 @@
  *            ✗ No GPU figure: iOS has no public per-app GPU-utilisation API, and none is invented.
  * ★ Cheap by construction: one native call a second; only this component re-renders; pointerEvents none.
  */
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { NativeModules, Platform, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { perfLines } from '../constants/perfOverlay';

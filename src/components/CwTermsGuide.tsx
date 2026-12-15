@@ -11,7 +11,7 @@
  *   CityPickerModal's search box. Pad and keyboard: [search, every term, every look-alike, CLOSE] — up/down move and
  *   scroll, Enter on the search box puts the cursor in it, Back closes (useListNav: on top, so the sheet beneath waits).
  */
-import React, { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
 import { useListNav, useNavFocus, NavRing, noteTouchInteraction } from './PanelNav';

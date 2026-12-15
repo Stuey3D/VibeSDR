@@ -16,7 +16,7 @@
  * ★ Shown ONCE and remembered. The detection is a heuristic (see fullKeyboardAccessSuspected in
  * PanelNav), so it can be wrong — and a heuristic that can be wrong must never be able to nag.
  */
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '../contexts/ThemeContext';

@@ -12,7 +12,7 @@
  * ★ Controls join with `ref={screenNavRef('id', onPress)}` (mergeRefs with a tourRef where there is one). Only one of a
  *   portrait/landscape pair is ever mounted, so one id serves both — the Coachmark registry's rule.
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Dimensions, View } from 'react-native';
 import { pickNext, type Box, type Dir } from '../utils/gamepadNav';
 

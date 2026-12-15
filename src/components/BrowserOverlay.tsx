@@ -12,7 +12,7 @@ import React, { useRef, useState } from 'react';
 import { useSuppressShortcuts, useOverlay } from './PanelNav';
 import { useGlassTheme, type PopupTokens } from './PopupShell';
 import {
-  ActivityIndicator, Alert, Linking, Modal, Share, StyleSheet, Text, TouchableOpacity, View,
+  ActivityIndicator, Linking, Modal, Share, StyleSheet, Text, TouchableOpacity, View,
 } from 'react-native';
 
 /* ★★★ ONLY WEB PAGES LOAD IN HERE (security, 2026-10-03). The pages are other people's receivers. Left to

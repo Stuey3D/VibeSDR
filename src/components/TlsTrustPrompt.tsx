@@ -16,7 +16,7 @@
  *   Enter never reach the screen or list beneath. The highlight STARTS ON CANCEL — the safe answer; TRUST is never the
  *   default — and Back = CANCEL. A refusal has one key, OK, which is where it starts.
  */
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Modal, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import {
   usePopupStyles, usePopupTheme, usePopupFrame, onMetal, engraveText,

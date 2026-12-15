@@ -11,7 +11,7 @@
  *     Enter presses, Back = the cancel button. It is a level-2 overlay: above tours and every panel.
  * ★ Alert.prompt is NOT covered — the iOS PIN prompt takes VibePinPrompt when a pad is in use instead (brief).
  */
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Modal, StyleSheet, Text, TouchableOpacity, View, type AlertButton, type AlertOptions } from 'react-native';
 import { keyboardModeNow, pushOverlay, useNavFocus, useOverlay, useRepeatingKeys, NAV_REPEAT_KEYS } from './PanelNav';
 import { alertBack, alertButtons, alertMove, alertStartIndex } from '../utils/appAlertModel';

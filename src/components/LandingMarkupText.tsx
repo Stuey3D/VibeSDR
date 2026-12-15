@@ -9,7 +9,6 @@
  *     `fontStyle: 'italic'` are silently ignored. So on iOS bold uses the bundled bold face (registered in App.tsx as
  *     ATKINSON_BOLD) and italic uses the system font's real italic; Android synthesises both from the family.
  */
-import React from 'react';
 import { Platform, Text, type StyleProp, type TextStyle } from 'react-native';
 import { landingMarkupSpans } from '../utils/landingMarkup';
 

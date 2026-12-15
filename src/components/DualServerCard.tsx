@@ -21,7 +21,7 @@
  *   card's right mutes THIS server only — the one in front plays on, in both ears (dualMix.dualTargets). The server in
  *   front has its own, in its Audio menu.
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, AppState, Easing, PanResponder, Pressable, StyleSheet, Text, TouchableOpacity, View,
          useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

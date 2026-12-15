@@ -12,7 +12,7 @@
  * The code dies after five minutes, on BACK (the code AND the window), once used, or after five wrong tries (said here).
  * Not offered — and refused by the server — once an admin password exists.
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, NativeModules, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';

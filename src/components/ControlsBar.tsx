@@ -71,7 +71,7 @@ import { dotModeCellCol, dotPitch, dotReadingCells, dotUnitCells, dotUnitPitch, 
 import { legendPath, LEGEND_CELL_H } from './AnnunciatorLegend';
 import { placePath } from './vfdMesh';
 import { StatusGhostContext, StatusRun } from './StatusField';
-import { statusParts, statusTags, type StatusPart } from '../constants/statusField';
+import { statusParts, type StatusPart } from '../constants/statusField';
 import { androidGlass, FONT_DOTO, FONT_HYPER, LAMP_OFF_LEGEND, rgba, NO_DROP_SHADOW, screenOneWeight, statusDisplayFor, type StatusDisplay } from '../constants/faceplate';
 import { tunerKeysLayout } from '../constants/drumWell';
 import { DECK, portraitDeck, phoneBarStack, landscapeDeck, compactKeyHitSlop, sqlClosedOf, type MeterKind, type DeckLayout,
@@ -219,7 +219,7 @@ import { explainMeterFault } from '../services/faceplateGuard';
 import type { PlateTokens } from '../constants/faceplate';
 import { useUiScale, UiScaleOverride, uprightBandScale } from '../hooks/useUiScale';
 import { usePortraitScheme } from '../services/portraitScheme';
-import { STEPS, stepsForFreq, type SDRMode } from '../services/sdrTypes';
+import { stepsForFreq, type SDRMode } from '../services/sdrTypes';
 import { STEP_833, type AirChannel } from '../utils/airband';
 import { tourRef, mergeRefs } from './Coachmark';
 import { screenNavRef } from './ScreenNav';

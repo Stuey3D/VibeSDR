@@ -18,7 +18,7 @@
  * Displayed scaled to panel width, aspect preserved, scrolls as it grows.
  */
 
-import React, {
+import {
   forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState,
 } from 'react';
 import { PanResponder, Pressable, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';

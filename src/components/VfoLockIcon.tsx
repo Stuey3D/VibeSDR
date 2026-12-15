@@ -5,7 +5,6 @@
  *   locked   → amber, closed padlock (view follows the VFO — today's default)
  *   unlocked → green, open padlock   (waterfall pans freely)
  */
-import React from 'react';
 import Svg, { Polyline, Line, Rect, Circle, Path } from 'react-native-svg';
 
 export default function VfoLockIcon({

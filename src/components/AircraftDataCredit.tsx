@@ -4,7 +4,6 @@
  * wherever the Mictronics fields show; the words and links are the ADS-B layer card's (adsbInfo.ts ADSB_DATA_CREDIT).
  * Links open by touch; a screen reader reads the whole line. Its height is AIRCRAFT_CREDIT_H — the list counts it.
  */
-import React from 'react';
 import { Linking, StyleSheet, Text } from 'react-native';
 import { DECODER_FONT } from './DecoderShell';
 import { ADSB_DATA_CREDIT } from '../services/adsbInfo';

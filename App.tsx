@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { detailAsked, detailInstalled, detailOutdated, detailUpdateAsked, downloadDetail, markDetailAsked, markDetailUpdateAsked, DETAIL_BYTES } from './src/services/mapglDetail';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { StatusBar } from 'expo-status-bar';
-import { Alert, Animated, ActivityIndicator, AppState, Dimensions, LogBox, NativeModules, Text, View } from 'react-native';
+import { Animated, ActivityIndicator, AppState, Dimensions, LogBox, NativeModules, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { TouchableOpacity } from 'react-native';
 import { useOverlay, useKeyboardMode, useNavFocus, noteTouchInteraction } from './src/components/PanelNav';

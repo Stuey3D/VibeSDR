@@ -18,7 +18,7 @@ import { constellationBus } from '../services/constellation';   // ★★ beta98
 import { satOnlyDecoder } from '../services/satDecoders';   // ★★★ beta98 SATELLITES is the one-stop shop
 import { TEXT_FAMILIES, isTextFamily, textModeStatusText, type TextFamily, type TextMode } from '../services/textModes';   // ★ V12 MFSK / OLIVIA / THOR
 import { hellStatusText } from '../services/feldHell';   // ★ V12 FELD HELL
-import { hfdlStatusText, parseAvReport, type AvAircraft, type AvBand, type AvReport } from '../services/aviation';   // ★ V12 aviation
+import { hfdlStatusText, type AvAircraft, type AvBand, type AvReport } from '../services/aviation';   // ★ V12 aviation
 import { AV_EMPTY, AV_SRC, avCompose, avHave, avHavePos, avLayersOf, avMerge, avNowRule, sharedSanitise, planeFromLive, type AvLayers, type AvPlane, type SharedAircraft } from '../services/aviationMap';
 // ★★★ V12 beta96 THE TWO LIVE MAPS (docs/v12/ONE-MAP.md) — the AIR & SEA map's rules (the web's too)
 import { chipHex, isMilitaryHex, emergencyBadge } from '../services/adsbList';   // ★ beta96 stage 6 the live ADS-B aircraft on the AIR & SEA map
@@ -48,7 +48,6 @@ import { setSessionTeardown } from '../services/crashGuard';
 import { guardJson } from '../services/faultLog';
 import { vagcIfOwner, RspAgcWatch, rspAgcSampleOf } from '../services/rspAgcReadout';
 import {
-  Alert,
   Animated,
   AppState,
   Dimensions,
@@ -98,7 +97,7 @@ import { satDopplerBadge, satMarkerShiftHz, satListEveryMs, satPacketBaud, satMa
 import { navSanitise, navItems, navListRows, navStatus, navRangeOf, navSince, navName, NAV_RANGES, NAV_RANGE_HINT, NAV_EMPTY,
          type NavReport } from '../services/navtexMap';
 import { navWarnSanitise, navWarnVisible, navWarnItems, navWarnStatus, navWarnSummary, navWarnTag, navMetSanitise, navMetVisible, navMetListed, navMetRowWords, navMetItems,
-         navMetStatus, navFcLabel, navFcGale, navBuilding, navLayersOf, NAV_LAYERS, type NavWarnReport, type NavMetReport, type NavLayers } from '../services/navtexWarn';
+         navMetStatus, navFcGale, navBuilding, navLayersOf, type NavWarnReport, type NavMetReport, type NavLayers } from '../services/navtexWarn';
 import { NAV_HAZARD_COLOURS } from '../services/navtexIcons';
 import { ismNotListed, ismNotListedWords } from '../utils/ismCaps';
 import { asFurthestWords, asListNote } from '../services/airSeaCards';   // ★★★ 12-14 the AIR & SEA cards' facts (the web's asCardsSync)
@@ -137,7 +136,6 @@ import { DAB_BLOCKS, dabBlockIndex } from '../services/dabBlocks';
 /** The block names the DAB keys show (hopKeys.ts dabHopStrip) — built once. */
 const DAB_BLOCK_NAMES: readonly string[] = DAB_BLOCKS.map((b) => b.name);
 import { resolveVibeAdminAuth, verifyVibePin, resolveRadioAuth, withReadAuth } from '../services/vibeAuth';
-import { parseDeviceClass } from '../constants/transparency';
 import { readNativeDeviceClass } from '../services/deviceClass';
 import { parseAvMsgs, avMsgCeiling, avMsgWindowS, avMsgInWindow, avMsgToLive, avMsgLabel, avLogNew, avLogNext, avLogApply, avLogCount, avLogEndWords, AV_MSGS_POLL_MS, type AvLog } from '../services/avMsgs';   // ★★★ beta97 hotfix
 import { buildShareLink } from '../linking/DeepLinkHandler';
@@ -232,7 +230,7 @@ import { dvsigOffered, dvsigLine, dvsigMapItems, dvsigMapRows, DV_MAP_EMPTY, DVS
 import DvsigPanel from '../components/DvsigPanel';   // ★ V12 the DV ID box
 import { autoBwOffered, autoBwPassMode, autoBwRestate, autoBwSender, ceilingMoved, shownEdges, type BwAutoState } from '../services/bwAuto';
 import { NoiseRestater, type NoiseOpt } from '../services/noiseRestate';
-import { FmMemory, WspOffSwitch, noiseIsListeners, NET_DSP_KEY, parseNetDsp, type FmKey } from '../services/listenerDsp';   // ★★★ 12-12 the listener's DSP, remembered on every server   // ★★ b102 remembered noise options
+import { FmMemory, WspOffSwitch, noiseIsListeners, NET_DSP_KEY, parseNetDsp } from '../services/listenerDsp';   // ★★★ 12-12 the listener's DSP, remembered on every server   // ★★ b102 remembered noise options
 import { edgeInfoFor } from '../utils/edgeLabels';
 import { isServerBlanker, nrBadgeText } from '../constants/nrBadge';   // ★★ b101 the NR badge's words   // ★★ b101 the passband readout at its edges (the web's)   // ★★ V12 the AUTO key by the passband sliders
 import { spotsTitleText, spotsBandHint, type SpotsBandCap, type SpotModeState } from '../services/spotsBand';
@@ -351,7 +349,7 @@ import { IS_TV, IS_APPLE_TV } from '../utils/tv';
 import { shownMapOf } from '../utils/mapPage';
 import { meshSortParse, meshSortOffered, MESH_SORT_STORE, type MeshSort } from '../utils/meshRoute';   // ★★ beta96 the NODES list's order
 import { meshNetsParse, meshNetsSerial, meshNetFilter, meshNetToggles, meshNetsToggle, MESH_NETS_KEY, type MeshNets } from '../services/meshNets';   // ★★ beta98 MESHCORE / MESHTASTIC
-import { STEP_833, airbandStepFrom, snapToStep, airbandChannel, airbandEntry, airbandPassband,
+import { STEP_833, airbandStepFrom, airbandChannel, airbandEntry, airbandPassband,
          type AirDesig } from '../utils/airband';
 import VTSBar, { type VtsNotifData } from '../components/VTSBar';
 import { vtsHex } from '../services/vtsLine';
@@ -366,7 +364,7 @@ import { tidyStationName } from '../services/stationLogo';
 import { radioIdentity, placeKey, parsePlace, placeReachable, sharedBeforeConnect, mayAssertOnConnect,
          type ListenerPlace } from '../services/listenerPlace';   // ★★ 12-12 the listener's own place per radio
 import { isWholeProfileMode } from '../services/dataModes';
-import { EarOrder, INACTIVE_INTENSITY, otherVfo, vfoBNeedle, VFO_B_AUTO, vfoATune, DoorSeq, decStartVfo, decTagFor, abOfferNow, nrStrengthOfLevel, nrLevelOfReport, type VfoABInfo, type VfoId } from '../services/vfoAB';
+import { EarOrder, otherVfo, vfoBNeedle, VFO_B_AUTO, vfoATune, DoorSeq, decStartVfo, decTagFor, abOfferNow, nrStrengthOfLevel, nrLevelOfReport, type VfoABInfo, type VfoId } from '../services/vfoAB';
 import { BinauralTracker, binauralModeOk, binauralStereoHint, BIN_STEREO_LOCKED, BIN_STEREO_MONO, BIN_STEREO_UNKNOWN,
          type BinauralSink } from '../services/binauralOffset';
 import { binauralAmShown, binauralIqShown, binauralRestate, binauralServerIq, binauralServerLive, lrTakeOver, OnSignalGate,

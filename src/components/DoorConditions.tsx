@@ -9,7 +9,7 @@
  *   span, so an FM-only receiver shows nothing and an HF one shows its bands, with nothing in this
  *   component knowing the centre or the span. Silent on any failure.
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { withReadAuth } from '../services/vibeAuth';
 import { conditionWord } from '../utils/bandCrossing';

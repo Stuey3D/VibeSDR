@@ -16,7 +16,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
 import { useRef } from 'react';
-import { useListNav, useKeyboardMode, useNavFocus } from './PanelNav';
+import { useListNav, useNavFocus } from './PanelNav';
 import { useTheme, type ThemeTokens } from '../contexts/ThemeContext';
 
 export interface ProfilePickerProps {

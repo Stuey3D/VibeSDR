@@ -6,7 +6,7 @@
  * ★ On Android the system toast is used instead: it is drawn above everything, the frequency card and every other
  *   pop-up included (a React Native Modal is a window of its own, and a view at the root sits under it).
  */
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Platform, Text, ToastAndroid, View } from 'react-native';
 import { addPadNoticeListener } from '../utils/hardwareKeys';
 

@@ -10,7 +10,7 @@
  * The bottom-sheet chassis is StepPicker's.
  */
 
-import React, { useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import {
   Modal, ScrollView, StyleSheet, Text, TouchableOpacity, TouchableWithoutFeedback, View, Animated, useWindowDimensions,
 } from 'react-native';

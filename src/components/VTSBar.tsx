@@ -8,7 +8,7 @@
  * Overflowing text slides across once, like the skin's a11y-scrolling.
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, AppState, Easing, Image, Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { LOGO_DECODE } from '../constants/logoDecode';
 import { TABLET_MIN_SIDE } from '../hooks/useUiScale';

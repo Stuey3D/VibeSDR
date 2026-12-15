@@ -11,9 +11,9 @@
  * onActiveChange) so the two don't fight over the audio session — the parent
  * mutes/pauses on open and resumes on close.
  */
-import React, { useCallback, useEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import {
-  ActivityIndicator, Alert, FlatList, Modal, NativeModules, Platform,
+  ActivityIndicator, FlatList, Modal, NativeModules, Platform,
   Pressable, StyleSheet, Text, TouchableOpacity, View,
 } from 'react-native';
 import { useRepeatingKeys, NAV_REPEAT_KEYS, useKeyboardMode } from './PanelNav';

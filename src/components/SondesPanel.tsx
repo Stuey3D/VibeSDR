@@ -12,7 +12,7 @@
  *    position, a chosen one's track); CLOSE MAP comes back here. ★ No ✕: EXIT leaves the mode and the box together;
  *    after a refusal the key reads CLOSE. ★ The decoder font throughout (DecoderShell).
  */
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { DecoderShell, DecoderHeader, DecoderTitle, DecoderKey, DecoderBody, DECODER_FONT, decoderBodyInset,
          useDecoderTokens, useDecoderStyles, engraveStyle, type DecoderTokens } from './DecoderShell';

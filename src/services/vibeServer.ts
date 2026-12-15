@@ -5,7 +5,6 @@ import { getUserLocation } from './instancesApi';
 import { getServerName, PUBLIC_NAME_KEY } from './rtlTcpServer';
 import { latLonToGrid, gridToLatLon, gridCentre } from './grid';
 import type { ServerBookmark } from './stations';
-import { bookmarkPassband, parseBookmarksAny } from './userBookmarks';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { AndroidConnectedRadio } from './androidIcom';
 import type { RateGuardState } from './rateGuard';

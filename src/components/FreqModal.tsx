@@ -1,7 +1,7 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Keyboard, KeyboardAvoidingView, Modal, Platform,
-  Pressable, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View,
+  StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View,
 } from 'react-native';
 import { ActivityIndicator, ScrollView } from 'react-native';
 import { isMacHost } from '../services/macAudio';

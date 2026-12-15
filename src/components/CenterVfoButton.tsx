@@ -4,7 +4,7 @@
  * (BRIEF-vfo-lock-and-panning §5.8). One-shot recentre; does NOT re-lock.
  * Mirrors the reference skin's ubw-vfo-ind: centred, gentle pulse.
  */
-import React, { useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, Text } from 'react-native';
 
 export default function CenterVfoButton({

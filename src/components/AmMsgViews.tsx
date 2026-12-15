@@ -4,7 +4,7 @@
  * amStationLines / amFacets, src/services/skimLive.ts skimRowModel). Rows are the LIST drawer's own lines (MapChrome
  * extraRows: paged 100 at a time, a pad walks them). docs/v12/APP-REST-PARITY.md.
  */
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
 import { NavRow, NavRing, useNavButton, useNavFocus } from './PanelNav';
 import { DECODER_FONT } from './DecoderShell';

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RECORD_BUFFER_CHOICES, type RecordBufferSeconds } from '../services/recordBuffer';
 import {
-  Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions, Animated,
+  Modal, PanResponder, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions, Animated,
 } from 'react-native';
 import { RotateSheet, SheetRise, useRisingPressRetention } from './RotateFade';
 import Slider from '@react-native-community/slider';

@@ -4,7 +4,7 @@ import { skimBandAtDial, skimOffLabel, skimPointLabel, type SkimBand, type SkimK
 import { sortModes } from '../utils/modeOrder';
 import { scrollLane } from '../constants/popupTokens';
 import {
-  Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View,
+  Modal, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View,
   type TextStyle, Animated,
 } from 'react-native';
 import { RotateSheet, SheetRise } from './RotateFade';

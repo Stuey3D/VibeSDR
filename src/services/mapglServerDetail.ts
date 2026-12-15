@@ -13,7 +13,7 @@
  * ★ A server that ignores Range (answers 200, not 206) is NEVER read whole — the body is abandoned unread and the range is
  *   a miss (coarse map there). The pack is ~250 MB.
  */
-import { DETAIL_BYTES, toBase64 } from './mapglDetail';
+import { toBase64 } from './mapglDetail';
 import { parseContentRange, RangeLru, serverDetailUrl } from './mapglDetailSource';
 
 export { serverDetailUrl };

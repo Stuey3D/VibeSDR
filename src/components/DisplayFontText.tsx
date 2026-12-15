@@ -12,7 +12,6 @@
  *     one-colour VFD) — unless `keepColor`, for a meaning colour (a warning) no faceplate may replace.
  * ★ Subscribes to the faceplate itself, so the screen around it (SDRScreen) does not have to.
  */
-import React from 'react';
 import { StyleSheet, type TextProps } from 'react-native';
 import { useFaceplate } from '../contexts/FaceplateContext';
 import { screenInk, screenOneWeight } from '../constants/faceplate';

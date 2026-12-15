@@ -53,7 +53,6 @@
 //     delta: uint16 changeCount, then changeCount × {uint16 index, float32 value}
 //   8-bit variants: same layout but values are uint8 (0..255 mapped to dBFS range)
 
-import type { DabState } from './dabTypes';
 import { dabAgcFrom } from '../utils/dabAgc';   // ★★★ b101 the RTL DAB AGC's SIGNAL row
 import { gapLogOn, jsMark, jsTimed } from '../utils/frameGapLog';
 import type { ShareOut } from './chatShare';
@@ -95,7 +94,7 @@ const CLIENT_Q = `&client=${encodeURIComponent(USER_AGENT)}&proto=${APP_PROTO}&l
 /** Powersave target, in frames/sec — an absolute floor, not a divisor. */
 const POWERSAVE_FPS = 5;
 
-import type { SDRMode, SDRStatus, SDRCallbacks, RadioCaps, RdsExt, IdlePolicy, IqOutState, AfcState } from './sdrProtocol';
+import type { SDRMode, SDRStatus, SDRCallbacks, RadioCaps, IdlePolicy, AfcState } from './sdrProtocol';
 export type { AfcState } from './sdrProtocol';
 import { MODE_BANDWIDTHS, UPDATE_APP_MESSAGE, clampVibePassband, modeDefaultPassband, freedvPassbandOnSide } from './sdrProtocol';
 import { roomMode, roomPassband } from './roomPassband';

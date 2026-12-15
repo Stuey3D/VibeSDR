@@ -8,7 +8,7 @@
  *    exportBookmarksJSON), so moving across is one tap here and IMPORT in the new app. Other settings have no export.
  *  ★ The net.vibesdr.app build reads isLegacyPackage === false and never draws this. iOS never has the constant.
  */
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, DeviceEventEmitter, Modal, NativeModules, Platform, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { exportBookmarksJSON, loadUserBookmarks } from '../services/userBookmarks';

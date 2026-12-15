@@ -13,7 +13,7 @@
  *   font differs between iOS and Android and between weights, and a legend printed in the glass must be
  *   the same shape on every device. Bold, square-ended, like a front-panel legend.
  */
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import { View } from 'react-native';
 import { Canvas, Image as SkImageNode, Path, Skia, StrokeCap, StrokeJoin, type SkPath } from '@shopify/react-native-skia';
 import { glowPaint, imageBuild, makeSprite, useSharedSprite } from './glowSprite';

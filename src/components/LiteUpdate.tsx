@@ -10,7 +10,7 @@
  *            and VibeUpdateReceiver puts a running server back.
  * ★ Nothing on a timer, no data used until pressed. ★ Every step says what it is doing and every failure says why.
  */
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AppState, DeviceEventEmitter, NativeModules, Text, TouchableOpacity, View } from 'react-native';
 import { newerLiteRelease, liteVersionLabel, type LiteRelease } from '../services/liteUpdate';
 import type { ServerPalette } from '../constants/serverPalette';

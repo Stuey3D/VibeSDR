@@ -7,7 +7,6 @@
  * ★ Not drawn on an Icom (no IQ to sweep); an Airspy HF+ is offered FM only (it cannot hold a DAB multiplex) —
  *   AGENTS.md: no control that only works on another radio.
  */
-import React from 'react';
 import { Switch, Text, TouchableOpacity, View } from 'react-native';
 
 export interface DxScanModel { on: boolean; bands: 'both' | 'fm' | 'dab'; waitMin: number; raster: 50 | 100; viewAdmin: boolean;

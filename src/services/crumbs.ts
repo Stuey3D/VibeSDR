@@ -16,7 +16,7 @@
  *   worse than no instrumentation.
  * ★ Never throws, never awaits. A crumb must not change the timing of the thing it is timing.
  */
-import { NativeModules, Platform } from 'react-native';
+import { NativeModules } from 'react-native';
 
 const mod = NativeModules.VibePowerModule as { breadcrumb?: (l: string) => void;
                                                getCrumbs?: () => Promise<string>;

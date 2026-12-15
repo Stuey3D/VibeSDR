@@ -17,7 +17,6 @@
  *    same key reads CLOSE and only puts the box away.
  * ★ The decoder font throughout (DecoderShell) — the display font is for the main controls only.
  */
-import React from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { DecoderShell, DecoderHeader, DecoderTitle, DecoderKey, DecoderBody, DECODER_FONT, decoderBodyInset,
          useDecoderTokens, useDecoderStyles, engraveStyle, type DecoderTokens } from './DecoderShell';

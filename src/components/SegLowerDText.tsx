@@ -13,7 +13,6 @@
  * ★ The transparent runs carry no shadow: Android draws a shadow layer under transparent text (the "shadow only"
  *   trick), which would double the glow of every other cell.
  */
-import React from 'react';
 import { StyleSheet, Text, View, type StyleProp, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
 import { segBarRuns, segHasLowerD, segLitText } from '../constants/displayText';
 

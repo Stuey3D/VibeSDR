@@ -9,7 +9,7 @@
  *     deck stays minimal). It CHANGES NOTHING: no switch is turned off by it here (the server screen's defaults are for
  *     what a server offers its listeners; Local Hardware has none of those switches).
  *  ★ The run belongs to localBenchRun.ts, not to this card: closing the sheet mid-run must not lose the resume. */
-import React, { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { Text, TouchableOpacity, View, type TextStyle, type ViewStyle } from 'react-native';
 import { appAlert } from './AppAlert';
 import { useKeyboardMode, useNavFocus } from './PanelNav';

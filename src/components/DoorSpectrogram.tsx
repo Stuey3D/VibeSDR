@@ -13,7 +13,7 @@
  * ★ Silent on any failure: a server too old for the endpoint, a door with no history yet, a slow
  *   link. The list is the page; this is what is behind it.
  */
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { PixelRatio, StyleSheet, Text, View } from 'react-native';
 import { AlphaType, Canvas, ColorType, Image as SkImage, Skia, type SkData, type SkImage as SkImageT } from '@shopify/react-native-skia';
 import { withReadAuth } from '../services/vibeAuth';

@@ -11,7 +11,6 @@
  *   callers put it in canvases the drum's rolling notches never touch.
  */
 
-import React from 'react';
 import {
   Circle, Group, ImageShader, Line, LinearGradient, RadialGradient,
   Rect, RoundedRect, Skia, vec,

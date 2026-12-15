@@ -9,7 +9,7 @@
  *   the parser, so a half-typed row is never stored and never reaches a listener.
  * ★ Presets fill a row the owner can edit — the same lists as the setup page (ANTENNA_RANGE_PRESETS / _FILTER_PRESETS).
  */
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, TouchableOpacity, View } from 'react-native';
 // ★★★ b101-setup-parity a field a TV remote can get past (an Android 6 box traps D-pad focus in a plain EditText) — the same
 //     field ServerModeScreen uses; phones get the plain TextInput, untouched.

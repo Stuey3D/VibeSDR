@@ -7,7 +7,7 @@
  *    when the view closes or the app goes to the background, reopened (a fresh snapshot) when it comes back.
  *  ★ The picture is the server's strips as PNGs (shared encodings), each an <Image> at its row: a 1,800-line chart is ~60.
  */
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AppState, Image, ScrollView, Text, View } from 'react-native';
 import { bytesToBase64 } from '../services/base64';
 import { withReadAuth } from '../services/vibeAuth';

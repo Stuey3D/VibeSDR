@@ -6,7 +6,6 @@
  * toolkit's colour SVG, unaltered — see assets/branding/dabplus/README.md for the terms, including
  * the 32 px minimum width the guide sets for screens.
  */
-import React from 'react';
 import { SvgXml } from 'react-native-svg';
 import { DABPLUS_LOGO_SVG } from '../assets/dabplusLogo';
 

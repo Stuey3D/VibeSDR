@@ -10,7 +10,7 @@
  *    worst slice it was decoded in. The lines come from onTextLayout at the width the text has NOW, so the strip
  *    follows re-wrapping (rotation, split screen, a fold).
  */
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { StyleSheet, Text, View, type NativeSyntheticEvent, type StyleProp, type TextLayoutEventData, type TextStyle } from 'react-native';
 import { lineRangesOf, lineWorst, navtexQualityDetail, navtexQualityLine, navtexSnrLine, navtexSplitPct, snrBand, snrColour, SNR_COLOURS, SNR_RED_DB,
          type NavtexSnr, type NavtexSplit } from '../utils/navtexQuality';

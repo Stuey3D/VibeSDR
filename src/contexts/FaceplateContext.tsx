@@ -16,7 +16,7 @@
  *   and the auto value is never stored — only a pick from the pane is (`setTransparency`).
  */
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
   type ReactNode } from 'react';
 import { AccessibilityInfo, AppState, NativeModules, PixelRatio, Platform } from 'react-native';
 import { autoTextures, setAssetScale, TEXTURE_SCALE } from '../constants/assetDensity';

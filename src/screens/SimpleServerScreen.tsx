@@ -19,7 +19,7 @@
  *    screen writes only its four (name, .local name, width, rate) — which Full shows too.
  * ★ D-pad: big keys, TV remote focus + the pad / keyboard bus. Back = the same as leaving (see the teardown note).
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, NativeModules, PermissionsAndroid, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -40,8 +40,7 @@ import {
 import { latLonToGrid } from '../services/grid';
 import { icomPresence } from '../services/icomRadio';
 import {
-  getMdnsName, setMdnsName, setChoice, startSimpleServer, storeFacts, saveAdminPasswordOnDevice, setupAddressLine,
-  adoptRemoteAdminPassword,
+  getMdnsName, setMdnsName, setChoice, startSimpleServer, storeFacts, saveAdminPasswordOnDevice, adoptRemoteAdminPassword,
 } from '../services/serverChoiceStore';
 import { CHOICE_WORDS, mdnsLabel, pinProblem, pinTyped, remoteSettingsLine, SIMPLE_RAWIQ_CHOICES, simpleRawIqOffered,
          SIMPLE_LIST_HEAD, SIMPLE_LIST_TEXT, SIMPLE_TO_FULL_KEY, SIMPLE_LOCATION_LABEL, SIMPLE_LOCATION_CAPTION,

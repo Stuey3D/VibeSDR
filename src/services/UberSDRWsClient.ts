@@ -51,7 +51,6 @@ import { ungzipToStringCapped } from '../utils/boundedInflate';   // ★ capped:
 import { VibePowerModule } from '../components/AudioPlayer';
 import { noteUnhandled, noteDecision } from './protocolLog';
 import { guard, guardJson, noteFault, msgKind } from './faultLog';
-import { resolveStationIso, receiverIso } from './rdsCountry';
 import { LinkManager, LADDERS, type LinkMode } from './linkManager';
 import { uberDivisorFor, lowDataRungFor } from '../assets/wfSpeedCap';
 
@@ -77,7 +76,7 @@ const POWERSAVE_FPS = 5;
 
 // ── Types: moved to sdrProtocol.ts (the shared vocabulary) and re-exported for old importers ──
 export * from './sdrProtocol';
-import type { SDRMode, SDRStatus, SDRCallbacks, RadioCaps, RdsExt, IdlePolicy, IqOutState } from './sdrProtocol';
+import type { SDRMode, SDRStatus, SDRCallbacks, IdlePolicy } from './sdrProtocol';
 import { MODE_BANDWIDTHS, UPDATE_APP_MESSAGE } from './sdrProtocol';
 import type { ShareOut } from './chatShare';
 import { uberAuxSend } from './dualServer';   // ★ V12 two servers: an UberSDR on the second voice is tuned down its own socket

@@ -9,7 +9,7 @@
  * ★ The power system first, TLM_FIRST charts, then "+ N MORE CHANNELS" — no control anywhere else (the control deck
  *   stays minimal); this sits inside the SATELLITE box and the gallery's pass item only.
  */
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
 import { tlmAbsentText, tlmAcross, tlmAcrossHead, tlmChartOrder, tlmFootNote, tlmMinSpan, tlmPassHead, tlmRangeText, tlmSpark,

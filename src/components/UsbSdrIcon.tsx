@@ -1,4 +1,3 @@
-import React from 'react';
 import Svg, { Path, Line, Circle, Rect } from 'react-native-svg';
 
 type Props = {

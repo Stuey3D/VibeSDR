@@ -3,7 +3,6 @@
  * Theme-aware: uses ThemeContext for font/colour tokens.
  */
 
-import React from 'react';
 import {
   Modal, StyleSheet, Text, TouchableOpacity,
   TouchableWithoutFeedback, View, Animated,

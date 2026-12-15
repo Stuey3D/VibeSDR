@@ -6,7 +6,7 @@
  *  ★ Standard font (a pill, not a main control — the display font is for the main controls only). The glass skin's ink,
  *    so a colour change reaches it. Over dead space (a click parks on the edge) it is dimmed, as on the web.
  */
-import React, { forwardRef, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useGlassTheme } from './PopupShell';
 import { pointerTagPlace } from '../utils/pointerFreq';

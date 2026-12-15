@@ -12,7 +12,6 @@
  *   the readout's own components, so the glyphs already match.
  * ★ The brief's "Hyperlegible keycaps" override: `plain` draws Atkinson whatever the display.
  */
-import React from 'react';
 import { Text, View } from 'react-native';
 import { useFaceplate } from '../contexts/FaceplateContext';
 import { NixieKeyDigit } from './NixieTubes';

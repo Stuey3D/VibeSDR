@@ -15,7 +15,7 @@
  * services/bgDecode carries); the run-or-wait question stays BackgroundDecodingSetup's (lockedWait).
  * ★ D-pad: every control is a TouchableOpacity or a Switch (TvNav's focus search reaches them); no gestures.
  */
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { View, Text, TouchableOpacity, Switch, StyleSheet, ScrollView } from 'react-native';
 import TextInput from './TvTextInput';
 import type { BgModel } from '../services/bgDecode';

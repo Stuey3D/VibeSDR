@@ -8,7 +8,6 @@
  * ★ The TV remote's focus starts on the big key (hasTVPreferredFocus), so OK on a fresh open starts or stops the server.
  * Lite-safe: React Native only.
  */
-import React from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 import ServerKey, { useKeyList } from './ServerKey';
 import { remoteSettingsLine } from '../utils/serverChoice';

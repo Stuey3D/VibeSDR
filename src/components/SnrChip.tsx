@@ -4,7 +4,6 @@
  * threshold). The web draws the same from snrChipHtml. Nothing to press (no pad stop). Draws nothing without a number.
  * ★ Decoder-box text: the standard (Hyperlegible) decoder font, never the display font (feedback_display_font_everywhere).
  */
-import React from 'react';
 import { StyleSheet, Text, type StyleProp, type TextStyle } from 'react-native';
 import { DECODER_FONT } from './DecoderShell';
 import { snrChip, snrTokenParts, SNR_LOG_MAX_CHARS, SNR_LOG_MODE, type SnrMode } from '../utils/snrColour';

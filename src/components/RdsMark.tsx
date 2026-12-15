@@ -20,7 +20,7 @@
  *   at load — react-native-svg would re-run a filter on every paint.
  */
 
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import { View } from 'react-native';
 import { Canvas, Image as SkImageNode, Path, Skia, type SkPath } from '@shopify/react-native-skia';
 import { RDS_LOGO_PATHS, RDS_GROUP_DX, RDS_GROUP_DY, RDS_VIEWBOX } from './rdsLogoPaths';

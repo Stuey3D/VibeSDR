@@ -13,7 +13,7 @@
  *   the search cannot see (another subnet, a login) can be typed, and searched directly.
  * ★ The values travel as AntennaSwitchCfg (services/antennaSwitch.ts); the screen persists them and sends serverFields().
  */
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { ActivityIndicator, NativeModules, Text, TouchableOpacity, View } from 'react-native';
 // ★★★ b101-setup-parity a field a TV remote can get past (an Android 6 box traps D-pad focus in a plain EditText) — the same
 //     field ServerModeScreen uses; phones get the plain TextInput, untouched.

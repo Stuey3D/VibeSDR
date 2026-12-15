@@ -13,8 +13,8 @@
  *   chosen (Full by default), which ADOPT it rather than starting a second one.
  * ★ D-pad: every key is a ServerKey (TV remote focus + the pad / keyboard bus, useKeyList). Back leaves.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, NativeModules, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, NativeModules, Platform, ScrollView, StyleSheet, Text } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { themeFor } from '../constants/theme';
 import { serverPalette } from '../constants/serverPalette';

@@ -30,7 +30,7 @@
  *   cut and mesh are path operations done once at load.
  */
 
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import { View } from 'react-native';
 import { Canvas, ClipOp, Image as SkImageNode, LinearGradient, Path, PathOp, Skia, vec, type SkPath } from '@shopify/react-native-skia';
 import { DAB_LOGO_PATH, DAB_VIEWBOX } from './dabLogoPaths';

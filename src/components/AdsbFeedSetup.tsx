@@ -5,7 +5,6 @@
  * flight-tracking sites. Stored as ONE JSON string, exactly RadioConfig::adsbFeed (src/utils/adsbFeed.ts). OFF by default.
  * ★ Drawn only where the radio could run ADS-B (adsbFeedOffered) — AGENTS.md: no control that only works on another radio.
  */
-import React from 'react';
 import { Switch, Text, TouchableOpacity, View } from 'react-native';
 // ★★★ b101-setup-parity a field a TV remote can get past (an Android 6 box traps D-pad focus in a plain EditText) — the same
 //     field ServerModeScreen uses; phones get the plain TextInput, untouched.

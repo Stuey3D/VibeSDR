@@ -349,7 +349,6 @@ export function navMetStatus(r: NavMetReport | null, range: string): string {
 
 // ── the layer toggles ───────────────────────────────────────────────────────────────────────────────────────────────
 export { NAV_LAYERS } from './navtexLayers';
-import { NAV_LAYERS } from './navtexLayers';
 export type NavLayers = Record<'stations' | 'warnings' | 'weather', boolean>;
 export function navLayersOf(saved: string | null | undefined): NavLayers {
   const d: NavLayers = { stations: true, warnings: true, weather: true };

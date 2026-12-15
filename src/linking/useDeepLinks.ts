@@ -12,7 +12,7 @@
  */
 
 import { useEffect, useRef } from 'react';
-import { Alert, Linking, NativeModules, ToastAndroid, Platform } from 'react-native';
+import { Linking, NativeModules, ToastAndroid, Platform } from 'react-native';
 import { CommonActions } from '@react-navigation/native';
 
 import { navigationRef } from '../../App';

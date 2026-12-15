@@ -38,11 +38,10 @@
 
 import { assetPixelRatio } from '../constants/assetDensity';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ViewStyle, Platform, PixelRatio, Dimensions } from 'react-native';
+import { View, Text, StyleSheet, ViewStyle, Platform, Dimensions } from 'react-native';
 import {
   Canvas,
   Rect,
-  RoundedRect,
   Path,
   Line,
   Skia,

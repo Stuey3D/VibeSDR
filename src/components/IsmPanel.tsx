@@ -20,7 +20,7 @@
  *   it. EXIT ISM leaves the mode and the box together. After a refusal (nothing to leave) the key reads CLOSE.
  * ★ The decoder font throughout (DecoderShell) — the display font is for the main controls only. Pure logic: services/ism.ts.
  */
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DecoderShell, DecoderHeader, DecoderTitle, DecoderKey, DecoderBody, DECODER_FONT, decoderBodyInset,

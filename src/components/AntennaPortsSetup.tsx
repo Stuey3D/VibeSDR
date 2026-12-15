@@ -8,7 +8,6 @@
  * antennaPorts (vs_antcover) and applied by VibeServerBoot (setAntennaPorts).
  * ★ D-pad: TouchableOpacity / Switch / TvTextInput only.
  */
-import React from 'react';
 import { View, Text, TouchableOpacity, Switch, StyleSheet } from 'react-native';
 import TextInput from './TvTextInput';
 import { antAutoMsgText, antInUse, antPortsCollect, antPortsParse, antToggleInUse, type AntPortsState } from '../utils/antennaPorts';

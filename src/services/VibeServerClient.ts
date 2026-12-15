@@ -17,7 +17,7 @@
 //    arrangement and worth keeping. Only the divergence is below.
 import { AdsbDeltaStore } from './adsbDelta';   // ★★ V12 beta96 ADS-B as deltas
 import { VibeServerWsClient, LADDERS_FOR } from './VibeServerWsClient';
-import { parseDabMessage, dabSafeText, type DabState } from './dabTypes';
+import { parseDabMessage, dabSafeText } from './dabTypes';
 import { holdNativeHealing } from '../components/AudioPlayer';
 import { DabExitGuard } from './dabStepper';
 import { DabAssembler } from './dabAssemble';

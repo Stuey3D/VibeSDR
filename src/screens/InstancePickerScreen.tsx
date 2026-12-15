@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDetailMaps, mb } from '../services/useDetailMaps';
 import { downloadDetail, removeDetail, DETAIL_BYTES } from '../services/mapglDetail';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
@@ -11,7 +11,6 @@ import { pickerPlace, newPickerOwner, restorableDir, groupsToRestore, planReturn
 import { usePadField } from '../components/ControllerKeyboard';
 import { addKeyListener } from '../utils/hardwareKeys';
 import {
-  ActivityIndicator,
   Alert,
   FlatList,
   Image,
@@ -23,7 +22,6 @@ import {
   TextInput,
   TouchableOpacity,
   View,
-  Dimensions,
   NativeModules,
   AppState,
 } from 'react-native';
@@ -42,7 +40,6 @@ import { useGlassTheme, type PopupTokens } from '../components/PopupShell';
 import { meaningText } from '../constants/decoderTokens';
 import {
   SDRInstance,
-  fetchInstances,
   getUserLocation,
   isVersionOld,
   MIN_RECOMMENDED_VERSION,

@@ -10,7 +10,7 @@
  * The hour still running grows: read again once a minute while it is open.
  * ★ Text from the air is shown as text — never parsed for links.
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Share, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import type { PopupTokens } from './PopupShell';
 import { scrollLane } from '../constants/popupTokens';

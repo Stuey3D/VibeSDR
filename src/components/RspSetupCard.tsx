@@ -8,7 +8,6 @@
  * ★ D-pad: every control is a TouchableOpacity, Switch or TvTextInput — Android's own focus search reaches them; the two
  *   targets are − / + keys, not a slider a remote cannot drag.
  */
-import React from 'react';
 import { View, Text, TouchableOpacity, Switch, StyleSheet } from 'react-native';
 import TextInput from './TvTextInput';
 import type { RspCard, RspCaps } from '../services/rspCard';

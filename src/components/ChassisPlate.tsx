@@ -18,7 +18,7 @@
  *   1200 px image is drawn at 620 pt.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { useDerivedValue, type SharedValue } from 'react-native-reanimated';
 import { StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import {

@@ -7,7 +7,7 @@
  *     natively, so Android's focus never sees it): useKeyList moves an index up / down, Enter presses, Back goes back.
  * Whichever moved last owns the ring. Lite-safe: React Native only (no Reanimated, no faceplate context).
  */
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Text, TouchableOpacity, View, type StyleProp, type ViewStyle } from 'react-native';
 import { addKeyListener } from '../utils/hardwareKeys';
 

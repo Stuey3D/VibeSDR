@@ -10,7 +10,7 @@
 //    turn "Golf" into a word — and any the translation lost are added at its end ("· G4TPJ") so the link still shows.
 // ★ CHEAP: the transcript is a growing string; each LINE is parsed once (a bounded cache keyed by the line) and lines
 //    with no call stay joined in one plain string. Partials are never parsed — they live in the status line, not here.
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import { Text } from 'react-native';
 import { transcriptPieces } from '../utils/spokenCallsign';
 import { CallLink } from './CwView';

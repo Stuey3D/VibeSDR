@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, NativeEventEmitter, NativeModules, Platform, View, type LayoutChangeEvent } from 'react-native';
 import { Canvas, Picture, Skia, createPicture, matchFont, type SkPicture } from '@shopify/react-native-skia';
 import { useSharedValue } from 'react-native-reanimated';

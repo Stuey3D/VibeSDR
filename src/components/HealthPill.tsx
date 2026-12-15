@@ -16,7 +16,7 @@
  * ★ NEVER A DEAD SLOT. A machine with no temperature source and no observed cap has no TEMP slot,
  *   and a Pi has no battery slot; the pill narrows instead. Same rule as AGENTS.md's "a control that
  *   only works on one radio should not be there" — an inert icon reads as a broken FEATURE.         */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo, Animated, AppState, Easing, Platform, StyleSheet, Text, View,
   type StyleProp, type ViewStyle,

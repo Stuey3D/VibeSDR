@@ -8,12 +8,10 @@
  */
 
 import { portLabel, portNamesFrom, coverageFrom, useAerialList, aerialRows, aerialStatus, bandInputsFrom, bandInputRows, switchChip, type AerialRow } from '../utils/antennaPortNames';
-import StationLogo from './StationLogo';
 import { usePadField } from './ControllerKeyboard';
 import { NavCtx, NavRow, NavSlot, usePanelNav, useNavButton, useNavRange, useListNav, noteTouchInteraction, revealIn, useKeyboardMode, useFullKeyboardAccessSuspected, NAV_ADJUST } from './PanelNav';
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
   Animated,
   Share,
   Dimensions,
@@ -28,8 +26,6 @@ import {
   View,
   useWindowDimensions,
 
-  NativeEventEmitter,
-  NativeModules,
   Platform,} from 'react-native';
 import { RotateSheet, SheetRisingCtx } from './RotateFade';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -39,8 +35,7 @@ import { paletteLabel, paletteNamesByLabel } from '../assets/colormapUtils';
 import { RTTY_PRESETS, type RttySettings } from '../services/DecoderClient';
 import { RTTY_BAUD_ROWS, RTTY_PARITIES, RTTY_SHIFTS, rttyStops, RTTY_ENCODING_LABELS } from '../utils/rttySpec';
 import {
-  searchStations, fmtFreq, fmtRange, grpAbbr,
-  type ServerBookmark, type ServerBand, type SearchResult,
+  searchStations, type ServerBookmark, type ServerBand
 } from '../services/stations';
 import { type UserBookmark } from '../services/userBookmarks';
 import {

@@ -16,7 +16,7 @@
  * ★ Colours by meaning: green = an action (the D-pad focus green, ink.focus), amber = BACK, the text colour = SELECT /
  *   START; the drawing keeps the prototype's warm greys, which sit on the dark card and in the dark window alike.
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Circle, G, Path, Rect, Text as SvgText } from 'react-native-svg';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';

@@ -8,7 +8,7 @@
  * ★ The gallery and stored decodes are KEPT unless the owner ticks "also delete" (off by default) — they are the owner's
  *   catches, not settings, and a reset is about starting the setup again.
  */
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Alert, Switch, Text, View } from 'react-native';
 import TextInput from './TvTextInput';
 import ServerKey from './ServerKey';

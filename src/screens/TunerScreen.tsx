@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
-import { AppState, View, Text, TouchableOpacity, ScrollView, Image, ActivityIndicator, StyleSheet, Modal, Pressable, NativeEventEmitter, NativeModules, Alert, Platform, useWindowDimensions, Animated, Dimensions } from 'react-native';
+import { AppState, View, Text, TouchableOpacity, ScrollView, Image, ActivityIndicator, StyleSheet, Modal, Pressable, NativeEventEmitter, NativeModules, Platform, useWindowDimensions, Animated, Dimensions } from 'react-native';
 import { LOGO_DECODE } from '../constants/logoDecode';
 import * as FileSystem from 'expo-file-system/legacy';
 import { noteRecordingServer } from '../services/recordingsIndex';
@@ -67,7 +67,7 @@ import { tlsTarget } from '../utils/tlsPin';
 import { canListenSecond, claimNative, releaseNative, dualSupported, foregroundEnded, leaveForeground, listenSecond, noteBackend,
          noteStatus, parkBackend, returnParams, roleOnMount, screenGone, setSideMuted, stopBackground, swapToBackground,
          takeParked, useDualShape, dualScreenOf } from '../services/dualServer';
-import { dualEligible, secondServerHint } from '../services/dualMix';
+import { dualEligible } from '../services/dualMix';
 import DualServerCard from '../components/DualServerCard';
 import { psAsName, psDisplay, psPlaceholder } from '../utils/psPlaceholder';   // ★ "* RDS * (No Station Name)" (12-03)
 // ★★ b103 a VibeServer-hosted TEF6686 on this screen (route.params.vibeTef)
@@ -94,11 +94,11 @@ import type { DialItem } from '../utils/tefDialLayout';
 import TefLookSheet from '../components/TefLookSheet';
 import ServersChip from '../components/ServersChip';
 import { useServersChipAutoTuck } from '../components/useServersChipAutoTuck';
-import { EDGE_TAB_W, EDGE_TAB_H } from '../components/edgeChipGeometry';
+import { EDGE_TAB_W } from '../components/edgeChipGeometry';
 import { setDefaultInstance, getDefaultInstance, clearDefaultInstance } from '../services/defaultInstance';
 import { getColorLUT } from '../assets/colormapUtils';
 import { fetchBookmarks } from '../services/stations';
-import { IS_TV, IS_APPLE_TV } from '../utils/tv';
+import { IS_TV } from '../utils/tv';
 import { fetchOccupancy } from '../services/sdrTypes';
 import AntennaBandNotice from '../components/AntennaBandNotice';
 import { parseAntennaBands, hasAntennaBands, type AntennaBands } from '../utils/antennaBands';
