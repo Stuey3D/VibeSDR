@@ -12,6 +12,7 @@
  * ★ Everything shown came off the air or a server: every string is escaped where it meets HTML (esc).
  */
 import { wireIslandSide } from './islandSide';
+import { WebSnap } from './mapSnapWeb';   // ★★★ 12-15 SNAP on the Air & Sea map
 import { padHighlight, activePadLayout, driveInput, pushBack } from './gamepad';
 import { padFace } from './padFace';
 import { probeMapGL, loadMapGLScripts, mapglLoad } from './mapgl';
@@ -1033,6 +1034,8 @@ export interface TrackViewOpts {
   imageBase?: string | null;
   /** ★★ beta96 THE AIR & SEA MAP: aircraft AND other layers on one map — both cameras made, setCamera picks one. */
   mixed?: boolean;
+  /** ★★★ 12-15 SNAP (mapSnapWeb.ts / src/mapkit/mapSnap.ts): the camera follows each new HFDL / DSC position */
+  snap?: boolean;
   /** ★★ beta96 elements (by id) the view leaves reachable while it covers the page, raised above it while it is shown —
    *  ADS-B mode's CHAT panel, its key being in this view's top bar now. */
   liveIds?: string[];
@@ -1214,7 +1217,7 @@ export class TrackView {
            + o.ranges.map((x) => `<button class="btn" type="button" data-rng="${esc(x.id)}" aria-pressed="${x.id === o.range}" aria-label="${esc(x.words)}">${esc(x.label)}</button>`).join('') + '</span>' : '')
         + `</div>`
         + `<div class="sect fitSect"><div class="sh">MAP</div><div class="row"><button class="btn fit" type="button" title="Fit every ${esc(o.listTitle.toLowerCase())} on the map">AUTO</button>`
-        + `<button class="btn fitOnce" type="button">FIT</button></div><div class="sh fitToH" style="margin-top:8px" hidden>FIT TO</div><div class="fitSel" role="radiogroup" aria-label="Fit to" hidden></div><div class="note fitNote"></div>`
+        + `<button class="btn fitOnce" type="button">FIT</button>${o.snap ? '<button class="btn snapBtn" type="button" hidden></button>' : ''}</div><div class="sh fitToH" style="margin-top:8px" hidden>FIT TO</div><div class="fitSel" role="radiogroup" aria-label="Fit to" hidden></div><div class="note fitNote"></div>`
         + `<div class="ctlSect" hidden><div class="trkSlot slot-ctl" style="margin-top:8px"></div><div class="note farNote"></div></div></div>`
         + `<div class="sect srcSect" hidden><div class="sh">SOURCES — TAP TO SHOW OR HIDE</div><div class="srcBody" role="group" aria-label="Sources"></div></div>`
         + `<details class="sect keySect"${o.legend ? '' : ' hidden'}><summary>KEY</summary><div class="trkKey"><div class="kb">${o.legend || ''}</div></div></details>`)
@@ -1286,6 +1289,20 @@ export class TrackView {
     for (const c of [...Array.from(r.querySelectorAll('.trkCard2')), ...Array.from(r.querySelectorAll('.mChips'))] as HTMLElement[])
       for (const ev of ['mousedown', 'wheel', 'touchstart', 'dblclick', 'pointerdown']) c.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
     (r.querySelector('.fitOnce') as HTMLButtonElement).onclick = () => this.fitOnce();
+    // ★★★ 12-15 SNAP (the UberSDR HFDL map's): the Air & Sea map follows each new HFDL / DSC position
+    if (o.snap) this.snap = new WebSnap({
+      host: this.mapHost, btn: r.querySelector('.snapBtn') as HTMLButtonElement,
+      map: () => this.rtMap, L: () => this.rtL, af: () => this.af, acLayer: () => this.acLayer, layer: () => this.layer, rx: () => this.rx,
+      hexOf: (k) => this.acKeys.get(k), chrome: () => this.chromeRects(), insetB: () => this.insetPx().b,
+      listRect: () => {
+        const list = this.root.querySelector('.trkCards .sideB .trkCard2[data-card="list"]') as HTMLElement | null;
+        const b = list && !list.hidden ? list.getBoundingClientRect() : null;
+        return b && b.width > 0 && b.height > 0 ? { l: b.left, t: b.top, r: b.right, b: b.bottom } : null;
+      },
+      refeed: (items) => { try { this.feed(items); } catch (e) { console.error('[tracks] snap refeed', e); } },
+      select: (k) => this.focus(k),
+      changed: () => this.zoomStateSync(),
+    });
     // ★★★ tweak 5: a tap or a drag on the MAP folds the transient cards back (cards and chips stop their own presses)
     this.mapHost.addEventListener('pointerdown', (e) => { if (!(e.target as HTMLElement).closest?.('.trkCard2, .mDock, .mHelp')) this.closeTransients(); });
     for (const c of Array.from(r.querySelectorAll('.trkCard2')) as HTMLElement[]) {
@@ -1817,6 +1834,7 @@ export class TrackView {
    *  just above its top edge — transform only, the drawer's timing — and back down as it closes. The credits' (i) stays
    *  where it is, hidden under the drawer (they were shown as the map opened). HELP grows from the ? where it now is. */
   private liftOverList() {
+    if (this.snap) requestAnimationFrame(() => this.snap?.place());   // ★★★ 12-15 SNAP's pill keeps to the foot, clear of what moved
     const m = this.mapHost.getBoundingClientRect();
     if (this.shortNow) {   // ★ short landscape: the family's bottom row starts right of the side panel (or of the ☰ chip)
       const lc = this.root.querySelector('.trkCard2[data-card="list"]') as HTMLElement | null;
@@ -3297,6 +3315,7 @@ export class TrackView {
   /** ★★★ beta92 THE AUTO FIT (src/utils/mapAutoFit.ts): one per map shown, made in attach, gone in hide. Not on the aviation
    *  map's aircraft view — the ADS-B layer frames its aircraft with its own AUTO / FIT keys. */
   private af: any = null;
+  private snap: WebSnap | null = null;
   private fitBtn: HTMLButtonElement;
   /** The items changed: the auto fit considers a move (its hysteresis decides; a 1 s tick does the rest). */
   /** ★ beta96 stage 8 a host layer's points changed (morePoints): the auto fit considers a move. */
@@ -3374,6 +3393,7 @@ export class TrackView {
     this.af = null;
     try { this.acLayer?.destroy(); } catch (e) { console.error('[tracks] aircraft layer destroy', e); }
     this.acLayer = null; this.acMap = null; this.acAuto = null; this.acKeys.clear(); this.acHex.clear();
+    this.snap?.reset();
     (this.root.querySelector('.ctlSect') as HTMLElement).hidden = true;
     (this.root.querySelector('.slot-ctl') as HTMLElement).innerHTML = '';
     this.showRoute(null); this.rtMap = null; this.rtL = null; this.rtKey = '';   // ★★ beta96 a route drawn goes with its map
@@ -3552,7 +3572,7 @@ export class TrackView {
             const p = layer.points(); const m = this.morePoints?.(); return m?.length ? [...p, ...m] : p;
           },
           receiver: () => layer.receiver(), button: this.fitBtn,
-          onState: () => { if (this.cardPausedFit || this.selPaused) { try { const st = this.af?.state?.(); if (st && (!st.on || !st.paused)) { this.cardPausedFit = false; this.selPaused = false; this.movedWhilePaused = false; } } catch { /* none */ } } this.zoomStateSync(); },
+          onState: () => { this.snap?.afChanged(); if (this.cardPausedFit || this.selPaused) { try { const st = this.af?.state?.(); if (st && (!st.on || !st.paused)) { this.cardPausedFit = false; this.selPaused = false; this.movedWhilePaused = false; } } catch { /* none */ } } this.zoomStateSync(); },
           what: this.o.listTitle.toLowerCase().replace(/s$/, ''),
           obstacle: () => this.cardsObstacle(),
         });
@@ -3568,8 +3588,8 @@ export class TrackView {
     this.scaleDock();
     { const host = this.mapHost; let x0 = -1, y0 = -1;
       const moved = () => { if ((this.cardPausedFit || this.selPaused) && !this.movedWhilePaused) { this.movedWhilePaused = true; this.zoomStateSync(); } };
-      host.addEventListener('wheel', (e) => { if (!(e.target as HTMLElement).closest?.('.trkCard2, .mDock, .mHelp')) moved(); }, { passive: true });
-      host.addEventListener('pointerdown', (e) => { x0 = e.clientX; y0 = e.clientY; });
+      host.addEventListener('wheel', (e) => { if (!(e.target as HTMLElement).closest?.('.trkCard2, .mDock, .mHelp')) { moved(); this.snap?.touch(); } }, { passive: true });
+      host.addEventListener('pointerdown', (e) => { x0 = e.clientX; y0 = e.clientY; if (!(e.target as HTMLElement).closest?.('.trkCard2, .mDock, .mHelp, .snapPill')) this.snap?.touch(); });   // ★★★ 12-15 a hand on the map holds SNAP
       host.addEventListener('pointermove', (e) => { if (e.buttons && x0 >= 0 && Math.hypot(e.clientX - x0, e.clientY - y0) > 8 && !(e.target as HTMLElement).closest?.('.trkCard2, .mDock, .mHelp')) { x0 = -1; moved(); } });
       host.addEventListener('pointerup', () => { x0 = -1; }); }
     this.mapSay({ gl: this.vm, lm: this.vm ? null : this.lmap });   // ★ beta96 stage 8 a host layer (NDB) joins this map
@@ -3631,12 +3651,12 @@ export class TrackView {
     /* ★★ b100 (Stuart 11-29: "the auto zoom icon should appear but with a red circle and line through it like a stop sign to
      *  indicate its not enabled"): never an EMPTY slot — no auto fit running here reads as OFF (the lens + the red no-entry).
      *  Only the aviation-only map, whose ADS-B layer owns its own AUTO key, leaves the slot to that layer. */
-    const z: 'on' | 'off' | 'paused' | '' = !st ? (this.acLayer && !this.o.mixed ? '' : 'off') : this.movedWhilePaused && (this.cardPausedFit || this.selPaused) ? 'off'
+    const z: 'on' | 'off' | 'paused' | '' = !st ? (this.acLayer && !this.o.mixed ? '' : 'off') : this.snap?.held && st.on ? 'paused' : this.movedWhilePaused && (this.cardPausedFit || this.selPaused) ? 'off'
       : this.cardPausedFit || this.selPaused ? 'paused' : st.on && !st.paused ? 'on' : 'off';
     if (z === this.zoomStateNow) return;
     this.zoomStateNow = z;
     const dk = this.root.querySelector('.mDock[data-dock="map"]') as HTMLElement | null;
-    const words = z === 'on' ? 'Auto zoom on' : z === 'paused' ? 'Auto zoom paused while a card is open' : z === 'off' ? (st ? 'Auto zoom off \u2014 you moved the map; press FIT or AUTO to resume' : 'Auto zoom off') : '';
+    const words = z === 'on' ? 'Auto zoom on' : z === 'paused' ? (this.snap?.held ? 'Auto zoom held by SNAP \u2014 press FIT or AUTO to take the view back' : 'Auto zoom paused while a card is open') : z === 'off' ? (st ? 'Auto zoom off \u2014 you moved the map; press FIT or AUTO to resume' : 'Auto zoom off') : '';
     if (dk) {
       if (z) dk.dataset.zoom = z; else delete dk.dataset.zoom;
       const zs = dk.querySelector('.zst') as HTMLElement | null;
@@ -3655,7 +3675,7 @@ export class TrackView {
       else if (open && !this.cardPausedFit && this.selPaused) { this.cardPausedFit = true; }
       // ★ Stuart 12:31 ("sluggish"): a chip card folding only RESUMES AUTO — the map did not change under it, so no forced
       //   glide (a glide moves every marker each frame); AUTO's own hysteresis moves it if something did change
-      else if (!open && this.cardPausedFit) { this.cardPausedFit = false; const s2 = this.af?.state?.(); if (!this.selPaused && !this.movedWhilePaused && s2?.on && s2.paused) this.af.resume(); }
+      else if (!open && this.cardPausedFit) { this.cardPausedFit = false; const s2 = this.af?.state?.(); if (!this.selPaused && !this.movedWhilePaused && !this.snap?.held && s2?.on && s2.paused) this.af.resume(); }
     } catch (e) { console.error('[tracks] fit pause', e); }
     this.zoomStateSync();
   }
@@ -3735,6 +3755,11 @@ export class TrackView {
   /** Every report: the whole list (items with key/lat/lon), the rows' HTML, the status line, the count. */
   /** ★ beta90 the items to their layers: aircraft (`_adsb`) to the ADS-B layer, the rest to the track layer. */
   private feed(items: any[]) {
+    if (this.snap?.deferFeed(items)) return;   // ★★★ 12-15 nothing moves under a SNAP flight: drawn as it lands
+    this.feedNow(items);
+    this.snap?.items(items);
+  }
+  private feedNow(items: any[]) {
     // ★★★ beta96 FIT TO: every placed item's group (the host's _fg; aircraft default to 'adsb' / 'datalink' by their data)
     this.fitAll = [];
     for (const it of items) {
