@@ -18,7 +18,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { PixelRatio, Platform, StyleSheet, Text, View } from 'react-native';
-import { Camera, GeoJSONSource, Images, Layer, Map as MLMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
+import { Camera, Images, Map as MLMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
+import { Src, Lyr } from './mlSource';
 import { nightRing } from '../../mapkit/nativeMapStyle';
 import { EMPTY_FC, fcSig, mppOf, project, rxFeature, rxSvg, type View as MapView } from '../../mapkit/airSeaFeatures';
 import { frameVerdict, onMapWords, type TierParams } from '../../mapkit/mapTier';
@@ -471,28 +472,28 @@ const NativeSpotMap = forwardRef<NativeSpotHandle, NativeSpotProps>(function Nat
         onPress={() => { if (Date.now() - selAt.current < 400) return; closeCard(); pr.current.onMessage({ t: 'mapTap' }); }}>
         <Camera ref={camRef} initialViewState={rx ? { center: [rx.lon, rx.lat], zoom: 3 } : { center: [0, 30], zoom: 1.5 }} minZoom={1} maxZoom={14} />
         <Images images={images.current as any} />
-        <GeoJSONSource id="vs-night" data={night}>
-          <Layer id="vs-night" type="fill" beforeId={firstSymbol} paint={{ 'fill-color': '#000', 'fill-opacity': 0.28, 'fill-antialias': false }} />
-        </GeoJSONSource>
+        <Src id="vs-night" data={night}>
+          <Lyr id="vs-night" type="fill" beforeId={firstSymbol} paint={{ 'fill-color': '#000', 'fill-opacity': 0.28, 'fill-antialias': false }} />
+        </Src>
         {ov && (
           <>
-            <GeoJSONSource id="sm-ov-f" data={ov.fills}>
-              <Layer id="sm-ov-fill" type="fill" paint={{ 'fill-color': ov.colour, 'fill-opacity': 0.08 }} />
-              <Layer id="sm-ov-ring" type="line" paint={{ 'line-color': ov.colour, 'line-width': 1.5 }} />
-            </GeoJSONSource>
-            <GeoJSONSource id="sm-ov-l" data={ov.lines}>
-              <Layer id="sm-ov-line" type="line" paint={{ 'line-color': ov.colour, 'line-width': 2, 'line-opacity': 0.85 }} />
-            </GeoJSONSource>
+            <Src id="sm-ov-f" data={ov.fills}>
+              <Lyr id="sm-ov-fill" type="fill" paint={{ 'fill-color': ov.colour, 'fill-opacity': 0.08 }} />
+              <Lyr id="sm-ov-ring" type="line" paint={{ 'line-color': ov.colour, 'line-width': 1.5 }} />
+            </Src>
+            <Src id="sm-ov-l" data={ov.lines}>
+              <Lyr id="sm-ov-line" type="line" paint={{ 'line-color': ov.colour, 'line-width': 2, 'line-opacity': 0.85 }} />
+            </Src>
           </>
         )}
-        <GeoJSONSource id="sm-aprs-t" data={aprsF.trails}>
-          <Layer id="sm-aprs-trail" type="line" paint={{ 'line-color': '#88CCEE', 'line-width': 1.5, 'line-opacity': 0.7 }} />
-        </GeoJSONSource>
-        <GeoJSONSource id="sm-bcn-l" data={bcnF.lines}>
-          <Layer id="sm-bcn-line" type="line" paint={{ 'line-color': '#d2a8ff', 'line-width': 1, 'line-opacity': 0.45, 'line-dasharray': [3, 5] }} />
-        </GeoJSONSource>
+        <Src id="sm-aprs-t" data={aprsF.trails}>
+          <Lyr id="sm-aprs-trail" type="line" paint={{ 'line-color': '#88CCEE', 'line-width': 1.5, 'line-opacity': 0.7 }} />
+        </Src>
+        <Src id="sm-bcn-l" data={bcnF.lines}>
+          <Lyr id="sm-bcn-line" type="line" paint={{ 'line-color': '#d2a8ff', 'line-width': 1, 'line-opacity': 0.45, 'line-dasharray': [3, 5] }} />
+        </Src>
         {/* ★★ THE SPOTS: one circle layer, their style in their properties; clustered below the page's cluster zoom */}
-        <GeoJSONSource id="sm-spots" ref={spotSrc} data={spotFc} cluster clusterRadius={CLUSTER_PX} clusterMaxZoom={CLUSTER_ZOOM_GL - 1}
+        <Src id="sm-spots" ref={spotSrc} data={spotFc} cluster clusterRadius={CLUSTER_PX} clusterMaxZoom={CLUSTER_ZOOM_GL - 1}
           onPress={(e) => {
             e.stopPropagation();
             const f = e.nativeEvent.features?.[0];
@@ -500,65 +501,65 @@ const NativeSpotMap = forwardRef<NativeSpotHandle, NativeSpotProps>(function Nat
             if ((f.properties as any)?.cluster) { void pressCluster(f); return; }
             onFeature(f, 'spot');
           }}>
-          <Layer id="sm-cl" type="circle" filter={['has', 'point_count']}
+          <Lyr id="sm-cl" type="circle" filter={['has', 'point_count']}
             paint={{ 'circle-radius': ['min', 17, ['+', 8, ['*', 1.2, ['/', ['ln', ['get', 'point_count']], ['ln', 2]]]]] as any,
                      'circle-color': '#ece6d2', 'circle-opacity': 0.93, 'circle-stroke-color': '#151515', 'circle-stroke-width': 1.5, 'circle-stroke-opacity': 0.95 }} />
-          <Layer id="sm-cl-n" type="symbol" filter={['has', 'point_count']}
+          <Lyr id="sm-cl-n" type="symbol" filter={['has', 'point_count']}
             layout={{ 'text-field': ['case', ['>=', ['get', 'point_count'], 1000], ['concat', ['to-string', ['floor', ['/', ['get', 'point_count'], 1000]]], 'k'], ['to-string', ['get', 'point_count']]] as any,
                       'text-font': FONT_B, 'text-size': 10, 'text-allow-overlap': true, 'text-ignore-placement': true }}
             paint={{ 'text-color': '#000000' }} />
-          <Layer id="sm-spot" type="circle" filter={['!', ['has', 'point_count']]}
+          <Lyr id="sm-spot" type="circle" filter={['!', ['has', 'point_count']]}
             layout={{ 'circle-sort-key': ['get', 't'] } as any}
             paint={{ 'circle-radius': ['get', 'r'], 'circle-color': ['get', 'c'], 'circle-opacity': ['get', 'fo'],
                      'circle-stroke-color': ['get', 's'], 'circle-stroke-width': ['get', 'sw'], 'circle-stroke-opacity': ['get', 'so'] }} />
           {!cw && (
-            <Layer id="sm-spot-l" type="symbol" filter={['all', ['!', ['has', 'point_count']], ['has', 'l']]}
+            <Lyr id="sm-spot-l" type="symbol" filter={['all', ['!', ['has', 'point_count']], ['has', 'l']]}
               layout={{ 'text-field': ['get', 'l'], 'text-font': FONT_B, 'text-size': ['get', 'ls'], 'text-allow-overlap': true, 'text-ignore-placement': true, 'symbol-sort-key': ['get', 't'] }}
               paint={{ 'text-color': ['get', 'lc'] }} />
           )}
-        </GeoJSONSource>
-        <GeoJSONSource id="sm-aprs" data={aprsF.points} onPress={(e) => { e.stopPropagation(); onFeature(e.nativeEvent.features?.[0], 'aprs'); }}>
-          <Layer id="sm-aprs-img" type="symbol" filter={['has', 'img']} layout={{ 'icon-image': ['get', 'img'], 'icon-allow-overlap': true, 'icon-ignore-placement': true }} />
-          <Layer id="sm-aprs-dot" type="circle" filter={['!', ['has', 'img']]} paint={{ 'circle-radius': 9, 'circle-color': '#88CCEE', 'circle-opacity': 0.95, 'circle-stroke-color': '#1A1A1A', 'circle-stroke-width': 1.5 }} />
-          <Layer id="sm-aprs-a" type="symbol" filter={['!', ['has', 'img']]} layout={{ 'text-field': 'A', 'text-font': FONT_B, 'text-size': 10, 'text-allow-overlap': true, 'text-ignore-placement': true }} paint={{ 'text-color': '#000000' }} />
-          <Layer id="sm-aprs-lb" type="symbol" minzoom={7}
+        </Src>
+        <Src id="sm-aprs" data={aprsF.points} onPress={(e) => { e.stopPropagation(); onFeature(e.nativeEvent.features?.[0], 'aprs'); }}>
+          <Lyr id="sm-aprs-img" type="symbol" filter={['has', 'img']} layout={{ 'icon-image': ['get', 'img'], 'icon-allow-overlap': true, 'icon-ignore-placement': true }} />
+          <Lyr id="sm-aprs-dot" type="circle" filter={['!', ['has', 'img']]} paint={{ 'circle-radius': 9, 'circle-color': '#88CCEE', 'circle-opacity': 0.95, 'circle-stroke-color': '#1A1A1A', 'circle-stroke-width': 1.5 }} />
+          <Lyr id="sm-aprs-a" type="symbol" filter={['!', ['has', 'img']]} layout={{ 'text-field': 'A', 'text-font': FONT_B, 'text-size': 10, 'text-allow-overlap': true, 'text-ignore-placement': true }} paint={{ 'text-color': '#000000' }} />
+          <Lyr id="sm-aprs-lb" type="symbol" minzoom={7}
             layout={{ 'text-field': ['get', 'lb'], 'text-font': FONT_B, 'text-size': 10, 'text-anchor': 'top', 'text-offset': [0, 1.3], 'text-allow-overlap': false }}
             paint={{ 'text-color': '#e8eef5', 'text-halo-color': '#000', 'text-halo-width': 1.4 }} />
-        </GeoJSONSource>
-        <GeoJSONSource id="sm-mesh" data={meshFc} onPress={(e) => { e.stopPropagation(); selAt.current = Date.now(); onFeature(e.nativeEvent.features?.[0], 'mesh'); }}>
-          <Layer id="sm-mesh" type="circle" paint={{ 'circle-radius': ['get', 'r'], 'circle-color': ['get', 'c'], 'circle-opacity': ['get', 'fo'], 'circle-stroke-color': '#1A1A1A', 'circle-stroke-width': 1.2 }} />
-          <Layer id="sm-mesh-l" type="symbol" layout={{ 'text-field': 'M', 'text-font': FONT_B, 'text-size': 9, 'text-allow-overlap': true, 'text-ignore-placement': true }} paint={{ 'text-color': '#000000' }} />
-        </GeoJSONSource>
-        <GeoJSONSource id="sm-bcn" data={bcnF.points} onPress={(e) => { e.stopPropagation(); onFeature(e.nativeEvent.features?.[0], 'bcn'); }}>
-          <Layer id="sm-bcn" type="circle" paint={{ 'circle-radius': ['get', 'r'], 'circle-color': ['get', 'c'], 'circle-opacity': ['get', 'fo'], 'circle-stroke-color': '#1A1A1A', 'circle-stroke-width': 1.2 }} />
-          <Layer id="sm-bcn-l" type="symbol" layout={{ 'text-field': 'B', 'text-font': FONT_B, 'text-size': 9, 'text-allow-overlap': true, 'text-ignore-placement': true }} paint={{ 'text-color': '#000000' }} />
-        </GeoJSONSource>
+        </Src>
+        <Src id="sm-mesh" data={meshFc} onPress={(e) => { e.stopPropagation(); selAt.current = Date.now(); onFeature(e.nativeEvent.features?.[0], 'mesh'); }}>
+          <Lyr id="sm-mesh" type="circle" paint={{ 'circle-radius': ['get', 'r'], 'circle-color': ['get', 'c'], 'circle-opacity': ['get', 'fo'], 'circle-stroke-color': '#1A1A1A', 'circle-stroke-width': 1.2 }} />
+          <Lyr id="sm-mesh-l" type="symbol" layout={{ 'text-field': 'M', 'text-font': FONT_B, 'text-size': 9, 'text-allow-overlap': true, 'text-ignore-placement': true }} paint={{ 'text-color': '#000000' }} />
+        </Src>
+        <Src id="sm-bcn" data={bcnF.points} onPress={(e) => { e.stopPropagation(); onFeature(e.nativeEvent.features?.[0], 'bcn'); }}>
+          <Lyr id="sm-bcn" type="circle" paint={{ 'circle-radius': ['get', 'r'], 'circle-color': ['get', 'c'], 'circle-opacity': ['get', 'fo'], 'circle-stroke-color': '#1A1A1A', 'circle-stroke-width': 1.2 }} />
+          <Lyr id="sm-bcn-l" type="symbol" layout={{ 'text-field': 'B', 'text-font': FONT_B, 'text-size': 9, 'text-allow-overlap': true, 'text-ignore-placement': true }} paint={{ 'text-color': '#000000' }} />
+        </Src>
         {ov && (
-          <GeoJSONSource id="sm-ov-p" data={ov.points} onPress={(e) => { e.stopPropagation(); onFeature(e.nativeEvent.features?.[0], 'ov'); }}>
-            <Layer id="sm-ov-pt" type="circle" paint={{ 'circle-radius': 6, 'circle-color': ov.colour, 'circle-opacity': 0.95, 'circle-stroke-color': '#1A1A1A', 'circle-stroke-width': 1.2 }} />
-          </GeoJSONSource>
+          <Src id="sm-ov-p" data={ov.points} onPress={(e) => { e.stopPropagation(); onFeature(e.nativeEvent.features?.[0], 'ov'); }}>
+            <Lyr id="sm-ov-pt" type="circle" paint={{ 'circle-radius': 6, 'circle-color': ov.colour, 'circle-opacity': 0.95, 'circle-stroke-color': '#1A1A1A', 'circle-stroke-width': 1.2 }} />
+          </Src>
         )}
         {route && (
           <>
-            <GeoJSONSource id="sm-route-l" data={routeFc.lines}>
-              <Layer id="sm-route-solid" type="line" filter={['==', ['get', 'd'], 0]} layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'] }} />
-              <Layer id="sm-route-dash" type="line" filter={['==', ['get', 'd'], 1]} paint={{ 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'], 'line-dasharray': [8 / 3, 2] }} />
-              <Layer id="sm-route-gap" type="line" filter={['==', ['get', 'd'], 2]} paint={{ 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'], 'line-dasharray': [1, 3.5] }} />
-            </GeoJSONSource>
-            <GeoJSONSource id="sm-route-a" data={routeFc.arrows}>
-              <Layer id="sm-route-a" type="symbol" layout={{ 'icon-image': ['get', 'img'], 'icon-rotate': ['get', 'rot'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true }} paint={{ 'icon-opacity': ['get', 'op'] }} />
-            </GeoJSONSource>
-            <GeoJSONSource id="sm-route-b" data={routeFc.badges}>
-              <Layer id="sm-route-b" type="symbol"
+            <Src id="sm-route-l" data={routeFc.lines}>
+              <Lyr id="sm-route-solid" type="line" filter={['==', ['get', 'd'], 0]} layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'] }} />
+              <Lyr id="sm-route-dash" type="line" filter={['==', ['get', 'd'], 1]} paint={{ 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'], 'line-dasharray': [8 / 3, 2] }} />
+              <Lyr id="sm-route-gap" type="line" filter={['==', ['get', 'd'], 2]} paint={{ 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'], 'line-dasharray': [1, 3.5] }} />
+            </Src>
+            <Src id="sm-route-a" data={routeFc.arrows}>
+              <Lyr id="sm-route-a" type="symbol" layout={{ 'icon-image': ['get', 'img'], 'icon-rotate': ['get', 'rot'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true }} paint={{ 'icon-opacity': ['get', 'op'] }} />
+            </Src>
+            <Src id="sm-route-b" data={routeFc.badges}>
+              <Lyr id="sm-route-b" type="symbol"
                 layout={{ 'icon-image': ['get', 'img'], 'icon-offset': ['array', 'number', 2, ['get', 'off']] as any, 'icon-allow-overlap': true, 'icon-ignore-placement': true,
                           'text-field': ['get', 't'], 'text-font': FONT_B, 'text-size': 10, 'text-offset': ['array', 'number', 2, ['get', 'toff']] as any, 'text-allow-overlap': true, 'text-ignore-placement': true }}
                 paint={{ 'text-color': ['get', 'tc'] }} />
-            </GeoJSONSource>
+            </Src>
           </>
         )}
-        <GeoJSONSource id="sm-rx" data={rxFc}>
-          <Layer id="sm-rx" type="symbol" layout={{ 'icon-image': 'rx', 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'icon-ignore-placement': true }} />
-        </GeoJSONSource>
+        <Src id="sm-rx" data={rxFc}>
+          <Lyr id="sm-rx" type="symbol" layout={{ 'icon-image': 'rx', 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'icon-ignore-placement': true }} />
+        </Src>
       </MLMap>
       {cur && <PopCardView card={cur.card} at={cardAt} area={area} w={size.current.w} h={size.current.h} onKey={onCardKey} onClose={closeCard} />}
       {/* ★★ the tier's ceiling, said on the map — never a silent cut (the LIST keeps every row) */}

@@ -9,7 +9,7 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { GeoJSONSource, Layer } from '@maplibre/maplibre-react-native';
+import { Src, Lyr } from './mlSource';
 import { snapAge, snapVia, SNAP_RING_MS, SNAP_RING_REPEATS, SNAP_HFDL_RGB, type SnapCand } from '../../mapkit/mapSnap';
 
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -51,14 +51,14 @@ export function SnapGlow(p: { latest: SnapCand | null; ring: { seq: number; c: S
   const k = ph == null ? 0 : 1 - Math.pow(1 - ph, 3);
   return (
     <>
-      <GeoJSONSource id="nm-snap-glow" data={p.animate ? glowFc : EMPTY}>
-        <Layer id="nm-snap-glow" type="circle" paint={{ 'circle-radius': ['case', ['has', 'gs'], 20, 16] as any, 'circle-color': ['get', 'c'], 'circle-blur': 1,   // eslint-disable-line @typescript-eslint/no-explicit-any
+      <Src id="nm-snap-glow" data={p.animate ? glowFc : EMPTY}>
+        <Lyr id="nm-snap-glow" type="circle" paint={{ 'circle-radius': ['case', ['has', 'gs'], 20, 16] as any, 'circle-color': ['get', 'c'], 'circle-blur': 1,   // eslint-disable-line @typescript-eslint/no-explicit-any
                                                          'circle-opacity': 0.15 + 0.45 * breath }} />
-      </GeoJSONSource>
-      <GeoJSONSource id="nm-snap-rings" data={ph == null ? EMPTY : ringFc}>
-        <Layer id="nm-snap-rings" type="circle" paint={{ 'circle-radius': 13 + 26 * k, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': ['get', 'c'],
+      </Src>
+      <Src id="nm-snap-rings" data={ph == null ? EMPTY : ringFc}>
+        <Lyr id="nm-snap-rings" type="circle" paint={{ 'circle-radius': 13 + 26 * k, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': ['get', 'c'],
                                                           'circle-stroke-width': 2, 'circle-stroke-opacity': 0.8 * (1 - k) }} />
-      </GeoJSONSource>
+      </Src>
     </>
   );
 }

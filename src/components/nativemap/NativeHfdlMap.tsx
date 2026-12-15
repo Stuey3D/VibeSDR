@@ -16,7 +16,8 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { PixelRatio, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Camera, GeoJSONSource, Images, Layer, Map as MLMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
+import { Camera, Images, Map as MLMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
+import { Src, Lyr } from './mlSource';
 import { nightRing } from '../../mapkit/nativeMapStyle';
 import { EMPTY_FC, fcSig, mppOf, project, rxFeature, rxSvg, type View as MapView } from '../../mapkit/airSeaFeatures';
 import { frameVerdict, onMapWords, type TierParams } from '../../mapkit/mapTier';
@@ -327,24 +328,24 @@ const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function Nat
         {/* ★ the page's opening: the receiver at Leaflet zoom 4 (GL 3), else the world */}
         <Camera ref={camRef} initialViewState={rx ? { center: [rx.lon, rx.lat], zoom: 3 } : { center: [0, 30], zoom: 1 }} minZoom={1} maxZoom={14} />
         <Images images={images.current as any} />
-        <GeoJSONSource id="vs-night" data={night}>
-          <Layer id="vs-night" type="fill" beforeId={firstSymbol} paint={{ 'fill-color': '#000', 'fill-opacity': 0.28, 'fill-antialias': false }} />
-        </GeoJSONSource>
-        <GeoJSONSource id="hf-glow" data={p.tier.animate ? glowFc : EMPTY_FC}>
-          <Layer id="hf-glow" type="circle" paint={{ 'circle-radius': ['case', ['has', 'gs'], 20, 16] as any, 'circle-color': ['get', 'c'], 'circle-blur': 1, 'circle-opacity': 0.15 + 0.45 * breath, 'circle-translate': [0, 0] }} />
-        </GeoJSONSource>
-        <GeoJSONSource id="hf-gs" data={gsFc} onPress={(e) => { e.stopPropagation(); press(e.nativeEvent.features?.[0]); }}>
-          <Layer id="hf-gs" type="symbol" layout={{ 'icon-image': ['get', 'img'], 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'icon-ignore-placement': true }} />
-        </GeoJSONSource>
-        <GeoJSONSource id="hf-ac" data={acFc} onPress={(e) => { e.stopPropagation(); press(e.nativeEvent.features?.[0]); }}>
-          <Layer id="hf-ac" type="symbol" layout={{ 'icon-image': ['get', 'img'], 'icon-rotate': ['get', 'rot'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-sort-key': ['get', 'z'] }} />
-        </GeoJSONSource>
-        <GeoJSONSource id="hf-rings" data={rings?.fc ?? EMPTY_FC}>
-          <Layer id="hf-rings" type="circle" paint={{ 'circle-radius': ringR, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': ['get', 'c'], 'circle-stroke-width': 2, 'circle-stroke-opacity': ringO }} />
-        </GeoJSONSource>
-        <GeoJSONSource id="hf-rx" data={rxFc}>
-          <Layer id="hf-rx" type="symbol" layout={{ 'icon-image': 'rx', 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'icon-ignore-placement': true }} />
-        </GeoJSONSource>
+        <Src id="vs-night" data={night}>
+          <Lyr id="vs-night" type="fill" beforeId={firstSymbol} paint={{ 'fill-color': '#000', 'fill-opacity': 0.28, 'fill-antialias': false }} />
+        </Src>
+        <Src id="hf-glow" data={p.tier.animate ? glowFc : EMPTY_FC}>
+          <Lyr id="hf-glow" type="circle" paint={{ 'circle-radius': ['case', ['has', 'gs'], 20, 16] as any, 'circle-color': ['get', 'c'], 'circle-blur': 1, 'circle-opacity': 0.15 + 0.45 * breath, 'circle-translate': [0, 0] }} />
+        </Src>
+        <Src id="hf-gs" data={gsFc} onPress={(e) => { e.stopPropagation(); press(e.nativeEvent.features?.[0]); }}>
+          <Lyr id="hf-gs" type="symbol" layout={{ 'icon-image': ['get', 'img'], 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'icon-ignore-placement': true }} />
+        </Src>
+        <Src id="hf-ac" data={acFc} onPress={(e) => { e.stopPropagation(); press(e.nativeEvent.features?.[0]); }}>
+          <Lyr id="hf-ac" type="symbol" layout={{ 'icon-image': ['get', 'img'], 'icon-rotate': ['get', 'rot'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-sort-key': ['get', 'z'] }} />
+        </Src>
+        <Src id="hf-rings" data={rings?.fc ?? EMPTY_FC}>
+          <Lyr id="hf-rings" type="circle" paint={{ 'circle-radius': ringR, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': ['get', 'c'], 'circle-stroke-width': 2, 'circle-stroke-opacity': ringO }} />
+        </Src>
+        <Src id="hf-rx" data={rxFc}>
+          <Lyr id="hf-rx" type="symbol" layout={{ 'icon-image': 'rx', 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'icon-ignore-placement': true }} />
+        </Src>
       </MLMap>
       {card && <PopCardView card={card.card} at={cardAt} area={area} w={size.current.w} h={size.current.h} onClose={() => setSel(null)}
         theme={{ bg: 'rgba(9,6,2,0.94)', border: ink(0.30) }} />}

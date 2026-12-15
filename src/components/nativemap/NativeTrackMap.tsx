@@ -20,7 +20,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { PixelRatio, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Camera, GeoJSONSource, Images, Layer, Map as MLMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
+import { Camera, Images, Map as MLMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
+import { Src, Lyr } from './mlSource';
 import type { TrackItem } from '../../services/tracks';
 import type { AdsbMapPrefs } from '../../services/adsbTypes';
 import { nightRing, prepareNativeStyle } from '../../mapkit/nativeMapStyle';
@@ -869,125 +870,125 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
         onPress={() => { if (selRef.current) choose(null); setNdbSel(''); pr.current.onMessage({ t: 'mapTap' }); }}>
         <Camera ref={camRef} initialViewState={p.rx ? { center: [p.rx.lon, p.rx.lat], zoom: 5 } : { center: [0, 45], zoom: 2 }} minZoom={1} maxZoom={14} />
         <Images images={images.current as any} />
-        <GeoJSONSource id="vs-night" data={nightFc}>
-          <Layer id="vs-night" type="fill" beforeId={firstSymbol} paint={{ 'fill-color': '#000', 'fill-opacity': 0.28, 'fill-antialias': false }} />
-        </GeoJSONSource>
-        <GeoJSONSource id="nm-shape-f" data={shapes.fills}>
-          <Layer id="nm-shape-fill" type="fill" paint={{ 'fill-color': ['get', 'c'], 'fill-opacity': ['get', 'fo'] }} />
-        </GeoJSONSource>
-        <GeoJSONSource id="nm-shape-l" data={shapes.lines}>
-          <Layer id="nm-shape-line" type="line" filter={['==', ['get', 'd'], 0]} paint={{ 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'] }} />
-          <Layer id="nm-shape-dash" type="line" filter={['==', ['get', 'd'], 1]} paint={{ 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'], 'line-dasharray': [4, 4] }} />
-        </GeoJSONSource>
-        <GeoJSONSource id="nm-shape-p" data={shapes.points}>
-          <Layer id="nm-shape-pt" type="circle" paint={{ 'circle-radius': 3, 'circle-color': ['get', 'c'], 'circle-opacity': ['get', 'o'] }} />
-        </GeoJSONSource>
-        <GeoJSONSource id="nm-range" data={range}>
-          <Layer id="nm-range-fill" type="fill" filter={['==', ['get', 'k'], 'w']} paint={{ 'fill-color': T.range, 'fill-opacity': 0.09 }} />
-          <Layer id="nm-range-all" type="line" filter={['==', ['get', 'k'], 'a']} layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': T.range, 'line-width': 1.5, 'line-opacity': 0.85, 'line-dasharray': [0.1, 3] }} />
-          <Layer id="nm-range-line" type="line" filter={['==', ['get', 'k'], 'w']} layout={{ 'line-join': 'round' }} paint={{ 'line-color': T.range, 'line-width': 3, 'line-opacity': 0.95 }} />
-          <Layer id="nm-range-lbl" type="symbol" filter={['==', ['get', 'k'], 'l']}
+        <Src id="vs-night" data={nightFc}>
+          <Lyr id="vs-night" type="fill" beforeId={firstSymbol} paint={{ 'fill-color': '#000', 'fill-opacity': 0.28, 'fill-antialias': false }} />
+        </Src>
+        <Src id="nm-shape-f" data={shapes.fills}>
+          <Lyr id="nm-shape-fill" type="fill" paint={{ 'fill-color': ['get', 'c'], 'fill-opacity': ['get', 'fo'] }} />
+        </Src>
+        <Src id="nm-shape-l" data={shapes.lines}>
+          <Lyr id="nm-shape-line" type="line" filter={['==', ['get', 'd'], 0]} paint={{ 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'] }} />
+          <Lyr id="nm-shape-dash" type="line" filter={['==', ['get', 'd'], 1]} paint={{ 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'], 'line-dasharray': [4, 4] }} />
+        </Src>
+        <Src id="nm-shape-p" data={shapes.points}>
+          <Lyr id="nm-shape-pt" type="circle" paint={{ 'circle-radius': 3, 'circle-color': ['get', 'c'], 'circle-opacity': ['get', 'o'] }} />
+        </Src>
+        <Src id="nm-range" data={range}>
+          <Lyr id="nm-range-fill" type="fill" filter={['==', ['get', 'k'], 'w']} paint={{ 'fill-color': T.range, 'fill-opacity': 0.09 }} />
+          <Lyr id="nm-range-all" type="line" filter={['==', ['get', 'k'], 'a']} layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': T.range, 'line-width': 1.5, 'line-opacity': 0.85, 'line-dasharray': [0.1, 3] }} />
+          <Lyr id="nm-range-line" type="line" filter={['==', ['get', 'k'], 'w']} layout={{ 'line-join': 'round' }} paint={{ 'line-color': T.range, 'line-width': 3, 'line-opacity': 0.95 }} />
+          <Lyr id="nm-range-lbl" type="symbol" filter={['==', ['get', 'k'], 'l']}
             layout={{ 'symbol-placement': 'line', 'symbol-spacing': 280, 'text-field': ['get', 't'], 'text-font': FONT, 'text-size': 11, 'text-letter-spacing': 0.08,
                       'text-keep-upright': true, 'text-offset': [0, -0.9], 'text-allow-overlap': true, 'text-ignore-placement': true }}
             paint={{ 'text-color': T.range, 'text-halo-color': T.halo, 'text-halo-width': 1.4 }} />
-        </GeoJSONSource>
-        <GeoJSONSource id="nm-rings" data={rings.lines}>
-          <Layer id="nm-rings" type="line" paint={{ 'line-color': T.ring, 'line-width': 1, 'line-dasharray': [4, 6] }} />
-        </GeoJSONSource>
-        <GeoJSONSource id="nm-ringlbl" data={rings.labels}>
-          <Layer id="nm-ringlbl" type="symbol"
+        </Src>
+        <Src id="nm-rings" data={rings.lines}>
+          <Lyr id="nm-rings" type="line" paint={{ 'line-color': T.ring, 'line-width': 1, 'line-dasharray': [4, 6] }} />
+        </Src>
+        <Src id="nm-ringlbl" data={rings.labels}>
+          <Lyr id="nm-ringlbl" type="symbol"
             layout={{ 'text-field': ['get', 't'], 'text-font': FONT, 'text-size': 10, 'text-anchor': ['get', 'a'] as any,
                       'text-offset': ['match', ['get', 'a'], 'bottom', ['literal', [0, -0.3]], 'top', ['literal', [0, 0.3]], 'left', ['literal', [0.4, 0]], ['literal', [-0.4, 0]]] as any,
                       'text-allow-overlap': true, 'text-ignore-placement': true }}
             paint={{ 'text-color': T.ringLbl, 'text-halo-color': T.halo, 'text-halo-width': 1.2 }} />
-        </GeoJSONSource>
-        <GeoJSONSource id="nm-arcs" data={arcs}>
-          <Layer id="nm-arcs" type="line" paint={{ 'line-color': '#9fd8ff', 'line-width': 1.2, 'line-opacity': 0.35 }} />
-        </GeoJSONSource>
-        <GeoJSONSource id="nm-alltrails" data={trails}>
-          <Layer id="nm-alltrails-case" type="line" layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': '#000', 'line-opacity': 0.55, 'line-width': ['case', ['==', ['get', 's'], 1], 6.5, 4] }} />
-          <Layer id="nm-alltrails" type="line" layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': ['get', 'c'], 'line-width': ['case', ['==', ['get', 's'], 1], 4.5, 2] }} />
-        </GeoJSONSource>
-        <GeoJSONSource id="nm-seltrail" data={selTrailFc}>
-          <Layer id="nm-seltrail" type="line" paint={{ 'line-color': '#ffd34d', 'line-width': 2.5, 'line-opacity': 0.85, 'line-dasharray': [3, 2] }} />
-        </GeoJSONSource>
-        <GeoJSONSource id="nm-actrail" data={acTrailFc?.fc ?? EMPTY_FC} lineMetrics>
-          <Layer id="nm-actrail-glow" type="line" layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-width': 9, 'line-blur': 6, 'line-opacity': 0.35, 'line-gradient': (acTrailFc?.gradient ?? ['interpolate', ['linear'], ['line-progress'], 0, 'rgba(0,0,0,0)', 1, 'rgba(0,0,0,0)']) as any }} />
-          <Layer id="nm-actrail" type="line" layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-width': 3, 'line-gradient': (acTrailFc?.gradient ?? ['interpolate', ['linear'], ['line-progress'], 0, 'rgba(0,0,0,0)', 1, 'rgba(0,0,0,0)']) as any }} />
-        </GeoJSONSource>
-        <GeoJSONSource id="nm-actrail-gap" data={acTrailFc?.gaps ?? EMPTY_FC}>
-          <Layer id="nm-actrail-gap" type="line" layout={{ 'line-cap': 'butt', 'line-join': 'round' }} paint={{ 'line-width': 2, 'line-color': ['get', 'c'], 'line-opacity': 0.8, 'line-dasharray': [2, 2] }} />
-        </GeoJSONSource>
+        </Src>
+        <Src id="nm-arcs" data={arcs}>
+          <Lyr id="nm-arcs" type="line" paint={{ 'line-color': '#9fd8ff', 'line-width': 1.2, 'line-opacity': 0.35 }} />
+        </Src>
+        <Src id="nm-alltrails" data={trails}>
+          <Lyr id="nm-alltrails-case" type="line" layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': '#000', 'line-opacity': 0.55, 'line-width': ['case', ['==', ['get', 's'], 1], 6.5, 4] }} />
+          <Lyr id="nm-alltrails" type="line" layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': ['get', 'c'], 'line-width': ['case', ['==', ['get', 's'], 1], 4.5, 2] }} />
+        </Src>
+        <Src id="nm-seltrail" data={selTrailFc}>
+          <Lyr id="nm-seltrail" type="line" paint={{ 'line-color': '#ffd34d', 'line-width': 2.5, 'line-opacity': 0.85, 'line-dasharray': [3, 2] }} />
+        </Src>
+        <Src id="nm-actrail" data={acTrailFc?.fc ?? EMPTY_FC} lineMetrics>
+          <Lyr id="nm-actrail-glow" type="line" layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-width': 9, 'line-blur': 6, 'line-opacity': 0.35, 'line-gradient': (acTrailFc?.gradient ?? ['interpolate', ['linear'], ['line-progress'], 0, 'rgba(0,0,0,0)', 1, 'rgba(0,0,0,0)']) as any }} />
+          <Lyr id="nm-actrail" type="line" layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-width': 3, 'line-gradient': (acTrailFc?.gradient ?? ['interpolate', ['linear'], ['line-progress'], 0, 'rgba(0,0,0,0)', 1, 'rgba(0,0,0,0)']) as any }} />
+        </Src>
+        <Src id="nm-actrail-gap" data={acTrailFc?.gaps ?? EMPTY_FC}>
+          <Lyr id="nm-actrail-gap" type="line" layout={{ 'line-cap': 'butt', 'line-join': 'round' }} paint={{ 'line-width': 2, 'line-color': ['get', 'c'], 'line-opacity': 0.8, 'line-dasharray': [2, 2] }} />
+        </Src>
         {frame?.nb && (
           <>
-            <GeoJSONSource id="nm-ndb-u" data={frame.nb.u}>
-              <Layer id="nm-ndb-u" type="circle" paint={{ 'circle-radius': 2.5, 'circle-color': 'rgba(170,170,170,0.55)' }} />
-              <Layer id="nm-ndb-ulbl" type="symbol" minzoom={7} layout={{ 'text-field': ['get', 'i'], 'text-font': FONT, 'text-size': 9, 'text-offset': [0, 0.9], 'text-anchor': 'top' }}
+            <Src id="nm-ndb-u" data={frame.nb.u}>
+              <Lyr id="nm-ndb-u" type="circle" paint={{ 'circle-radius': 2.5, 'circle-color': 'rgba(170,170,170,0.55)' }} />
+              <Lyr id="nm-ndb-ulbl" type="symbol" minzoom={7} layout={{ 'text-field': ['get', 'i'], 'text-font': FONT, 'text-size': 9, 'text-offset': [0, 0.9], 'text-anchor': 'top' }}
                 paint={{ 'text-color': 'rgba(190,190,190,0.7)', 'text-halo-color': T.halo, 'text-halo-width': 1 }} />
-            </GeoJSONSource>
-            <GeoJSONSource id="nm-ndb" data={frame.nb.b} onPress={(e) => { e.stopPropagation(); const k = String((e.nativeEvent.features?.[0]?.properties as any)?.k ?? ''); setNdbSel(k); p.onMessage({ t: 'ndbSel', key: k }); }}>
-              <Layer id="nm-ndb-sel" type="circle" filter={['==', ['get', 'k'], ndbSel]} paint={{ 'circle-radius': 13, 'circle-color': 'rgba(255,229,102,0.10)', 'circle-stroke-color': 'rgba(255,229,102,0.85)', 'circle-stroke-width': 1.5, 'circle-translate': [8, 0] }} />
-              <Layer id="nm-ndb-icons" type="symbol" layout={{ 'icon-image': ['get', 'img'], 'icon-anchor': 'left', 'icon-offset': [-9, 0], 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-sort-key': ['get', 'z'] }} />
-              <Layer id="nm-ndb-lbl" type="symbol" layout={{ 'text-field': ['get', 'l'], 'text-font': FONT, 'text-size': 11, 'text-anchor': 'top', 'text-offset': [0.6, 0.9], 'text-allow-overlap': false, 'symbol-sort-key': ['get', 'z'] }}
+            </Src>
+            <Src id="nm-ndb" data={frame.nb.b} onPress={(e) => { e.stopPropagation(); const k = String((e.nativeEvent.features?.[0]?.properties as any)?.k ?? ''); setNdbSel(k); p.onMessage({ t: 'ndbSel', key: k }); }}>
+              <Lyr id="nm-ndb-sel" type="circle" filter={['==', ['get', 'k'], ndbSel]} paint={{ 'circle-radius': 13, 'circle-color': 'rgba(255,229,102,0.10)', 'circle-stroke-color': 'rgba(255,229,102,0.85)', 'circle-stroke-width': 1.5, 'circle-translate': [8, 0] }} />
+              <Lyr id="nm-ndb-icons" type="symbol" layout={{ 'icon-image': ['get', 'img'], 'icon-anchor': 'left', 'icon-offset': [-9, 0], 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-sort-key': ['get', 'z'] }} />
+              <Lyr id="nm-ndb-lbl" type="symbol" layout={{ 'text-field': ['get', 'l'], 'text-font': FONT, 'text-size': 11, 'text-anchor': 'top', 'text-offset': [0.6, 0.9], 'text-allow-overlap': false, 'symbol-sort-key': ['get', 'z'] }}
                 paint={{ 'text-color': ['case', ['get', 'st'], 'rgba(255,214,120,0.55)', '#ffd27a'], 'text-halo-color': T.halo, 'text-halo-width': 1.2 }} />
-            </GeoJSONSource>
+            </Src>
           </>
         )}
-        <GeoJSONSource id="nm-ac" data={frame?.ac ?? EMPTY_FC} onPress={(e) => { e.stopPropagation(); const k = (e.nativeEvent.features?.[0]?.properties as any)?.k; if (typeof k === 'string') choose(k); }}>
-          <Layer id="nm-ac" type="symbol"
+        <Src id="nm-ac" data={frame?.ac ?? EMPTY_FC} onPress={(e) => { e.stopPropagation(); const k = (e.nativeEvent.features?.[0]?.properties as any)?.k; if (typeof k === 'string') choose(k); }}>
+          <Lyr id="nm-ac" type="symbol"
             layout={{ 'icon-image': ['get', 'img'], 'icon-rotate': ['get', 'rot'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-sort-key': ['get', 'z'] }} />
-          <Layer id="nm-ac-lbl" type="symbol" filter={['has', 'lbl']}
+          <Lyr id="nm-ac-lbl" type="symbol" filter={['has', 'lbl']}
             layout={{ 'text-field': ['format', ['get', 'lbl'], {}, ['coalesce', ['get', 'al'], ''], { 'text-color': ['coalesce', ['get', 'alc'], T.label] }] as any,
                       'text-font': FONT, 'text-size': 10, 'text-line-height': 1.15, 'text-anchor': 'left', 'text-justify': 'left', 'text-offset': [1.25, 0],
                       'text-allow-overlap': true, 'text-ignore-placement': true }}
             paint={{ 'text-color': T.label, 'text-halo-color': T.halo, 'text-halo-width': 1.2 }} />
-        </GeoJSONSource>
+        </Src>
         {/* ★ ABOVE the aircraft, as on the WebView (the tracklayer's markers sit over the map's canvas), and the receiver's
             house over them all */}
-        <GeoJSONSource id="nm-items" data={frame?.it ?? EMPTY_FC} onPress={(e) => { e.stopPropagation(); pressItems(e.nativeEvent); }}>
-          <Layer id="nm-items" type="symbol" filter={['has', 'img']}
+        <Src id="nm-items" data={frame?.it ?? EMPTY_FC} onPress={(e) => { e.stopPropagation(); pressItems(e.nativeEvent); }}>
+          <Lyr id="nm-items" type="symbol" filter={['has', 'img']}
             layout={{ 'icon-image': ['get', 'img'], 'icon-rotate': ['get', 'rot'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-sort-key': ['get', 'rk'] }}
             paint={{ 'icon-opacity': ['get', 'op'] }} />
-          <Layer id="nm-items-lbl" type="symbol" filter={['all', ['has', 'lb'], ['==', ['get', 'L'], 1]]}
+          <Lyr id="nm-items-lbl" type="symbol" filter={['all', ['has', 'lb'], ['==', ['get', 'L'], 1]]}
             layout={{ 'text-field': ['get', 'lb'], 'text-font': FONT_B, 'text-size': 10.5, 'text-anchor': ['get', 'la'] as any, 'text-offset': ['array', 'number', 2, ['get', 'lo']] as any, 'text-allow-overlap': true, 'text-ignore-placement': true }}
             paint={{ 'text-color': '#e8eef5', 'text-halo-color': '#000', 'text-halo-width': 1.4 }} />
-        </GeoJSONSource>
+        </Src>
         {/* ★★★ 12-15 the gathered markers' counts (.vtl-cl) — over the icons */}
         {!cfg.legacy && (
-          <GeoJSONSource id="nm-items-cl" data={frame?.cl ?? EMPTY_FC}>
-            <Layer id="nm-items-cl" type="symbol"
+          <Src id="nm-items-cl" data={frame?.cl ?? EMPTY_FC}>
+            <Lyr id="nm-items-cl" type="symbol"
               layout={{ 'icon-image': ['get', 'img'], 'icon-offset': ['array', 'number', 2, ['get', 'off']] as any, 'icon-allow-overlap': true, 'icon-ignore-placement': true,
                         'text-field': ['get', 't'], 'text-font': FONT_B, 'text-size': 10, 'text-offset': ['array', 'number', 2, ['get', 'toff']] as any,
                         'text-allow-overlap': true, 'text-ignore-placement': true }}
               paint={{ 'text-color': '#111111' }} />
-          </GeoJSONSource>
+          </Src>
         )}
         {/* ★★★ 12-15 ISM: the node's ROUTE / HEARD BY (MESH_ROUTE_JS) — lines, arrowheads, hop badges, over the nodes */}
         {cfg.routes && (
           <>
-            <GeoJSONSource id="nm-route-l" data={routeFc.lines}>
-              <Layer id="nm-route-solid" type="line" filter={['==', ['get', 'd'], 0]} layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'] }} />
-              <Layer id="nm-route-dash" type="line" filter={['==', ['get', 'd'], 1]} paint={{ 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'], 'line-dasharray': [8 / 3, 2] }} />
-              <Layer id="nm-route-gap" type="line" filter={['==', ['get', 'd'], 2]} paint={{ 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'], 'line-dasharray': [1, 3.5] }} />
-            </GeoJSONSource>
-            <GeoJSONSource id="nm-route-a" data={routeFc.arrows}>
-              <Layer id="nm-route-a" type="symbol" layout={{ 'icon-image': ['get', 'img'], 'icon-rotate': ['get', 'rot'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true }}
+            <Src id="nm-route-l" data={routeFc.lines}>
+              <Lyr id="nm-route-solid" type="line" filter={['==', ['get', 'd'], 0]} layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'] }} />
+              <Lyr id="nm-route-dash" type="line" filter={['==', ['get', 'd'], 1]} paint={{ 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'], 'line-dasharray': [8 / 3, 2] }} />
+              <Lyr id="nm-route-gap" type="line" filter={['==', ['get', 'd'], 2]} paint={{ 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'], 'line-dasharray': [1, 3.5] }} />
+            </Src>
+            <Src id="nm-route-a" data={routeFc.arrows}>
+              <Lyr id="nm-route-a" type="symbol" layout={{ 'icon-image': ['get', 'img'], 'icon-rotate': ['get', 'rot'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true }}
                 paint={{ 'icon-opacity': ['get', 'op'] }} />
-            </GeoJSONSource>
-            <GeoJSONSource id="nm-route-b" data={routeFc.badges}>
-              <Layer id="nm-route-b" type="symbol"
+            </Src>
+            <Src id="nm-route-b" data={routeFc.badges}>
+              <Lyr id="nm-route-b" type="symbol"
                 layout={{ 'icon-image': ['get', 'img'], 'icon-offset': ['array', 'number', 2, ['get', 'off']] as any, 'icon-allow-overlap': true, 'icon-ignore-placement': true,
                           'text-field': ['get', 't'], 'text-font': FONT_B, 'text-size': 10, 'text-offset': ['array', 'number', 2, ['get', 'toff']] as any,
                           'text-allow-overlap': true, 'text-ignore-placement': true }}
                 paint={{ 'text-color': ['get', 'tc'] }} />
-            </GeoJSONSource>
+            </Src>
           </>
         )}
         {/* ★★★ 12-15 SNAP: the latest's glow and the arrival rings, under the receiver's house */}
         {cfg.snap && <SnapGlow latest={snapLatest} ring={snapRing} animate={p.tier.animate} flying={snapFlying} />}
-        <GeoJSONSource id="nm-rx" data={rxFc}>
-          <Layer id="nm-rx" type="symbol" layout={{ 'icon-image': 'rx', 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'icon-ignore-placement': true }} />
-        </GeoJSONSource>
+        <Src id="nm-rx" data={rxFc}>
+          <Lyr id="nm-rx" type="symbol" layout={{ 'icon-image': 'rx', 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'icon-ignore-placement': true }} />
+        </Src>
       </MLMap>
       {itemCardView()}
       {acCard && <AcPopup model={acCard} at={popAt} mapW={size.current.w} mapH={size.current.h} folded={folded}
