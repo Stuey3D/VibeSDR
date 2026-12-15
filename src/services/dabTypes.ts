@@ -218,13 +218,6 @@ export function dabServiceStereo(d: Pick<DabState, 'stereo' | 'codecDetail'> | n
   return typeof d.codecDetail === 'string' && /\bStereo$/.test(d.codecDetail.trim());
 }
 
-/** The same gate for a number the UI will render or do arithmetic on. NaN and Infinity survive
- *  JSON.parse (as null, or as a string the server built by hand) and then poison every layout
- *  they touch — see the `"a" + + "b"` ⇒ NaN trap in the style notes. */
-export function dabSafeNum(v: unknown, fallback = 0): number {
-  return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
-}
-
 /**
  * Turn one `dab` message into a DabState the UI can render without checking anything again.
  *

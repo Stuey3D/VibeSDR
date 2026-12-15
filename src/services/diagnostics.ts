@@ -275,6 +275,3 @@ export async function buildDiagnostics(extra?: Record<string, string | number | 
   return lines.join('\n');
 }
 
-export function clearDiagnostics(): void {
-  try { Vibe?.clearNativeCrash?.(); } catch {}
-}

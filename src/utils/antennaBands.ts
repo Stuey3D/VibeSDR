@@ -60,8 +60,6 @@ export interface AntennaFilter {
 
 export interface AntennaBands { ranges: AntennaRange[]; filters: AntennaFilter[] }
 
-export const NO_ANTENNA_BANDS: AntennaBands = { ranges: [], filters: [] };
-
 const UNIT_HZ: Record<string, number> = { hz: 1, khz: 1e3, mhz: 1e6, ghz: 1e9 };
 const UNIT_NAME: Record<string, BandUnit> = { hz: 'Hz', khz: 'kHz', mhz: 'MHz', ghz: 'GHz' };
 const KINDS: FilterKind[] = ['bandstop', 'bandpass', 'highpass', 'lowpass'];

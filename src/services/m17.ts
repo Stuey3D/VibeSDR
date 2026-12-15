@@ -15,7 +15,6 @@
 
 export const M17_LABEL = 'M17';
 export const M17_NAME = 'M17 digital voice';
-export const M17_HINT = 'Digital voice and data on 2 m and 70 cm. Silent until an M17 transmission is decoded; shows the callsigns, text, position and messages it carries.';
 
 export interface M17Gnss { lat: number; lon: number; alt?: number; spd?: number; brg?: number; r?: number }
 export interface M17Msg { id: number; src?: string; dst?: string; ptype: number; bytes: number; text?: string }

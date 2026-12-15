@@ -34,14 +34,3 @@ export const IS_TV: boolean = Platform.isTV === true;
  *  on purpose yet, left as it was. */
 export const IS_APPLE_TV: boolean = IS_TV && Platform.OS === 'ios';
 
-/** Anything that renders into a WebView. There is no WKWebView on tvOS. */
-export const TV_HIDES_WEBVIEWS = IS_TV;
-
-/** Recordings need durable local storage, which tvOS does not offer. */
-export const TV_HIDES_RECORDINGS = IS_TV;
-
-/** No share sheet exists on tvOS. */
-export const TV_HIDES_SHARE = IS_TV;
-
-/** An Apple TV cannot host a receiver — no USB. (Remote control of a server is unaffected.) */
-export const TV_HIDES_SERVER_MODE = IS_TV;

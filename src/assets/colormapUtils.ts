@@ -122,8 +122,3 @@ export const COLORMAP_NAMES = [
   'Traffic Light',   // ★★ 12-02 appended, never inserted: the handheld and Jr list palettes in this order
 ];
 
-// Map dBFS value to LUT index (0-255)
-export function dbToLut(db: number, dbMin: number, dbMax: number): number {
-  const t = (db - dbMin) / (dbMax - dbMin);
-  return Math.max(0, Math.min(255, Math.round(t * 255)));
-}

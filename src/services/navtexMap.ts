@@ -90,7 +90,6 @@ export function navSince(range: string): number { return NAV_RANGES.find((r) => 
 // ── how a station looks ──
 /** The band's colour: 518 kHz (international, English) cyan, 490 kHz (national language) violet, 4209.5 kHz (HF) amber. */
 export const NAV_BAND_COLOURS: Record<string, string> = { '518': '#4fc3f7', '490': '#c792ea', '4209.5': '#ffb74d', '424': '#9fe870' };
-export function navColour(s: NavStation): string { return NAV_BAND_COLOURS[String(s.khz[0] ?? 518)] || '#4fc3f7'; }
 /** ★ beta95 NM on the shipping maps (Stuart 11-25) — the server sends km. "4.2 NM" / "1,204 NM". */
 const nmTxt = (km: number) => { const nm = km / 1.852; return `${nm < 10 ? nm.toFixed(1) : Math.round(nm).toLocaleString('en-GB')} NM`; };
 function escN(v: string): string { return v.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string)); }

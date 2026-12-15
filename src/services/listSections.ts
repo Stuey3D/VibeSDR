@@ -25,10 +25,6 @@ export const SEC_WORDS = {
 export function secRow(text: string, kind: 'head' | 'note' = 'head'): TrackRow {
   return { key: `sec:${kind}:${text}`, colour: '', flag: '', name: text, second: '', sp: '', trend: 0, range: '', brg: '', noPos: true, age: '', em: false, sec: kind };
 }
-/** A section: its heading, then its rows — nothing at all when it has none (or no heading when `head` is false). */
-export function withSec(title: string, rows: TrackRow[], head = true): TrackRow[] {
-  return rows.length ? (head ? [secRow(title), ...rows] : rows) : [];
-}
 /** The rows that are things (the tab's count, the page bar's total) — headings and notes are not. */
 export function rowsCount(rows: readonly TrackRow[]): number {
   let n = 0;

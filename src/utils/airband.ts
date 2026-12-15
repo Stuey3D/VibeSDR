@@ -145,11 +145,6 @@ export function stepFrom(hz: number, step: number, n: number, snap: 'dir' | 'rou
   return stepHz(base + n, step);
 }
 
-/** Human label for a step, shared by every step button and menu: the sentinel reads "8.33". */
-export function stepLabelKhz(step: number): string | null {
-  return step === STEP_833 ? '8.33' : null;
-}
-
 // ── Channel names ─────────────────────────────────────────────────────────────────────────────
 
 const fmtName = (khz: number) => (khz / 1000).toFixed(3);

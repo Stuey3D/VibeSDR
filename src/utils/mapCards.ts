@@ -14,7 +14,6 @@
  *  KEY and SOURCES live inside MAP CONTROLS now. */
 export const CARD_IDS = ['tune', 'layers', 'servers', 'map', 'list', 'help', 'rate', 'chat', 'stats'] as const;
 export type CardId = typeof CARD_IDS[number];
-export const CARD_LABEL: Record<CardId, string> = { tune: 'TUNE', layers: 'LAYERS', servers: 'SERVERS', map: 'MAP', list: 'LIST', help: 'HELP', rate: 'RATE', chat: 'CHAT', stats: 'STATS' };
 /** Where each chip sits and its card opens: L = the left edge, R = the right edge, B = the bottom (the card pops up). */
 /* ★★★ Stuart 12:50–12:56 (no top bar): the big X top-left (above SERVERS), the shared-tuner pill top-centre, and down the
  *  RIGHT edge the RATE chip (static with one source; a card of every mode / source with several), CHAT, then the zoom. */

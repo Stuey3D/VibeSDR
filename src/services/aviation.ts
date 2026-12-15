@@ -188,6 +188,3 @@ export function avTrackRows(r: AvReport | null, rx: LatLon | null): TrackRow[] {
     };
   });
 }
-/** What the empty map list says. */
-export const AV_MAP_EMPTY = 'No aircraft yet. Most ACARS and VDL2 messages carry no position; the ones that do (ADS-C, FMS '
-  + 'position reports, some airlines\' own reports) put the aircraft here.';

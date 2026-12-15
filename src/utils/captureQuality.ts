@@ -22,8 +22,6 @@ import { SNR_COLOURS, SNR_CHIP_TEXT, SNR_SCALES, snrBandFor, snrChip, snrModeOf,
 export const OURS_BAD_SEC = 0.5;
 /** A strip group with no measurement (a line the decoder never sent, a gap before the meter spoke). */
 export const STRIP_NONE = '#5a5a5a';
-/** The stripes laid over a group where OUR side lost capture. */
-export const STRIP_OURS = '#000000';
 
 export interface StripCell { db: number | null; lost: boolean }
 export interface GraphPoint { db: number | null; lo: number | null; hi: number | null; lost: boolean }
@@ -153,8 +151,6 @@ export function captureChip(q: CaptureQuality | null | undefined):
   if (!snr && !ours) return null;
   return { snr, ours, oursTitle: ours ? `${Math.max(1, Math.round(q.lost))} s of capture lost on OUR side while this was received — the server, not the signal` : '' };
 }
-/** The number alone, when the scale is unknown to this client (an older app, a newer server's mode): "12 dB". */
-export function captureSnrText(q: CaptureQuality): string { return q.mode && q.avg !== null ? snrText(q.mode, q.avg) : q.avg !== null ? `${whole(q.avg)} dB` : ''; }
 
 /** A strip cell's colour on the record's scale. */
 export function stripColour(cell: StripCell, mode: SnrMode | null): string {

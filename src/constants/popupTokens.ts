@@ -225,7 +225,6 @@ export const TODAY_ACCENT     = '#ffe566';
 export const TODAY_ACCENT_DIM = 'rgba(255,229,102,0.70)';
 /** ChatDrawer / RecordingsOverlay / the admin unlock box: the older amber. */
 export const TODAY_AMBER      = '#ffb833';
-export const todayAmberA = (a: number) => `rgba(255,184,51,${a})`;
 
 const FONT = 'Atkinson Hyperlegible';
 

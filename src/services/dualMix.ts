@@ -120,10 +120,6 @@ export function sideHasAudio(o: { quiet?: boolean; band?: boolean; live?: boolea
   return o.live !== false;
 }
 
-/** One server's part in the mix, as dualTargets reads it. `audio` = sideHasAudio (default true); `muted` = the listener
- *  muted THIS server (its card's mute, or its own Audio menu's while it is in front) — never the other. */
-export interface DualSideMix { alive: boolean; muted?: boolean; audio?: boolean }
-
 /**
  * ★★★ STEREO WHEN ALONE (Stuart, 2026-10-30: "if it is a stereo signal then it needs to play in stereo not mono if
  *     possible … when I then enable the audio from the other server the audio fades to mono and moves to one ear whilst

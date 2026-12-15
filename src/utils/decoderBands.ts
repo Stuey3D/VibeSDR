@@ -52,7 +52,6 @@ export type DecoderGroup = 'aviation' | 'maritime' | 'amateur' | 'paging' | 'oth
 export const RADIO_BANDS: ReadonlyArray<{ id: RadioBand; label: string }> = [
   { id: 'hf', label: 'HF' }, { id: 'vhf', label: 'VHF' }, { id: 'uhf', label: 'UHF' },
 ];
-export const DECODER_GROUPS: readonly DecoderGroup[] = ['aviation', 'maritime', 'amateur', 'paging', 'other'];
 
 /** The band a (displayed) frequency is in: HF below 30 MHz (LF and MF with it), VHF to 300 MHz, UHF above. */
 export function radioBandOf(hz: number): RadioBand {

@@ -51,9 +51,6 @@ export async function probeServerDetail(url: string): Promise<number | null> {
   return bytes;
 }
 
-/** Whether the server's pack is the published one (for the source rule and the hint). */
-export function serverDetailCurrent(bytes: number | null): boolean { return bytes === DETAIL_BYTES; }
-
 /** Exactly `length` bytes from `offset` of the server's pack, base64 — or null (the page retries, then draws coarse there). */
 export async function readServerDetailRange(url: string, offset: number, length: number): Promise<string | null> {
   if (!(length > 0) || !(offset >= 0)) return null;

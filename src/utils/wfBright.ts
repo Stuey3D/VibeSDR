@@ -25,8 +25,6 @@ export const WF_BRIGHT_V = 2;
 
 /** What a brightness slider SHOWS for a stored value (the default reads 0). */
 export function wfBrightShown(stored: number): number { return stored - WF_BRIGHT_BASE; }
-/** The stored value for what a slider shows. */
-export function wfBrightStored(shown: number): number { return shown + WF_BRIGHT_BASE; }
 /** The slider's label: "+3", "0", "−4" style signs as the callers already drew them ("+3" / "-4"). */
 export function wfBrightLabel(stored: number): string { const s = wfBrightShown(stored); return (s > 0 ? '+' : '') + s; }
 

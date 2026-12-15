@@ -30,9 +30,6 @@ export type CrashInfo = {
 export async function getLastCrash(): Promise<CrashInfo | null> {
   try { const s = await AsyncStorage.getItem(KEY); return s ? JSON.parse(s) : null; } catch { return null; }
 }
-export async function clearLastCrash(): Promise<void> {
-  try { await AsyncStorage.removeItem(KEY); } catch {}
-}
 
 /** Persist + log a caught error. Exported so CrashBoundary can reuse it. */
 /** ★★★ WHAT MUST BE TORN DOWN BEFORE WE RECOVER.

@@ -710,9 +710,6 @@ export function setSideMuted(id: string | null, on: boolean) {
   const next = withSideMuted(state, id, on);
   if (next !== state) set({ ...state, ...next });
 }
-export function sideMuted(id: string | null): boolean {
-  return !!id && state.phase !== 'off' && !!state.sides.find((s) => s.id === id)?.muted;
-}
 
 /** ★ A mute the pairing held on the server that is LEFT ALONE IN FRONT outlives the pairing as the ordinary mute — the
  *  screen's own muted banner — rather than the server springing back to full volume the moment the other one goes. */

@@ -118,12 +118,6 @@ export function splitCanon(own: Set<string>): Set<string> {
   }
   return own;
 }
-/** The owner's list with one switch flipped — the per-band ids kept canonical (splitExpand → edit → splitCanon). */
-export function editSplit(csv: string, edit: (own: Set<string>) => void): string {
-  const own = splitExpand(ownSet(csv));
-  edit(own);
-  return [...splitCanon(own)].join(',');
-}
 /** A list with no "seen@" gets the one derived from it — the same enforcement, and editing cannot move it. */
 export function freeze(csv: string, mg: ModeGens): string {
   const own = ownSet(csv);

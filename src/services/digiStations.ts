@@ -45,11 +45,6 @@ export function digiTotalsOf(held: Map<string, StoredStation>, counts: DigiStore
            spotsSent: counts?.spotsSent ?? 0, unplaced };
 }
 
-/** The windows the map offers, in the page's age select (the server's own words). */
-export const DIGI_STORE_WINDOWS: Array<{ id: string; label: string }> = [
-  { id: '1h', label: '1 hour (all listeners)' }, { id: '24h', label: '24 hours' }, { id: '7d', label: '7 days' },
-  { id: '30d', label: '30 days' }, { id: 'all', label: 'All kept' },
-];
 export function digiWindowSec(w: string): number {
   return w === '1h' ? 3600 : w === '24h' ? 86400 : w === '7d' ? 8 * 86400 : w === '30d' ? 31 * 86400 : 0;
 }

@@ -81,14 +81,6 @@ export function dxWhen(t: number, now = Date.now() / 1000): string {
   const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()];
   return `${d.getUTCDate()} ${mon} ${hm}`;
 }
-/** How long ago, briefly: "now", "4 min", "3 h", "2 d". */
-export function dxAgo(t: number, now = Date.now() / 1000): string {
-  const s = Math.max(0, now - t);
-  if (s < 90) return 'now';
-  if (s < 5400) return `${Math.round(s / 60)} min`;
-  if (s < 172800) return `${Math.round(s / 3600)} h`;
-  return `${Math.round(s / 86400)} d`;
-}
 
 /** The row's left column: "98.8" (MHz), "69.80" (OIRT — always two decimals on its 30 kHz raster), "86.65" (off the
  *  100 kHz raster) or "12D". */

@@ -433,9 +433,6 @@ export function meshRouteButtonHtml(keyAttr: 'data-rtk' | 'data-amk', keyEsc: st
   return `<div class="vmrRow"><button type="button" class="vmrBtn" ${keyAttr}="${keyEsc}" data-lbl="${label}" aria-pressed="false" style="${MESH_ROUTE_BTN_STYLE}">${label}</button></div>`;
 }
 
-/** ★★ (Stuart 11-26) A ROUTE SHOWN FITS THE VIEW TO THE WHOLE PATH: the node, every hop drawn (known and likely) and
- *  this receiver. ★★ beta98 alternatives are never drawn, so they never widen the view. */
-export const MESH_FIT_MIN_DEG = 0.2;
 export function meshRouteFit(o: LL | null, hops: readonly MeshHop[], rx: LL | null): LL[] {
   const base: LL[] = o ? [o] : [];
   for (const h of hops) if (h.k !== 'u') base.push(h.p);

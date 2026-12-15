@@ -123,8 +123,6 @@ const WHITE: ThemeTokens = {
   sectionColor:   'rgba(180,190,210,0.80)',
 };
 
-export const THEMES: Record<ThemeName, ThemeTokens> = { amber: AMBER, white: WHITE };
-
 // ── Context ───────────────────────────────────────────────────────────────────
 
 interface ThemeContextValue {

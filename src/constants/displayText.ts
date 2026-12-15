@@ -281,8 +281,6 @@ export function segCellList(cells: string): string[] {
 
 // ── Case ─────────────────────────────────────────────────────────────────────
 
-/** Units keep their case on every display (§7 TRAP). Longest first, so dBFS is not read as dB. */
-export const UNIT_WHITELIST = ['dBFS', 'dBm', 'dB', 'kHz', 'MHz', 'Hz', 'k/s', 'fps'] as const;
 const UNIT_RE = /(dBFS|dBm|dB|kHz|MHz|Hz|k\/s|fps)/;
 const isLetter = (c: string | undefined) => !!c && c.toLowerCase() !== c.toUpperCase();
 

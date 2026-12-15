@@ -87,10 +87,6 @@ export function hexToRgbStr(hex: string | null | undefined): string | null {
   const x = parseInt(m[1], 16);
   return `${(x >> 16) & 255},${(x >> 8) & 255},${x & 255}`;
 }
-export function hexToRgb(hex: string | null | undefined): [number, number, number] | null {
-  const s = hexToRgbStr(hex);
-  return s ? (s.split(',').map(Number) as [number, number, number]) : null;
-}
 
 export type TefLookRow = 'needle' | 'dial' | 'stn' | 'dx' | 'bar' | 'ps' | 'np' | 'rt';
 /** The rows this screen draws (AGENTS.md: a row that changes nothing is not offered).

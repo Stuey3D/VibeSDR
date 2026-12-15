@@ -130,7 +130,6 @@ export function snrBandOf(scale: SnrScale, db: number): SnrBand {
   return m < SNR_RED_MARGIN ? 'red' : m < SNR_GREEN_MARGIN ? 'amber' : 'green';
 }
 export function snrBandFor(mode: SnrMode, db: number): SnrBand { return snrBandOf(SNR_SCALES[mode], db); }
-export function snrColourFor(mode: SnrMode, db: number): string { return SNR_COLOURS[snrBandFor(mode, db)]; }
 
 const signedDb = (v: number) => (v < 0 ? '−' + Math.abs(v) : String(v));
 /** "12 dB", "−7 dB", "+3 dB" (signed scales) — or '' for no number (an older server, a mode that cannot measure). */

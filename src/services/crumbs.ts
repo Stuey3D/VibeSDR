@@ -38,5 +38,3 @@ export function clearCrumbs(): void {
   try { mod?.clearCrumbs?.(); } catch {}
 }
 
-/** True where the crumb file exists at all — used to hide the Diagnostics section elsewhere. */
-export const crumbsAvailable = Platform.OS === 'ios' && !!mod?.breadcrumb;

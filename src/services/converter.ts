@@ -255,10 +255,3 @@ export function fromPreset(p: ConverterPreset, prev?: ConverterProfile): Convert
   };
 }
 
-/** What to show under the VFO while a converter is engaged — the single most useful thing when
- *  someone reports "it tunes to the wrong place". Empty when there is nothing to say. */
-export function hardwareReadout(dispHz: number, c: ConverterProfile): string {
-  const a = active(c);
-  if (isIdentity(a)) return '';
-  return `RF ${(toHardware(dispHz, a) / 1e6).toFixed(6).replace(/0+$/, '').replace(/\.$/, '')} MHz`;
-}

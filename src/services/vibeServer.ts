@@ -772,54 +772,6 @@ const BM_KEY = 'vs_learned_bookmarks';
 export function startBookmarkAutosave(): void {}
 export function stopBookmarkAutosave(): void {}
 
-/** Empty the server's bookmark list — learned AND saved. An auto-learning list needs a
- *  way to be wiped: a wrong station would otherwise sit there for its 30-day expiry, and
- *  a manually saved one never expires at all. */
-export async function clearServerBookmarks(): Promise<void> {
-  try { await Local?.clearBookmarks?.(); } catch {}
-}
-
-/**
- * Import a bookmark file straight into the SERVER, from the phone.
- *
- * Goes through parseBookmarksAny, so it takes an UberSDR YAML export as happily as JSON —
- * that is the file people actually have.
- *
- * Written as ONE setBookmarksJson call rather than a POST per row: the web client has to
- * write them one at a time over HTTP, but here we are in-process and can hand the shim
- * the whole list at once. Returns how many landed.
- */
-export async function importServerBookmarks(text: string): Promise<number> {
-  if (!Local?.setBookmarksJson || !Local?.getBookmarksJson) return 0;
-  const rows = parseBookmarksAny(text, '');
-  if (!rows.length) throw new Error('No bookmarks found in that file');
-
-  // Merge with what's already there, keyed by frequency, so an import ADDS rather than
-  // replaces — and so re-importing the same file can't pile up duplicates.
-  const existing = JSON.parse((await Local.getBookmarksJson()) || '[]') as any[];
-  const byFreq = new Map<number, any>();
-  for (const b of existing) byFreq.set(Math.round(b.frequency / 1000), b);
-  const now = Math.floor(Date.now() / 1000);
-  for (const b of rows) {
-    if (!b?.name || !b?.frequency) continue;
-    // ★ The passband too (2026-10-09): the shim's loader reads bandwidth_low/high, and an airband list is ±8.5 kHz on
-    //   purpose — dropping it put every imported row back on the mode default.
-    const bw = bookmarkPassband(b);
-    byFreq.set(Math.round(b.frequency / 1000), {
-      ...(bw ? { bandwidth_low: Math.round(bw[0]), bandwidth_high: Math.round(bw[1]) } : {}),
-      frequency: Math.round(b.frequency),
-      name: String(b.name),
-      pi: -1,
-      lastHeard: now,
-      manual: true,                 // imported: never expires
-      mode: b.mode || 'am',
-      source: 'server',
-    });
-  }
-  Local.setBookmarksJson(JSON.stringify([...byFreq.values()]));
-  return rows.length;
-}
-
 /** The shim's learned list, right now — for the app's own search + VTS. */
 export async function getLearnedBookmarksNow(): Promise<ServerBookmark[]> {
   if (!Local?.getBookmarksJson) return [];
@@ -842,7 +794,6 @@ export async function getLearnedBookmarksNow(): Promise<ServerBookmark[]> {
       })) as ServerBookmark[];
   } catch { return []; }
 }
-
 
 /** Where the host has manually said the receiver is (city picker fallback). */
 // ★ Exported, with LOCMODE_KEY, so the server screen reads them in its ONE batched read (serverPrefs.ts).
@@ -1429,7 +1380,6 @@ export function fmtRate(bytesPerSec: number): string {
   return kb >= 1000 ? `${(kb / 1024).toFixed(1)} MB/s` : `${kb.toFixed(0)} KB/s`;
 }
 
-
 // ── Finding a VibeServer on a typed host ─────────────────────────────────────
 
 /** The range the server itself picks from: `--port` defaults to "the first free
@@ -1535,65 +1485,6 @@ const asRanges = (v: any): [number, number][] =>
   Array.isArray(v) ? v.filter(r => Array.isArray(r) && r.length >= 2)
                       .map(r => [Number(r[0]), Number(r[1])] as [number, number])
                    : [];
-
-/**
- * Is this a multi-radio front door, and if so what is behind it?
- *
- * Returns null for an ordinary receiver — the caller then behaves exactly as it always has, which
- * is what keeps single-radio servers unchanged.
- *
- * ★★ THE LIVE HALF COMES FROM EACH RADIO, NOT FROM THE DOOR. The directory is built from the
- *    config file and is honest about being a directory: it knows what exists, not who is
- *    listening. Each radio is its own PROCESS, so only that process knows whether it is busy —
- *    which is also why a radio that is down simply does not answer, and can be SHOWN as down
- *    instead of the directory claiming it is fine.
- * ★ Asked in parallel and independently: one slow or dead radio must not hold up the others.
- */
-export async function fetchVibeDirectory(
-  baseUrl: string, timeoutMs = 4000,
-): Promise<VibeDirectory | null> {
-  const base = baseUrl.replace(/\/+$/, '');
-  const get = async (path: string, ms: number) => {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), ms);
-    try {
-      const r = await fetch(base + path, { signal: ctrl.signal, cache: 'no-store' });
-      return r.ok ? await r.json() : null;
-    } catch { return null; } finally { clearTimeout(t); }
-  };
-
-  const id = await get('/vibeserver.json', timeoutMs);
-  if (!id || id.server !== 'vibeserver') return null;
-  // ★ Not a door: an ordinary receiver, and the caller must treat it exactly as before.
-  if (id.frontDoor !== true) return null;
-
-  const dir = await get('/vibeserver/radios', timeoutMs);
-  const list: any[] = Array.isArray(dir?.radios) ? dir.radios : [];
-  if (!list.length) return { name: String(dir?.name || ''), radios: [] };
-
-  const radios = await Promise.all(list.map(async (r: any): Promise<VibeRadio> => {
-    const live = await get(`/r/${r.id}/vibeserver.json`, 2500);
-    return {
-      id: String(r.id ?? ''),
-      label: String(r.label || r.driver || 'Radio'),
-      driver: String(r.driver || ''),
-      coverage: asRanges(r.coverage),
-      allowed: asRanges(r.allowed),
-      restricted: r.restricted === true,
-      maxUsers: Number(r.users) || 1,
-      locked: r.locked === true,
-      centreHz: Number(r.centreHz) || 0,
-      spanHz: Number(r.spanHz) || 0,
-      mode: String(r.mode || ''),
-      listeners: live ? Number(live.listeners) || 0 : undefined,
-      busy: live ? live.busy === true : undefined,
-      waiting: live ? Number(live.waiting) || 0 : undefined,
-      freeInSec: live && typeof live.freeInSec === 'number' ? live.freeInSec : -1,
-      reachable: !!live,
-    };
-  }));
-  return { name: String(dir?.name || ''), radios };
-}
 
 /** The base URL for one radio behind a front door.
  *  ★ Everything in the client appends to its base URL, so addressing a radio is entirely a matter

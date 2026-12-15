@@ -439,9 +439,6 @@ export function registerCollection<T extends Syncable>(spec: Collection<T>) {
 export function registerSyncHook(name: string, fn: () => Promise<void>) {
   hooks.set(name, fn);
 }
-export function unregisterSyncHook(name: string) {
-  hooks.delete(name);
-}
 
 let running: Promise<void> | null = null;
 let pending: ReturnType<typeof setTimeout> | null = null;

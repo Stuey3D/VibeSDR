@@ -38,17 +38,6 @@ export const AM_SYNC_NAME: Record<AmSyncId, string> = {
   dsb:   'Double sideband, carrier recovered from the sidebands',
 };
 
-/** One-line explanations for a tooltip / hint. */
-export const AM_SYNC_HINT: Record<AmSyncId, string> = {
-  sam:   'Locks to the station\'s carrier and demodulates both sidebands coherently — no distortion when selective fading takes the carrier down.',
-  sau:   'Synchronous AM on the upper sideband only — dodges a neighbour splattering on the lower side.',
-  sal:   'Synchronous AM on the lower sideband only — dodges a neighbour splattering on the upper side.',
-  ecssu: 'Carrier-locked upper sideband with an SSB-style filter: set the width as you would for USB.',
-  ecssl: 'Carrier-locked lower sideband with an SSB-style filter: set the width as you would for LSB.',
-  amst:  'AM stereo, compatible with C-QUAM broadcasts: stereo while the 25 Hz pilot is received, mono otherwise.',
-  dsb:   'For a damaged or missing carrier: locks to the two sidebands themselves, so it keeps going where SAM loses the carrier (deep selective fades, a carrier notched or suppressed).',
-};
-
 export function isAmSync(mode: string | null | undefined): mode is AmSyncId {
   return !!mode && (AM_SYNC_IDS as readonly string[]).includes(mode);
 }

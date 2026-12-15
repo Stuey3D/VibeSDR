@@ -134,7 +134,3 @@ export class RecordBufferAnchor {
   }
 }
 
-/** Seconds → the Audio sheet's label for the choice. */
-export function recordBufferLabel(s: RecordBufferSeconds): string {
-  return s === 0 ? 'OFF' : `${s} S`;
-}

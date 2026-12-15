@@ -16,6 +16,3 @@ export async function setViewMode(mode: ViewMode): Promise<void> {
   try { await AsyncStorage.setItem(KEY, mode); } catch {}
 }
 
-export async function clearViewMode(): Promise<void> {
-  try { await AsyncStorage.removeItem(KEY); } catch {}
-}

@@ -63,9 +63,6 @@ export const BIN_STEREO_UNKNOWN = 2;
  *  folded to mono at the image's level, and leaned), ON = on the signal (the image itself); a fast crossfade between the
  *  two, the hysteresis is the caller's (OnSignalGate). Mirror BinauralTuning::Stereo BinFold* / BinOn*. */
 export const BIN_STEREO_BIN_FOLD_AM = 3;
-export const BIN_STEREO_BIN_FOLD_IQ = 4;
-export const BIN_STEREO_BIN_ON_AM = 5;
-export const BIN_STEREO_BIN_ON_IQ = 6;
 export function binauralStereoHint(iq: boolean, onSignal: boolean): number {
   return BIN_STEREO_BIN_FOLD_AM + (iq ? 1 : 0) + (onSignal ? 2 : 0);
 }

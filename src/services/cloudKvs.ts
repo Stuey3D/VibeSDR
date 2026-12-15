@@ -71,11 +71,6 @@ export async function kvsAllKeys(): Promise<string[]> {
   try { return await M.getAllKeys(); } catch { return []; }
 }
 
-export async function kvsUsage() {
-  if (!M) return { bytes: 0, keys: 0, maxBytes: 0, maxKeys: 0 };
-  try { return await M.usage(); } catch { return { bytes: 0, keys: 0, maxBytes: 0, maxKeys: 0 }; }
-}
-
 export async function kvsSynchronize(): Promise<boolean> {
   if (!M) return false;
   try { return await M.synchronize(); } catch { return false; }

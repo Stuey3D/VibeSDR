@@ -72,7 +72,6 @@ export function midiKey(m: MidiMsg): string | null {
  *   button    a CC used as a button: > 63 down, ≤ 63 up (a pad that sends CC 127 / 0)
  */
 export type CcEncoding = 'abs' | 'twos' | 'offset64' | 'signbit' | 'incdec' | 'pulse' | 'button';
-export const CC_ENCODINGS: CcEncoding[] = ['abs', 'twos', 'offset64', 'signbit', 'incdec', 'pulse', 'button'];
 
 export function relDelta(value: number, enc: 'twos' | 'offset64' | 'signbit'): number {
   const v = value & 0x7f;
@@ -173,7 +172,6 @@ export function gearFor(rate: number, maxGear = 10): number {
  * Output is detents (signed), to go through the same adapters as an encoder (acceleration included).
  */
 export type AxisMode = 'position' | 'velocity' | 'delta' | 'pair';
-export const AXIS_MODES: AxisMode[] = ['position', 'velocity', 'delta', 'pair'];
 
 export interface AxisKnobOpts {
   mode: AxisMode;
