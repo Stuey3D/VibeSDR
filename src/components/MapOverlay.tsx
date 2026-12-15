@@ -3303,7 +3303,7 @@ export default function MapOverlay(
             if (m && (m as any).t === 'cardsState') {   // ★★★ beta97 the MAP card's keys, read back (checked, never trusted)
               const q = m as any;
               const auto = q.auto === 'paused' ? 'paused' : q.auto === 'off' ? 'off' : 'on';
-              setCardsCtl({ auto, aircraft: q.aircraft === true, rings: q.rings === true, range: q.range === true, rangeOffered: q.rangeOffered === true, labels: q.labels !== false,
+              setCardsCtl({ auto, ...(q.snap === 'on' || q.snap === 'off' ? { snap: q.snap } : {}), aircraft: q.aircraft === true, rings: q.rings === true, range: q.range === true, rangeOffered: q.rangeOffered === true, labels: q.labels !== false,
                             rx: !!(rxLat || rxLon) });   // ★★ 12-14 RINGS greyed without the receiver's place
               const mpp = Number(q.mpp);
               if (Number.isFinite(mpp) && mpp > 0 && mpp < 1e6) setCardsMpp(mpp);
@@ -3506,7 +3506,7 @@ export default function MapOverlay(
           <View style={mo.web}>
             <nativeMod.default key={kind} ref={nativeRef} kind={kind as TrackKind} items={nativeItems} rx={rxLat || rxLon ? { lat: rxLat as number, lon: rxLon as number } : null}
               profile={trk?.profile} imageBase={local ? null : (radioUrl || baseUrl).replace(/\/+$/, '') + '/adsb/'}
-              adsbPrefs={nativePrefsNow} ndb={nativeNdb} tier={tierParams(tierNow)}
+              adsbPrefs={nativePrefsNow} ndb={nativeNdb} tier={tierParams(tierNow)} insets={safeInsets ?? { top: 0, bottom: 0, left: 0, right: 0 }}
               trail={(k) => trkRef.current?.trail(k) ?? Promise.resolve([])}
               onMessage={(m) => onWebMessage({ nativeEvent: { data: JSON.stringify(m) } })}
               onCard={setNativeCard} onBudget={setNativeBudget}
