@@ -678,12 +678,14 @@ export function fitMainOf(mode: string): string {
 
 /** The layers' families for the LAYERS chip (icon over count): aircraft, ships, NAVTEX stations, sondes, beacons — each
  *  the sum of its shown layers' counts (the web's setLayerSummary families). */
-export const LAYER_FAMILY: Record<string, 'aircraft' | 'ship' | 'navtex' | 'balloon' | 'beacon'> = {
+export const LAYER_FAMILY: Record<string, 'aircraft' | 'ship' | 'navtex' | 'balloon' | 'beacon' | 'mesh' | 'meshtastic'> = {
   adsb: 'aircraft', acars: 'aircraft', vdl2: 'aircraft', hfdl: 'aircraft', adsc: 'aircraft',
   ships: 'ship', dsc: 'ship', navst: 'navtex', sondes: 'balloon', vor: 'beacon', ndb: 'beacon',
+  // ★★ 12-15 (Stuart, the mesh map's chip showed the AIRCRAFT fallback) the mesh pair, as the web's glyphOf: their own markers
+  meshcore: 'mesh', meshtastic: 'meshtastic',
 };
-export function layerFamilies(rows: Array<{ id: string; n?: number; nOther?: number; nPos?: number; live?: boolean; others?: string[]; colour?: string }>, toggled: Record<string, boolean>): Array<{ glyph: 'aircraft' | 'ship' | 'navtex' | 'balloon' | 'beacon'; n: number; colour: string; pos?: number; words: string }> {
-  const out: Array<{ glyph: 'aircraft' | 'ship' | 'navtex' | 'balloon' | 'beacon'; n: number; colour: string; pos?: number; words: string }> = [];
+export function layerFamilies(rows: Array<{ id: string; n?: number; nOther?: number; nPos?: number; live?: boolean; others?: string[]; colour?: string }>, toggled: Record<string, boolean>): Array<{ glyph: 'aircraft' | 'ship' | 'navtex' | 'balloon' | 'beacon' | 'mesh' | 'meshtastic'; n: number; colour: string; pos?: number; words: string }> {
+  const out: Array<{ glyph: 'aircraft' | 'ship' | 'navtex' | 'balloon' | 'beacon' | 'mesh' | 'meshtastic'; n: number; colour: string; pos?: number; words: string }> = [];
   const by: Record<string, number> = {};
   for (const r of rows) {
     const f = LAYER_FAMILY[r.id];
@@ -699,12 +701,14 @@ export function layerFamilies(rows: Array<{ id: string; n?: number; nOther?: num
   return out;
 }
 /** ★★ b101 a LAYERS family in words: "25 aircraft · 3 with position", "14 ships (12 AIS, 2 DSC)", "6 NAVTEX stations" … */
-export function layerFamilyWords(glyph: 'aircraft' | 'ship' | 'navtex' | 'balloon' | 'beacon', n: number, pos: number | undefined, ais = 0, dsc = 0): string {
+export function layerFamilyWords(glyph: 'aircraft' | 'ship' | 'navtex' | 'balloon' | 'beacon' | 'mesh' | 'meshtastic', n: number, pos: number | undefined, ais = 0, dsc = 0): string {
   switch (glyph) {
     case 'aircraft': return layerPosWords(n, pos, 'aircraft', 'aircraft');
     case 'ship': return ais && dsc ? `${n} ships (${ais} AIS, ${dsc} DSC)` : dsc && !ais ? `${dsc} ships (DSC)` : `${n} ship${n === 1 ? '' : 's'}`;
     case 'navtex': return `${n} NAVTEX station${n === 1 ? '' : 's'}`;
     case 'balloon': return `${n} sonde${n === 1 ? '' : 's'}`;
+    case 'mesh': return `${n} MeshCore node${n === 1 ? '' : 's'}`;
+    case 'meshtastic': return `${n} Meshtastic node${n === 1 ? '' : 's'}`;
     default: return `${n} beacon${n === 1 ? '' : 's'}`;
   }
 }

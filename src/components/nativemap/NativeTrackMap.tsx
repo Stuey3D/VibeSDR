@@ -137,7 +137,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
 
   // ── the range outline: /adsb/range, on open and every 15 min while shown ──
   useEffect(() => {
-    if (!p.imageBase || !prefs.range) return;
+    if (!p.imageBase || !prefs.range || !(p.kind == null || p.kind === 'airsea' || p.kind === 'avdata')) return;   // ★ 12-15 no range fetch where it is not drawn
     let live = true;
     const get = () => { fetch(p.imageBase + 'range', { cache: 'no-store' } as RequestInit).then((r) => (r.ok ? r.json() : null)).then((j) => { if (live) { const d = parseRange(j); if (d) setRangeData(d); } }).catch(() => {}); };
     get();
@@ -396,7 +396,10 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
   const selTrailFc = useMemo(() => selTrailFeature(selTrail), [selTrail]);
   const arcs = useMemo(() => keepSame(arcsLast, arcFeatures(rest, p.rx) as any), [rest, p.rx]);   // eslint-disable-line react-hooks/exhaustive-deps
   const rings = useMemo(() => (prefs.rings ? ringFeatures(p.rx, view.current) : { lines: EMPTY_FC, labels: EMPTY_FC }), [prefs.rings, p.rx, viewTick]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const range = useMemo(() => (prefs.range ? rangeFeatures(p.rx, rangeData, prefs.rangeAll, liveRange.current) : EMPTY_FC), [prefs.range, prefs.rangeAll, p.rx, rangeData, liveV]);
+  //   ★★ 12-15 (Stuart, the mesh map: "the NM rings can stay but the ADSB pink ring is not required") the ADS-B RANGE
+  //   outline belongs to the aircraft maps only; the NM rings stay on every map
+  const adsbRange = p.kind == null || p.kind === 'airsea' || p.kind === 'avdata';
+  const range = useMemo(() => (adsbRange && prefs.range ? rangeFeatures(p.rx, rangeData, prefs.rangeAll, liveRange.current) : EMPTY_FC), [adsbRange, prefs.range, prefs.rangeAll, p.rx, rangeData, liveV]);
   const [night, setNight] = useState(() => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [nightRing(new Date())] } }) as GeoJSON.Feature);
   useEffect(() => { const t = setInterval(() => setNight({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [nightRing(new Date())] } }), 60_000); return () => clearInterval(t); }, []);
   /* ★★★ 12-14 THE NIGHT AND THE SHAPES ARE SENT ONLY WHEN THEY CHANGE (Stuart's Mac: VibeSDR alone at 9 W zooming in). The

@@ -42,6 +42,11 @@ import { rowsCount, inOrder } from '../services/listSections';
 import type { SnrMode } from '../utils/snrColour';
 import type { MapWfModel } from '../utils/mapWfModel';
 import type { ModeIconName } from '../utils/modeIcons';
+import { ismMapIcon, type IsmDevice } from '../services/ism';
+/** ★★ 12-15 the LAYERS chip's mesh glyphs: a MeshCore repeater / a Meshtastic node, as drawn on the map (16 pt) */
+const meshXml = (kind: string) => ismMapIcon({ kind, ntype: 'repeater', seen: 0 } as unknown as IsmDevice).html
+  .replace(/\swidth="[^"]*"/, ' width="16"').replace(/\sheight="[^"]*"/, ' height="16"').replace(/\sstyle="[^"]*"/, '');
+const MESH_CHIP_XML: Record<'mesh' | 'meshtastic', string> = { mesh: meshXml('meshcore'), meshtastic: meshXml('meshtastic') };
 
 /** ★ b101 a tab's figure only when there is something to count (the web's mapChrome setTabs: `t.n > 0`) — "SONDES" while
  *  searching, never "SONDES 0" or a floor-of-one "SONDES 1" with none heard. */
@@ -119,7 +124,7 @@ export interface MapChromeProps {
   tune: { rows: AirSeaTuneRow[]; facts?: string; onPick: (id: string) => void; onRefused: (why: string) => void;
           gain: GainRow; gainH: MapGainHandlers; /** ★★★ 12-09 see MapTuneProps.ask */ ask?: number } | null;
   layers: { rows: MapLayerRow[]; toggled: Record<string, boolean>; onToggle: (id: string, on: boolean) => void;
-            fam: Array<{ glyph: ModeIconName; n: number; colour: string; pos?: number; words?: string }>; note?: string } | null;
+            fam: Array<{ glyph: ModeIconName | 'mesh' | 'meshtastic'; n: number; colour: string; pos?: number; words?: string }>; note?: string } | null;
   stats: { sections: MapStatsSection[]; onPick: (key: string) => void } | null;
   map: { ctl: MapCtlState; onCtl: (k: 'auto' | 'fit' | 'rings' | 'range' | 'labels' | 'centre') => void;
          ranges?: Array<{ id: string; label: string; words: string }>; range?: string; onRange?: (id: string) => void;
@@ -492,7 +497,10 @@ export default function MapChrome(p: MapChromeProps) {
           <View style={g.short ? s.famRow : s.famCol}>
             {fam.length ? fam.map((f, i) => (
               <View key={i} style={g.short ? s.famItemRow : s.famItem}>
-                <ModeIcon name={f.glyph} size={(g.short ? 15 : 15) * k} color={isOpen ? C.gold : f.colour} />
+                {f.glyph === 'mesh' || f.glyph === 'meshtastic'
+                  /* ★★ 12-15 the mesh pair: the map's own marker in its own colours (the web's LAYER_GLYPH mesh / meshtastic) */
+                  ? <SvgXml xml={MESH_CHIP_XML[f.glyph]} width={16 * k} height={16 * k} />
+                  : <ModeIcon name={f.glyph} size={(g.short ? 15 : 15) * k} color={isOpen ? C.gold : f.colour} />}
                 <Text style={[s.famN, isOpen && { color: C.gold }]} numberOfLines={1}>{famCount(f)}</Text>
               </View>
             )) : <ModeIcon name="aircraft" size={20 * k} color={col} />}
