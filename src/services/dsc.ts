@@ -132,6 +132,7 @@ export const DSC_PIN_COLOURS = ['#9fb3c8', '#E8C547', '#FF8A3D', '#FF4B4B'];
  *  the shared track layer (MapOverlay kind 'dsc', TrackLiveList for the rows), so the pins are TrackItems. */
 
 /** One pin per transmission (id + frequency), newest first, only calls with a position. */
+const dscRgb = (h: string): string => { const n = parseInt(h.slice(1), 16); return Number.isFinite(n) ? `${(n >> 16) & 255},${(n >> 8) & 255},${n & 255}` : '255,211,77'; };
 export const dscKey = (c: DscCall) => `${c.id}:${c.rf}`;
 export function dscItems(calls: readonly DscCall[]): TrackItem[] {
   return calls.filter((c) => c.lat !== null && c.lon !== null).slice(0, clientMapRows()).map((c) => {
@@ -141,6 +142,8 @@ export function dscItems(calls: readonly DscCall[]): TrackItem[] {
       _ic: { w: 20, h: 20, html: `<svg width="20" height="20" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="${col}" stroke="#000000aa" stroke-width="2"/></svg>` },
       _lb: esc(c.self ? `MMSI ${c.self}` : c.distressId ? `MMSI ${c.distressId}` : DSC_LEVEL_NAMES[c.level] ?? ''),
       _cd: `<div class="trkCard"><div style="white-space:normal;max-width:300px">${esc(c.line)}</div></div>`,
+      // ★★★ 12-15 SNAP follows a new call's position (mapSnap.ts)
+      _snap: { kind: 'dsc' as const, t: c.utc, cs: c.self ? `MMSI ${c.self}` : c.distressId ? `MMSI ${c.distressId}` : `DSC ${DSC_LEVEL_NAMES[c.level] ?? 'call'}`, rgb: dscRgb(col) },
     };
   });
 }
