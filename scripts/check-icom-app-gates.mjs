@@ -24,9 +24,12 @@ console.log('Icom gates in the app source');
 // ── hidden ──
 has(S, 'onLocalSquelch={isLocal && !icom ? onLocalSquelch', 'our squelch (audio sheet)');
 has(S, 'onLocalSquelch={isLocal && !icom ? onLocalSquelch : undefined}\n', 'our squelch (menu)');
-count(S, '={vibeFmDsp && !icom && fmReach ? askWrap(', 5, 'FM DSP: NR, IMS, auto bandwidth, CEQ, our NB');
-// ★ 103-2 (aeda338e5): NBX wherever the server reports it (hwinfo nbx), not only in broadcast FM reach — still never on an Icom
-has(S, 'onNbx={vibeFmDsp && !icom && (nbxOffered || fmReach) ? askWrap(onFmNbx)', 'NBX (server-offered or FM reach)');
+// ★ 12-12 the FM 'NR' key was removed (f4d739dd9); its place is an OFF-SWITCH shown only while the server runs it (23ca70916)
+count(S, '={vibeFmDsp && !icom && fmReach ? askWrap(', 4, 'FM DSP: IMS, auto bandwidth, CEQ, our NB');
+has(S, 'onFmWspOff={vibeFmDsp && !icom && fmReach && fmWspOn ? askWrap(onFmWspOff)', "FM 'NR' off-switch (only while the server runs it)");
+// ★ 103-2 (aeda338e5): NBX wherever the server reports it (hwinfo nbx), not only in broadcast FM reach — still never on an Icom;
+//   ★ 12-14 (f50a07581) and never on WFM, where the pipeline runs the Broadcast FM row's NB instead
+has(S, "onNbx={vibeFmDsp && !icom && (nbxOffered || fmReach) && status.mode !== 'wfm' ? askWrap(onFmNbx)", 'NBX (server-offered or FM reach, not WFM)');
 has(S, 'onNfmVoice={nfmVoiceKnown && !icom', 'NFM voice');
 has(S, 'onDeemph={icom || !fmReach ? undefined', 'de-emphasis');
 has(S, 'onStereo={icom || !fmReach ? undefined', 'stereo');
