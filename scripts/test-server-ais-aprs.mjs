@@ -16,6 +16,9 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// ★★ 12-08 (739dd2082): on macOS the server keeps its gallery in <data>/gallery.noindex (Spotlight leaves it alone); elsewhere <data>/gallery
+const GAL = process.platform === 'darwin' ? 'gallery.noindex' : 'gallery';
 const BIN = process.env.VIBESERVER_BIN || '';
 const AIS = process.env.VIBE_AIS_CLIP || '', APRS = process.env.VIBE_APRS_CLIP || '';
 if (!BIN || !fs.existsSync(BIN) || !AIS || !fs.existsSync(AIS) || !APRS || !fs.existsSync(APRS)) {
@@ -161,9 +164,9 @@ async function server(clip, centre, args, tag, radioExtra = {}, envExtra = {}) {
       const r1 = await (await fetch(`http://127.0.0.1:${S.port}/vibeserver/gallery/ais-ships.json?since=2`)).json().catch(() => null);
       const r9 = await (await fetch(`http://127.0.0.1:${S.port}/vibeserver/gallery/ais-ships.json?since=3600`)).json().catch(() => null);
       ok(r1 && r1.count === 0 && r9 && r9.count === sv.length, `the time filter: none heard in the last 2 s, all in the hour (${r1 && r1.count}, ${r9 && r9.count})`);
-      ok(fs.existsSync(path.join(S.dir, 'data', 'gallery', 'ais-ships.dat')), 'the store is a file in the shared gallery directory');
+      ok(fs.existsSync(path.join(S.dir, 'data', GAL, 'ais-ships.dat')), 'the store is a file in the shared gallery directory');
       const gj = await S.gallery();
-      const used = gj && gj.usedBytes, dat = fs.statSync(path.join(S.dir, 'data', 'gallery', 'ais-ships.dat')).size;
+      const used = gj && gj.usedBytes, dat = fs.statSync(path.join(S.dir, 'data', GAL, 'ais-ships.dat')).size;
       ok(typeof used === 'number' && used >= dat, `counted inside the gallery's size (used ${used} ≥ store ${dat})`);
     }
     const g = await S.gallery();

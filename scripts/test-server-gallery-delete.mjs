@@ -24,6 +24,9 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// ★★ 12-08 (739dd2082): on macOS the server keeps its gallery in <data>/gallery.noindex (Spotlight leaves it alone); elsewhere <data>/gallery
+const GAL = process.platform === 'darwin' ? 'gallery.noindex' : 'gallery';
 const BIN = process.env.VIBESERVER_BIN || '';
 const EDGE = (process.env.VIBE_TEST_CHROME || '/Users/stuey3d/Library/Caches/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-mac-arm64/chrome-headless-shell');
 if (!BIN || !fs.existsSync(BIN)) { console.log('   not run — VIBESERVER_BIN needed'); process.exit(3); }
@@ -41,7 +44,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR
 async function server(tag, { adminPass = ADMIN, pin = '' } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `vs-gdel-${tag}-`)); dirs.push(dir);
   for (const d of ['data', 'run', 'edge']) fs.mkdirSync(path.join(dir, d));
-  const g = path.join(dir, 'data', 'gallery'); fs.mkdirSync(g);
+  const g = path.join(dir, 'data', GAL); fs.mkdirSync(g);
   const now = Math.floor(Date.now() / 1000);
   let index = '';
   const add = (f, body, row) => { fs.writeFileSync(path.join(g, f), body); index += JSON.stringify({ f, o: 'background', hz: 137900000, m: 'lrpt', d: '', p: 'Profile 1', r: 'Test radio', ...row }) + '\n'; };

@@ -17,6 +17,9 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// ★★ 12-08 (739dd2082): on macOS the server keeps its gallery in <data>/gallery.noindex (Spotlight leaves it alone); elsewhere <data>/gallery
+const GAL = process.platform === 'darwin' ? 'gallery.noindex' : 'gallery';
 const BIN = process.env.VIBESERVER_BIN || '', SET = path.join(root, 'scripts/navtex-fixtures');
 const N = Math.max(500, Number(process.env.VIBE_NAVWARM_N) || 2000);
 if (!BIN || !fs.existsSync(BIN)) { console.log('   not run — VIBESERVER_BIN needed'); process.exit(3); }
@@ -40,8 +43,8 @@ const copy = (i) => {
 };
 function makeGallery(name, n) {
   const d = path.join(dir, name);
-  for (const s of ['data/gallery', 'run']) fs.mkdirSync(path.join(d, s), { recursive: true });
-  const gal = path.join(d, 'data/gallery'), lines = [];
+  for (const s of [`data/${GAL}`, 'run']) fs.mkdirSync(path.join(d, s), { recursive: true });
+  const gal = path.join(d, 'data', GAL), lines = [];
   for (let i = 0; i < n; i++) { const c = copy(i); fs.writeFileSync(path.join(gal, c.f), c.text, 'latin1'); lines.push(c.line); }
   fs.writeFileSync(path.join(gal, 'index.jsonl'), lines.join('\n') + '\n');
   fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify({ configured: true, name: 'NAVTEX warm-up test', locator: 'IO92nh', adminPass: 'nav-warm-admin',
@@ -66,7 +69,7 @@ const stop = async (s) => { s.srv.kill('SIGTERM'); s.rtl.kill('SIGTERM'); await 
 const getJ = async (url) => { const t0 = performance.now(); const r = await fetch(url); const j = await r.json(); return { j, ms: performance.now() - t0, h: r.headers }; };
 const warm = (H) => fetch(`${H}/vibeserver/gallery/navtex-warm.json`).then((r) => r.json());
 async function until(fn, ms, every = 250) { const end = Date.now() + ms; while (Date.now() < end) { const v = await fn(); if (v) return v; await sleep(every); } return null; }
-const idxLines = (d) => { try { return fs.readFileSync(path.join(d, 'data/gallery/navtex-warn.idx'), 'utf8').split('\n').filter((l) => l.startsWith('v')); } catch { return []; } };
+const idxLines = (d) => { try { return fs.readFileSync(path.join(d, 'data', GAL, 'navtex-warn.idx'), 'utf8').split('\n').filter((l) => l.startsWith('v')); } catch { return []; } };
 
 try {
   // ── 1. WARM ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -95,8 +98,8 @@ try {
   // ★ a message saved later: indexed and the caches re-warmed, still with no map request
   const before = (await warm(A.H)).parsed;
   const c = copy(N);
-  fs.writeFileSync(path.join(dA, 'data/gallery', c.f), c.text, 'latin1');
-  fs.appendFileSync(path.join(dA, 'data/gallery/index.jsonl'), c.line + '\n');
+  fs.writeFileSync(path.join(dA, 'data', GAL, c.f), c.text, 'latin1');
+  fs.appendFileSync(path.join(dA, 'data', GAL, 'index.jsonl'), c.line + '\n');
   const w2 = await until(async () => { const w = await warm(A.H); return w.state === 'idle' && w.parsed === before + 1 ? w : null; }, 30_000, 300);
   ok(!!w2, 'a message saved later: indexed by the warm-up alone (one more parsed)');
   const S3 = await getJ(`${A.H}/vibeserver/gallery/navtex-stations.json?since=0`);
