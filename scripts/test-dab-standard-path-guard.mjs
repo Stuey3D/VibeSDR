@@ -132,8 +132,37 @@ ok(rxRemoved.length === 0, `DabReceiver: nothing removed or rewritten (${rxRemov
 const pushAdds = rx.filter((l) => l.startsWith('+') && /mscTap_\(msc/.test(l));
 // ★ At most the one tap line — against a BASE after own station merged (e.g. DAB Phase 2's branch point) there is none to add
 ok(pushAdds.length <= 1 && pushAdds.every((l) => /if \(mscTap_\)/.test(l)), `DabReceiver::push gains at most the tap, which is empty unless a station is open (${pushAdds.length})`);
-const svc = git('diff', '-U0', BASE, '--', C + 'vibe_dab_service.h').split('\n').filter((l) => l.startsWith('-') && !l.startsWith('---'));
-ok(svc.length <= 1 && svc.every((l) => /~DabService\(\)/.test(l)), `DabService: the only rewritten line is the destructor (it now joins a station's thread) — ${svc.length}`);
+/* ★ b104 (reviewed 12-15, release): DabService lines rewritten AFTER the destructor, each a Stuart-approved change OUTSIDE
+ *  the front end / AGC / gain — the decoded programme's side only, no gain, no IF, no AGC:
+ *    2fc4d9a86 / 56fc7178c  the programme guide's `img` field (12-12) — the schedule JSON's desc line re-cut
+ *    c9686c9a2             slideshow logging + cached .EHB/.EGB schedules typed as schedules (Stuart OK'd, 12-12)
+ *    e693fb25d             the air logo: largest SQUARE logo first (12-13) — the logo pick loop
+ *    5763ce09e             the MP2 squeal guard's reference relearns (vibe_dab_level_guard.h, "approved", 12-13)
+ *  Allowed only as these exact lines: any OTHER rewritten line still fails here and needs its own review. */
+const svcReviewed = new Set([
+  '+ "\\",\\"desc\\":\\"" + esc(p->description) + tb;',
+  'if (ext == "png" || ext == "PNG") { ct = 2; st = 3; } else if (ext == "jpg" || ext == "jpeg" || ext == "JPG") { ct = 2; st = 1; } else { ct = 7; st = 0; }',
+  'if (dropped) fprintf(stderr, "[DAB] %zu cached carousel files refused and removed\\n", dropped);',
+  'for (const auto& r : it->second) {',
+  'const MotCarousel::Object* o = carousel_.find(r.url);',
+  'if (!o) continue;',
+  'const int px = r.width * r.height;',
+  'if (px > bestPx && px <= 320 * 240) { best = o; bestPx = px; bestRef = &r; }',
+  '*  ★ The decoder and its concealment state (mp2_, rmsRef_, berRun_, lastGoodPcm_) belong to vibe-mp2',
+  'if (doReset) { mp2_.reset(); berRun_ = 0; lastGoodPcm_.clear(); rmsRef_ = 0.0; }',
+  'const bool impossible = (pk > 1.5f);',
+  'const bool wayOut     = (rmsRef_ > 0.0 && rms > rmsRef_ * 6.0);',
+  'if (impossible || wayOut) {',
+  '} else if (rms > 0.0) {',
+  'rmsRef_ = rmsRef_ > 0.0 ? rmsRef_ * 0.98 + rms * 0.02 : rms;',
+  'if (!sid_ || slide_.bytes.empty()) return;',
+  'if (slideDir_.empty() || !ext || !rx_.ensemble().eid) return;',
+  '}',
+  'double                  rmsRef_ = 0.0;',
+]);
+const svc = git('diff', '-U0', BASE, '--', C + 'vibe_dab_service.h').split('\n').filter((l) => l.startsWith('-') && !l.startsWith('---'))
+  .filter((l) => !svcReviewed.has(l.slice(1).trim()));
+ok(svc.length <= 1 && svc.every((l) => /~DabService\(\)/.test(l)), `DabService: the only rewritten line is the destructor (it now joins a station's thread), beyond b104's reviewed decode-side lines — ${svc.length}${svc.length > 1 ? ': ' + svc.filter((l) => !/~DabService\(\)/.test(l)).map((l) => l.slice(1).trim()).join(' | ') : ''}`);
 
 console.log('── 2. behaviour: real weak captures, before vs after ──');
 const B = process.env.DAB_WEAK_BEFORE, A = process.env.DAB_WEAK_AFTER;
