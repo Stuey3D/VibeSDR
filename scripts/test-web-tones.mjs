@@ -88,7 +88,7 @@ try {
   console.log('── DECODERS: the VHF tab, DTMF / 5-TONE under Amateur ──');
   await ev(`document.getElementById('mMode')?.click()`);
   await sleep(500);
-  const viaPicker = await ev(`(() => { const o = [...document.querySelectorAll('.mModeOpt')]; const d = o.find(x => /^DECODERS/.test(x.textContent.trim()));
+  const viaPicker = await ev(`(() => { const o = [...document.querySelectorAll('.mModeOpt')]; const d = o.find(x => /^(MORE|DECODERS)/.test(x.textContent.trim()));
                                        if (d) { d.click(); return 'panel'; } const s = o.find(x => /5-TONE/.test(x.textContent)); if (s) { s.click(); return 'sole'; } return ''; })()`);
   ok(!!viaPicker, `the demodulator button offers the decoders (${viaPicker})`);
   await sleep(800);

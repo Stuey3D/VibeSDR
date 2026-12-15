@@ -174,7 +174,7 @@ await scenario('20 m, USB: the key, the line, the sub-mode row', { clip: CLIP, c
   ok(await P.until(`/^FreeDV 700D · -?\\d+ dB/.test(document.getElementById('vtsName')?.textContent || '')`, 45000), `in sync: "${await P.vts()}"`);
   const rep = await P.ev(`JSON.stringify(window.__fdv.in[window.__fdv.in.length - 1])`);
   ok(/"sb":"usb"/.test(rep || ''), `the server's report: ${rep}`);
-  ok(await P.ev(`document.getElementById('bwHiVal').textContent === '+2.7k' && document.getElementById('bwLoVal').textContent === '+50'`),
+  ok(await P.ev(`document.getElementById('bwHiVal').textContent === '+2.7 kHz' && document.getElementById('bwLoVal').textContent === '+50 Hz'`),
      `the passband is the reported side (${await P.ev(`document.getElementById('bwLoVal').textContent + ' … ' + document.getElementById('bwHiVal').textContent`)})`);
 
   await P.openPicker();
@@ -225,7 +225,7 @@ if (CLIP_LSB && fs.existsSync(CLIP_LSB)) {
        'before the first report: the lower sideband (FreeDV\'s convention below 10 MHz)');
     ok(await P.until(`/^FreeDV 700D · -?\\d+ dB/.test(document.getElementById('vtsName')?.textContent || '')`, 45000), `in sync on LSB: "${await P.vts()}"`);
     ok(/"sb":"lsb"/.test(await P.ev(`JSON.stringify(window.__fdv.in[window.__fdv.in.length - 1])`) || ''), 'the report says lsb');
-    ok(await P.ev(`document.getElementById('bwLoVal').textContent === '−2.7k' && document.getElementById('bwHiVal').textContent === '−50'`),
+    ok(await P.ev(`document.getElementById('bwLoVal').textContent === '−2.7 kHz' && document.getElementById('bwHiVal').textContent === '−50 Hz'`),
        `the passband is drawn below the dial (${await P.ev(`document.getElementById('bwLoVal').textContent + ' … ' + document.getElementById('bwHiVal').textContent`)})`);
     shots.push(await P.shot('freedv-lsb-desktop.png'));
   });
@@ -243,7 +243,7 @@ await scenario('the sideband override: a USB station at 7.21 MHz', { clip: CLIP,
   ok(await P.until(`window.__fdv.out.some(m => m.type === 'freedv_sub' && m.sb === 'usb')`, 2000), 'tapping USB sends freedv_sub sb usb');
   ok(await P.until(`[...document.querySelectorAll('#mFreeDvSb .mModeOpt.on')].map(b => b.textContent).join() === 'USB'`, 5000), `USB lit once the server's report says so ("${await P.litSb()}")`);
   ok(await P.until(`/^FreeDV 700D · -?\\d+ dB/.test(document.getElementById('vtsName')?.textContent || '')`, 45000), `in sync on USB at 7.21 MHz: "${await P.vts()}"`);
-  ok(await P.ev(`document.getElementById('bwHiVal').textContent === '+2.7k' && document.getElementById('bwLoVal').textContent === '+50'`),
+  ok(await P.ev(`document.getElementById('bwHiVal').textContent === '+2.7 kHz' && document.getElementById('bwLoVal').textContent === '+50 Hz'`),
      `the passband is drawn above the dial (${await P.ev(`document.getElementById('bwLoVal').textContent + ' … ' + document.getElementById('bwHiVal').textContent`)})`);
   shots.push(await P.shot('freedv-sideband-desktop.png'));
   await P.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
@@ -259,7 +259,7 @@ await scenario('the sideband override: a USB station at 7.21 MHz', { clip: CLIP,
   await sleep(600);
   await P.ev(`[...document.querySelectorAll('#mFreeDvSb .mModeOpt')].find(b => b.textContent === 'AUTO').click(); 1`);
   ok(await P.until(`[...document.querySelectorAll('#mFreeDvSb .mModeOpt.on')].map(b => b.textContent).join() === 'AUTO'`, 5000), 'AUTO goes back');
-  ok(await P.until(`document.getElementById('bwLoVal').textContent === '−2.7k'`, 5000), 'and the passband returns below the dial');
+  ok(await P.until(`document.getElementById('bwLoVal').textContent === '−2.7 kHz'`, 5000), 'and the passband returns below the dial');
   await P.closePicker();
 });
 
