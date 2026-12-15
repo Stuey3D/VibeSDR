@@ -65,7 +65,9 @@ eq('server: the rds stereo flag is false while in DAB', /const bool st = \(?wfm 
 eq('server: the only other stereo source is AM stereo\'s own mode', /\|\|\s*\(amst && S\.stereoDetected\.load\(\)\);/.test(shim), true);
 // ── Both clients drive the light from the one function ──
 const web = readFileSync(new URL('../web/client/src/main.ts', import.meta.url), 'utf8');
-eq('web: one writer for the light, DAB-aware', /dabOn \? dabServiceStereo\(dabState\) : rdsStereo/.test(web), true);
+// ★ TEF (cf1b5e1c3, Stuart 12-08): outside DAB the TEF's light also wants separation in the audio — tefStereoLit(rdsStereo);
+//   DAB's branch still comes first and still reads dabServiceStereo.
+eq('web: one writer for the light, DAB-aware', /dabOn \? dabServiceStereo\(dabState\) : (tefActive\(\) \? tefStereoLit\(rdsStereo\) : )?rdsStereo/.test(web), true);
 eq('web: onRds no longer writes the light directly', /onRds: \(m\) => \{\s*\$\('stereo'\)/.test(web), false);
 const scr = readFileSync(new URL('../src/screens/SDRScreen.tsx', import.meta.url), 'utf8');
 eq('app: the deck\'s light is the service\'s in DAB', /fmStereo=\{dabOn \? dabServiceStereo\(dabState\) : fmStereo\}/.test(scr), true);
