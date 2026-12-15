@@ -300,8 +300,8 @@ export function askHoldsFrame(obj: Record<string, unknown>, sharedExtras: boolea
  *  they never move the radio or switch a decoder) and the keys that only explain why something is unavailable. Every
  *  other on…() handler of the sheet's decoder / spots rows goes through the gate (askGateControls). The web's twin is
  *  main.ts askShielded (data-askok marks the same doors). */
-export const ASK_SHEET_FREE: ReadonlySet<string> = new Set(['onGallery', 'onDxLog', 'onAirSeaView', 'onAvMap', 'onShipMap',
-  'onSpotsMap', 'onDecWhy']);
+export const ASK_SHEET_FREE: ReadonlySet<string> = new Set(['onGallery', 'onDxLog', 'onAirSeaView',
+  'onSpotsMap', 'onDecWhy']);   // ★ onAvMap / onShipMap went with the VIEWS' AVIATION and SHIPPING keys (a61082241)
 
 /** A copy of `o` whose on…() handlers (and a nested `band.onPress`) ask `gate` first: true = refused (the gate has nudged),
  *  and the handler does not run. ASK_SHEET_FREE's are passed through untouched. Unlocked, the gate says false and every
