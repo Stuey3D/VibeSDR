@@ -106,7 +106,15 @@ const NativeSpotMap = forwardRef<NativeSpotHandle, NativeSpotProps>(function Nat
   const seen = useRef(new FirstSeenMap());
   const [storeV, setStoreV] = useState(0);
   const bumpT = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const bump = () => { if (!bumpT.current) bumpT.current = setTimeout(() => { bumpT.current = null; setStoreV(store.current.v); }, 400); };   // ★ the page's 0.4 s cluster pass
+  /* ★★ 12-15 (Stuart, Mac: 50–100 % CPU, 2.3 GB on a 10,433-spot day) — the page's 0.4 s pass rebuilt + re-sent EVERY spot
+   *  (and MapLibre re-clustered them all) 2.5×/s. Spots land in 15 s FT8/FT4 bursts: one pass per 2 s shows a new spot just as
+   *  soon to the eye, and none runs while the camera moves (the Air & Sea lesson) — it waits for the camera to settle. */
+  const camMoveAt = useRef(0);
+  const bump = () => {
+    if (bumpT.current) return;
+    const go = () => { if (Date.now() - camMoveAt.current < 350) { bumpT.current = setTimeout(go, 400); return; } bumpT.current = null; setStoreV(store.current.v); };
+    bumpT.current = setTimeout(go, 2000);
+  };
   useEffect(() => () => { if (bumpT.current) clearTimeout(bumpT.current); }, []);
   useEffect(() => {
     if (!p.remote) return;
@@ -188,7 +196,9 @@ const NativeSpotMap = forwardRef<NativeSpotHandle, NativeSpotProps>(function Nat
     r.current = { sig, v }; return v;
   };
   const spotsL = useRef<any>(null), aprsPL = useRef<any>(null), aprsTL = useRef<any>(null), meshL = useRef<any>(null), bcnL = useRef<any>(null), bcnLnL = useRef<any>(null);
-  const spotFc = useMemo(() => keep(spotsL, spotFeatures(shown, cw, null) as any), [shown, cw]);   // eslint-disable-line react-hooks/exhaustive-deps
+  //   ★ no fcSig on the spots: `shown` only changes on a real pass (store / filter / age), and a signature over 10k spots
+  //     cost as much as the send it saved
+  const spotFc = useMemo(() => spotFeatures(shown, cw, null) as any, [shown, cw]);   // eslint-disable-line react-hooks/exhaustive-deps   // eslint-disable-line react-hooks/exhaustive-deps
   const images = useRef<Record<string, { source: unknown; sdf?: boolean }>>({ ...BASE_ICONS });
   const [imagesV, setImagesV] = useState(0);
   const addImage = (id: string, mk: () => { uri: string; scale: number } | null): boolean => {
@@ -443,6 +453,7 @@ const NativeSpotMap = forwardRef<NativeSpotHandle, NativeSpotProps>(function Nat
     const s = e?.nativeEvent ?? e;
     if (!s?.center) return;
     if (s.userInteraction) fit.pause();
+    if (!done) camMoveAt.current = Date.now();
     view.current = { lat: s.center[1], lon: s.center[0], zoom: s.zoom, w: size.current.w, h: size.current.h };
     if (selRef.current) setViewTick((x) => x + 1);   // ★ the wide card rides the camera with its station
     if (done) { setViewTick((x) => x + 1); tell(); }
