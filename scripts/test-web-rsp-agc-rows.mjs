@@ -57,6 +57,9 @@ const SHIM = `(() => {
     if (m.type !== 'hwinfo') return ev;
     V.hw++;
     m.radio = radio(); m.gains = []; m.agcLocked = false; m.gainLocked = false;
+    /* ★ ownerOnly as an RSP server sends it to a listener who is not on its own machine (ownerOnlyJson: vagcMode on every
+     *  sdrplay, ae171f5a1) — this server is an RTL on loopback, which lists neither */
+    if (Array.isArray(m.ownerOnly) && !m.ownerOnly.includes('vagcMode')) m.ownerOnly.push('vagcMode');
     return new MessageEvent('message', { data: JSON.stringify(m) });
   };
   class W extends N {
@@ -161,8 +164,10 @@ try {
   ok(await A.txt('rspAgcSetVal') === '−20 dBFS · VibeAGC' && await A.txt('rspAgcSetBy') === ' · VIBEAGC',
      `★ AGC TARGET · VIBEAGC is VibeAGC's real target, read-only ("${await A.txt('rspAgcSetVal')}")`);
   ok(/set per band by VibeAGC/.test(await A.ev(`document.getElementById('rspAgcSet').title`)), '…and its title says VibeAGC sets it');
-  ok(await A.ev(`document.getElementById('rspAgcSet').classList.contains('agc') && Number(document.getElementById('rspAgcSet').value) === -20`),
-     '…the slider sits at −20, greyed');
+  /* ★ b101 (b287ba59b, Stuart 12-01: "logged in as admin I can't control the target") VibeAGC aims at this slider, so it is
+   *  LIVE under VibeAGC — greyed only when the owner locks it (agcSet) */
+  ok(await A.ev(`!document.getElementById('rspAgcSet').classList.contains('agc') && Number(document.getElementById('rspAgcSet').value) === -20`),
+     '…the slider sits at −20, live (VibeAGC aims at it)');
   ok(await A.ev(`!document.getElementById('rspIfAgc').classList.contains('agc')`), '★ the IF AGC AUTO/MANUAL key stays live under VibeAGC');
   await A.shot('1-owner-auto-vibeagc');
 
