@@ -582,9 +582,9 @@ export const TEXTURE_CHOICES: PaneChoice<Textures>[] = [
   { value: 'auto', label: 'AUTO' }, { value: 'high', label: 'HIGH' }, { value: 'standard', label: 'STANDARD' },
 ];
 export const TEXTURES_NOTE = 'High · the glows and key lights at full screen resolution\nStandard · half resolution, scaled up — smoother and lighter on memory, barely visible';
-/** ★★ NATIVE MAPS — the AIR & SEA map's renderer (12-14). */
+/** ★★ NATIVE MAPS — the maps' renderer (12-14 AIR & SEA; 12-15 every map). */
 export const NATIVE_MAPS_CHOICES: PaneChoice<NativeMaps>[] = [{ value: 'on', label: 'ON' }, { value: 'off', label: 'OFF' }];
-export const NATIVE_MAPS_NOTE = 'The AIR & SEA, APRS, DSC and ISM maps drawn by the phone\'s own graphics — smoother and lighter on battery (the AMATEUR, CW and HFDL maps stay as they are)\nOff · the web map, as before (it is also used whenever the native map cannot start)';
+export const NATIVE_MAPS_NOTE = 'Every map — AIR & SEA, APRS, DSC, ISM, AMATEUR, CW and HFDL — drawn by the phone\'s own graphics: smoother and lighter on battery\nOff · the web map, as before (it is also used whenever the native map cannot start)';
 export const FRAME_RATE_NOTE = 'Auto monitors system performance and chooses the appropriate frame rate.\n'
   + 'A lower frame rate should give better battery life, especially on VRR displays or devices with slower processors.';
 

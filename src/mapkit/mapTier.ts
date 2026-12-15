@@ -1,5 +1,5 @@
 /**
- * mapTier.ts — ★★ THE NATIVE MAP's DEVICE TIER (the native track maps — AIR & SEA, APRS, DSC, ISM — src/components/nativemap). Under the hood only:
+ * mapTier.ts — ★★ THE NATIVE MAP's DEVICE TIER (the native maps — AIR & SEA, APRS, DSC, ISM, and 12-15 AMATEUR, CW, HFDL — src/components/nativemap). Under the hood only:
  * no setting, no words on screen except the honest "N of M on the map" when a tier draws fewer markers than it holds.
  *
  * From what the app already reads once per process (services/deviceClass.ts — RAM, model, Mac, Android's low-RAM flag,
