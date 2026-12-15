@@ -245,8 +245,8 @@ async function testListener() {
     const named = async (khz, pi, ps) => { list = await get(); return list.entries.some((e) => e.freqKhz === khz && e.pi === pi && e.ps === ps); };
     ok(await H.until(() => named(98800, '5201', 'RAI R1'), 90000), '★ listening to 98.8: the entry becomes PI 5201 RAI R1');
     const e = list.entries.find((x) => x.freqKhz === 98800 && x.pi === '5201');
-    ok(!list.entries.some((x) => x.freqKhz === 98800 && x.pi === '0000') && e && e.id === 1 && e.timesHeard === 7 && e.class === 'dx',
-       `★ the SAME row (id ${e?.id}), its history kept (heard ${e?.timesHeard}), still DX — one row on 98.8, not two`);
+    ok(!list.entries.some((x) => x.freqKhz === 98800 && x.pi === '0000') && e && e.id === 1 && e.timesHeard === 8 && e.class === 'dx',
+       `★ the SAME row (id ${e?.id}), its history kept and the listener's catch counted (heard ${e?.timesHeard}: 7 + 1, fa4a90959), still DX — one row on 98.8, not two`);
     ok(/DX log: 98\.8 MHz PI 5201/.test(H.logText()), 'the server log says so');
     a.send({ type: 'tune', frequency: 104600000, mode: 'wfm' });
     ok(await H.until(() => named(104600, 'F201', 'FR INTER'), 90000), '★ 104.6, never in the log: filed as PI F201 FR INTER');
