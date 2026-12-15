@@ -38,9 +38,12 @@ async function server(tag, cfgExtra, { items = true } = {}) {
   let index = '';
   if (items) {
     const add = (f, body, row) => { fs.writeFileSync(path.join(g, f), body); index += JSON.stringify({ f, o: 'background', d: '', p: 'Profile 1', r: 'Test radio', bytes: body.length, ...row }) + '\n'; };
-    add('20261127-090000-navtex-518k0-1001.txt', 'ZCZC GA01\nLANDING LINKS TEST MESSAGE\nNNNN\n', { k: 'navtex', t: now - 4 * 3600, title: 'NAVTEX GA01', hz: 518000, m: 'usb' });
+    /* ★ The names carry the item's UTC stamp, and the server judges a VOR day card fresh BY ITS NAME (7 days — local_sdr_shim
+     *  landing offer, 12-03): a fixed 20261127 name went stale on 12-04 and every "maps" case failed. Stamped from now. */
+    const stamp = (t) => new Date(t * 1000).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+    add(`${stamp(now - 4 * 3600)}-navtex-518k0-1001.txt`, 'ZCZC GA01\nLANDING LINKS TEST MESSAGE\nNNNN\n', { k: 'navtex', t: now - 4 * 3600, title: 'NAVTEX GA01', hz: 518000, m: 'usb' });
     // ★ a VOR map day card: something on the AIR & SEA map with no aircraft and no ships (the map's "VOR stations")
-    add('20261127-100000-vormap-113m6-1002.json', JSON.stringify({ stations: [] }), { k: 'vormap', t: now - 3600, title: 'VOR map', hz: 113600000, m: 'am' });
+    add(`${stamp(now - 3600)}-vormap-113m6-1002.json`, JSON.stringify({ stations: [] }), { k: 'vormap', t: now - 3600, title: 'VOR map', hz: 113600000, m: 'am' });
   }
   fs.writeFileSync(path.join(g, 'index.jsonl'), index);
   const { feed, radioPin, door, ...cfgRest } = cfgExtra;
