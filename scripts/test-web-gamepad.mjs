@@ -173,7 +173,7 @@ try {
   // ── WEFAX's MARGIN / SLANT: pressed into, BACK one level (Stuart, 2026-11-15 — the R36S's picAdjRow, the app's) ──
   await p.js(`document.getElementById("mMode").click(); 1`);
   await sleep(500);
-  await p.js(`(() => { const b = [...document.querySelectorAll(".mModeOpt")].find(x => /^DECODERS/.test(x.textContent.trim())); b && b.click(); })(); 1`);
+  await p.js(`(() => { const b = [...document.querySelectorAll(".mModeOpt")].find(x => /^(MORE|DECODERS)/.test(x.textContent.trim())); b && b.click(); })(); 1`);   // ★ the door reads MORE… since b101 (d3e31e860)
   ok(await p.until(`document.getElementById("decodersPanel")?.classList.contains("open")`, 4000), "WEFAX: the DECODERS panel opens");
   await p.js(`(() => { const t = [...document.querySelectorAll("#decodersPanel [data-band-tab], #decodersPanel .decTab, #decodersPanel [role=tab]")].find(x => x.textContent.trim() === "HF"); t && t.click(); })(); 1`);
   await sleep(300);
