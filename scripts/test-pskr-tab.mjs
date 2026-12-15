@@ -40,6 +40,16 @@ ok(M.dayTrend([{ t: 1, rank: 10 }, { t: 2, rank: 11 }]).word === 'Stable' && M.d
 const b = M.best24(w40, now);
 ok(b && b.rank === 21, 'best in 24 h');
 ok(M.best24([{ t: now - 30 * H, rank: 1 }, { t: now - H, rank: 9 }], now).rank === 9, 'the anchor before the window never wins best-in-24 h');
+// ★★ 12-15 the day line: best of this 24 h against the best of the 24 h before (Stuart's card: 18 now, 14 the day before)
+{
+  const full = [{ t: now - 40 * H, rank: 20 }, { t: now - 30 * H, rank: 14 }, { t: now - 23 * H, rank: 19 }, { t: now - 10 * H, rank: 18 }, { t: now - H, rank: 33 }];
+  ok(M.bestPrev24(full, now)?.rank === 14, 'the previous 24 h best: 48 h → 24 h ago only');
+  const l = M.dayLine(M.last24(full, now), full, now);
+  ok(l && l.text === 'Best in current 24 h No. 18 \u00b7 Best previous 24 h No. 14' && l.dir === 'down', `the day line says both bests, red when worse (${l && l.text} ${l && l.dir})`);
+  const short = full.slice(2);   // ★ no history before the window: falls back to where it stood 24 h ago
+  const l2 = M.dayLine(M.last24(short, now), short, now);
+  ok(l2 && l2.text === 'Best in current 24 h No. 18 \u00b7 24 h ago No. 19', `no previous day: best now + 24 h ago (${l2 && l2.text})`);
+}
 const held = M.heldFor(w40, now);
 ok(held === 2 * H + 300, `held for: back to the first snapshot of the current place (${M.fmtDur(held)})`);
 ok(M.heldFor([{ t: now - H, rank: 4 }, { t: now - 60, rank: null }], now) === 0, 'not listed now: nothing held');

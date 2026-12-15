@@ -129,6 +129,27 @@ export function best24(pts: Pt[], now: number): { rank: number; t: number } | nu
   for (const p of pts) if (p.t >= now - DAY && p.rank != null && (!b || p.rank < b.rank)) b = { rank: p.rank, t: p.t };
   return b;
 }
+/** ★★ 12-15 The best place in the PREVIOUS 24 hours (48 h → 24 h ago; the server keeps 49 h, kRankHistSec) — from the whole
+ *  series, not last24's window. Null when nothing was listed then (a short history, or out of the top 50 all day). */
+export function bestPrev24(pts: Pt[], now: number): { rank: number; t: number } | null {
+  let b: { rank: number; t: number } | null = null;
+  for (const p of pts) if (p.t >= now - 2 * DAY && p.t < now - DAY && p.rank != null && (!b || p.rank < b.rank)) b = { rank: p.rank, t: p.t };
+  return b;
+}
+/** ★★ 12-15 THE DAY LINE (Stuart: "Best in current 24h 18, best previous 24h 14 — that way the declining today line makes more
+ *  sense"): the best of this 24 h against the best of the 24 h before, coloured by which is better (a place either way =
+ *  stable); without the previous day's figures it falls back to where it stood 24 h ago, coloured by the day's direction. */
+export function dayLine(pts24: Pt[], full: Pt[], now: number): { text: string; dir: Dir } | null {
+  const d = dayTrend(pts24), b = best24(pts24, now), pb = bestPrev24(full, now);
+  if (!b && !d) return null;
+  const parts: string[] = [];
+  if (b) parts.push(`Best in current 24 h No. ${b.rank}`);
+  if (pb) parts.push(`Best previous 24 h No. ${pb.rank}`);
+  else if (d) parts.push(`24 h ago No. ${d.start}`);
+  const byDay = (w: string | undefined): Dir => (w === 'Improving' ? 'up' : w === 'Declining' ? 'down' : 'same');
+  const dir: Dir = b && pb ? (pb.rank - b.rank > 1 ? 'up' : pb.rank - b.rank < -1 ? 'down' : 'same') : byDay(d?.word);
+  return { text: parts.join(' \u00b7 '), dir };
+}
 /** How long the current place has been held: back from the newest point while the place is the same, to now (seconds). */
 export function heldFor(pts: Pt[], now: number): number {
   const n = pts.length;

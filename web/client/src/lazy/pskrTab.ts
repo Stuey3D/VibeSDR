@@ -5,7 +5,7 @@
  *  ★ Text from the network is set with textContent; the SVG carries numbers and our own time strings only.
  *  ★ The idea of fetching receiver ranks is M9PSY's (UberSDR); the layout follows Stuart's badge; our own code.
  */
-import { DAY, TOP_LISTED, ago, bandName, best24, dayClose, dayTrend, droppedOut, fmtDur, fmtN, gaps, gridBands, heldFor, last24, overall,
+import { DAY, TOP_LISTED, ago, bandName, best24, bestPrev24, dayLine, dayClose, dayTrend, droppedOut, fmtDur, fmtN, gaps, gridBands, heldFor, last24, overall,
          series, snapTime, stepTrend, wsprSeries, isBand, bandOrder, reportBands, reportBandsLine, rateLines, RATE_EVERY_MS, type RateAnswer, type Measure, type Pt, type RanksHistory, type RanksNow,
          ownTotals, notListedLine, ownOnlyLine, ownSourceLines, utcDate,
          dayRows, daySummary, missingWords, closeHeading, dayPlace, dayTotal, dayBands, dayStep, parseDays, type DayRecord, type DaysAnswer } from '../../../../src/utils/pskrTab';
@@ -136,13 +136,12 @@ function stepEl(pts: Pt[]): HTMLElement | null {
 }
 /** ★ 12-14 NUMBERS, NOT A WORD (Stuart: "it needs to be clearer best in 24 Hr No11 previous 24H no14"): the day's best
  *  place and where it stood 24 h ago, coloured by the day's direction (dayTrend). The word stays in the hover. */
-function dayEl(pts: Pt[], now: number): HTMLElement | null {
+function dayEl(pts: Pt[], full: Pt[], now: number): HTMLElement | null {
+  const l = dayLine(pts, full, now);
+  if (!l) return null;
   const d = dayTrend(pts);
-  if (!d) return null;
-  const b = best24(pts, now);
-  const e = el('span', d.word === 'Improving' ? 'up' : d.word === 'Declining' ? 'down' : 'same',
-    `${b ? `Best 24 h No. ${b.rank} \u00b7 ` : ''}24 h ago No. ${d.start}`);
-  e.title = `${d.word} over 24 h: No. ${d.start} at the start of the period; a move of one place either way counts as stable`;
+  const e = el('span', l.dir, l.text);
+  if (d) e.title = `${d.word} over 24 h: No. ${d.start} at the start of the period; a move of one place either way counts as stable`;
   return e;
 }
 
@@ -160,7 +159,7 @@ function shortEl(m: Measure, bar: number | undefined, you: number | null, listed
 }
 
 /** One measure of one band (or the overall row): listed → place, trend, graph; not listed → the No. 50 bar. */
-function measureEl(m: Measure, pts24: Pt[], now: number, cur: { rank: number | null; n: number | null }, bar: number | undefined,
+function measureEl(m: Measure, pts24: Pt[], full: Pt[], now: number, cur: { rank: number | null; n: number | null }, bar: number | undefined,
                    you: number | null, big: boolean): HTMLElement {
   const box = el('div', big ? '' : 'pk-m');
   const name = m === 'reports' ? 'Reports' : 'Countries';
@@ -169,7 +168,7 @@ function measureEl(m: Measure, pts24: Pt[], now: number, cur: { rank: number | n
     row.appendChild(el('span', big ? 'pk-t' : 'pk-dim', name));
     row.appendChild(el('span', big ? 'pk-big' : 'pk-call', `No. ${cur.rank}`));
     const st = stepEl(pts24); if (st) row.appendChild(st);
-    const dy = dayEl(pts24, now); if (dy) row.appendChild(dy);
+    const dy = dayEl(pts24, full, now); if (dy) row.appendChild(dy);
     const dc = dayClose(pts24);   // ★★ 12-14 today against yesterday's close (00:00 UTC) — positions only
     if (dc) {
       const g = el('span', dc.word === 'Improving' ? 'up' : dc.word === 'Declining' ? 'down' : 'same', `${dc.word} today`);
@@ -187,7 +186,8 @@ function measureEl(m: Measure, pts24: Pt[], now: number, cur: { rank: number | n
       if (listed.length) add('Start', `No. ${listed[0].rank} at ${when(listed[0].t)}`);
       if (st2) add('Previous', `No. ${st2.prev}`);
       add('Current', `No. ${cur.rank}${held ? ` · held ${heldWords(held)}` : ''}`);
-      if (b) add('Best 24 h', `No. ${b.rank} at ${when(b.t)}`);
+      if (b) add('Best current 24 h', `No. ${b.rank} at ${when(b.t)}`);
+      const pb = bestPrev24(full, now); if (pb) add('Best previous 24 h', `No. ${pb.rank}`);
       box.appendChild(kv);
     } else {
       const bits: string[] = [];
@@ -369,7 +369,8 @@ export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: Ran
      *  place in its stead (Stuart: "I'd rather it said nothing than lie"). Only the measure's name and when it comes. */
     const you = own.state === 'ok' ? (m === 'reports' ? own.reports : own.countries) : null;
     if (o.fromAll) {
-      card.appendChild(measureEl(m, last24(series(hist, call, 'all', m), nowSec), nowSec, o, psk?.top50?.all?.[m], you, true));
+      const full = series(hist, call, 'all', m);
+      card.appendChild(measureEl(m, last24(full, nowSec), full, nowSec, o, psk?.top50?.all?.[m], you, true));
     } else {
       card.appendChild(el('div', 'pk-dim', m === 'reports' ? 'Reports' : 'Countries'));
       // ★★ 12-10 no all-bands row: PSK Reporter's own total for us may still be shown — never a place or a top-50 claim
@@ -394,10 +395,10 @@ export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: Ran
       const listedNow = cur.reports != null || cur.countries != null;
       card.appendChild(el('div', 'pk-call', bandName(b)));
       for (const m of ['reports', 'countries'] as Measure[]) {
-        const pts = last24(series(hist, call, b, m), nowSec);
+        const full = series(hist, call, b, m), pts = last24(full, nowSec);
         const rank = typeof cur[m] === 'number' ? cur[m]! : null;
         const n = cur[m === 'reports' ? 'reportsN' : 'countriesN'];
-        card.appendChild(measureEl(m, pts, nowSec, { rank, n: typeof n === 'number' ? n : null }, psk?.top50?.[b]?.[m], null, false));   // ★ per band: PSK Reporter gives no per-band total for us
+        card.appendChild(measureEl(m, pts, full, nowSec, { rank, n: typeof n === 'number' ? n : null }, psk?.top50?.[b]?.[m], null, false));   // ★ per band: PSK Reporter gives no per-band total for us
       }
       if (!listedNow && droppedOut(last24(series(hist, call, b, 'reports'), nowSec), nowSec)) card.classList.add('pk-out');
       grid.appendChild(card);

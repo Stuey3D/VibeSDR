@@ -19,7 +19,7 @@ import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View
 import Svg, { Circle, Line, Path, Text as SvgText } from 'react-native-svg';
 import { scrollLane, type PopupTokens } from './PopupShell';
 import { useLivePoll } from '../hooks/useLivePoll';
-import { DAY, TOP_LISTED, ago, bandName, best24, dayClose, dayTrend, utcDate, droppedOut, fmtDur, fmtN, gaps, gridBands, heldFor, last24, overall,
+import { DAY, TOP_LISTED, ago, bandName, best24, bestPrev24, dayLine, dayClose, utcDate, droppedOut, fmtDur, fmtN, gaps, gridBands, heldFor, last24, overall,
          series, snapTime, stepTrend, wsprSeries, isBand, bandOrder, reportBands, reportBandsLine, rateLines, RATE_EVERY_MS,
          ownTotals, notListedLine, ownOnlyLine, ownSourceLines, type RateAnswer, type Measure, type Pt, type RanksHistory, type RanksNow,
          parseDays, dayRows, daySummary, missingWords, closeHeading, dayPlace, dayTotal, dayBands, dayStep, type DayRecord, type DaysAnswer, type DayRow } from '../utils/pskrTab';
@@ -31,7 +31,7 @@ const heldWords = (sec: number) => (sec >= DAY ? 'all 24 h' : fmtDur(sec));
 const arrow = (dir: 'up' | 'down' | 'same') => (dir === 'up' ? '▲' : dir === 'down' ? '▼' : '●');
 
 /** Everything the tab draws, from one pair of answers (built once). */
-type MeasureModel = { m: Measure; pts: Pt[]; rank: number | null; n: number | null; bar: number | undefined; you: number | null };
+type MeasureModel = { m: Measure; pts: Pt[]; full: Pt[]; rank: number | null; n: number | null; bar: number | undefined; you: number | null };
 function buildModel(now: RanksNow, hist: RanksHistory | null, nowSec: number) {
   const call = (now.call || hist?.call || '').toUpperCase();
   const r = now.ranks;
@@ -42,14 +42,16 @@ function buildModel(now: RanksNow, hist: RanksHistory | null, nowSec: number) {
   const ov = (['reports', 'countries'] as Measure[]).map((m) => {
     const o = overall(r, m);
     const you = own.state === 'ok' ? (m === 'reports' ? own.reports : own.countries) : null;
-    return { m, fromAll: o.fromAll, mm: { m, pts: o.fromAll ? last24(series(hist, call, 'all', m), nowSec) : [], rank: o.rank, n: o.n, bar: psk?.top50?.all?.[m], you } as MeasureModel };
+    const full = o.fromAll ? series(hist, call, 'all', m) : [];
+    return { m, fromAll: o.fromAll, mm: { m, pts: last24(full, nowSec), full, rank: o.rank, n: o.n, bar: psk?.top50?.all?.[m], you } as MeasureModel };
   });
   const rb = reportBands(now);
   const bands = gridBands(now, hist, nowSec).map((b) => {
     const cur = psk?.bands?.[b] ?? {};
     const ms = (['reports', 'countries'] as Measure[]).map((m) => {
       const n = cur[m === 'reports' ? 'reportsN' : 'countriesN'];
-      return { m, pts: last24(series(hist, call, b, m), nowSec), rank: typeof cur[m] === 'number' ? cur[m]! : null, n: typeof n === 'number' ? n : null,
+      const full = series(hist, call, b, m);
+      return { m, pts: last24(full, nowSec), full, rank: typeof cur[m] === 'number' ? cur[m]! : null, n: typeof n === 'number' ? n : null,
                bar: psk?.top50?.[b]?.[m], you: null } as MeasureModel;   // ★ per band: PSK Reporter gives no per-band total for us
     });
     const listedNow = cur.reports != null || cur.countries != null;
@@ -315,8 +317,9 @@ function MeasureView({ mm, big, ctx, width }: { mm: MeasureModel; big: boolean; 
   const name = mm.m === 'reports' ? 'Reports' : 'Countries';
   const pts = mm.pts;
   if (mm.rank != null) {
-    const d = dayTrend(pts), dc = dayClose(pts);
+    const dc = dayClose(pts);
     const b = best24(pts, nowSec), held = heldFor(pts, nowSec), st2 = stepTrend(pts);
+    const dl = dayLine(pts, mm.full, nowSec), pb = bestPrev24(mm.full, nowSec);
     const listed = pts.filter((p) => p.rank != null);
     return (
       <View>
@@ -325,9 +328,9 @@ function MeasureView({ mm, big, ctx, width }: { mm: MeasureModel; big: boolean; 
           <Text style={big ? s.big : s.call}>{`No. ${mm.rank}`}</Text>
           <StepText pts={pts} s={s} />
           {/* ★ 12-14 NUMBERS, NOT A WORD: the day's best and where it stood 24 h ago, coloured by the day's direction */}
-          {!!d && <Text style={[s.text, d.word === 'Improving' ? s.up : d.word === 'Declining' ? s.down : s.same]}
-                        accessibilityLabel={`${d.word} over 24 h: ${b ? `best No. ${b.rank}, ` : ''}No. ${d.start} 24 hours ago`}>
-            {`${b ? `Best 24 h No. ${b.rank} \u00b7 ` : ''}24 h ago No. ${d.start}`}</Text>}
+          {!!dl && <Text style={[s.text, dl.dir === 'up' ? s.up : dl.dir === 'down' ? s.down : s.same]}
+                        accessibilityLabel={dl.text}>
+            {dl.text}</Text>}
           {/* ★★ 12-14 today against yesterday's close (00:00 UTC) — positions only (pskrTab dayClose) */}
           {!!dc && <Text style={[s.text, dc.word === 'Improving' ? s.up : dc.word === 'Declining' ? s.down : s.same]}
                          accessibilityLabel={`${dc.word} today: No. ${dc.cur} now, No. ${dc.close} at the close of ${utcDate(dc.closeT)}`}>
@@ -340,7 +343,8 @@ function MeasureView({ mm, big, ctx, width }: { mm: MeasureModel; big: boolean; 
             {listed.length > 0 && <Kv k="Start" v={`No. ${listed[0].rank} at ${when(listed[0].t, nowSec)}`} s={s} />}
             {!!st2 && <Kv k="Previous" v={`No. ${st2.prev}`} s={s} />}
             <Kv k="Current" v={`No. ${mm.rank}${held ? ` · held ${heldWords(held)}` : ''}`} s={s} />
-            {!!b && <Kv k="Best 24 h" v={`No. ${b.rank} at ${when(b.t, nowSec)}`} s={s} />}
+            {!!b && <Kv k="Best current 24 h" v={`No. ${b.rank} at ${when(b.t, nowSec)}`} s={s} />}
+            {!!pb && <Kv k="Best previous 24 h" v={`No. ${pb.rank}`} s={s} />}
           </View>
         ) : (() => {
           const bits: string[] = [];
