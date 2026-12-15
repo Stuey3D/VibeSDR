@@ -156,6 +156,8 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
   const rx = useMemo(() => p.rx, [p.rx?.lat, p.rx?.lon]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ── ★★★ 12-15 SNAP (mapSnap.ts — the UberSDR HFDL map's, here for HFDL and DSC positions): each NEW one flies the camera
+   *  ★★★ AUTO IS SNAP where there is HFDL / DSC to follow (Stuart 12-15): AUTO on = follow, off = the camera stays put; the
+   *  auto fit never moves the camera then (its first framing excepted); FIT frames everything once. None: AUTO = the auto fit.
    *  to it, its glow and pill follow, rings on arrival. Remembered on this device. The key only while there is something to
    *  follow (no dead key). A flight HOLDS the auto fit (cardsState 'paused') — FIT or AUTO hands the camera back. ── */
   const [snapOn, setSnapOn] = useState(true);
@@ -166,11 +168,12 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
   const [snapAny, setSnapAny] = useState(false);
   const snapAnyRef = useRef(snapAny); snapAnyRef.current = snapAny;
   const [snapRing, setSnapRing] = useState<{ seq: number; c: SnapCand } | null>(null);
-  const snapHeld = useRef(false);        // ★ the auto fit holds: SNAP has the camera
   const snapFlyUntil = useRef(0);        // ★ a SNAP flight is under way: no builds, no breath
   const snapRingT = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (snapRingT.current) clearTimeout(snapRingT.current); }, []);
   const snapFlying = useCallback(() => Date.now() < snapFlyUntil.current, []);
+  /** AUTO is SNAP on this map now (something to follow) */
+  const snapMode = () => cfg.snap && snapAnyRef.current;
   useEffect(() => {
     if (!cfg.snap) return;
     const now = Date.now(), r = snapTr.current.update(snapCands(p.items), now);
@@ -600,7 +603,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
     if (k) { if (auto.current !== 'off') { if (auto.current === 'on') { auto.current = 'paused'; tell(true); } held.current = true; } return; }
     if (!held.current) return;
     held.current = false;
-    if (auto.current === 'paused') { auto.current = 'on'; az.current?.reset(); fitNow(); tell(true); }
+    if (auto.current === 'paused') { auto.current = 'on'; az.current?.reset(); if (!snapMode()) fitNow(); tell(true); }   // ★★★ 12-15 where AUTO is SNAP nothing else moves the camera
   };
   /** tracklayer focus(): fly in to the item at the kind's focus zoom at least (0.9 s) */
   const flyToItem = (k: string) => {
@@ -711,7 +714,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
     const t = setInterval(() => {
       const v = view.current;
       if (!v || auto.current !== 'on') return;
-      if (snapHeld.current && snapOnRef.current) return;   // ★★★ 12-15 SNAP has the camera (FIT / AUTO hand it back)
+      if (snapMode() && !firstFit.current) return;   // ★★★ 12-15 AUTO is SNAP here: only the opening frame is the auto fit's
       const tg = target();
       if (!tg) return;
       if (firstFit.current) { fitNow(); return; }
@@ -742,31 +745,21 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
     if (snapRingT.current) clearTimeout(snapRingT.current);
     const ring = () => setSnapRing({ seq: Date.now(), c });
     if (!fly || !view.current) { ring(); return; }
-    const f = snapFrame(c, pr.current.rx);
+    const f = snapFrame(c);
     let center = f.at, zoom = f.zoom;
     if (f.pts) { const cam = snapCam(f.pts, HFDL_PAD_PT, f.maxZoom); if (cam) { center = cam.center; zoom = cam.zoom; } }
     const ms = pr.current.tier.animate ? f.ms : 0;
-    const was = snapHeld.current;
-    snapHeld.current = true;
-    if (!was && auto.current === 'on') tell(true);   // ★ the auto fit shows held
     snapFlyUntil.current = Date.now() + ms + 150;
     glide(center, zoom, false, ms);
     snapRingT.current = setTimeout(ring, ms ? ms + 100 : 0);
-  };
-  /** SNAP's hold on the camera let go — the auto fit carries on (a glide, if it is on) */
-  const snapRelease = (refit: boolean) => {
-    if (!snapHeld.current) return;
-    snapHeld.current = false;
-    if (refit && auto.current === 'on') { az.current?.reset(); fitNow(); }
   };
 
   // ── what the MAP CARDS read back (the page's cardsTell) ──
   const sig = useRef('');
   const tell = (force = false) => {
     const v = view.current;
-    const held = auto.current === 'on' && snapHeld.current && snapOnRef.current;
-    const o = { t: 'cardsState', auto: held ? 'paused' : auto.current, aircraft: cfg.acKeys,
-                ...(cfg.snap && snapAnyRef.current ? { snap: snapOnRef.current ? 'on' : 'off' } : {}), rings: !!prefs.rings, range: !!prefs.range, rangeOffered: !!rangeData || liveRange.current.n > 0,
+    const sn = snapMode() ? (snapOnRef.current ? 'on' : 'off') : null;   // ★★★ 12-15 AUTO is SNAP here
+    const o = { t: 'cardsState', auto: sn ?? auto.current, aircraft: cfg.acKeys, ...(sn ? { snap: sn } : {}), rings: !!prefs.rings, range: !!prefs.range, rangeOffered: !!rangeData || liveRange.current.n > 0,
                 labels: prefs.labels !== false, mpp: v ? Math.round(mppOf(v) * 100) / 100 : 0 };
     const s = JSON.stringify(o);
     if (!force && s === sig.current) return;
@@ -789,14 +782,12 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
       switch (fn) {
         case '__cardsCtl': {
           const k = String(a[0]);
-          if (k === 'auto' && auto.current === 'on' && snapHeld.current && snapOnRef.current) snapRelease(true);   // ★ held by SNAP: resume
-          else if (k === 'auto') { auto.current = auto.current === 'on' ? 'off' : 'on'; if (auto.current === 'on') { az.current?.reset(); fitNow(); } }
-          else if (k === 'fit') { auto.current = 'on'; held.current = false; snapHeld.current = false; fitNow(); }
-          else if (k === 'snap' && cfg.snap) {
+          if (k === 'auto' && snapMode()) {   // ★★★ 12-15 AUTO is SNAP here: follow the latest HFDL / DSC, or leave the camera be
             const on = !snapOnRef.current;
             snapOnRef.current = on; setSnapOn(on); AsyncStorage.setItem(SNAP_STORE, on ? '1' : '0').catch(() => {});
-            if (!on) snapRelease(true);
           }
+          else if (k === 'auto') { auto.current = auto.current === 'on' ? 'off' : 'on'; if (auto.current === 'on') { az.current?.reset(); fitNow(); } }
+          else if (k === 'fit') { auto.current = 'on'; held.current = false; fitNow(); }   // ★ where AUTO is SNAP: a one-off frame
           else if (k === 'centre') { const rx = pr.current.rx; if (rx && v) { pause(); glide(rx, v.zoom); } }
           else if (k === 'rings') setPrefs({ rings: !prefs.rings });
           else if (k === 'range') setPrefs({ range: !prefs.range });
@@ -827,8 +818,8 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
         case '__trkSelect': choose(typeof a[0] === 'string' && a[0] ? a[0] : null); return;
         case '__trkListW': { const w = Number(a[0]) || 0, h = Number(a[1]) || 0; obst.current = w > 0 && h > 0 ? { w: w + 20, h: h + 20 } : null;
           setListFoot((o) => (o.w === w && o.h === h ? o : { w, h })); return; }
-        case '__cardsFitTo': group.current = String(a[0] ?? ''); az.current?.reset(); if (auto.current === 'on') fitNow(); return;
-        case '__trkFit': auto.current = 'on'; held.current = false; snapHeld.current = false; fitNow(); tell(true); return;
+        case '__cardsFitTo': group.current = String(a[0] ?? ''); az.current?.reset(); if (auto.current === 'on' && !snapMode()) fitNow(); return;
+        case '__trkFit': auto.current = 'on'; held.current = false; fitNow(); tell(true); return;
         case '__trkProfile': if (typeof a[0] === 'string') setProfile(a[0]); return;
         case '__trkNote': setNote(String(a[0] ?? '')); return;
         case '__cardsKey': legendOn.current = !!a[0]; if (a[0]) sendLegend(); return;

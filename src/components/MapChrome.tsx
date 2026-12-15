@@ -48,7 +48,7 @@ import { ismMapIcon, type IsmDevice } from '../services/ism';
 const meshXml = (kind: string) => ismMapIcon({ kind, ntype: 'repeater', seen: 0 } as unknown as IsmDevice).html
   .replace(/\swidth="[^"]*"/, ' width="16"').replace(/\sheight="[^"]*"/, ' height="16"').replace(/\sstyle="[^"]*"/, '');
 const MESH_CHIP_XML: Record<'mesh' | 'meshtastic', string> = { mesh: meshXml('meshcore'), meshtastic: meshXml('meshtastic') };
-import { SNAP_LABEL, SNAP_WORDS_ON, SNAP_WORDS_OFF, SNAP_HELP } from '../mapkit/mapSnap';   // ★★★ 12-15 SNAP's key
+import { SNAP_HELP, SNAP_WHAT } from '../mapkit/mapSnap';   // ★★★ 12-15 AUTO follows the latest HFDL / DSC (SNAP)
 
 /** ★ b101 a tab's figure only when there is something to count (the web's mapChrome setTabs: `t.n > 0`) — "SONDES" while
  *  searching, never "SONDES 0" or a floor-of-one "SONDES 1" with none heard. */
@@ -69,7 +69,7 @@ export interface MapLayerRow { id: string; label: string; words: string; n?: num
   /** ★★★ beta97 hotfix how many of the layer's items have a position (the map draws only those): "0/25" when they differ */
   nPos?: number }
 export interface MapStatsSection { mode: string; rows: Array<{ key: string; label: string; value: string; name: string }> }
-export interface MapCtlState { auto: 'on' | 'off' | 'paused'; /** ★★★ 12-15 SNAP (mapSnap.ts) — absent: nothing to follow, no key */ snap?: 'on' | 'off'; rings?: boolean; range?: boolean; rangeOffered?: boolean; labels?: boolean; aircraft: boolean;
+export interface MapCtlState { auto: 'on' | 'off' | 'paused'; /** ★★★ 12-15 present = AUTO here FOLLOWS the latest HFDL / DSC (SNAP, mapSnap.ts) — its state; absent = the auto fit */ snap?: 'on' | 'off'; rings?: boolean; range?: boolean; rangeOffered?: boolean; labels?: boolean; aircraft: boolean;
   /** ★★ 12-14 false = the receiver's place is unknown: RINGS greyed, with the reason (the web's mapChrome noRx) */
   rx?: boolean }
 export interface MapGainHandlers { onAgc: (on: boolean) => void; onSet: (at: number) => void; onUnlock?: (password: string) => Promise<boolean>;
@@ -128,7 +128,7 @@ export interface MapChromeProps {
   layers: { rows: MapLayerRow[]; toggled: Record<string, boolean>; onToggle: (id: string, on: boolean) => void;
             fam: Array<{ glyph: ModeIconName | 'mesh' | 'meshtastic'; n: number; colour: string; pos?: number; words?: string }>; note?: string } | null;
   stats: { sections: MapStatsSection[]; onPick: (key: string) => void } | null;
-  map: { ctl: MapCtlState; onCtl: (k: 'auto' | 'fit' | 'snap' | 'rings' | 'range' | 'labels' | 'centre') => void;
+  map: { ctl: MapCtlState; onCtl: (k: 'auto' | 'fit' | 'rings' | 'range' | 'labels' | 'centre') => void;
          ranges?: Array<{ id: string; label: string; words: string }>; range?: string; onRange?: (id: string) => void;
          fitTo?: { groups: Array<{ id: string; label: string; n: number }>; pick: string; onPick: (id: string) => void };
          sources?: Array<{ id: string; name: string; what: string; on: boolean }>; onSource?: (id: string, on: boolean) => void;
@@ -468,7 +468,7 @@ export default function MapChrome(p: MapChromeProps) {
             ))}
             {MAP_HELP_NOTES.map((n, i) => <Text key={i} style={s.helpNote}>{n}</Text>)}
             {p.map.autoFollow && <Text style={s.helpNote}>{`${AUTO_FOLLOW_LABEL} (MAP): on this map the camera goes to the newest flight as it is heard; press it again to stop following.`}</Text>}
-            {!!p.map.ctl.snap && <Text style={s.helpNote}>{SNAP_HELP}</Text>}
+            {!!p.map.ctl.snap && !p.map.autoFollow && <Text style={s.helpNote}>{SNAP_HELP}</Text>}
           </Card>
         )}
 
@@ -877,11 +877,10 @@ function MapCard({ at, m, onClose }: { at: { x: number; y: number; w: number; ma
         </View></NavRow>
       )}
       <NavRow><View style={styles.keyRow}>
-        <ChipKey style={[styles.key, c.auto === 'on' && styles.keyOn, m.autoFollow && styles.keyWide]} words={autoWords(c.auto, !!m.autoFollow)}
-                 onPress={() => m.onCtl('auto')}><AutoGlyph state={c.auto} />{m.autoFollow && <Text style={[styles.keyTxt, c.auto === 'on' && { color: '#111' }]}>{AUTO_FOLLOW_LABEL}</Text>}</ChipKey>
+        {/* ★★★ 12-15 AUTO FOLLOWS on the HFDL map, and wherever HFDL / DSC positions are to follow (c.snap — Air & Sea, DSC) */}
+        <ChipKey style={[styles.key, c.auto === 'on' && styles.keyOn, (m.autoFollow || !!c.snap) && styles.keyWide]} words={autoWords(c.auto, !!m.autoFollow || !!c.snap, c.snap ? SNAP_WHAT : 'flight')}
+                 onPress={() => m.onCtl('auto')}><AutoGlyph state={c.auto} />{(m.autoFollow || !!c.snap) && <Text style={[styles.keyTxt, c.auto === 'on' && { color: '#111' }]}>{AUTO_FOLLOW_LABEL}</Text>}</ChipKey>
         <Key label="FIT" words={m.far ? `Frame it now. ${m.far}` : 'Frame it now'} onPress={() => m.onCtl('fit')} />
-        {/* ★★★ 12-15 SNAP: follow each new HFDL / DSC position (the UberSDR HFDL map's) — only while there is one to follow */}
-        {!!c.snap && <Key label={SNAP_LABEL} on={c.snap === 'on'} words={c.snap === 'on' ? SNAP_WORDS_ON : SNAP_WORDS_OFF} onPress={() => m.onCtl('snap')} />}
         {!!m.fitTo && m.fitTo.groups.length > 1 && <Key label="FIT TO ⌄" on={fitOpen} words="Choose which layer FIT frames" onPress={() => setFitOpen((v) => !v)} />}
         {c.aircraft && <Key label="RINGS" on={!!c.rings && c.rx !== false} dim={c.rx === false}
                             words={c.rx === false ? 'Not available: this server has not given its receiver position' : 'Range rings around the receiver'}
@@ -968,8 +967,8 @@ class KeyIcon extends React.Component<{ xml: string; size: number; gc?: string }
 }
 /** ★★★ AUTO's words: a fit (frame everything shown) — or, on the HFDL map, FOLLOW LATEST (the camera goes to the newest flight). */
 export const AUTO_FOLLOW_LABEL = 'AUTO \u00b7 follow latest';
-export function autoWords(state: 'on' | 'off' | 'paused', follow: boolean): string {
-  if (follow) return state === 'off' ? `${AUTO_FOLLOW_LABEL} is off \u2014 press to follow the newest flight` : `${AUTO_FOLLOW_LABEL} is on \u2014 press to stop following`;
+export function autoWords(state: 'on' | 'off' | 'paused', follow: boolean, what = 'flight'): string {
+  if (follow) return state === 'off' ? `${AUTO_FOLLOW_LABEL} is off \u2014 press to follow the newest ${what}` : `${AUTO_FOLLOW_LABEL} is on \u2014 the camera goes to the newest ${what} as it is heard; press to stop following`;
   return state === 'off' ? 'Auto fit is off \u2014 press to keep everything in view' : state === 'paused' ? 'Auto fit is paused \u2014 press to resume' : 'Auto fit is on \u2014 press to turn it off';
 }
 /** AUTO: the magnifier with an A; off = a red slash, paused = an amber pause. */

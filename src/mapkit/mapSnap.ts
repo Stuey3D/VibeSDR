@@ -14,11 +14,12 @@
  *     ADS-B: the busy VHF datalink would fly the map every few seconds near an airport). The builders mark them (`_snap`):
  *     aviationMap.ts avPlaneItems, shippingMap.ts dscPinItems, dsc.ts dscItems.
  *   · HFDL frames the aircraft AND the ground station it was heard via (hfdlSnapBox, 30 % / 4° padding, no closer than
- *     HFDL_SNAP_MAX_GL); DSC frames the ship and the RECEIVER that heard it (the receiver stands in for the station); with
- *     neither, the point at HFDL_FLY_GL — the UberSDR map's numbers.
- *   · ONE CAMERA OWNER AT A TIME (Stuart: "ADSB keeps the FIT to furthest plane as it has now"): the UberSDR map's rule —
- *     SNAP flies, FIT frames everything once. On Air & Sea a SNAP flight HOLDS the auto fit (shown paused) so it cannot glide
- *     straight back out; FIT or AUTO hands the camera back to it until the next decode; SNAP off = the auto fit as before.
+ *     HFDL_SNAP_MAX_GL); a DSC ship ALONE, zoomed in at HFDL_FLY_GL (Stuart 12-15: "zoom in alone"), as an aircraft with no
+ *     station known — the UberSDR map's numbers.
+ *   · AUTO IS SNAP (Stuart 12-15: "snap by default controlled in the map controls chip — the auto zoom is the snap, fit is the
+ *     fit all on screen"), as on the UberSDR HFDL map: on a map with HFDL / DSC to follow, the MAP card's AUTO key follows the
+ *     latest (on) or leaves the camera where it is (off), and the auto fit never moves the camera; FIT frames everything
+ *     once. A map with none (ADS-B only) keeps its auto fit exactly as it was ("ADSB keeps the FIT to furthest plane").
  *   · A PERSON's HAND WINS: a touch, drag, pinch or wheel holds SNAP for SNAP_HOLD_MS (the pill and the glow still follow;
  *     the camera does not); after that the next decode flies again — as the UberSDR map, which simply flies on the next.
  *   · OPENING THE MAP flies nothing: the first SNAP_PRIME_MS of data is history (the pill shows its newest); the open view
@@ -44,11 +45,12 @@ export interface SnapInfo {
 }
 export interface SnapCand extends SnapInfo { key: string; lat: number; lon: number }
 
-export const SNAP_STORE = 'vibesdr.airSeaSnap';          // ★ remembered on this device (AsyncStorage / localStorage), '1' | '0'
-export const SNAP_LABEL = 'SNAP · follow latest';
-export const SNAP_WORDS_ON = 'SNAP is on — the map flies to each new HFDL or DSC position as it is heard; press to stop';
-export const SNAP_WORDS_OFF = 'SNAP is off — press to fly to each new HFDL or DSC position as it is heard';
-export const SNAP_HELP = `${SNAP_LABEL} (MAP): the camera flies to each new HFDL or DSC position as it is heard \u2014 an HFDL aircraft with the ground station it was heard via \u2014 and the auto fit waits; FIT or AUTO hands the view back until the next one. Never ADS-B. Move the map and it holds for a few seconds.`;
+export const SNAP_STORE = 'vibesdr.airSeaSnap';          // ★ AUTO's state where it follows (AsyncStorage / localStorage), '1' | '0'
+/** what AUTO follows on these maps — the key's words (MapChrome autoWords, the web's AUTO key) */
+export const SNAP_WHAT = 'HFDL or DSC position';
+/** AUTO's label where it follows — the same words as the UberSDR HFDL map's AUTO (MapChrome AUTO_FOLLOW_LABEL) */
+export const AUTO_FOLLOW_LABEL = 'AUTO \u00b7 follow latest';
+export const SNAP_HELP = 'AUTO \u00b7 follow latest HFDL / DSC (MAP): the camera flies to each new HFDL or DSC position as it is heard \u2014 an HFDL aircraft with the ground station it was heard via, a DSC ship on its own \u2014 and nothing else moves it; press AUTO again to leave the camera where it is. FIT frames everything once. Never ADS-B. Move the map and it holds for a few seconds.';
 export const SNAP_HOLD_MS = 8000;      // a person's move holds the camera this long after their last touch
 export const SNAP_PRIME_MS = 3000;     // the first data after opening: history, never flown to
 export const SNAP_FRESH_MS = 10 * 60_000;   // a position older than this is never "new" (a layer switched on, a late table)
@@ -146,12 +148,12 @@ export function snapPillWords(c: SnapCand, now: number, w = 1000): string {
   return [c.cs + (v ? ' via ' + v : ''), snapAge(c.t, now)].join(' · ');
 }
 
-/** ★ What the camera frames for a SNAP: HFDL — the aircraft and its ground station; DSC — the ship and the receiver; else the
- *  point. `pts` null = fly to `at` at `zoom` (MapLibre zoom). `ms` = the UberSDR map's glide for it. */
-export function snapFrame(c: SnapCand, rx: { lat: number; lon: number } | null):
+/** ★ What the camera frames for a SNAP: HFDL — the aircraft and its ground station; DSC (or HFDL with no station known) — the
+ *  point alone. `pts` null = fly to `at` at `zoom` (MapLibre zoom). `ms` = the UberSDR map's glide for it. */
+export function snapFrame(c: SnapCand):
     { pts: Array<{ lat: number; lon: number }> | null; at: { lat: number; lon: number }; zoom: number; maxZoom: number; ms: number } {
   const at = { lat: c.lat, lon: c.lon };
-  const other = c.kind === 'hfdl' ? (c.gs ?? null) : rx && (rx.lat || rx.lon) ? rx : null;
+  const other = c.kind === 'hfdl' ? (c.gs ?? null) : null;   // ★ a DSC ship alone (Stuart 12-15)
   if (other && Number.isFinite(other.lat) && Number.isFinite(other.lon)) return { pts: hfdlSnapBox(at, other), at, zoom: HFDL_SNAP_MAX_GL, maxZoom: HFDL_SNAP_MAX_GL, ms: SNAP_BOX_MS };
   return { pts: null, at, zoom: HFDL_FLY_GL, maxZoom: HFDL_FLY_GL, ms: SNAP_PT_MS };
 }
