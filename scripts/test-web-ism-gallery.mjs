@@ -103,7 +103,8 @@ try {
   const chips = await ev(`[...document.querySelectorAll('#galFilter [data-kind]')].map(b => b.textContent).join(' ')`);
   // ★ The chips in index.html's order (#galFilter). FT8 became DIGITAL SPOTS (3c10a4056, 2026-10-28: it holds every
   //   mode's Band spots summaries); PSK, NDB, AIS, APRS and DSC joined 2026-10-26 and SITOR-A 2026-10-29, BALLOONS with the balloon decoder (4fbf5c17c), ORBCOMM with its decoder (beta93), SONDES and VOR with the stored sondes / VOR stations (e2c0e4abd, beta96 maps2), MESH with the hourly mesh log (b98), each with its decoder.
-  ok(chips === 'ALL NAVTEX RTTY WEFAX SSTV DIGITAL SPOTS CW PSK ISM MESH NDB AIS APRS DSC SITOR-A BALLOONS METEOR FUNCUBE ORBCOMM SONDES VOR', `the chips: ${chips}`);
+  //   ★ 12-10 (eb3f114e8, Stuart) DIGITAL SPOTS reads AMATEUR SPOTS, and PSK REPORTER is its own key after PSK (8fb51e0b5).
+  ok(chips === 'ALL NAVTEX RTTY WEFAX SSTV AMATEUR SPOTS CW PSK PSK REPORTER ISM MESH NDB AIS APRS DSC SITOR-A BALLOONS METEOR FUNCUBE ORBCOMM SONDES VOR', `the chips: ${chips}`);
   await ev(`document.querySelector('#galFilter [data-kind="ism"]').click()`);
   let r = await untilRows(2);
   ok(r.length === 2, `ISM: 2 rows — ${r.map((x) => x.slice(0, 70)).join(' | ')}`);
