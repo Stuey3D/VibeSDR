@@ -20,6 +20,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { distEdgeFlags, distOverride } from './lib/web-dist-override.mjs';
+import { galleryDirOf } from './lib/gallery-dir.mjs';   // ★ gallery.noindex on a Mac (739dd2082)
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = process.env.VIBESERVER_BIN || '', CLIP = process.env.VIBE_VDL2_CLIP || '';
@@ -33,7 +34,7 @@ const freePort = () => new Promise((res) => { const s = net.createServer(); s.li
 // ── a day of messages in the log's own files (vibe_avi_msglog.h: seq t icao reg flight src via label snr snrMode text) ──
 const SEEDED = 6000, KEY_AC = '4CA97B';
 function seed(dir) {
-  const d = path.join(dir, 'data', 'gallery', '.avmsgs');
+  const d = path.join(galleryDirOf(path.join(dir, 'data')), '.avmsgs');
   fs.mkdirSync(d, { recursive: true });
   const now = Date.now() / 1000, from = now - 23 * 3600;
   const files = new Map();
@@ -204,8 +205,8 @@ try {
   srv = await server(dir, rtlPort, port);
   const after = await getJ(port, 'window=86400&max=1');
   ok(after && before && after.total >= before.total && after.seq >= before.seq, `a server restart: total ${before?.total} → ${after?.total}, seq ${before?.seq} → ${after?.seq} (never back)`);
-  const files = fs.readdirSync(path.join(dir, 'data', 'gallery', '.avmsgs')).filter((f) => /\.tsv$/.test(f));
-  const bytes = files.reduce((t, f) => t + fs.statSync(path.join(dir, 'data', 'gallery', '.avmsgs', f)).size, 0);
+  const files = fs.readdirSync(path.join(galleryDirOf(path.join(dir, 'data')), '.avmsgs')).filter((f) => /\.tsv$/.test(f));
+  const bytes = files.reduce((t, f) => t + fs.statSync(path.join(galleryDirOf(path.join(dir, 'data')), '.avmsgs', f)).size, 0);
   console.log(`     the log folder: ${files.length} hourly files, ${(bytes / 1024).toFixed(0)} KB`);
 } catch (e) { ok(false, `driver: ${e?.stack || e}`); }
 finally {

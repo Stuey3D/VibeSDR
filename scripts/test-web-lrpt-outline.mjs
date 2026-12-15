@@ -17,6 +17,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { galleryDirOf } from './lib/gallery-dir.mjs';   // ★ gallery.noindex on a Mac (739dd2082)
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let pass = 0, fail = 0;
@@ -51,7 +52,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-lrptgal-'));
 for (const d of ['data', 'run']) fs.mkdirSync(path.join(dir, d));
 fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ configured: true, name: 'METEOR outline test', adminPass: 'lo-admin',
   radios: [{ serial: 'lot', label: 'Test radio', enabled: true, configured: true, users: 4, rate: 2048000 }] }));
-const gdir = path.join(dir, 'data', 'gallery');
+const gdir = galleryDirOf(path.join(dir, 'data'));
 fs.mkdirSync(gdir);
 const t0 = Math.floor(Date.now() / 1000) - 3600;
 const base = { o: 'live', hz: 137900000, m: 'iq', d: 'lrpt', p: '', r: 'Test radio' };

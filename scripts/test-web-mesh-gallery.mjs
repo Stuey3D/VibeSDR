@@ -17,6 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { galleryDirOf } from './lib/gallery-dir.mjs';   // ★ gallery.noindex on a Mac (739dd2082)
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = process.env.VIBESERVER_BIN || '', CLIP = process.env.VIBE_LORA_CLIP || '';
@@ -44,7 +45,7 @@ async function stack(tag, radio = {}) {
   const srv = spawn(BIN, ['--tcp', `127.0.0.1:${rtlPort}`, '--port', String(port), '--rate', '2400000', '--freq', '96100000', '--mode', 'wfm', '--users', '2'], { env, stdio: ['ignore', log, log] });
   const H = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 150; i++) { try { const r = await fetch(`${H}/vibeserver.json`, { signal: AbortSignal.timeout(2000) }); if (r.ok) break; } catch {} await sleep(100); }
-  return { dir, port, H, logPath, gdir: path.join(dir, 'data', 'gallery'),
+  return { dir, port, H, logPath, gdir: galleryDirOf(path.join(dir, 'data')),
            stop: async () => { try { srv.kill('SIGTERM'); } catch {} try { rtl.kill('SIGTERM'); } catch {} await sleep(500); } };
 }
 /** A listener's ISM session on 868 until both public messages are on the live list, then ISM off (the log is written). */
