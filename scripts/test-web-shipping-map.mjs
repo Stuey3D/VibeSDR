@@ -196,25 +196,6 @@ try {
   const names = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('.vtl-mk:not(.vtl-zhid):not(.vtl-yhid)')].map(e => e.textContent.trim()).filter(t => /^(VIKING|FORTIES|FISHER|PORTLAND|PLYMOUTH|FASTNET|MALIN|IRISH SEA|SHANNON|LUNDY|SOLE|ROCKALL|HEBRIDES|BAILEY|THAMES|DOVER|WIGHT|TYNE|FORTH|CROMARTY|FAIR ISLE|FAEROES|BISCAY|GERMAN BIGHT)$/.test(t)))`));
   ok(names.length >= 3, `names in capitals at their label points (zoom-in ${zoomed}): ${names.join(', ')}`);
   console.log('   screenshot', await shot('sea-areas-uk.png'));
-  // one step closer: the forecasts' arrows inside their outlines (Humber's near gale in its amber area; Dogger's red area
-  // runs off the top — its own arrow is there, giving way to the Cullercoats name at the step before)
-  const zb = await ev(`(() => { const m = window.__vibeTrkView?.vm?.map || window.__vibeTrkView?.lmap; return m ? Math.round(m.getZoom() * 100) / 100 : -1; })()`);
-  await ev(`(() => { const v = ${view}; const b = [...document.querySelectorAll('.maplibregl-ctrl-zoom-in, .leaflet-control-zoom-in')].find(x => v.contains(x)); b && b.click(); })()`);
-  await sleep(2500);
-  const za = await ev(`(() => { const m = window.__vibeTrkView?.vm?.map || window.__vibeTrkView?.lmap; return m ? Math.round(m.getZoom() * 100) / 100 : -1; })()`);
-  console.log('   zoom', zb, '→', za);
-  const gale = await ev(`(() => { const e = [...document.querySelectorAll('.vtl-mk:not(.vtl-yhid):not(.vtl-clhid):not(.vtl-zhid)')].find(x => /^Sea area Humber/.test(x.getAttribute('aria-label') || '') && x.querySelector('.nvWind svg')); return e ? e.textContent.replace(/\\s+/g, ' ').trim() : ''; })()`);
-  ok(/HUMBER/i.test(gale) && /7/.test(gale), `Humber's near-gale arrow drawn inside its amber area: "${gale}"`);
-  console.log('   screenshot', await shot('sea-areas-close.png'));
-  // ★ V12 2026-11-02 (pass 2) over France / Biscay and over Norway / Skagerrak: one step out, the map dragged (a real
-  //   mouse drag, as a person pans) until the area's marker is in the middle
-  ok(await until(`${aria('/^(Loop Head to Slyne Head|Mizen Head to Valentia) sea area: near gale/')}.length === 2`, 3000), 'the Irish stretches of a ROCHES POINT TO SLYNE HEAD TO MALIN HEAD forecast at force 7: amber');
-  await ev(`(() => { const v = ${view}; const b = [...document.querySelectorAll('.maplibregl-ctrl-zoom-out, .leaflet-control-zoom-out')].find(x => v.contains(x)); b && b.click(); })()`);
-  await sleep(1500);
-  // ★★ beta95 SEA AREAS WORLDWIDE (b95-webfix): the layer makes only the areas whose box meets the padded VIEW, so the
-  //    Skagerrak's and Biscay's markers exist once the map is out again — not while it is zoomed in on Humber.
-  ok(await until(`${aria('/Inner Skagerrak sea area: gale in force/')}.length === 1`, 5000), 'Inner Skagerrak (MET Norway\'s outline): a gale — red');
-  ok(await until(`${aria('/^Biscay sea area: gale in force/')}.length === 1`, 3000), 'Biscay: a gale (storm 10) — red');
   const centreOn = async (re) => {
     for (let k = 0; k < 4; k++) {
       const r = JSON.parse(await ev(`JSON.stringify((() => { const v = ${view}; const host = v.querySelector('.maplibregl-map, .leaflet-container') || v; const hb = host.getBoundingClientRect();
@@ -231,6 +212,38 @@ try {
     }
     return true;
   };
+  // ★★ 12-15 FIT TO NAVTEX STATIONS frames EVERY station heard (the layer's own rule — 11-27 — with only the furthest 5 % left
+  //    out), and these fixtures were heard from Coruña to Odessa and Algiers to the Bothnian Bay: the fit centres on the Alps
+  //    (z 2.8), and a zoom button zooms about the centre, so two steps in put Humber off the top of the map. That framing is
+  //    right for the button (the listener asked for the stations); the check wants the UK close up, so it pans there first,
+  //    as a person would, before the step in — on Cullercoats' mast (Humber's own markers are gathered at this zoom).
+  ok(await centreOn('/^Station Cullercoats/'), 'the map panned to Cullercoats (the Humber coast)');
+  // one step closer: the forecasts' arrows inside their outlines (Humber's near gale in its amber area; Dogger's red area
+  // runs off the top — its own arrow is there, giving way to the Cullercoats name at the step before)
+  const zb = await ev(`(() => { const m = window.__vibeTrkView?.vm?.map || window.__vibeTrkView?.lmap; return m ? Math.round(m.getZoom() * 100) / 100 : -1; })()`);
+  // ★★ 12-15 CLOSE = a ZOOM LEVEL (GL ≥ 5.5, the county-scale view the arrows are laid out for), not "the fit + 2 steps": the
+  //    fit's level depends on how far apart the stations are. At GL 4.8 Humber's arrow rightly gives way to Cullercoats' name.
+  let stepsIn = 0;
+  do {
+    await ev(`(() => { const v = ${view}; const b = [...document.querySelectorAll('.maplibregl-ctrl-zoom-in, .leaflet-control-zoom-in')].find(x => v.contains(x)); b && b.click(); })()`);
+    await sleep(2500); stepsIn++;
+  } while (stepsIn < 3 && Number(await ev(`(() => { const m = window.__vibeTrkView?.vm?.map; return m ? m.getZoom() : 99; })()`)) < 5.5);
+  const za = await ev(`(() => { const m = window.__vibeTrkView?.vm?.map || window.__vibeTrkView?.lmap; return m ? Math.round(m.getZoom() * 100) / 100 : -1; })()`);
+  console.log('   zoom', zb, '→', za);
+  const gale = await ev(`(() => { const e = [...document.querySelectorAll('.vtl-mk:not(.vtl-yhid):not(.vtl-clhid):not(.vtl-zhid)')].find(x => /^Sea area Humber/.test(x.getAttribute('aria-label') || '') && x.querySelector('.nvWind svg')); return e ? e.textContent.replace(/\\s+/g, ' ').trim() : ''; })()`);
+  ok(/HUMBER/i.test(gale) && /7/.test(gale), `Humber's near-gale arrow drawn inside its amber area: "${gale}"`);
+  console.log('   screenshot', await shot('sea-areas-close.png'));
+  // ★ V12 2026-11-02 (pass 2) over France / Biscay and over Norway / Skagerrak: back out to the names' zoom, the map dragged (a real
+  //   mouse drag, as a person pans) until the area's marker is in the middle
+  ok(await until(`${aria('/^(Loop Head to Slyne Head|Mizen Head to Valentia) sea area: near gale/')}.length === 2`, 3000), 'the Irish stretches of a ROCHES POINT TO SLYNE HEAD TO MALIN HEAD forecast at force 7: amber');
+  for (let i = 0; i < stepsIn; i++) {   // ★ back out as many steps as went in (the areas near the view are made again)
+    await ev(`(() => { const v = ${view}; const b = [...document.querySelectorAll('.maplibregl-ctrl-zoom-out, .leaflet-control-zoom-out')].find(x => v.contains(x)); b && b.click(); })()`);
+    await sleep(1500);
+  }
+  // ★★ beta95 SEA AREAS WORLDWIDE (b95-webfix): the layer makes only the areas whose box meets the padded VIEW, so the
+  //    Skagerrak's and Biscay's markers exist once the map is out again — not while it is zoomed in on Humber.
+  ok(await until(`${aria('/Inner Skagerrak sea area: gale in force/')}.length === 1`, 5000), 'Inner Skagerrak (MET Norway\'s outline): a gale — red');
+  ok(await until(`${aria('/^Biscay sea area: gale in force/')}.length === 1`, 3000), 'Biscay: a gale (storm 10) — red');
   // ★ the names ON SCREEN (inside the map's box), not every marker the layer holds
   const visibleNames = async () => JSON.parse(await ev(`JSON.stringify((() => { const v = ${view}; const hb = (v.querySelector('.maplibregl-map, .leaflet-container') || v).getBoundingClientRect();
     return [...v.querySelectorAll('.vtl-mk:not(.vtl-zhid):not(.vtl-yhid)')].filter(e => { const b = e.getBoundingClientRect(); return b.width > 0 && b.left >= hb.left && b.right <= hb.right && b.top >= hb.top && b.bottom <= hb.bottom; })
