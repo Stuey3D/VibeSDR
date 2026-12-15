@@ -2531,6 +2531,16 @@
       },
       /** The aircraft on the map now (their keys) — tests. */
       keys() { return Array.from(ac.keys()); },
+      /** ★★★ 12-15 SNAP's arrival (src/mapkit/mapSnap.ts): the SAME rings a newly heard aircraft gets (bornAt — RING_MS ×
+       *  RING_REPEATS, its own tone) — never a second set: an aircraft still ringing from its arrival is left alone. */
+      ring(hex) {
+        const s = ac.get(cleanHex(hex));
+        if (!s || !s.disp || destroyed) return false;
+        const t = now();
+        if (s.bornAt && t - s.bornAt < RING_MS * RING_REPEATS) return false;
+        s.bornAt = t; kick();
+        return true;
+      },
       focus(hex) {
         const h = cleanHex(hex);
         if (!ac.has(h) || !ac.get(h).disp) return false;
