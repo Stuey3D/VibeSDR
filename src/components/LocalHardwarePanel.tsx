@@ -1129,9 +1129,12 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
                       (which switches AUTO off). Owner-only on the server, so greyed for a listener. */}
                   {isRsp && (p.radio?.rfNotch || p.radio?.dabNotch) && p.onRspAutoNotch && (() => {
                     const autoLk = ownerLk('autoNotch', !isAdmin);
+                    // ★ a pad or key reaches it too (the 24 MHz reference row's pattern): Enter flips it, the row carries the ring
+                    const on = slotIf(frontLocked || autoLk)(() => p.onRspAutoNotch?.(!p.rspAutoNotch));
                     return (
-                      <View style={[styles.toggleRow, autoLk ? { opacity: 0.45 } : null]}>
+                      <View style={[styles.toggleRow, autoLk ? { opacity: 0.45 } : null, on && kbNav && { borderColor: focusC.ring, borderWidth: 2, borderRadius: 8 }]}>
                         <Text style={styles.toggleLabel}>Automatic notches</Text>
+                        {/* nav-registered: the row above is this switch's slot (Enter toggles), ring on the row */}
                         <Switch value={!!p.rspAutoNotch} disabled={autoLk}
                           onValueChange={(v) => p.onRspAutoNotch?.(v)}
                           trackColor={{ true: K.abtn, false: '#444' }} thumbColor={p.rspAutoNotch ? K.gold : '#ccc'} />
