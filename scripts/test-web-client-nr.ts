@@ -143,7 +143,9 @@ console.log('── 5. the engine module ──');
   else {
     const g = fs.readFileSync(new URL('../web/client/src/generated/voicenrWasm.ts', import.meta.url), 'utf8');
     const C = 'android/app/src/main/cpp', V = `${C}/vibedsp`;
-    const files = ['web/wasm/voicenr_wasm.cpp', `${V}/voice_clean.cpp`, `${C}/decoders/auto_notch.cpp`, `${V}/mains_notch.cpp`, `${V}/fft.cpp`, `${V}/voice_clean.h`, `${V}/simd_internal.h`, `${V}/third_party/pffft/pffft.c`, `${C}/decoders/auto_notch.h`];
+    // ★ the build's own order (build-voicenr-wasm.sh HASH): side_nr.h joined it with G (5b602cf66) but not this list, so the
+    //   check could never pass again even on a fresh build
+    const files = ['web/wasm/voicenr_wasm.cpp', `${V}/voice_clean.cpp`, `${C}/decoders/auto_notch.cpp`, `${V}/mains_notch.cpp`, `${V}/fft.cpp`, `${V}/side_nr.h`, `${V}/voice_clean.h`, `${V}/simd_internal.h`, `${V}/third_party/pffft/pffft.c`, `${C}/decoders/auto_notch.h`];
     const h = crypto.createHash('sha256'); for (const f of files) h.update(fs.readFileSync(new URL(`../${f}`, import.meta.url)));
     ok(g.includes(`'${h.digest('hex').slice(0, 16)}'`), 'the committed engine is built from today\'s sources');
   }
