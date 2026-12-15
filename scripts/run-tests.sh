@@ -377,6 +377,12 @@ flags_for() {
     #    every write temp + rename (no .part left; the sweep removes a cut-off one), the JSON reader, the gallery's items
     #    on the card with the index off it, traversal refused, and the layout OFF = the server's flat gallery. ~1 s.
     test-handheld-card)    echo "-O2 -lpthread" ;;
+    # ★★★ 12-12 the R36S handheld's G (vibe_handheld_fmg.h) against the web's voicenr_wasm.cpp, and the shim's call site read
+    #     from source (VIBE_SHIM_PATH, as the CMake target defines it — without it the harness "did not build", 12-15)
+    test-handheld-fmg)     echo "-O2 -I $VDSP -I $KISS -Wno-unknown-attributes -DVIBE_SHIM_PATH=\"android/app/src/main/cpp/local_sdr_shim.cpp\"" ;;
+    # ★ 12-10 the Mac work group (vibe_thread.h vibeMacIqWorkgroup → AudioWorkIntervalCreate) lives in AudioToolbox — as
+    #   4b8082f0a gave the CMake target; both "did not build" in the harness on a Mac (12-15)
+    test-thread-rank)      echo "-O2 -lpthread $( [ "$(uname)" = Darwin ] && echo "-framework AudioToolbox -framework CoreFoundation")" ;;
     # ★★ V12 NDB skimmer (decoders/ndb_skimmer.h, vibe_ndb_*.h): the vote, one beacon at +10/-5 dB on both tones and A1A,
     #    -10 dB by the fold, 5 and 12 WPM, 5 min of noise, the published list (Woodley, ≈, candidates, Find NDB), the
     #    service's report and a harmonic, the gallery's card and map and a restart. ~40 s.
@@ -605,6 +611,7 @@ deps_for() {
     test-config-adsbfeed) echo "$SRC/vibeserver_config.cpp" ;;
     # ★★ The owner's Broadcast FM defaults + REMEMBER / RETURN (vibe_fm_defaults.h) and their config round trip.
     test-fm-defaults)   echo "$SRC/vibeserver_config.cpp" ;;
+    test-handheld-fmg)  echo "web/wasm/voicenr_wasm.cpp android/app/src/main/cpp/decoders/auto_notch.cpp $VDSP/mains_notch.cpp $VDSP/fft.cpp $VDSP/voice_clean.cpp" ;;
     # ★★ b101 live settings (live_settings.h / restart_target.h) now call vsconfig::toJson / effectiveFor / mdnsLabel
     #    (73dab5a09, 12-03) — they "did not build" in the b101 full run without the config source.
     test-live-settings|test-restart-target) echo "$SRC/vibeserver_config.cpp" ;;
@@ -622,7 +629,7 @@ deps_for() {
     #    its cost table — optimised, or the sweep takes minutes and the cost line means nothing.
     test-dab-ddc) echo "-O2" ;;
     # ★★ V12 §11.1 the wide-capture filter bank against the DDC (vibe_dab_bank.h) — optimised (its cost lines), and threaded.
-    test-dab-bank) echo "-O2 -pthread" ;;
+    test-dab-bank) echo "-O2 -pthread $( [ "$(uname)" = Darwin ] && echo "-framework AudioToolbox -framework CoreFoundation")" ;;   # ★ vibe_thread.h's Mac work group (12-15)
     # ★★★ A SLOW SAMPLE CLOCK (2026-11-12, a B210 4 ppm out on MTVNL 7D): the null walks to the window's front and the tracker
     #     pinned there — the lock broke up hours into a listen. The window re-centres (advanceAfterPush); the old loop must
     #     still show the fault. ~2,000 synthetic frames through the real receiver, so optimised.
@@ -767,7 +774,7 @@ cobjs_for() {
           || cc -O3 -ffp-contract=fast -c $AHF_USB_CFLAGS -o "$o" "$f" || return 1
         printf '%s ' "$o"
       done ;;
-    test-sstv-snr|test-selcal|test-vormap|test-voice-skim|test-ndb|test-ndb-suspect|test-community|test-drm|test-drm-faad|test-drm-ps-balance|test-drm-signal|test-drm-constellation|test-tone-id|test-textmodes|test-varatag|test-feld-hell|test-dxscan-fm|test-acars|test-acars-apps|test-vdl2|test-hfdl|test-avi-service|test-aircraft-share|test-rs41|test-rs41-service|test-sondes-types|test-dab-bank|test-orbcomm-slice|test-xpdr|test-maritime-combo)
+    test-sstv-snr|test-selcal|test-vormap|test-voice-skim|test-ndb|test-ndb-suspect|test-community|test-drm|test-drm-faad|test-drm-ps-balance|test-drm-signal|test-drm-constellation|test-tone-id|test-textmodes|test-varatag|test-feld-hell|test-dxscan-fm|test-acars|test-acars-apps|test-vdl2|test-hfdl|test-avi-service|test-aircraft-share|test-rs41|test-rs41-service|test-sondes-types|test-dab-bank|test-orbcomm-slice|test-xpdr|test-maritime-combo|test-handheld-fmg)
       local d="$OUT/cobj-ndb"; mkdir -p "$d"
       for f in $VDSP/third_party/pffft/pffft.c $KISS/kiss_fft.c $KISS/kiss_fftr.c; do
         local o="$d/$(basename "$f" .c).o"
