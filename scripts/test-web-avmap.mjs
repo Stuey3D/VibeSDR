@@ -133,8 +133,10 @@ try {
     // ★★★ beta96 the DATALINK's bands are TUNE rows now (MAP-SHARED.md: the TUNE chip's list), no longer [data-rng] keys
     await until(`!!${V}.querySelector('.tunePop [data-tune="av:vdl2"]')`, 8000);
     await ev(`(() => { const r = ${V}.querySelector('.tunePop [data-tune="av:vdl2"]'); if (r && r.getAttribute('aria-checked') !== 'true') r.click(); return !!r; })()`);
-    // ★★ beta96 DATALINK opens on MESSAGES (the feed, newest first) with the aircraft sort LATEST
-    ok(await until(`${V}?.querySelector('.trkList .hd .tab[aria-selected="true"]')?.dataset.tab === 'messages'`, 4000), 'DATALINK opens on the MESSAGES tab');
+    // ★★★ 12-14 (4f2f06206, Stuart) DATALINK opens on the AIRCRAFT list (was MESSAGES since beta96); MESSAGES is one tap away
+    ok(await until(`${V}?.querySelector('.trkList .hd .tab[aria-selected="true"]')?.dataset.tab === 'aircraft'`, 4000), 'DATALINK opens on the AIRCRAFT tab');
+    // ★ the MESSAGES tab is drawn once the log holds one (liveTabs' tabHave) — pressed as soon as it is there
+    ok(await until(`(() => { const t = ${V}?.querySelector('.trkList .hd .tab[data-tab="messages"]'); if (t && t.getAttribute('aria-selected') !== 'true') t.click(); return t?.getAttribute('aria-selected') === 'true'; })()`, 45000), '…its MESSAGES tab');
     ok(await until(`[...${V}.querySelectorAll('.trkRow.trkMsg')].length >= 3`, 45000), `MESSAGES: the feed (${await ev(`${V}.querySelectorAll('.trkRow.trkMsg').length`)} messages)`);
     { const ts = JSON.parse(await ev(`JSON.stringify([...${V}.querySelectorAll('.trkRow.trkMsg .ag')].map(e => e.textContent))`) || '[]');
       ok(ts.every((t, i) => i === 0 || t <= ts[i - 1]), `MESSAGES newest first (${ts.slice(0, 5).join(' ')})`); }
@@ -288,7 +290,8 @@ try {
        `aircraft.json says the server's HFDL rate while the decoder runs (${await ev(`fetch('/vibeserver/aircraft.json', { cache: 'no-store' }).then(r => r.json()).then(j => JSON.stringify(j.hfdlRate))`)})`);
     ok(await until(`/HFDL\\s*0\\/min/.test(${V}.querySelector('.mDock[data-dock="rate"]')?.textContent || '')`, 10000),
        `the RATE chip, top right: HFDL 0/min (${await ev(`${V}.querySelector('.mDock[data-dock="rate"]')?.textContent`)})`);
-    ok(await ev(`${V}.querySelector('.trkList .hd .tab[aria-selected="true"]')?.dataset.tab`) === 'messages', '…on MESSAGES');
+    // ★★★ 12-14 (4f2f06206, Stuart) HFDL's map opens on AIRCRAFT too (was MESSAGES)
+    ok(await ev(`${V}.querySelector('.trkList .hd .tab[aria-selected="true"]')?.dataset.tab`) === 'aircraft', '…on AIRCRAFT');
     await ev(`${V}.querySelector('.trkList .hd .tab[data-tab="aircraft"]').click()`);
     // ★★ tap an aircraft → MESSAGES filtered to it
     await until(`[...${V}.querySelectorAll('.trkRow')].some(r => r.dataset.key === 'a:4CA97B')`, 8000);
