@@ -2225,6 +2225,9 @@
         if (h !== popupHtml) setCard(h);
       }
       cameraStep(false);
+      /* ★ 12-15 new data is looked at on the next frame: a loop asleep until the fastest aircraft's next half pixel (up to
+       *  2 s) would otherwise hold a glyph re-picked by data that arrived later (type → glider) — test-web-ac-icons, 1 in 2 */
+      if (waitT) { clearTimeout(waitT); waitT = 0; }
       kick();
     }
 
