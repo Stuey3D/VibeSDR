@@ -247,7 +247,7 @@ const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function Nat
 
   // ── THE BRIDGE ──
   const [area, setArea] = useState<CardArea>({ t: 10, r: 10, b: 10, l: 10 });
-  const [foot, setFoot] = useState({ w: 0, h: 0 });
+  const [foot, setFoot] = useState({ w: 0, h: 0, x: 0 });
   useImperativeHandle(ref, () => ({
     call: (fn: string, ...a: unknown[]) => {
       const v = view.current;
@@ -263,7 +263,7 @@ const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function Nat
         case '__cardsKey': if (a[0]) pr.current.onMessage({ t: 'legend', items: legendFromHtml(hfdlLegendHtml()) }); return;
         case '__credits': void mapRef.current?.showAttribution().catch(() => {}); return;
         case '__cardsArea': setArea({ t: Math.max(0, Number(a[0]) || 0), r: Math.max(0, Number(a[1]) || 0), b: Math.max(0, Number(a[2]) || 0), l: Math.max(0, Number(a[3]) || 0) }); return;
-        case '__amListWH': setFoot({ w: Math.max(0, Number(a[0]) || 0), h: Math.max(0, Number(a[1]) || 0) }); fit.footprint(Number(a[0]) || 0, Number(a[1]) || 0); return;
+        case '__amListWH': setFoot({ w: Math.max(0, Number(a[0]) || 0), h: Math.max(0, Number(a[1]) || 0), x: Math.max(0, Number(a[2]) || 0) }); fit.footprint(Number(a[0]) || 0, Number(a[1]) || 0); return;
         case '__pageFocus': {
           const k = String(a[0] ?? ''), x = acNow.current.find((q) => q.key === k);
           if (!x) return;
@@ -309,7 +309,12 @@ const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function Nat
   if (!style) return <View style={StyleSheet.absoluteFill} />;
   const ins = p.insets;
   // ★ the pill: the foot of the map, above the LIST when it is open (the page's body.amL), clear of the zoom stack (right 52)
-  const pillBottom = foot.h > 0 ? foot.h + 18 : Math.max(10, ins.bottom);
+  //   ★★ 12-15 (Stuart, Mac): on a wide map the LIST is a COLUMN down the left, its footprint nearly the map's height — lifting
+  //   the pill over it put it mid-screen. A column (taller than half the map) moves the pill RIGHT of it instead, kept at the
+  //   foot, centred in the map that is left; only a drawer across the foot lifts it.
+  const listCol = foot.h > 0 && size.current.h > 0 && foot.h > size.current.h * 0.5;
+  const pillBottom = foot.h > 0 && !listCol ? foot.h + 18 : Math.max(10, ins.bottom);
+  const pillLeft = listCol ? Math.max(10 + ins.left, foot.x + 10) : Math.max(10, ins.left);
   const ringR = rings ? 13 + rings.ph * 26 : 0, ringO = rings ? 0.8 * (1 - rings.ph) : 0;
   return (
     <View style={StyleSheet.absoluteFill} onLayout={(e) => { size.current = { w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height }; if (view.current) { view.current.w = size.current.w; view.current.h = size.current.h; } }}>
@@ -344,7 +349,7 @@ const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function Nat
       {card && <PopCardView card={card.card} at={cardAt} area={area} w={size.current.w} h={size.current.h} onClose={() => setSel(null)}
         theme={{ bg: 'rgba(9,6,2,0.94)', border: ink(0.30) }} />}
       {latest && (
-        <View pointerEvents="box-none" style={[st.pill, { bottom: pillBottom, left: Math.max(10, ins.left), right: 52 + ins.right }]}>
+        <View pointerEvents="box-none" style={[st.pill, { bottom: pillBottom, left: pillLeft, right: 52 + ins.right }]}>
           <Pressable onPress={tapPill} accessibilityRole="button" accessibilityLabel={`Latest flight ${latest.cs}${latest.gs ? ' via ' + latest.gs : ''}, ${hfdlAge(latest.t, Date.now())}. Show it`}
             style={[st.pillIn, { borderColor: ink(0.30) }]}>
             <Text style={[st.tf, { color: ink(1) }]}>{latest.cs}</Text>
