@@ -454,7 +454,6 @@ function dabMarkSvg(plus: boolean): string {
     + `<path class="dp" d="${DAB_MARK_D}" clip-path="url(#dabPl)"/></svg>`;
 }
 
-
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 // ★ NO FM-DX. It briefly sat next to WFM, widening the channel filter to recover RDS subcarrier
@@ -1712,7 +1711,6 @@ async function sendAdminUnlock(pw: string) {
     showPill(`Could not reach the server to unlock: ${(e as Error).message}`, 4000);
   }
 }
-
 
 /** ★★★ ONE ID PER VISIT, NOT PER PAGE LOAD.
  *
@@ -5070,7 +5068,6 @@ function drawScale() {
   }
 }
 
-
 // ── Band-plan strip ──────────────────────────────────────────────────────────
 // The coloured bar above the ticker: which bands the current span crosses. The
 // app draws the same thing (WaterfallView BAND_H) — without it the spectrum is
@@ -5513,12 +5510,10 @@ function applyVtsScroll(isLive: boolean) {
   }
 }
 
-
 function vtsHoldFor(ms: number) {
   if (vtsHideTimer) clearTimeout(vtsHideTimer);
   vtsHideTimer = setTimeout(() => { vtsHideTimer = null; updateVts(); }, ms);
 }
-
 
 /** ★★★ ONE TRANSIENT SLOT IN THE VTS, not a new popup per thing we want to say.
  *
@@ -8647,9 +8642,7 @@ async function showSplashRadios(): Promise<void> {
 
   host.innerHTML = radios.map((r, i) => {
     const st = live[i];
-    const listeners = Number(st?.listeners) || 0;
     const max = Number(st?.maxUsers) || Number(r.users) || 1;
-    const down = !st;
     // ★ Text and reachability both from radioCardState — see the note on it.
     // ★★★ BOTH VALUES FROM ONE PLACE. This took `state` from radioCardState and then computed
     //     `full` ITSELF for the clickability — two definitions of "is this radio available", and
@@ -10536,20 +10529,6 @@ function dabLocalTime(utc: string, ltoHalfHours: number): string {
   return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}:${String(s || 0).padStart(2, '0')}`;
 }
 
-function dabTxText(t: NonNullable<DabState['tii']>[number]): string {
-  const code = `${t.main.toString(16).toUpperCase().padStart(2, '0')}/${t.sub.toString(16).toUpperCase().padStart(2, '0')}`;
-  /* ★ 01/05 is the generic code many small-scale DAB operators leave in place rather than the one
-   *  they were licensed (Stuart, 2026-09-07, having read up on it) — so an unmatched 01/05 is
-   *  named as that, not left looking like an unknown site. */
-  /* ★ ≈ = resolved from a shared Sub Id by the directory; "one of several" = a candidate with no directory
-   *  to choose by (vibe_dab_tii.h, 2026-11-04). Same words as the app. */
-  const name = t.site ? (t.c === 1 ? '≈ ' : '') + escapeHtml(t.site) + (t.area && t.area !== t.site ? ` (${escapeHtml(t.area)})` : '') + (t.ambiguous ? ' ?' : '')
-             : t.c === 2 ? `${code} · one of several on a shared Sub Id`
-             : (t.main === 1 && t.sub === 5 ? `${code} · generic small-scale code, not set by the operator` : code);
-  const dist = t.km !== undefined && t.km >= 0 ? ` · ${(t.km * 0.621371).toFixed(t.km < 16 ? 1 : 0)} mi (${t.km.toFixed(t.km < 10 ? 1 : 0)} km)` : '';
-  const specs = t.site ? escapeHtml(dabTxSpecsTail(t)) : '';
-  return `${name}${dist}${specs} · ${t.db.toFixed(0)} dB${t.site ? ` <span style="opacity:.5">${code}</span>` : ''}`;
-}
 /** The same in two parts: the text that scrolls (stable) and the level that changes every block. */
 function dabTxParts(t: NonNullable<DabState['tii']>[number]): { text: string; level: string } {
   const code = `${t.main.toString(16).toUpperCase().padStart(2, '0')}/${t.sub.toString(16).toUpperCase().padStart(2, '0')}`;
@@ -11117,7 +11096,6 @@ function adsbChromePark() {
 
 /** ★★★ b101 the RTL DAB AGC's last readout (onDabAgc) and when it came — the SIGNAL pane's "AGC" row. */
 let dabAgcRd: DabAgcReadout | null = null, dabAgcAt = 0;
-
 
 /* ★★★ beta96 THE SHARED TUNER ON EVERY FULL-SCREEN MAP (Stuart 11-26, "big issue" — Listen-Amateur-VLD's SHIPPING MAP on a
  *  shared dial covered the controls bar: no shared-tuner state, no CHAT). Whichever track map is open (the AIR & SEA map in
@@ -14048,8 +14026,6 @@ function wholeRadioLock(on: boolean, who: 'DAB' | 'ADS-B' | 'NDB') {
   }
 }
 
-
-
 /** ★★★ ONE PLACE THAT KNOWS WHAT "MUTED" LOOKS LIKE.
  *
  *  Mute was set in four places — the MUTE button, the `m` shortcut, and the two media-session
@@ -16431,7 +16407,6 @@ async function attachBookmarkLogo(row: HTMLElement, name: string, itu?: string, 
   row.insertBefore(img, row.firstChild);
 }
 
-
 // ── Panels ───────────────────────────────────────────────────────────────────
 // Centred pop-ups, one at a time. Click-outside and Escape close them — a modal
 // you can only dismiss with its own CLOSE button is a modal that traps people.
@@ -16601,8 +16576,6 @@ let spotModes: string[] = ['FT8', 'FT4'];
  *  callsign" until a call is read; EXPAND reads their text; the waterfall marks them). null = none yet / an older server:
  *  the box is exactly what it was. Cleared when Band stops. */
 let bandSkim: BandSkim | null = null;
-/** The band skimmer's box is the one showing (its rows, EXPLAIN, the marks follow it). */
-function bandSkimShown(): boolean { return bandSpots && $('decBox').classList.contains('open') && $('spotList').classList.contains('on'); }
 function bandSkimReceived(sk: BandSkim) {
   if (!bandSpots) return;
   bandSkim = sk;
@@ -16836,7 +16809,6 @@ function bandSpotsStep(dir: number) {
   bandSpotsGo(b);
 }
 
-
 // Spot filters — the app's sf-mode / sf-band / sf-age cyclers.
 /* ★ V12: the mode filter cycles the modes THIS server decodes (vibeserver.json spotModes — FT8 and FT4 on an older one). */
 let SF_MODES = ['ALL', 'FT8', 'FT4'];
@@ -16846,7 +16818,6 @@ const SF_AGES: Array<{ label: string; minutes: number }> = [
   { label: '30m', minutes: 30 }, { label: '1h', minutes: 60 },
 ];
 let sfMode = 0, sfBand = 0, sfAge = 0;
-
 
 /** Spots after the header filters. */
 function filteredSpots(): Spot[] {
@@ -18763,7 +18734,6 @@ function initDecoders(host: string, auth: AuthState) {
   $('sfMap').onclick = openSpotsMap;   // ★ the same map, from the spots box's header (syncSpotsMapKey)
   initGallery();   // ★★ V12: the GALLERY key in this menu — see initGallery
   initDxLog();     // ★★★ V12: the DX LOG key beside it — see initDxLog
-
 
   // Output box chrome.
   initSpotFilters();
@@ -20947,8 +20917,6 @@ async function amateurTabAprs(win: string): Promise<void> {
 function openSpotsMap() { openDigiModesMap({ layer: 'spots' }); }
 setDigiModesMapOpener(openDigiModesMapImpl);
 (window as any).__vibeOpenDigiMap = openDigiModesMapImpl;   // ★ b97 for the drivers (scripts/test-web-digimap-cards.mjs), as __vibeOpenAirSeaViewer
-
-
 
 interface NearStation {
   name: string; frequency: number; flag?: string;
@@ -23261,11 +23229,6 @@ function dragEdge(edge: 'low' | 'high') {
   autoOffForDrag();                     // ★★ V12 any other drag is a manual override
 }
 
-function fmtHz(hz: number): string {
-  const a = Math.abs(hz);
-  return a >= 1000 ? `${(a / 1000).toFixed(a >= 100_000 ? 0 : 1)}k` : `${Math.round(a)}`;
-}
-
 /** ★ b102 (Stuart 12-05: "the sliders need a H for Hz as right now 300 looks higher than 3.7") — the unit on both edges,
  *  as the app's ModeSelector already shows ("+300 Hz" / "+3.4 kHz"). */
 function edgeLabel(hz: number): string {
@@ -23392,7 +23355,6 @@ function initBw() {
 
   syncBw();
 }
-
 
 /** The step ladder is band-aware — the app switches to VHF steps above 30 MHz,
  *  where 10 Hz is uselessly small for broadcast FM and repeaters. */
@@ -24564,7 +24526,6 @@ function initAhfControls() {
   segment('ahfThreshSeg', 'th', (th) => ahfSend({ thresh: th }), 'ahf_thresh');
 }
 
-
 // ── Airspy R2 / Mini ─────────────────────────────────────────────────────────
 // ★★★ THE PRESET CURVE IS THE MAIN GAIN SLIDER, not a control in here. Airspy's own recommended
 //     way to run this radio is one knob (0-21) against a chosen curve; the three stages below are
@@ -24902,7 +24863,6 @@ function initHrfControls() {
     applyHrfGainCap();
   };
 }
-
 
 function applyRadioCaps(caps: import('./spectrum').RadioCaps | null) {
   ifMenuDriver = String(caps?.driver ?? '');
@@ -25454,7 +25414,6 @@ function applyRspLock() {
 }
 
 function renderRspVals() {
-  const n = radioCaps?.lnaStates ?? 10;
   // Slider position is GAIN; the hardware wants a STATE, which counts the other way.
   const lnaMax = (rspLnaN ?? radioCaps?.lnaStates ?? 10) - 1;
   const pos = Number($<HTMLInputElement>('rspLna').value);

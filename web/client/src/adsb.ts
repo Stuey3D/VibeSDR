@@ -14,7 +14,6 @@
 import type { AdsbAircraft, AdsbReport } from './spectrum';
 import { dataUrl } from './origin';
 
-
 export type LatLon = { lat: number; lon: number };
 
 const D2R = Math.PI / 180;
@@ -27,9 +26,6 @@ export function rangeBearing(rx: LatLon, lat: number, lon: number): { nm: number
   return { nm, brg: (Math.atan2(y, x) / D2R + 360) % 360 };
 }
 
-function esc(v: unknown): string {
-  return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
-}
 function num(v: unknown): number | null { const n = Number(v); return v == null || v === '' || !isFinite(n) ? null : n; }
 export function cleanFlight(v: unknown): string { return String(v ?? '').replace(/[^A-Za-z0-9 -]/g, '').trim().slice(0, 10); }
 export function cleanHex(v: unknown): string { return String(v ?? '').replace(/[^~0-9A-Fa-f]/g, '').slice(0, 7).toLowerCase(); }
@@ -101,7 +97,6 @@ export function adsbStatus(r: AdsbReport | null): string {
  *  furthest flight chip to just the header of the aircraft list, and with that we can add a newest flight detected,
  *  and furthest tracked chips too"). FURTHEST is adsbFurthest; these are the other two. Tap = show it on the map. */
 
-
 /** ★★★ THE CAPTURE WARNING (Stuart, 2026-10-24) — the server counts the samples its ADS-B decoder RECEIVES against
  *  what the rate promises (vibe_adsb_capture.h CaptureMeter: the dongle/USB and the server's own IQ queue, not the
  *  decoder's own lag). Under 97 % the receiver is dropping samples, and replies are cut in half — the Pi 2 at 3.2 MS/s
@@ -113,8 +108,6 @@ export function adsbCaptureWarning(r: AdsbReport | null): { short: string; rest:
   if (c == null || c < 0 || c >= ADSB_CAPTURE_WARN_PCT) return null;
   return { short: `capture ${Math.round(c)} %`, rest: ' — the receiver is dropping samples (its USB bus or this server cannot keep up)' };
 }
-
-
 
 /** ★ The live list's rows. Each is a button to the highlight (role) and to Tab (tabindex): tapped, clicked
  *  or entered, it shows that aircraft on the map (AdsbMap.focus). */
@@ -134,7 +127,6 @@ export function adsbImageBase(): string {
   const m = /^\/r\/[^/?#]+/.exec(location.pathname);
   return dataUrl(location.origin + (m ? m[0] : '') + '/adsb/');   // ★ beta93: direct when the page was proxied (origin.ts)
 }
-
 
 /* ══ THE MAP ══════════════════════════════════════════════════════════════════════════════════════
  * ★★★ beta96 RETIRED: ADS-B mode's map is the AIR & SEA map's ADS-B-live state (docs/v12/ONE-MAP.md stage 4). The view

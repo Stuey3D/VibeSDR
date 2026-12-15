@@ -1871,7 +1871,6 @@ export class Waterfall {
     if (this.rfCenterHz == null) return;
     const x = this.hzToX(this.rfCenterHz, W);
     if (x < 0 || x > W) return;
-    const dpr = renderDpr();
 
     ctx.save();
     ctx.strokeStyle = 'rgba(120,200,255,0.75)';

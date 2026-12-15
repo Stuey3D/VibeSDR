@@ -582,10 +582,6 @@ export function tefLocksChanged() {
   }
 }
 
-function fmtFreq(hz: number): { v: string; u: string } {
-  if (hz >= 30e6) return { v: (hz / 1e6).toFixed(hz % 1e5 ? 2 : 1), u: 'MHz' };
-  return { v: String(Math.round(hz / 1e3)), u: 'kHz' };
-}
 function piHex(pi: number) { return pi >= 0 ? pi.toString(16).toUpperCase().padStart(4, '0') : '—'; }
 function sText(db: number): string {
   if (!Number.isFinite(db)) return 'S—';

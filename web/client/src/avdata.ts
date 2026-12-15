@@ -11,10 +11,6 @@
 import { avAppsText, avRateText, avCard, avGainText, avIcon, avKey, type AvReport, type AvAircraft } from '../../../src/services/aviation';
 export { avCard, avIcon, avKey };
 
-function esc(s: unknown): string {
-  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
-}
-
 export function avStatus(r: AvReport | null): string {
   if (!r) return 'taking the receiver to the aircraft datalink…';
   return `${r.bandName} ${(r.hz / 1e6).toFixed(4).replace(/0+$/, '')} MHz · ${r.aircraft.length} aircraft · ${r.msgs} message${r.msgs === 1 ? '' : 's'}${avRateText(r)}`
