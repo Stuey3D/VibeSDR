@@ -1119,7 +1119,7 @@ function ControlCustomisationPane({
           onPick={(v: Textures) => set({ textures: v })}
           note={`${TEXTURES_NOTE}\nAuto · ${texturesAuto === 'high' ? 'High' : 'Standard'} on this device`} />
       )}
-      {/* ★★ NATIVE MAPS (12-14): the AIR & SEA map on the device's own map renderer, or the web map as before. Not on a
+      {/* ★★ NATIVE MAPS (12-14): the AIR & SEA map (12-15: and every track map — APRS, DSC, ISM) on the device's own map renderer, or the web map as before. Not on a
           TV (the native map is not in the TV app). */}
       {!IS_TV && (
         <SelectorRow label="NATIVE MAPS" choices={NATIVE_MAPS_CHOICES} value={fp.nativeMaps}
