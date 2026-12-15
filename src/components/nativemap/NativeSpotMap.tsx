@@ -21,6 +21,7 @@ import { PixelRatio, Platform, StyleSheet, Text, View } from 'react-native';
 import { Camera, Images, Map as MLMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
 import { Src, Lyr } from './mlSource';
 import { probeRender } from '../../mapkit/mapProbe';
+import { useMapAway } from './useMapAway';
 import { nightRing } from '../../mapkit/nativeMapStyle';
 import { EMPTY_FC, fcSig, mppOf, project, rxFeature, rxSvg, type View as MapView } from '../../mapkit/airSeaFeatures';
 import { frameVerdict, onMapWords, type TierParams } from '../../mapkit/mapTier';
@@ -113,9 +114,12 @@ const NativeSpotMap = forwardRef<NativeSpotHandle, NativeSpotProps>(function Nat
    *  (and MapLibre re-clustered them all) 2.5×/s. Spots land in 15 s FT8/FT4 bursts: one pass per 2 s shows a new spot just as
    *  soon to the eye, and none runs while the camera moves (the Air & Sea lesson) — it waits for the camera to settle. */
   const camMoveAt = useRef(0);
+  const awayStale = useRef(false);
+  const away = useMapAway((a) => { if (!a && awayStale.current) { awayStale.current = false; setStoreV(store.current.v); } });
   const bump = () => {
     if (bumpT.current) return;
-    const go = () => { if (Date.now() - camMoveAt.current < 350) { bumpT.current = setTimeout(go, 400); return; } bumpT.current = null; setStoreV(store.current.v); };
+    // ★★ 12-15 nor while the app is in the background (MapLibre draws nothing there): the pass runs on the way back
+    const go = () => { if (Date.now() - camMoveAt.current < 350) { bumpT.current = setTimeout(go, 400); return; } bumpT.current = null; if (away.current) { awayStale.current = true; return; } setStoreV(store.current.v); };
     bumpT.current = setTimeout(go, 2000);
   };
   useEffect(() => () => { if (bumpT.current) clearTimeout(bumpT.current); }, []);

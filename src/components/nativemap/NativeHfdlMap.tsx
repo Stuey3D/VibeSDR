@@ -19,6 +19,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Camera, Images, Map as MLMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
 import { Src, Lyr } from './mlSource';
 import { probeRender } from '../../mapkit/mapProbe';
+import { useMapAway } from './useMapAway';
 import { nightRing } from '../../mapkit/nativeMapStyle';
 import { EMPTY_FC, fcSig, mppOf, project, rxFeature, rxSvg, type View as MapView } from '../../mapkit/airSeaFeatures';
 import { frameVerdict, onMapWords, type TierParams } from '../../mapkit/mapTier';
@@ -175,12 +176,15 @@ const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function Nat
     return { type: 'FeatureCollection', features: f } as GeoJSON.FeatureCollection;
   }, [latest?.key, latest?.gsid, ac, gs]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [breath, setBreath] = useState(0);
+  // ★★ 12-15 the glow's 10 Hz breath stops while the app is in the background (MapLibre draws nothing there)
+  const [awayV, setAwayV] = useState(0);
+  const away = useMapAway(() => setAwayV((x) => x + 1));
   useEffect(() => {
-    if (!p.tier.animate || !glowFc.features.length) { setBreath(0); return; }
+    if (!p.tier.animate || !glowFc.features.length || away.current) { setBreath(0); return; }
     const t0 = Date.now();
     const iv = setInterval(() => setBreath(0.5 - 0.5 * Math.cos(((Date.now() - t0) / 1200) * 2 * Math.PI)), 100);
     return () => clearInterval(iv);
-  }, [p.tier.animate, glowFc.features.length > 0]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [p.tier.animate, glowFc.features.length > 0, awayV]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [rings, setRings] = useState<{ fc: GeoJSON.FeatureCollection; ph: number } | null>(null);
   const ringIv = useRef<ReturnType<typeof setInterval> | null>(null);
   const startRings = (acKey: string, gsid: string | null) => {

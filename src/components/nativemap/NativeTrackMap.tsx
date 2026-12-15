@@ -23,6 +23,7 @@ import { PixelRatio, Platform, Pressable, ScrollView, StyleSheet, Text, View } f
 import { Camera, Images, Map as MLMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
 import { Src, Lyr } from './mlSource';
 import { probeRender } from '../../mapkit/mapProbe';
+import { useMapAway } from './useMapAway';
 import type { TrackItem } from '../../services/tracks';
 import type { AdsbMapPrefs } from '../../services/adsbTypes';
 import { nightRing, prepareNativeStyle } from '../../mapkit/nativeMapStyle';
@@ -380,6 +381,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
   const itemsAt = useRef(0);   // ★ when the data last changed (the clock's "something new to draw")
   useEffect(() => { itemsAt.current = Date.now(); if (lastBuildAt.current === 0) build(); }, [build, p.items]);   // the first data at once; then the clock
   useEffect(() => { build(); }, [build, sel, p.ndb]);
+  const away = useMapAway((a) => { if (!a) build(); });
   useEffect(() => {
     /* ★★★ 12-14 THE RATE FOLLOWS THE ZOOM (Stuart's Mac, after the send-only-changes pass: "still peaking up but not as
      *  much … a bit more bursty"). Zoomed out (below 6) an aircraft takes minutes to cross a pixel, yet with 400 of them
@@ -397,6 +399,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
        *  pan the less power it's using", ~4 W; the app reached 9 W). The aircraft are map features: the GPU carries them
        *  with the pan and the zoom; the move's end builds at once (onRegion done). 400 ms of quiet = still moving. */
       if (movingAt.current && Date.now() - movingAt.current < 400) return;
+      if (away.current) return;   // ★★ 12-15 the app in the background: nothing drawn, nothing built (one build on the way back)
       if (Date.now() < snapFlyUntil.current) return;   // ★★★ 12-15 a SNAP flight: nothing is rebuilt until it lands
       if ((view.current?.zoom ?? 3) < 8 && Date.now() - lastBuildAt.current < 950) return;
       /* ★★ 12-14 NOTHING NEW AND NOTHING THAT COULD BE SEEN TO MOVE = NO BUILD (Stuart, world view: VibeSDR "bouncing between

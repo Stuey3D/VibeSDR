@@ -85,7 +85,7 @@ function meshAm(n: number): any {
 // ── one scenario ──
 interface Res { name: string; probe: Probe; jsMs: number; allocMB: number; mapComp: number }
 type HostMode = 'inline' | 'stable';
-async function run(name: string, mk: (host: HostMode) => { el: () => React.ReactElement; tick?: (tMs: number) => void; step?: (sim: number) => void; dataMs: number; zoom: number; select?: (p: Probe) => void }, host: HostMode, extraHz: number): Promise<Res> {
+async function run(name: string, mk: (host: HostMode) => { el: () => React.ReactElement; tick?: (tMs: number) => void; step?: (sim: number) => void; dataMs: number; zoom: number; select?: (p: Probe) => void }, host: HostMode, extraHz: number, bg = false): Promise<Res> {
   (globalThis as any).__mlProbe = newProbe();
   const sc = mk(host);
   let setTick: (x: number) => void = () => {};
@@ -120,13 +120,15 @@ async function run(name: string, mk: (host: HostMode) => { el: () => React.React
   };
   simulate(10_000); if (process.env.MB_DEBUG) console.log("warm", JSON.stringify(P().sends), P().imagesN, P().rasters);
   (globalThis as any).__mlProbe = Object.assign(newProbe(), { mapProps: P().mapProps });
+  if (bg) act(() => (globalThis as any).__setAppState('background'));   // --bg: the measured minute with the app in the background
   (globalThis as any).__mapComp = 0;
   const a0 = v8.getHeapStatistics().total_allocated_bytes, t0 = hr();
   simulate(60_000);
   const jsMs = hr() - t0, allocMB = (v8.getHeapStatistics().total_allocated_bytes - a0) / 1e6;
   const probe = P();
+  if (bg) act(() => (globalThis as any).__setAppState('active'));
   act(() => r.unmount());
-  return { name: `${name} [${host}${extraHz ? ' +host' + extraHz : ''}]`, probe, jsMs, allocMB, mapComp: probe.mapRenders };
+  return { name: `${name} [${host}${extraHz ? ' +host' + extraHz : ''}${bg ? ' background' : ''}]`, probe, jsMs, allocMB, mapComp: probe.mapRenders };
 }
 
 const noop = () => {};
@@ -240,7 +242,7 @@ function fmt(r: Res): string {
   const names = args.filter((a) => !a.startsWith('--'));
   for (const n of names.length ? names : Object.keys(SCEN)) {
     if (!SCEN[n]) { console.log('unknown scenario ' + n); continue; }
-    for (const h of hosts) for (const x of extras) console.log(fmt(await run(n, SCEN[n], h, x)));
+    for (const h of hosts) for (const x of extras) console.log(fmt(await run(n, SCEN[n], h, x, args.includes('--bg'))));
   }
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
