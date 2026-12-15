@@ -150,7 +150,8 @@ static void testCache() {
     // the schedule runs out (the 15th's file is a 404 here): one request a day per station at most, then a miss
     const int g0 = gets;
     ck(!sc.current(rx, kDay14 + 26 * H, p, next, &fetched) && fetched && sc.kindOf(rx) == "miss", "past the schedule, no next file → miss");
-    ck(gets - g0 == 2, "…today's and the neighbouring day's file asked (2 requests, " + std::to_string(gets - g0) + ")");
+    // ★ 12-14 + the broadcaster's SI.xml, once (a miss looks for the station's tagline; this fake has none to give)
+    ck(gets - g0 == 3, "…today's and the neighbouring day's file asked + SI.xml once for a tagline (3 requests, " + std::to_string(gets - g0) + ")");
     ck(next == kDay14 + 27 * H, "★ a miss is remembered for an hour");
     ck(!sc.current(rx, kDay14 + 26 * H + 30 * M, p, next, &fetched) && !fetched, "…not asked again inside it");
 
@@ -194,6 +195,45 @@ static void testCache() {
     ck(sc.current(edge, kDay14 + H - 5000, p, next, &fetched) && next == kDay14 + H - 5000 + 30000, "a programme ending in 5 s → next look in 30 s (floor)");
 }
 
+// ★★ 12-14 THE TAGLINE (Bauer publishes SI.xml only — no PI files, no RadioVIS): a trimmed copy of the real
+//    https://listenapi.planetradio.co.uk/radiodns/spi/3.1/SI.xml (KISS + KISS DANCE, with its <serviceProvider> block).
+static void testTaglines() {
+    const std::string si = readFile("test/fixtures/radiodns-spi/bauer-SI-trimmed.xml");
+    ck(!si.empty(), "Bauer SI fixture read");
+    ck(vsradiospi::bearerFromPath("dab/ce1/c181/c5c0/0") == "dab:ce1.c181.c5c0.0", "bearer from a DAB path");
+    ck(vsradiospi::bearerFromPath("fm/ce1/c474/10490") == "fm:ce1.c474.10490", "bearer from an FM path");
+    ck(vsradiospi::bearerFromPath("dab").empty(), "no bearer from a bad path");
+    const auto t = vsradiospi::parseTaglines(si);
+    ck(t.count("dab:ce1.c181.c5c0.0") && t.at("dab:ce1.c181.c5c0.0") == "The best vibes + energy.", "KISS on 11D: its tagline");
+    ck(t.count("dab:ce1.c185.c483.0") && t.at("dab:ce1.c185.c483.0") == "The best vibes + energy.", "KISS's other bearer: the same tagline");
+    ck(t.count("dab:ce1.c183.cdf3.0") && t.at("dab:ce1.c183.cdf3.0") == "Non-Stop Dance From KISS", "KISS DANCE: its own, not KISS's");
+    ck(!t.count("dab:ce1.c181.c4cd.0"), "a station not in the file: nothing");
+    ck(vsradiospi::parseTaglines(std::string(vsradiospi::kMaxSi + 1, ' ')).empty(), "an oversize SI.xml (> 4 MB): nothing");
+    { std::string big = si; big.insert(big.find("<services>"), std::string(vsradiospi::kMaxDoc, ' '));
+      ck(vsradiospi::parseTaglines(big).count("dab:ce1.c181.c5c0.0"), "★ a big broadcaster's SI.xml (> 512 KB) still read"); }
+
+    int siAsks = 0, piAsks = 0;
+    vsradiospi::Schedules sc(
+        [&](const std::string& url) {
+            vsradiospi::Fetched f;
+            if (url.find("SI.xml") != std::string::npos) { siAsks++; f.status = 200; f.body = si; }
+            else { piAsks++; f.status = 200; f.body = "<?xml version=\"1.0\"?><epg><schedule></schedule></epg>"; }   // Bauer's "PI": no programmes
+            return f;
+        },
+        [](const std::string&, bool& transient) { transient = false; return std::string("https://listenapi.planetradio.co.uk"); });
+    vsradiospi::Programme p; int64_t next = 0; bool fetched = false;
+    const std::string kiss = "0.c5c0.c181.ce1.dab.radiodns.org";
+    ck(sc.current(kiss, kDay14 + 23 * H, p, next, &fetched) && p.tagline && p.text == "The best vibes + energy." && p.img.empty(),
+       "no schedule: KISS shows its tagline (no image)");
+    ck(siAsks == 1, "SI.xml asked once");
+    const std::string dance = "0.cdf3.c183.ce1.dab.radiodns.org";   // scids.SId.EId.gcc
+    ck(sc.current(dance, kDay14 + 23 * H, p, next, &fetched) && p.text == "Non-Stop Dance From KISS", "a second Bauer station: its tagline");
+    ck(siAsks == 1, "…from the SAME SI.xml (one per broadcaster, a day)");
+    ck(!sc.current("0.c4cd.c181.ce1.dab.radiodns.org", kDay14 + 23 * H, p, next, &fetched), "a station with neither: nothing shown");
+    ck(sc.current(kiss, kDay14 + 23 * H + 10 * M, p, next, &fetched) && !fetched && p.tagline, "inside the hour: from the cache, no request");
+    (void)piAsks;
+}
+
 int main() {
     if (readFile(kFixture).empty()) { std::printf("fixture %s missing — run from the repo root\n", kFixture); return 3; }
     testTimes();
@@ -201,6 +241,7 @@ int main() {
     testParse();
     testImages();
     testCache();
+    testTaglines();
     std::printf("\n%d passed, %d failed\n", passes, fails);
     return fails ? 1 : 0;
 }

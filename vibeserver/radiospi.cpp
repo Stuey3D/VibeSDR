@@ -358,7 +358,85 @@ Schedules::Entry Schedules::fetch(const std::string& fqdn, int64_t now) {
     std::stable_sort(list.begin(), list.end(), [](const Programme& a, const Programme& b) { return a.startMs < b.startMs; });
     if (progAt(list, now)) { Entry e; e.kind = Hit; e.atMs = now; e.list = std::move(list); return e; }
     if (hardFail && !anyOk) return fail();
+    miss.tagline = taglineFor(base, path, now);   // ★★ 12-14 no schedule: the station's tagline, if its SI.xml has one
+    if (!miss.tagline.empty()) std::fprintf(stderr, "[radiospi] %s: no schedule — tagline \"%s\"\n", fqdn.c_str(), miss.tagline.c_str());
     return miss;   // 404 / 401 / empty: none published
+}
+
+std::string bearerFromPath(const std::string& path) {
+    const size_t k = path.find('/');
+    if (k == std::string::npos || k == 0 || k + 1 >= path.size()) return {};
+    std::string rest = path.substr(k + 1);
+    for (char& c : rest) if (c == '/') c = '.';
+    return path.substr(0, k) + ":" + rest;
+}
+
+std::map<std::string, std::string> parseTaglines(const std::string& xml) {
+    std::map<std::string, std::string> out;
+    if (xml.empty() || xml.size() > kMaxSi) return out;
+    auto textOf = [](const std::string& block, const char* tag) -> std::string {
+        const std::string o = std::string("<") + tag;
+        size_t i = 0;
+        while ((i = block.find(o, i)) != std::string::npos) {
+            const char after = i + o.size() < block.size() ? block[i + o.size()] : '\0';
+            if (after != '>' && after != ' ') { i += o.size(); continue; }
+            const size_t gt = block.find('>', i);
+            const size_t e = gt == std::string::npos ? gt : block.find(std::string("</") + tag + ">", gt);
+            if (e == std::string::npos) return {};
+            const std::string t = cleanText(block.substr(gt + 1, e - gt - 1));
+            if (!t.empty()) return t;
+            i = e;
+        }
+        return {};
+    };
+    size_t i = 0;
+    while ((i = xml.find("<service", i)) != std::string::npos) {
+        // ★ exactly <service> / <service …>: "<service" is a prefix of <serviceInformation>, <serviceProvider>, <services>
+        const char after = i + 8 < xml.size() ? xml[i + 8] : '\0';
+        if (after != '>' && after != ' ' && after != '\t' && after != '\r' && after != '\n') { i += 8; continue; }
+        size_t end = xml.find("</service>", i);
+        if (end == std::string::npos) break;
+        const std::string block = xml.substr(i, end - i);
+        i = end + 10;
+        std::string tag = textOf(block, "shortDescription");
+        if (tag.empty()) tag = textOf(block, "longDescription");
+        if (tag.empty()) continue;
+        size_t b = 0;
+        while ((b = block.find("<bearer", b)) != std::string::npos) {
+            const size_t gt = block.find('>', b);
+            if (gt == std::string::npos) break;
+            const std::string t = block.substr(b, gt - b);
+            b = gt;
+            const size_t q = t.find("id=\"");
+            if (q == std::string::npos) continue;
+            const size_t q2 = t.find('"', q + 4);
+            if (q2 == std::string::npos) continue;
+            std::string id = t.substr(q + 4, q2 - q - 4);
+            for (char& c : id) c = (char)std::tolower((unsigned char)c);
+            out.emplace(id, tag);
+        }
+    }
+    return out;
+}
+
+std::string Schedules::taglineFor(const std::string& base, const std::string& path, int64_t now) {
+    const std::string bearer = bearerFromPath(path);
+    if (bearer.empty() || !get_) return {};
+    auto it = si_.find(base);
+    if (it == si_.end() || now - it->second.atMs >= 24LL * 3600 * 1000) {
+        std::string b = base;
+        while (!b.empty() && b.back() == '/') b.pop_back();
+        const Fetched r = get_(b + "/radiodns/spi/3.1/SI.xml");
+        Si si; si.atMs = now;
+        if (r.status >= 200 && r.status < 300) si.taglines = parseTaglines(r.body);
+        else if (r.status == 0) si.atMs = now - 23LL * 3600 * 1000;   // ★ no answer: ask again in an hour, not a day
+        std::fprintf(stderr, "[radiospi] %s/radiodns/spi/3.1/SI.xml → %d, %zu bytes, %zu taglines\n", b.c_str(), r.status,
+                     r.body.size(), si.taglines.size());
+        if (si_.size() >= 32 && !si_.count(base)) si_.clear();
+        it = si_.insert_or_assign(base, std::move(si)).first;
+    }
+    auto t = it->second.taglines.find(bearer);
+    return t == it->second.taglines.end() ? std::string() : t->second;
 }
 
 bool Schedules::current(const std::string& fqdn, int64_t now, Programme& out, int64_t& nextMs, bool* fetched) {
@@ -385,6 +463,11 @@ bool Schedules::current(const std::string& fqdn, int64_t now, Programme& out, in
                        : e.kind == Fail ? e.retryAtMs - now
                        : kMissTtlMs;
     nextMs = now + std::max<int64_t>(30000, std::min<int64_t>(3600000, next));
+    if (!cur && e.kind == Miss && !e.tagline.empty()) {   // ★★ 12-14 the tagline in place of a programme
+        out = Programme{};
+        out.startMs = e.atMs; out.stopMs = e.atMs + kMissTtlMs; out.text = e.tagline; out.tagline = true;
+        return true;
+    }
     if (!cur) return false;
     out = *cur;
     return true;

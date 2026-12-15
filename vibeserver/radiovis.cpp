@@ -718,7 +718,9 @@ int64_t spiStep(State& s, std::vector<Note>& out) {
     if (!s.spi) {
         if (!get) get = [](const std::string& url) {
             vsradiospi::Fetched f;
-            f.status = vsradiodns::httpGetStatus(url, vsradiospi::kMaxDoc, f.body);
+            // ★★ 12-14 a broadcaster's SI.xml (taglines) may be larger than a day's schedule — kMaxSi
+            const bool si = url.size() >= 6 && url.compare(url.size() - 6, 6, "SI.xml") == 0;
+            f.status = vsradiodns::httpGetStatus(url, si ? vsradiospi::kMaxSi : vsradiospi::kMaxDoc, f.body);
             return f;
         };
         if (!base) base = [](const std::string& fqdn, bool& transient) { return vsradiodns::spiBaseOf(fqdn, transient); };
@@ -752,7 +754,7 @@ int64_t spiStep(State& s, std::vector<Note>& out) {
             if (changed) {
                 if (on) {
                     const int64_t secs = stop / 1000;
-                    std::fprintf(stderr, "[radiospi] %s (%s): on now \"%s\" until %02d:%02dZ%s%s\n", w.spiFqdn.c_str(), who.substr(0, who.find(':')).c_str(),
+                    std::fprintf(stderr, "[radiospi] %s (%s): %s \"%s\" until %02d:%02dZ%s%s\n", w.spiFqdn.c_str(), who.substr(0, who.find(':')).c_str(), p.tagline ? "tagline" : "on now",
                                  text.c_str(), (int)((secs / 3600) % 24), (int)((secs / 60) % 60), img.empty() ? "" : ", image ", img.c_str());
                 } else std::fprintf(stderr, "[radiospi] %s (%s): no programme on now\n", w.spiFqdn.c_str(), who.substr(0, who.find(':')).c_str());
                 out.push_back(effective(s, who, w, epoch));
