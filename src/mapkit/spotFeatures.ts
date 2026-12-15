@@ -23,6 +23,7 @@ import { amKeep as amKeepOf } from '../utils/amateurMap';
 import type { MeshRoute } from '../utils/meshRoute';
 import { fmtSpotTime } from '../utils/spotTime';
 import { CABBR } from '../assets/countryAbbr';
+import type { LegendItem } from '../utils/mapLegend';
 
 type F = GeoJSON.Feature;
 type FC = GeoJSON.FeatureCollection;
@@ -348,23 +349,27 @@ export function amStatsMsg(st: SpotStats, aprsFar: { call: string; km: number } 
 }
 
 // ── THE KEY (digiStatsHtml's legend, the page's #dleg — read into the MAP card's rows by legendFromHtml) ──────────────
-const hEsc = (v: unknown) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
 const hCol = (v: unknown) => (/^#[0-9a-fA-F]{3,8}$/.test(String(v)) ? String(v) : '#aaaaaa');
 const hNum = (n: unknown) => Number(n || 0).toLocaleString('en-GB');
-export function digiLegendHtml(modeN: Record<string, number>, o: {
-  modes: Array<{ m: string; colour: string; ink: string; letter: string }>; rx: string;
-  aprs: { n: number; on: boolean; leg: Array<{ svg: string; words: string }> }; svgOk: (s: string) => string; overlay: { label: string; colour: string } | null;
-}): string {
+/** ★ The AMATEUR map's KEY rows (digiStatsHtml's legend, the page's #dleg as the page's legTell reads it — the receiver, a row
+ *  per mode with its letter and count, APRS and its symbols, a caller's overlay, the foot). Built as rows directly (the page's
+ *  reader takes each row's .lc as its count — the same thing). */
+export function digiLegendItems(modeN: Record<string, number>, o: {
+  modes: Array<{ m: string; colour: string; ink: string; letter: string }>; rxSvg: string | null;
+  aprs: { n: number; on: boolean; leg: Array<{ svg: string; words: string }> }; overlay: { label: string; colour: string } | null;
+}): LegendItem[] {
+  const out: LegendItem[] = [];
+  if (o.rxSvg) out.push({ k: 'row', text: 'Receiver', svg: o.rxSvg });
   const rows = o.modes.slice();
   for (const m of Object.keys(modeN).sort()) if (!rows.some((x) => x.m === m)) rows.push({ m, colour: '#9E9E9E', ink: '#000000', letter: m.charAt(0) });
-  const ap = o.aprs;
-  return (o.rx ? '<div class="lrow"><span class="rx">' + o.rx + '</span>Receiver</div>' : '')
-    + rows.map((x) => '<div class="lrow" data-mode="' + hEsc(x.m) + '"><span class="sw mk" style="background:' + hCol(x.colour) + ';color:' + hCol(x.ink) + '">' + hEsc(x.letter) + '</span>'
-      + hEsc(x.m) + '<span class="lc">' + hNum(modeN[x.m] || 0) + '</span></div>').join('')
-    + (ap.n || ap.on ? '<div class="lrow"><span class="sw mk" style="background:#88CCEE;color:#000">A</span>APRS (its symbol where it sends one)<span class="lc">' + hNum(ap.n) + '</span></div>'
-      + (ap.on ? (ap.leg || []).map((r) => '<div class="lrow"><span class="asym">' + o.svgOk(r.svg) + '</span>' + hEsc(r.words) + '</div>').join('') : '') : '')
-    + (o.overlay ? '<div class="lrow"><span class="sw" style="background:' + hCol(o.overlay.colour) + '"></span>' + hEsc(o.overlay.label) + '</div>' : '')
-    + '<div class="lrow foot">Colour + letter = mode · size = SNR</div>';
+  for (const x of rows) out.push({ k: 'row', text: x.m, n: hNum(modeN[x.m] || 0), dot: hCol(x.colour), ink: hCol(x.ink), letter: x.letter.slice(0, 2), sq: true });
+  if (o.aprs.n || o.aprs.on) {
+    out.push({ k: 'row', text: 'APRS (its symbol where it sends one)', n: hNum(o.aprs.n), dot: '#88CCEE', ink: '#000', letter: 'A', sq: true });
+    if (o.aprs.on) for (const r of o.aprs.leg) { const svg = aprsSvgOk(r.svg); out.push(svg ? { k: 'row', text: r.words, svg } : { k: 'row', text: r.words }); }
+  }
+  if (o.overlay) out.push({ k: 'row', text: o.overlay.label, dot: hCol(o.overlay.colour), sq: true });
+  out.push({ k: 'row', text: 'Colour + letter = mode \u00b7 size = SNR' });
+  return out;
 }
 /** ★ The CW map's KEY (the page's #legbody for 'cw' — one copy, the page draws it too). */
 export function cwLegendHtml(): string {
@@ -523,3 +528,12 @@ export function spotFitPoints(shown: readonly MapSpot[], aprs: readonly AprsPt[]
 }
 /** the country's short name for the CW stats (the page's abbr) */
 export function abbr(c: unknown): string { if (!c) return ''; const s = String(c).trim(); if ((CABBR as Record<string, string>)[s]) return (CABBR as Record<string, string>)[s]; return s.length > 10 ? s.substring(0, 9) + '…' : s; }
+
+/** The app's own spot (DecoderClient SpotRow) as the page's __digiPush took it (one shape with the server's digital_spot). */
+export function spotRowToData(s: { grid?: string; mode: string; band: string; call: string; snr?: number; freqHz: number; distKm?: number; time: number; first?: number; country: string; radios?: string[] }) {
+  return {
+    grid: s.grid, mode: s.mode, band: s.band, callsign: s.call,
+    snr: s.snr, frequency: s.freqHz, distance_km: s.distKm, timestamp: s.time, ...(s.first ? { first: s.first } : {}),
+    country: s.country, ...(s.radios?.length ? { radios: s.radios } : {}),
+  };
+}
