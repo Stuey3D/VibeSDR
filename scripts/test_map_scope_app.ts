@@ -34,7 +34,8 @@ ok(/setAsSessSt\(\(p\) => sessionStart\(p, airSeaMode, Math\.floor\(Date\.now\(\
    'the session restarts on re-entry (the map up, a new live mode) and is forgotten when the map goes');
 ok(/adsbAircraft=\{shownMap === 'airsea' && adsbLiveHere \? adsbReportS\?\.aircraft/.test(sc) && /\? adsbListS : undefined/.test(sc) && /report: ndbReportS,/.test(sc), 'ADS-B\'s layer and list and the NDB report follow the session');
 ok(/'Only this radio\\u2019s own decodes' : '',   \/\/ ★★★ beta96 what the scope hides, first/.test(sc), 'the status line says what the scope hides');
-ok(/asOthersOffered, mapOthers, mapOthersSet, asSc, asSess, asSessOk, dscCalls, aisOn\]\);/.test(sc), 'the map\'s memo follows the scope (its dependencies)');
+// ★ later layers (NDB heard 82efa101b, coast reports, the AIRCRAFT list cf3723afa…) append their own deps after these
+ok(/asOthersOffered, mapOthers, mapOthersSet, asSc, asSess, asSessOk, dscCalls, aisOn[,\]]/.test(sc), 'the map\'s memo follows the scope (its dependencies)');
 ok(/export const LIVE_CHIP_COLOUR/.test(lm), 'one colour table for the web and the app (liveMaps.ts)');
 
 console.log('── AIR & SEA LIVE pressed while lit ──');
@@ -53,13 +54,16 @@ ok(/toggles\?: Array<\{ id: string; label: string; words: string; n\?: number; c
 console.log('── the ISM mesh map ──');
 const ism = sc.slice(sc.indexOf('const ismTrk = useMemo'), sc.indexOf('const ismMapUp ='));
 ok(/scopeRadioOk\(n\.radios, isc\)/.test(ism) && /nowC - d\.age >= isc\.t0 - 2/.test(ism), 'remembered nodes by their card\'s radios; THIS SESSION by first heard');
-ok(/ranges: withSession\(ISM_LIVE_RANGES, true\)/.test(ism) && /toggles: othersOk \? \[\{ id: OTHER_RADIOS_CHIP/.test(ism), 'THIS SESSION beside its window; the switch where 2+ sources');
+ok(/ranges: withSession\(ISM_LIVE_RANGES, true\)/.test(ism) && /toggles: othersOk \|\| netT\.length \? \[\.\.\.netT, \.\.\.\(othersOk \? \[\{ id: OTHER_RADIOS_CHIP/.test(ism), 'THIS SESSION beside its window; the switch where 2+ sources');
 ok(/const ri = radiosOf\(c\.ri\);   \/\/ ★★★ beta96 the card's radios on its nodes/.test(sc), 'the stored nodes carry their card\'s radios');
 
 console.log('── the AMATEUR map ──');
 // ★★★ beta97 the AMATEUR map is on the MAP CARDS (DigiMapKeys DELETED): THIS SESSION in TIME, the layers in LAYERS, OTHER RADIOS in SOURCES
 ok(/ranges: \[\.\.\.DIGI_WINDOWS, \.\.\.\(amateur \? \[SESSION_RANGE\] : \[\]\)\], range: amSess \? SESSION_ID : digiWinShown/.test(mo), 'MAP CONTROLS: THIS SESSION beside the window keys');
-ok(/const amLayers: MapLayerRow\[\] = amateur && amCounts/.test(mo) && /n: amCounts\[id\], colour: AM_LAYER_COLOUR\[id\], live: amateur\.live === id/.test(mo), 'LAYERS: SPOTS / APRS / MESH / BEACONS with counts, colour dots and LIVE (pad keys)');
+// ★ 565c9ebc9 (12-14, the app amateur map at the web's parity): the rows come from the SHARED amCards.ts amLayerRows
+const amc = rd('src/utils/amCards.ts');
+ok(/const amLayerSet = amateur && amCounts \? amLayerRows\(/.test(mo) && /\{ live: amateur\.live, opened:/.test(mo) && /const amLayers: MapLayerRow\[\] = amLayerSet \? amLayerSet\.rows/.test(mo)
+   && /\['spots', 'aprs', 'mesh', 'beacons'\]/.test(amc) && /n: n\[id\] \|\| 0, colour: AM_LAYER_COLOUR\[id\], live: o\.live === id/.test(amc), 'LAYERS: SPOTS / APRS / MESH / BEACONS with counts, colour dots and LIVE (pad keys)');
 ok(/sources: amScope\?\.offered \? \[\{ id: 'others', name: OTHER_RADIOS_LABEL, what: OTHER_RADIOS_WORDS, on: amScope\.others \}\] : undefined/.test(mo), 'SOURCES: the OTHER RADIOS key');
 ok(/const amData = useMemo\(/.test(mo) && /const d = \{ spots: amSpotsShown, aprs: amData\.aprs, mesh: amData\.mesh, beacons: amData\.beacons \};/.test(mo) && /amData\.spots\.filter\(\(x\) => facetOk\(/.test(mo), 'the list, its tabs and the counts come through the scope');
 ok(/window\.__amScope=function\(json\)/.test(mo) && /if\(!spotsOn\|\|!amScR\(s\.radios\)\|\|\(amSc\.t0&&!amSesOk\(sf\)\)\)return false;/.test(mo), 'the page draws through the same rule (spots, APRS, MESH, BEACONS)');
