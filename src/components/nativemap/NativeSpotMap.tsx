@@ -131,7 +131,8 @@ const NativeSpotMap = forwardRef<NativeSpotHandle, NativeSpotProps>(function Nat
   const [fl, setFl] = useState(() => ({ mode: 'ALL', band: 'ALL', radio: '', age: AGE_DEF(p.kind, p.storeWin) }));
   const flRef = useRef(fl); flRef.current = fl;
   const [forceOn, setForceOn] = useState<Partial<Record<'aprs' | 'mesh' | 'beacons', boolean>>>({});   // ★ a row asked for a layer that was off
-  useEffect(() => { setForceOn({}); }, [p.show]);
+  const showKey = JSON.stringify(p.show);   // ★ by value: a caller may hand a new object each render
+  useEffect(() => { setForceOn({}); }, [showKey]);
   const show: SpotShow = { ...SHOW_ALL, ...p.show, ...forceOn };
   useEffect(() => {   // ★ the window (MAP CONTROLS → TIME): the age filter follows (__digiWin)
     if (!p.storeWin || !p.win) return;
@@ -142,11 +143,12 @@ const NativeSpotMap = forwardRef<NativeSpotHandle, NativeSpotProps>(function Nat
   const radioOffered = radiosOk.length >= 2 && !(p.scope.mine && !p.scope.others);
   useEffect(() => { if (!radioOffered && fl.radio) setFl((f) => ({ ...f, radio: '' })); else if (fl.radio && !radiosOk.some((r) => r.id === fl.radio)) setFl((f) => ({ ...f, radio: '' })); }, [radioOffered, JSON.stringify(radiosOk)]);   // eslint-disable-line react-hooks/exhaustive-deps
   const offKey = JSON.stringify(p.off);
+  const famsKey = p.fams.join(',');
   const filt = useMemo<SpotFilter>(() => ({
     cw, fams: p.fams, mode: fl.mode, band: fl.band, radio: fl.radio, age: fl.age,
     bOff: new Set(p.off.band.slice(0, 64).map((b) => String(b).slice(0, 12))), mOff: new Set(p.off.mode.slice(0, 64).map((m) => String(m).slice(0, 16).toUpperCase())),
     scope: p.scope, show,
-  }), [cw, p.fams, fl, offKey, p.scope.mine, p.scope.others, p.scope.t0, show.spots]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }), [cw, famsKey, fl, offKey, p.scope.mine, p.scope.others, p.scope.t0, show.spots]);   // eslint-disable-line react-hooks/exhaustive-deps
   const winNow = p.scope.t0 ? 'ALL' : (fl.age === 'ALL' ? 'all' : fl.age);   // the page's amWin (w0 with a session)
   // ★ the age filter refresh (the page's setInterval(rebuild, 30000))
   const [ageTick, setAgeTick] = useState(0);
@@ -222,7 +224,7 @@ const NativeSpotMap = forwardRef<NativeSpotHandle, NativeSpotProps>(function Nat
     }, 700);
     return () => clearTimeout(t);
   }, [shownAll]);
-  const famAll = useMemo(() => { const up = p.fams.map((m) => m.toUpperCase()); return up; }, [p.fams]);
+  const famAll = useMemo(() => p.fams.map((m) => m.toUpperCase()), [famsKey]);   // eslint-disable-line react-hooks/exhaustive-deps
   const stats = useMemo(() => spotStats(statItemsOf(shownAll, famAll), rx), [shownAll, famAll, rx?.lat, rx?.lon]);   // eslint-disable-line react-hooks/exhaustive-deps
   const statsSig = useRef('');
   useEffect(() => {
