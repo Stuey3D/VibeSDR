@@ -149,10 +149,13 @@ if (!ONLY || ONLY === 'free') await session('free', 4, null, async ({ ev, until,
   const rows = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('.mModeOpt')].map(b => b.textContent.trim()))`) || '[]');
   ok(rows.some((r) => /AIR & SEA LIVE/.test(r)), `the mode menu has AIR & SEA LIVE — ${rows.filter((r) => /AIR|ISM|DAB|SAT/.test(r)).join(', ')}`);
   ok(!rows.some((r) => /^(ADS-B|AIS|MARITIME|DATALINK|NDB|VOR MAP|SONDES)$/.test(r.replace(/\s+/g, ' ').trim())), 'no separate ADS-B / AIS / MARITIME / DATALINK / NDB / VOR MAP / SONDES keys');
-  // ★ last used here = AIS → AIR & SEA LIVE lands on AIS
+  // ★★★ 12-09 (c7ab9dffa, Stuart, GitHub #86) AIR & SEA LIVE no longer lands on the last-used mode: the map opens with the
+  //     radio left where it was and TUNE asks "Use this radio to decode?" — the listener picks AIS there
   await ev(`localStorage.setItem('vibesdr.airSeaLast', 'ais'); true`);
   await ev(`document.getElementById('mModeAirSea')?.click()`);
-  ok(await until(`(${AS})?.open && (${AS}).mode === 'ais'`, 12000), 'AIR & SEA LIVE lands on the last-used mode (AIS), the map open');
+  ok(await until(`(${AS})?.open && !(${AS}).mode && !!document.querySelector('.trkView:not([hidden]) .tunePop [data-tune="ais"]')`, 12000), 'AIR & SEA LIVE asks first: the map open, nothing tuned, TUNE offering AIS');
+  await ev(`document.querySelector('.trkView:not([hidden]) .tunePop [data-tune="ais"]').click(); true`);
+  ok(await until(`(${AS})?.open && (${AS}).mode === 'ais'`, 12000), '…AIS picked on TUNE: the map in AIS');
   ok(await until(`(${MS})?.shown && /^Shared VFO: Free to change mode or exit 1\\/4$/.test((${MS}).text)`, 8000), `alone on a shared dial: "${(JSON.parse(await ev(`JSON.stringify(${MS})`)) || {}).text}"`);
   ok(await ev(`!document.getElementById('mapChat') && !!document.querySelector('.trkView:not([hidden]) .mDock[data-dock="chat"]:not([hidden])')`), 'CHAT is the map\'s chip (the old CHAT key beside the line went in the purge)');
   const tune = JSON.parse(await ev(`JSON.stringify(${TUNE_IDS})`));
