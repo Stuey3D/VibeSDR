@@ -374,6 +374,10 @@ const NativeSpotMap = forwardRef<NativeSpotHandle, NativeSpotProps>(function Nat
     return null;
   };
   const cur = cardOf();
+  // ★★★ 12-15 MapChrome hears the card open / shut: where there is no room beside the LIST, the LIST folds under it
+  const curOpen = !!cur;
+  useEffect(() => { pr.current.onMessage({ t: 'itemCard', open: curOpen }); }, [curOpen]);
+  useEffect(() => () => pr.current.onMessage({ t: 'itemCard', open: false }), []);
   const [area, setArea] = useState<CardArea>({ t: 10, r: 10, b: 10, l: 10 });
   const cardAt = cur && view.current ? project(view.current, cur.at.lat, cur.at.lon) : null;
   const onCardKey = (id: string) => {
@@ -417,6 +421,7 @@ const NativeSpotMap = forwardRef<NativeSpotHandle, NativeSpotProps>(function Nat
         case '__credits': void mapRef.current?.showAttribution().catch(() => {}); return;
         case '__cardsArea': setArea({ t: Math.max(0, Number(a[0]) || 0), r: Math.max(0, Number(a[1]) || 0), b: Math.max(0, Number(a[2]) || 0), l: Math.max(0, Number(a[3]) || 0) }); return;
         case '__amListWH': fit.footprint(Number(a[0]) || 0, Number(a[1]) || 0); return;
+        case '__cardShut': closeCard(); return;   // ★★★ 12-15 the folded LIST's chip pressed: the card gives way
         case '__pageFocus': {
           const k = String(a[0] ?? '').replace(/^spot:/, ''), s = store.current.byKey.get(k);
           if (!s) return;

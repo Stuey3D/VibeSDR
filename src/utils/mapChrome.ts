@@ -171,30 +171,87 @@ export function antennaWarnOverFeed(w: string | null | undefined,
  *  ITEM'S OWN CARD (the track layer's .vtl-card — AIS, APRS, DSC, ISM / mesh, NAVTEX, sondes, datalink): inside the safe
  *  area, below the top corners (and a top pill), clear of BOTH chip columns, above the LIST and the bottom-right group —
  *  as the aircraft card already sits. Distances in screen points from each window edge; the page reads them as CSS. */
-export function itemCardArea(g: ChromeGeom, o: { winW: number; winH: number; insets: Insets; k: number; listH: number; listW: number; listShown: boolean; brTop: number }): { top: number; right: number; bottom: number; left: number } {
+export function itemCardArea(g: ChromeGeom, o: { winW: number; winH: number; insets: Insets; k: number; listH: number; listW: number; listShown: boolean; brTop: number; brTopOpen?: number }): CardArea {
+  return itemCardRoom(g, { ...o, listOpen: o.listShown }).area;
+}
+
+/* ★★★ 12-15 THE ITEM CARD AND THE LIST (Stuart, build 686: "fix the card placement in all maps to make sure it doesnt cover
+ *  the list unless it has no room to spare (4 inch class phones) and then if it has to cover the list the list collapses down
+ *  to its chip whilst the card is open and pops back up when card is closed like it does for the control cards").
+ *
+ *  ONE RULE, app (MapChrome → every native map, the WebView page) and web (TrackView.noteTop), from rectangles only:
+ *    1. the BASE room: the chrome's walls with the LIST folded to its chip (corners, pill, chip columns, the bottom-right
+ *       group, the folded LIST chip, the safe area);
+ *    2. the LIST open and inside that room → the card goes BESIDE it:
+ *         RIGHT of it (a left column, a side panel, a part-width drawer) when a card fits there, else
+ *         ABOVE it (a full-width drawer, a narrow window) when a card fits there;
+ *    3. neither fits → NO ROOM: the card takes the base room and the LIST FOLDS to its chip while the card is open, and comes
+ *       back when it shuts (× · BACK · a tap on the map · another choice) — the control cards' own one-card-at-a-time rule.
+ *  "A card fits" = at least ITEM_CARD_MIN_W × ITEM_CARD_MIN_H points (× the chrome's scale): the narrowest card that still
+ *  reads (PopCardView / HostCard floors are 160–200 wide) plus its × column, and a title + four lines. An iPhone SE (1st gen,
+ *  320 wide) has no room beside a full-width list; a 375-wide SE has room above it; any iPad / Mac window has room. */
+export const ITEM_CARD_MIN_W = 220;
+export const ITEM_CARD_MIN_H = 160;
+/** The short layout's side panel: its ≋ swap tab stands this far out of its right edge (MapChrome ListDrawer). */
+export const SIDE_TAB_W = 34;
+export interface CardArea { top: number; right: number; bottom: number; left: number }
+export interface Rect { x: number; y: number; w: number; h: number }
+export type CardRoomWhere = 'free' | 'right' | 'above' | 'cover';
+export interface CardRoom { area: CardArea; fold: boolean; where: CardRoomWhere }
+
+/** The rule on rectangles (screen points / CSS px from each window edge): `base` is the room with the LIST folded, `list` the
+ *  open LIST's box (its folder tabs included) or null when it is folded, `aboveBottom` the least bottom distance a card ABOVE
+ *  the list must keep (the bottom-right group lifted over a full-width list). Shared with the web (noteTop). */
+export function cardRoomBeside(o: { winW: number; winH: number; base: CardArea; list: Rect | null; k?: number; gap?: number; aboveBottom?: number }): CardRoom {
+  const k = o.k && o.k > 0 ? o.k : 1, gap = o.gap ?? GAP * k;
+  const minW = ITEM_CARD_MIN_W * k, minH = ITEM_CARD_MIN_H * k;
+  const fits = (a: CardArea) => o.winW - a.left - a.right >= minW - 0.5 && o.winH - a.top - a.bottom >= minH - 0.5;
+  const b = o.base, L = o.list;
+  if (!L || !(L.w > 0) || !(L.h > 0)) return { area: b, fold: false, where: 'free' };
+  const overlaps = L.x < o.winW - b.right && L.x + L.w > b.left && L.y < o.winH - b.bottom && L.y + L.h > b.top;
+  if (!overlaps) return { area: b, fold: false, where: 'free' };
+  const right: CardArea = { ...b, left: Math.max(b.left, L.x + L.w + gap) };
+  if (fits(right)) return { area: right, fold: false, where: 'right' };
+  const above: CardArea = { ...b, bottom: Math.max(b.bottom, o.winH - L.y + gap, o.aboveBottom ?? 0) };
+  if (fits(above)) return { area: above, fold: false, where: 'above' };
+  return { area: b, fold: true, where: 'cover' };
+}
+
+/** ★★★ 12-15 the app's room for an item card, and whether the LIST must fold while one is open (cardRoomBeside).
+ *  listOpen: the LIST as the listener left it (open drawer / side panel) — NOT already folded for this card (no loop);
+ *  listH: its open height (drawer, without the folder tabs); brTop: the bottom-right group's top from the window foot with
+ *  the list FOLDED; brTopOpen: the same with the list open (a full-width list lifts the group over it). */
+export function itemCardRoom(g: ChromeGeom, o: { winW: number; winH: number; insets: Insets; k: number; listH: number; listW: number; listOpen: boolean; brTop: number; brTopOpen?: number }): CardRoom {
   const gap = GAP * o.k;
   const boxes = Object.values(g.boxes).filter((b): b is Box => !!b);
+  const chipFoot = g.list.bottom + LIST_CHIP_H * o.k;   // ★ the folded LIST chip, bottom-left (both layouts)
+  let base: CardArea, list: Rect | null = null;
   if (g.short) {
     const top = Math.max(o.insets.top, ...boxes.map((b) => b.y + b.h)) + gap;
-    const left = o.listShown && g.list.side ? g.list.x + o.listW + gap : o.insets.left + gap;
-    return { top, right: o.insets.right + gap, bottom: Math.max(o.insets.bottom, o.winH - g.pill.y, o.brTop) + gap, left };
+    base = { top, right: o.insets.right + gap, bottom: Math.max(o.insets.bottom, o.winH - g.pill.y, o.brTop, chipFoot) + gap, left: o.insets.left + gap };
+    //   the side panel hangs from under the row (its maxH); its waterfall swap tab stands 34 pt out of its right edge
+    if (o.listOpen) list = { x: g.list.x, y: g.list.top, w: o.listW + SIDE_TAB_W * o.k, h: g.list.maxH };
+  } else {
+    const leftCol = boxes.filter((b) => b.x < o.winW / 2), rightCol = boxes.filter((b) => b.x >= o.winW / 2);
+    const corner = Math.max(o.insets.top, ...boxes.filter((b) => b.y <= g.safe.t + 1).map((b) => b.y + b.h), g.pill.at === 'top' ? g.pill.y + g.pill.h : 0);
+    base = { top: corner + gap,
+             right: Math.max(o.insets.right, ...rightCol.map((b) => o.winW - b.x)) + gap,
+             bottom: Math.max(o.insets.bottom, o.brTop, chipFoot) + gap,   // b102: the drawer stands on the bottom inset
+             left: Math.max(o.insets.left, ...leftCol.map((b) => b.x + b.w)) + gap };
+    //   the drawer stands on the bottom inset with its folder tabs (≋ ⌃) above its top edge
+    if (o.listOpen) { const h = o.listH + FTAB_H * o.k; list = { x: g.list.x, y: o.winH - g.list.bottom - h, w: o.listW, h }; }
   }
-  const leftCol = boxes.filter((b) => b.x < o.winW / 2), rightCol = boxes.filter((b) => b.x >= o.winW / 2);
-  const corner = Math.max(o.insets.top, ...boxes.filter((b) => b.y <= g.safe.t + 1).map((b) => b.y + b.h), g.pill.at === 'top' ? g.pill.y + g.pill.h : 0);
-  //   ★★ 12-15 (Stuart, Mac amateur map: the station card opened OVER the LIST column) — a LIST shown as a SIDE column is a
-  //   wall too: the card's room starts right of it, as the short layout's already did
-  const left = Math.max(o.insets.left, ...leftCol.map((b) => b.x + b.w), o.listShown && g.list.side ? g.list.x + o.listW : 0) + gap;
-  const right = Math.max(o.insets.right, ...rightCol.map((b) => o.winW - b.x)) + gap;
-  // ★ the LIST at the foot: a full-width drawer, or one under the card's column, holds the card above it
-  const listUnder = o.listShown && !g.list.side && (o.listW >= o.winW - right - 40);
-  //   ★★ 12-15 (Stuart, Mac amateur map on 686: the station card still covered the LIST) a drawer at the foot that does NOT
-  //   span the card's column (the wide map's left-hand LIST, part height) is walled too: the card starts right of it when
-  //   there is room for a card there (≥ 220 pt), else it stands above it
-  const listBeside = o.listShown && !g.list.side && !listUnder && o.listW > 0;
-  const besideLeft = listBeside ? g.list.x + o.listW + gap : 0;
-  const fitsRight = listBeside && o.winW - Math.max(left, besideLeft) - right >= 220 * o.k;
-  const bottom = Math.max(o.insets.bottom, o.brTop, listUnder || (listBeside && !fitsRight) ? g.list.bottom + o.listH : 0) + gap;   // b102: the drawer stands on the bottom inset
-  return { top: corner + gap, right, bottom, left: fitsRight ? Math.max(left, besideLeft) : left };
+  return cardRoomBeside({ winW: o.winW, winH: o.winH, base, list, k: o.k, gap, aboveBottom: o.listOpen && o.brTopOpen != null ? o.brTopOpen + gap : undefined });
+}
+
+/** ★★★ 12-15 THE FOLD: is the LIST drawn now? Open as the listener left it, unless a control card holds the phone's one card
+ *  slot (the existing rule), or an item card is open where there is no room beside the list (itemCardRoom → fold). Undone by
+ *  itself when the card shuts — nothing is stored, the listener's own open / folded choice is untouched. */
+export function listShownNow(o: { listOpen: boolean; phone: boolean; short: boolean; chipCard: boolean; itemCard: boolean; roomFold: boolean }): boolean {
+  if (!o.listOpen) return false;
+  if (o.phone && o.chipCard && !o.short) return false;
+  if (o.itemCard && o.roomFold) return false;
+  return true;
 }
 
 /** ★★★ THE LAYOUT, from the window and the real insets. */

@@ -35,7 +35,7 @@ import MapMiniWaterfall, { type MwfFrame, type MwfStore } from './MapMiniWaterfa
 import { addKeyListener } from '../utils/hardwareKeys';
 import { ListPager, pageBarItems, pageTotalWords, pageHeldWords, pageAriaWords, type PageEntry } from '../utils/listPages';   // ★★★ 11-30 the lists in pages of 100
 import { CARD_IDLE_MS, MAP_HELP, MAP_HELP_NOTES, timeChipFor, timeChipWords, type TimeChip } from '../utils/mapCards';
-import { chromeGeom, chromeGeomAt, cardBoxAt, cardRise, itemCardArea, layerSplit, layerCountText, pillBox, chromeScale, liveBadges, rateChip, pillWords, ASK_PULSE_MS, GAP, CHIP, FTAB_H, LIST_CHIP_H, ROW_H,
+import { chromeGeom, chromeGeomAt, cardBoxAt, cardRise, itemCardRoom, listShownNow, layerSplit, layerCountText, pillBox, chromeScale, liveBadges, rateChip, pillWords, ASK_PULSE_MS, GAP, CHIP, FTAB_H, LIST_CHIP_H, ROW_H,
          noticeHide, noticeHidden, type ChipId, type Insets, type GainRow, type RateRow } from '../utils/mapChrome';
 import { TUNE_GROUP_LABEL, TUNE_ICON_PATH, AIR_SEA_ASK, tuneOffered, type AirSeaTuneRow } from '../services/airSeaTune';
 import type { TrackRow } from '../services/tracks';
@@ -161,6 +161,12 @@ export interface MapChromeProps {
   onBrTop?: (px: number) => void;
   /** ★★★ beta97 hotfix the room a map item's own card may use (itemCardArea): the page places it there, never under a chip */
   onItemCardArea?: (a: { top: number; right: number; bottom: number; left: number }) => void;
+  /** ★★★ 12-15 an item's own card is open on the map (the page's / the native map's — the track card, a spot or HFDL popup,
+   *  an aircraft card); the host's STATION card (list.card) counts by itself. Where there is no room beside the LIST
+   *  (itemCardRoom) the LIST folds to its chip while it is open and comes back when it shuts. */
+  itemOpen?: boolean;
+  /** ★★★ 12-15 shut that card (the folded LIST's chip pressed: the list comes back, the card gives way — one at a time) */
+  onItemShut?: () => void;
   /** LIST's footprint for the page (the attribution, the fit's obstacle). */
   onFootprint?: (w: number, h: number, side: boolean) => void;
   /** the cards / maximised list cover the map: AUTO pauses (and resumes without a glide). */
@@ -308,8 +314,20 @@ export default function MapChrome(p: MapChromeProps) {
   }, [card]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { p.onCovered?.(!!card || listMax); }, [card, listMax]);   // eslint-disable-line react-hooks/exhaustive-deps
   const phone = p.winW < 600;
-  // ★ a phone shows one card: LIST steps aside while a transient card is open there
-  const listShown = listOpen && !(phone && !!card && !g.short);
+  /* ★★★ 12-15 THE ITEM CARD'S ROOM AND THE FOLD (mapChrome.ts itemCardRoom / listShownNow — Stuart, build 686): the card goes
+   *  beside the open LIST (right of it, else above it); with no room for it there (a 4-inch phone) it takes the LIST's place
+   *  and the LIST folds to its chip while it is open — as a control card folds it on a phone — and comes back when it shuts.
+   *  Worked from the list as the listener LEFT it (listOpen), so the room never flips with the fold it causes. */
+  const [brH, setBrH] = useState(0);
+  const listHOpen = listMax ? g.list.maxH : Math.min(g.list.maxH, (g.list.rows * ROW_H + 34) * k);
+  const brLift = (on: boolean) => (!g.short && on && g.list.w >= p.winW - 60 ? listHOpen + FTAB_H * k : 0);   // BottomRight's lift
+  const brTopAt = (lift: number) => (brH > 0 ? g.br.bottom + lift + (lift ? GAP : 0) + brH + 6 : 0);
+  const room = itemCardRoom(g, { winW: p.winW, winH: p.winH, insets: p.insets, k, listH: listHOpen, listW: g.list.w, listOpen,
+                                 brTop: brTopAt(0), brTopOpen: brTopAt(brLift(true)) });
+  const itemOpen = !!p.itemOpen || !!p.list.card;
+  const itemFolds = itemOpen && room.fold;
+  // ★ a phone shows one card: LIST steps aside while a transient card is open there — and while an item card needs its room
+  const listShown = listShownNow({ listOpen, phone, short: g.short, chipCard: !!card, itemCard: itemOpen, roomFold: room.fold });
 
   // ★★★ b101 a host's item card opened on a phone folds the chip's card (one card at a time)
   const hostCardKey = p.list.card?.key ?? '';
@@ -345,11 +363,10 @@ export default function MapChrome(p: MapChromeProps) {
   }, [p.visible, p.onZoom]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── LIST's footprint for the page ──
-  const listH = !listShown ? LIST_CHIP_H * k : listMax ? g.list.maxH : Math.min(g.list.maxH, (g.list.rows * ROW_H + 34) * k);
+  const listH = !listShown ? LIST_CHIP_H * k : listHOpen;
   useEffect(() => { p.onFootprint?.(listShown ? g.list.w : 120, listH, g.list.side); }, [listShown, g.list.w, listH, g.list.side]);   // eslint-disable-line react-hooks/exhaustive-deps
   /* ★★★ beta97 hotfix the item card's room, told to the page whenever the chrome moves (its keys: whole points) */
-  const [brTop, setBrTop] = useState(0);
-  const cardArea = itemCardArea(g, { winW: p.winW, winH: p.winH, insets: p.insets, k, listH, listW: g.list.w, listShown, brTop });
+  const cardArea = room.area;
   const cardAreaKey = [cardArea.top, cardArea.right, cardArea.bottom, cardArea.left].map(Math.round).join(',');
   useEffect(() => { p.onItemCardArea?.(cardArea); }, [cardAreaKey]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { p.wf?.onShown(listShown && pane === 'wf' && !!p.wf?.offered); }, [listShown, pane, p.wf?.offered]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -474,15 +491,17 @@ export default function MapChrome(p: MapChromeProps) {
 
         {/* ── LIST: the sticky drawer (or its chip) ── */}
         <ListDrawer g={g} p={p} shown={listShown} max={listMax} pane={pane} winW={p.winW} winH={p.winH}
-                    onOpen={(v) => { setListOpen(v); keep(LIST_OPEN_KEY, v); if (v) setCard(null); }}
+                    onOpen={(v) => { setListOpen(v); keep(LIST_OPEN_KEY, v); if (v) setCard(null);
+                                     // ★★★ 12-15 the LIST folded for an item card: its chip brings the list back and the card gives way
+                                     if (v && itemFolds) { p.list.card?.onClose(); p.onItemShut?.(); } }}
                     onMax={(v) => { setListMax(v); keep(LIST_MAX_KEY, v); }} onPane={setPane} height={listH} />
 
         {/* ── ★★★ b101 the host's item card (the amateur map's STATION card): a phone shows it alone ── */}
         {!!p.list.card && !(phone && !!card) && <HostCard c={p.list.card} area={cardArea} winW={p.winW} winH={p.winH} />}
 
         {/* ── bottom-right: ? · scale · [− +] ── */}
-        <BottomRight g={g} scale={p.scale} credits={p.map.credits} onTop={(px) => { setBrTop(px); p.onBrTop?.(px); }} helpOpen={open('help')} onHelp={() => toggle('help')} onZoom={p.onZoom}
-                     lift={!g.short && listShown && g.list.w >= p.winW - 60 ? listH + FTAB_H * k : 0} hide={listMax && !g.short && g.list.w >= p.winW - 60} />   {/* ★★★ beta97 (Stuart, build 587 on the Mac: the group was GONE with the list maximised) a maximised list beside the map leaves the map its zoom / ? / (i) — only a full-width one hides them */}
+        <BottomRight g={g} scale={p.scale} credits={p.map.credits} onTop={(px, h) => { setBrH(h); p.onBrTop?.(px); }} helpOpen={open('help')} onHelp={() => toggle('help')} onZoom={p.onZoom}
+                     lift={brLift(listShown)} hide={listMax && !g.short && g.list.w >= p.winW - 60} />   {/* ★★★ beta97 (Stuart, build 587 on the Mac: the group was GONE with the list maximised) a maximised list beside the map leaves the map its zoom / ? / (i) — only a full-width one hides them */}
       </View>
     </NavCtx.Provider>
     </KCtx.Provider>
@@ -984,14 +1003,14 @@ function AutoGlyph({ state }: { state: 'on' | 'off' | 'paused' }) {
   );
 }
 
-function BottomRight({ g, scale, credits, onTop, helpOpen, onHelp, onZoom, lift, hide }: { g: ReturnType<typeof chromeGeom>; scale: MapChromeProps['scale']; credits?: { on: boolean; onToggle: () => void }; onTop?: (px: number) => void; helpOpen: boolean; onHelp: () => void; onZoom: (d: 1 | -1) => void; lift: number; hide: boolean }) {
+function BottomRight({ g, scale, credits, onTop, helpOpen, onHelp, onZoom, lift, hide }: { g: ReturnType<typeof chromeGeom>; scale: MapChromeProps['scale']; credits?: { on: boolean; onToggle: () => void }; onTop?: (px: number, h: number) => void; helpOpen: boolean; onHelp: () => void; onZoom: (d: 1 | -1) => void; lift: number; hide: boolean }) {
   const styles = useStyles();
   if (hide) return null;
   const bar = scaleBar(scale, 80);
   const pos = { right: g.br.right, bottom: g.br.bottom + lift + (lift ? GAP : 0) };
   return (
     <View style={[styles.br, pos, g.br.horizontal ? { flexDirection: 'row', alignItems: 'flex-end' } : { flexDirection: 'column', alignItems: 'flex-end' }]} pointerEvents="box-none"
-          onLayout={(e) => onTop?.(Math.round(pos.bottom + e.nativeEvent.layout.height + 6))}>
+          onLayout={(e) => onTop?.(Math.round(pos.bottom + e.nativeEvent.layout.height + 6), Math.round(e.nativeEvent.layout.height))}>
       {/* ★★ 12-14 THE CREDITS' (i) IS A SMALL MARK BESIDE THE SCALE, not a round key (Stuart: "unusually big for a tiny
           credits line toggle — it looks like an actual map control"; upright it also clipped the list's ⌃ tab). Still in this
           group (the attribution is a licence term), still a full finger's reach (hitSlop). */}
