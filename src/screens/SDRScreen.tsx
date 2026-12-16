@@ -131,7 +131,7 @@ import { adsbToAircraft, adsbCaptureWarning, adsbGainView, adsbStatusText, type 
 import { DabBlockStepper, DabAskGuard, liveStationAfterDab, dabExitAction } from '../services/dabStepper';
 import { hopKeysMode, hopVfoKeys, HOP_SWEEP_PER_SEC, ismHopIndex, ismHopStrip, spotsHopIndex, spotsHopNext, spotsHopStrip, dabHopStrip } from '../services/hopKeys';
 import { DAB_SEARCHING, DabQualityMeter, dabWithPlayback, type DabQuality } from '../utils/dabQuality';
-import { DAB_GAIN_FRESH_MS, dabGainLine, parseDabGain, withDabGain, type DabGainStage } from '../utils/dabGainStage';   // ★★ 12-12
+import { DAB_GAIN_FRESH_MS, dabGainLine, dabLabelWithGain, parseDabGain, withDabGain, type DabGainStage } from '../utils/dabGainStage';   // ★★ 12-12
 import { DAB_BLOCKS, dabBlockIndex } from '../services/dabBlocks';
 /** The block names the DAB keys show (hopKeys.ts dabHopStrip) — built once. */
 const DAB_BLOCK_NAMES: readonly string[] = DAB_BLOCKS.map((b) => b.name);
@@ -4373,7 +4373,8 @@ export default function SDRScreen({ route, navigation }: Props) {
     const line = dabGainLine(dabGain, Date.now());
     if (!line) return dabQuality;
     const base = dabQuality ?? DAB_SEARCHING;
-    return { ...base, detail: withDabGain(base.detail, line) };
+    const lab = dabLabelWithGain(base.label, base.advice, line);   // ★★ 12-16 "Setting the gain…", not "Multiplex weak"
+    return { ...base, label: lab.label, advice: lab.advice, detail: lab.gainInDetail ? withDabGain(base.detail, line) : base.detail };
   }, [dabOn, dabQuality, dabGain, dabGainTick]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   /** ★★★ WHAT THE RECEIVER IS ACTUALLY DOING, WHICH IN DAB IS NOT ITS DEMODULATOR.

@@ -36,3 +36,14 @@ export function withDabGain(detail: string | undefined, gainLine: string): strin
   const s = [gainLine, detail].filter(Boolean).join(' · ');
   return s || undefined;
 }
+
+/** ★★ 12-16 NOT "WEAK" WHILE THE GAIN MOVES (Stuart's 7D screenshot: "Multiplex weak · No or heavily broken audio ·
+ *  Setting the gain… · 18 % audio lost" at MER 25 dB, OVERLOAD on the footer). The audio really was breaking — the server
+ *  was still walking the gain down out of overload — but "weak" names the wrong cause: the multiplex was strong. While the
+ *  gain is SETTLING the label is the gain's stage and the advice is dropped; the bars and the detail stay as measured
+ *  ("Setting the gain… · 18 % audio lost"). "No signal" (nothing locked) is left alone. Both clients call this. */
+export function dabLabelWithGain(label: string, advice: string, gainLine: string):
+    { label: string; advice: string; gainInDetail: boolean } {
+  if (gainLine.startsWith('Setting the gain') && label !== 'No signal') return { label: gainLine, advice: '', gainInDetail: false };
+  return { label, advice, gainInDetail: !!gainLine };
+}

@@ -21,6 +21,7 @@ import { peakTickOn, sigBarAdcOvlCss, sigBarCss, sScaleNorm, SIG_BAR_ZONES_DB, z
 import { lazyModule } from './lazy/lazyModule';
 /** ★★ b100 main.ts split: the CW TERMS GUIDE (and the dictionary it searches, src/utils/cwVocab) comes when it is opened. */
 const cwGuideMod = lazyModule(() => import('./cwGuide'), 'the CW terms guide');
+import { dabLabelWithGain } from '../../../src/utils/dabGainStage';   // ★★ 12-16 the label while the gain settles — one rule with the app
 import { QRZ_HOME, QRZ_SIGN_IN_NOTE } from '../../../src/utils/cwFormat';
 import { DAB_SEARCHING, type DabQuality } from '../../../src/utils/dabQuality';
 import { DRM_SEARCHING, drmBoxReading, type DrmQuality } from '../../../src/utils/drmQuality';
@@ -807,15 +808,17 @@ export function initMobileControls(deps: MobileDeps) {
     // ★ Write on change: this runs on every spectrum frame, the verdict changes about once a second at most.
     // ★ 12-12 (Stuart): the gain's stage in the line's last slot — and that slot's " · " only when it has something to say
     // ★ 12-12 the gain stage BEFORE the detail — a long detail ("No audio reaching you · 98 % frames bad") pushed it off the line
-    const det = [drm ? '' : deps.dabGainLine?.() ?? '', q.detail].filter(Boolean).join(' · ');
-    const key = `${drm ? 'drm' : 'dab'}|${q.level}|${q.label}|${q.advice}|${det}`;
+    const gl = drm ? '' : deps.dabGainLine?.() ?? '';
+    const lab = dabLabelWithGain(q.label, q.advice, gl);   // ★★ 12-16 "Setting the gain…", not "Multiplex weak" (src/utils/dabGainStage.ts)
+    const det = [lab.gainInDetail ? gl : '', q.detail].filter(Boolean).join(' · ');
+    const key = `${drm ? 'drm' : 'dab'}|${q.level}|${lab.label}|${lab.advice}|${det}`;
     if (key !== dabShown) {
       dabShown = key;
       bar.hidden = false;
       bar.dataset.level = String(q.level);
-      bar.title = [q.label, q.advice, det].filter(Boolean).join(' · ') + (drm ? `\n\n${(q as DrmQuality).explain}` : '');
-      put($('mDabQLbl'), q.label);
-      put($('mDabQAdv'), q.advice);
+      bar.title = [lab.label, lab.advice, det].filter(Boolean).join(' · ') + (drm ? `\n\n${(q as DrmQuality).explain}` : '');
+      put($('mDabQLbl'), lab.label);
+      put($('mDabQAdv'), lab.advice);
       put($('mDabQDet'), det);
       { const box = $('mDabQDet').parentElement; if (box && box.hidden !== !det) box.hidden = !det; }
     }

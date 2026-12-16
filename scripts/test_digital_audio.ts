@@ -9,7 +9,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { digitalAudioMode, digitalNoiseNote } from '../src/utils/digitalAudio.ts';
-import { DAB_GAIN_FRESH_MS, dabGainLine, parseDabGain, withDabGain } from '../src/utils/dabGainStage.ts';
+import { DAB_GAIN_FRESH_MS, dabGainLine, dabLabelWithGain, parseDabGain, withDabGain } from '../src/utils/dabGainStage.ts';
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, what: string) => { (c ? pass++ : fail++); console.log(`  ${c ? 'ok  ' : 'FAIL'} ${what}`); };
@@ -72,8 +72,20 @@ ok(withDabGain('3 % frames lost', 'Gain set 1.4 dB') === 'Gain set 1.4 dB · 3 %
    && withDabGain(undefined, 'Setting the gain…') === 'Setting the gain…' && withDabGain('x', '') === 'x' && withDabGain(undefined, '') === undefined,
    'the stage goes BEFORE the detail (9bda74bdc), " · " only between two');
 ok(ws.includes("if (msg.type === 'dabgain') {\n      this.callbacks.onDabGain?.(msg);"), 'the WS client hands dabgain to the screen');
-ok(sdr.includes('dabMeter={dabMeterShown}') && sdr.includes('detail: withDabGain(base.detail, line)') && sdr.includes('dabQuality ?? DAB_SEARCHING'),
+ok(sdr.includes('dabMeter={dabMeterShown}') && sdr.includes('withDabGain(base.detail, line)') && sdr.includes('dabQuality ?? DAB_SEARCHING'),
    'the screen puts it in the meter — searching too');
 
+// ★★ 12-16 not "Multiplex weak" while the gain settles (Stuart's 7D screenshot: MER 25 dB, OVERLOAD, "Multiplex weak")
+{
+  const set = dabLabelWithGain('Multiplex weak', 'No or heavily broken audio', 'Setting the gain…');
+  ok(set.label === 'Setting the gain…' && set.advice === '' && !set.gainInDetail, 'settling: the label is the gain stage, no "weak", no advice');
+  const done = dabLabelWithGain('Multiplex strong', 'Clear audio', 'Gain set 1.4 dB');
+  ok(done.label === 'Multiplex strong' && done.advice === 'Clear audio' && done.gainInDetail, '"Gain set" stays in the detail, the verdict stands');
+  ok(dabLabelWithGain('No signal', '', 'Setting the gain…').label === 'No signal', '"No signal" is left alone');
+  ok(dabLabelWithGain('Multiplex weak', 'x', '').label === 'Multiplex weak', 'no gain news: as before');
+  const web = rd('web/client/src/mobile.ts'), app = rd('src/screens/SDRScreen.tsx');
+  ok(/dabLabelWithGain\(q\.label, q\.advice, gl\)/.test(web) && /put\(\$\('mDabQLbl'\), lab\.label\)/.test(web)
+     && /dabLabelWithGain\(base\.label, base\.advice, line\)/.test(app), 'both clients use it (web bar, app meter)');
+}
 console.log(`test_digital_audio: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
