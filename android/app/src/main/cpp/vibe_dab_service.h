@@ -10,6 +10,7 @@
 //    for nothing, since the dongle can simply run at 2.048.
 #pragma once
 #include "vibe_dab_level_guard.h"
+#include "vibe_dab_cache_name.h"
 #include <functional>
 
 #include <algorithm>
@@ -1992,7 +1993,6 @@ public:
     uint32_t spiPiDocs_ = 0;      ///< Programme Information objects seen (0 everywhere in the UK)
     std::string cacheDir_; uint16_t cacheLoadedEid_ = 0;
     static std::string cacheName(int ecc, uint16_t eid) { char b[24]; snprintf(b, sizeof b, "%02x-%04x", unsigned(ecc & 0xFF), unsigned(eid)); return b; }
-    static bool safeName(const std::string& n) { if (n.empty() || n.size() > 120) return false; for (char c : n) if (!(isalnum((unsigned char)c) || c == '.' || c == '_' || c == '-')) return false; return n[0] != '.'; }
     static void typeFor(const std::string& n, int& ct, int& st) {
         const size_t d = n.rfind('.'); const std::string ext = d == std::string::npos ? "" : n.substr(d + 1);
         if (ext == "png" || ext == "PNG") { ct = 2; st = 3; } else if (ext == "jpg" || ext == "jpeg" || ext == "JPG") { ct = 2; st = 1; }
@@ -2031,9 +2031,10 @@ public:
          *  that was saved can no longer take the process down each time it is loaded. */
         size_t loaded = 0, dropped = 0;
         while (dirent* en = readdir(d)) {
-            const std::string n = en->d_name;
-            if (!safeName(n)) continue;
-            const std::string path = dir + "/" + n;
+            // ★★ 12-16 the file name is the object's with '/' kept as '~' (vibe_dab_cache_name.h — NNDAB's logos/…)
+            const std::string n = vibe::dabcache::objName(en->d_name);
+            if (!vibe::dabcache::safeObjName(n)) continue;
+            const std::string path = dir + "/" + en->d_name;
             if (staleSchedule(n, std::time(nullptr))) { unlink(path.c_str()); ++dropped; continue; }
             FILE* f = fopen(path.c_str(), "rb");
             if (!f) continue;
@@ -2106,11 +2107,11 @@ public:
         const std::string dir = cacheDir_ + "/" + cacheName(e.ecc, e.eid);
         mkdir(cacheDir_.c_str(), 0755); mkdir(dir.c_str(), 0755);
         for (const std::string& n : done) {
-            if (!safeName(n)) continue;
+            if (!vibe::dabcache::safeObjName(n)) continue;   // ★★ 12-16 "logos/c0a7_32x32.png" too (was refused: 7D cached SI only)
             const MotCarousel::Object* o = carousel_.find(n);
             if (!o) continue;
-            const std::string tmp = dir + "/" + n + ".tmp";
-            if (FILE* f = fopen(tmp.c_str(), "wb")) { fwrite(o->body.data(), 1, o->body.size(), f); fclose(f); rename(tmp.c_str(), (dir + "/" + n).c_str()); }
+            const std::string file = dir + "/" + vibe::dabcache::diskName(n), tmp = file + ".tmp";
+            if (FILE* f = fopen(tmp.c_str(), "wb")) { fwrite(o->body.data(), 1, o->body.size(), f); fclose(f); rename(tmp.c_str(), file.c_str()); }
         }
     }
 public:
