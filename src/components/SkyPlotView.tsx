@@ -7,12 +7,12 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path, Text as SvgText } from 'react-native-svg';
-import { SKY_LEGEND, SKY_MODES, skyLegendSources, skySceneFor, skySourceChips, type SkyCells, type SkyDot, type SkyKind, type SkyMode, type SkySel, type SkySource } from '../utils/skyPlot';
+import { SKY_LEGEND, SKY_MODES, skyLegendSources, skySceneFor, skyScopes, skySourceChips, type SkyCells, type SkyDot, type SkyKind, type SkyMode, type SkyScope, type SkySel, type SkySource } from '../utils/skyPlot';
 
 /** The drawing's own units (viewBox); on screen it is the width it is given, capped at maxW. */
 const SIZE = 300;
 
-function SkyPlotViewInner({ dots, ink, muted, font, maxW = 320, label = 'Sky plot', maxDraw = 3000, cells = null, mode = 'auto', onMode, nowSec = 0, norad = 0, sources, sel, onSel, keep = null }: {
+function SkyPlotViewInner({ dots, ink, muted, font, maxW = 320, label = 'Sky plot', maxDraw = 3000, cells = null, mode = 'auto', onMode, nowSec = 0, norad = 0, sources, sel, onSel, keep = null, scope = 'all', onScope, gallery = false }: {
   dots: SkyDot[]; ink: string; muted: string; font?: string; maxW?: number; label?: string;
   /** the newest this many dots are drawn (each is a native view: the live box keeps it lower — 1 GB phones) */
   maxDraw?: number;
@@ -27,6 +27,9 @@ function SkyPlotViewInner({ dots, ink, muted, font, maxW = 320, label = 'Sky plo
   sources?: SkySource[]; sel?: SkySel; onSel?: (s: SkySel) => void;
   /** ★★★ b100 the SATELLITE box's picked bird's kind: its key stays with nothing stored yet (skySourceChips) */
   keep?: SkyKind | null;
+  /** ★★ 12-16 CURRENT / ALL (MOST RECENT / ALL in the gallery — `gallery`): one pass or the whole history (skyPlot.ts SkyScope;
+   *  Mac Ha). The parent holds it, never saved. No onScope = no keys. */
+  scope?: SkyScope; onScope?: (s: SkyScope) => void; gallery?: boolean;
 }) {
   const chips = useMemo(() => (sources && sel && onSel ? skySourceChips(sources, keep) : null), [sources, sel, onSel, keep]);
   const legendSrc = useMemo(() => {
@@ -34,7 +37,7 @@ function SkyPlotViewInner({ dots, ink, muted, font, maxW = 320, label = 'Sky plo
     const l = skyLegendSources(sources, sel);
     return l.length === 1 && l[0].kind === 'orbcomm' ? [] : l;
   }, [sources, sel]);
-  const scene = useMemo(() => skySceneFor(mode, cells, dots, nowSec, SIZE, maxDraw, norad), [dots, maxDraw, cells, mode, nowSec, norad]);
+  const scene = useMemo(() => skySceneFor(mode, cells, dots, nowSec, SIZE, maxDraw, norad, scope), [dots, maxDraw, cells, mode, nowSec, norad, scope]);
   const [w, setW] = useState(maxW);
   const fs = 11 * SIZE / Math.max(80, w);   // ★ labels sized on SCREEN, so they read at any width
   return (
@@ -57,7 +60,17 @@ function SkyPlotViewInner({ dots, ink, muted, font, maxW = 320, label = 'Sky plo
           })}
         </Svg>
       </View>
-      {!!cells && !!onMode && (
+      {!!onScope && dots.length > 0 && (
+        <View style={st.modes} accessibilityRole="radiogroup" accessibilityLabel="Sky plot: which passes">
+          {skyScopes(gallery).map((m) => (
+            <Pressable key={m.id} onPress={() => onScope(m.id)} accessibilityRole="radio" accessibilityState={{ selected: scope === m.id }}
+                       style={[st.mode, { borderColor: scope === m.id ? ink : muted, opacity: scope === m.id ? 1 : 0.7 }]}>
+              <Text style={[st.kt, { color: scope === m.id ? ink : muted, fontFamily: font }]}>{m.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
+      {!!cells && !!onMode && scope === 'all' && (
         <View style={st.modes} accessibilityRole="radiogroup" accessibilityLabel="Sky plot view">
           {SKY_MODES.map((m) => (
             <Pressable key={m.id} onPress={() => onMode(m.id)} accessibilityRole="radio" accessibilityState={{ selected: mode === m.id }}

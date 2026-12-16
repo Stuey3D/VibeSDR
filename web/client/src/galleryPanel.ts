@@ -21,7 +21,7 @@ import { tlmChartsHtml, tlmEnsureCss } from './tlmChartsWeb';
 import { galleryClampPage, galleryPageCount, galleryPageLabel, galleryPageQuery, galleryPagerSlots, type GalleryKinds, GALLERY_RANGES, GALLERY_RANGE_KEY, GALLERY_RANGE_HINT, galleryRangeOf, galleryRangeQuery, galleryRangePhrase, galleryKnowsRange, galleryRangeFooter,
          galleryKindsOf, galleryKindShown, galleryKindKeep, galleryKindCount, galleryCount, galleryLessSums } from '../../../src/utils/galleryPager';
 import { logRadioChoices, keepRadioPick, radioQuery, heardByText, radioChipLabel, type LogRadio } from '../../../src/utils/logRadio';
-import { parseSkyPlotJson, skyLegendSourcesHtml, skyModeOf, skyModesHtml, skyPlotQuery, skyPlotSvg, skyRadioFromBase, skySceneFor, skySelKind, skySelValid, skySelWith, skySourceChipsHtml, skySourcesLine, skySummaryFor, SKY_LEGEND, SKY_PLOT_WHAT, SKY_SEL_ALL, type SkyMode, type SkyPlotData, type SkySel } from '../../../src/utils/skyPlot';
+import { parseSkyPlotJson, skyLegendSourcesHtml, skyModeOf, skyModesHtml, skyScopeOf, skyScopesHtml, skyPlotQuery, skyPlotSvg, skyRadioFromBase, skySceneFor, skySelKind, skySelValid, skySelWith, skySourceChipsHtml, skySourcesLine, skySummaryFor, SKY_LEGEND, SKY_PLOT_WHAT, SKY_SEL_ALL, type SkyMode, type SkyScope, type SkyPlotData, type SkySel } from '../../../src/utils/skyPlot';
 import { galleryOriginTag, galleryOriginWords } from '../../../src/utils/galleryOrigin';
 import { fileBodyStart, fileTextBase, navtexSnrLine, snrOfItem, snrRanges, splitOfItem, type NavtexQualityFields } from '../../../src/utils/navtexQuality';
 import { snrLogHtml } from '../../../src/utils/snrColour';
@@ -570,6 +570,7 @@ function galShowTlm(it: GalleryItem, body: string): boolean {
  *  (its /r/<id>) when it is one of them. DOWNLOAD saves the server's own PNG of the same view. */
 let galSkyRadio: string | null = null;   // null = not chosen yet: this radio when it is a choice
 let galSkyMode: SkyMode = 'auto';          // ★★★ beta94 AUTO / TRACKS / HEATMAP
+let galSkyScope: SkyScope = 'all';         // ★★ 12-16 MOST RECENT / ALL — never saved
 let galSkySel: SkySel = SKY_SEL_ALL;         // ★★★ b100 every source by default; the chips narrow it
 let galSkySeq = 0;
 function galSkyEl(): HTMLElement {
@@ -638,8 +639,12 @@ async function openGallerySky() {
   }
   const fig = document.createElement('div');
   const now = Date.now() / 1000;
-  fig.innerHTML = skyPlotSvg(skySceneFor(galSkyMode, d.cells, d.dots, now, 300, 6000), 'Sky plot: where this aerial hears the satellites')
-    + (d.cells ? skyModesHtml(galSkyMode) : '')
+  const svg = skyPlotSvg(skySceneFor(galSkyMode, d.cells, d.dots, now, 300, 6000, 0, galSkyScope), 'Sky plot: where this aerial hears the satellites');
+  // ★★ 12-16 MOST RECENT: the download is the picture shown (the server's PNG is the whole history) — this pass's SVG
+  if (galSkyScope === 'pass') { dl.href = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.replace('<svg ', '<svg style="color:#ddd;background:#000" ')); dl.download = GALLERY_SKY_NAME.replace(/\.png$/i, '') + '-recent-pass.svg'; }
+  fig.innerHTML = svg
+    + (d.dots.length ? skyScopesHtml(galSkyScope, true) : '')   // ★★ 12-16 MOST RECENT / ALL (Stuart, after Mac Ha)
+    + (d.cells && galSkyScope === 'all' ? skyModesHtml(galSkyMode) : '')
     + skySourceChipsHtml(d.sources, galSkySel)   // ★★★ b100 ALL · ORBCOMM · METEOR · FUNCUBE … (only what the store holds)
     + `<div class="galSkyLeg">${SKY_LEGEND.map((k) => `<span><i style="background:${k.css}"></i>${k.label.replace(/[<>&]/g, '')}</span>`).join('')}</div>`
     + skyLegendSourcesHtml(d.sources, galSkySel);
@@ -647,12 +652,13 @@ async function openGallerySky() {
     const b = (e.target as HTMLElement).closest('button[data-act]') as HTMLButtonElement | null;
     if (!b) return;
     if (b.dataset.act === 'skymode') { galSkyMode = skyModeOf(b.dataset.v); void openGallerySky(); }
+    else if (b.dataset.act === 'skyscope') { galSkyScope = skyScopeOf(b.dataset.v); void openGallerySky(); }
     else if (b.dataset.act === 'skysrc') { galSkySel = skySelWith(galSkySel, 'kind', b.dataset.k); void openGallerySky(); }
     else if (b.dataset.act === 'skyband') { galSkySel = skySelWith(galSkySel, 'band', b.dataset.b); void openGallerySky(); }
   };
   el.appendChild(fig);
   const sum = document.createElement('div'); sum.className = 'hint galSkySum';
-  sum.textContent = [skySummaryFor(galSkyMode, d.cells, d.dots, now, d.truncated) || 'No dots for this radio yet.', skySourcesLine(d.dots)].filter(Boolean).join(' · ');
+  sum.textContent = [skySummaryFor(galSkyMode, d.cells, d.dots, now, d.truncated, 0, galSkyScope, true) || 'No dots for this radio yet.', skySourcesLine(d.dots)].filter(Boolean).join(' · ');
   el.appendChild(sum);
   const what = document.createElement('div'); what.className = 'hint';
   what.textContent = SKY_PLOT_WHAT + (d.radios && !shown ? ' Every radio together is only meaningful when they share an aerial.' : '');

@@ -314,11 +314,11 @@ export function skyCellsHeatDue(c: SkyCells): boolean {
 }
 /** The pass being heard NOW: the dots of `norad` (0 = the newest dot's bird), newest back through gaps under 2 min — only
  *  when its newest dot is under SKY_LIVE_SEC old. [] = nothing live (after LOS). */
-export function skyLivePass(dots: SkyDot[], nowSec: number, norad = 0): SkyDot[] {
+export function skyLivePass(dots: SkyDot[], nowSec: number, norad = 0, anyAge = false): SkyDot[] {
   const mine = dots.filter((d) => d.t > 0 && (norad ? d.norad === norad : true));
   if (!mine.length) return [];
   let newest = mine[0]; for (const d of mine) if (d.t > newest.t) newest = d;
-  if (nowSec - newest.t > SKY_LIVE_SEC) return [];
+  if (!anyAge && nowSec - newest.t > SKY_LIVE_SEC) return [];
   const bird = norad || newest.norad;
   const v = mine.filter((d) => d.norad === bird).sort((a, b) => b.t - a.t);
   const out: SkyDot[] = [];
@@ -444,8 +444,42 @@ export function skyPlotScene(dots: SkyDot[], size = 300, maxDraw = 4000,
     }
   return { size, cx, cy, R, rings, cross, labels, dots: out, cells: heat ? skyHeatPaths(heat.cells, cx, cy, R) : [], mode: heat ? 'heatmap' : 'tracks' };
 }
+/* ══ ★★ 12-16 CURRENT / ALL — ONE PASS OR THE WHOLE HISTORY (Mac Ha 12-16: "could the historical tracks be temporarily turned
+ *  off, showing only the current, live tracked sat?" · Stuart: "a simple toggle Current/All and in the gallery after a satellite
+ *  has passed … Most Recent/All"). AUTO / TRACKS / HEATMAP say HOW the history is drawn; this says WHICH: 'all' = as before,
+ *  'pass' = only the most recent pass (the live one while it is up, else the last one heard) as a plain track — no heatmap,
+ *  no older passes. Never saved: the history is hidden for a look, and the next visit opens on ALL. ══ */
+export type SkyScope = 'all' | 'pass';
+/** The buttons: the live plot says CURRENT, the gallery (looking back) MOST RECENT. */
+export const skyScopes = (gallery: boolean): { id: SkyScope; label: string }[] =>
+  [{ id: 'pass', label: gallery ? 'MOST RECENT' : 'CURRENT' }, { id: 'all', label: 'ALL' }];
+/** The most recent pass: the dots of `norad` (0 = the newest dot's bird), newest back through gaps under 2 min — the live
+ *  pass's rule (skyLivePass) without its age limit, so after LOS it is the pass just heard. Newest first. */
+export function skyRecentPass(dots: SkyDot[], norad = 0): SkyDot[] {
+  return skyLivePass(dots, Number.POSITIVE_INFINITY, norad, true);
+}
+export const skyScopeOf = (v: string | undefined): SkyScope => (v === 'pass' ? 'pass' : 'all');
+/** The web page's CURRENT / ALL (MOST RECENT / ALL in the gallery) buttons (data-act="skyscope", data-v = the scope). */
+export function skyScopesHtml(scope: SkyScope, gallery = false): string {
+  return '<div class="sky-modes" role="group" aria-label="Sky plot: which passes">'
+    + skyScopes(gallery).map((m) => `<button type="button" data-act="skyscope" data-v="${m.id}" class="btn${m.id === scope ? ' on' : ''}" aria-pressed="${m.id === scope}"`
+      + ` title="${m.id === 'pass' ? (gallery ? 'Only the most recent pass — the history hidden' : 'Only the satellite being tracked now (or the pass just heard) — the history hidden') : 'Every pass this aerial has heard'}">${m.label}</button>`).join('')
+    + '</div>';
+}
+/** "the most recent pass · 14:02–14:13 UTC · 132 dots" ("the pass now · 14:02–now · …" while live) for the 'pass' scope ('' when there is none). */
+export function skyPassSummary(pass: SkyDot[], nowSec: number, gallery = false): string {
+  if (!pass.length) return '';
+  let t0 = Infinity, t1 = 0; for (const d of pass) { if (d.t < t0) t0 = d.t; if (d.t > t1) t1 = d.t; }
+  const hm = (t: number) => { const d = new Date(t * 1000); return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
+  const live = nowSec - t1 <= SKY_LIVE_SEC;
+  const what = live && !gallery ? 'the pass now' : 'the most recent pass';
+  return `${what} · ${hm(t0)}–${live && !gallery ? 'now' : hm(t1) + ' UTC'} · ${pass.length.toLocaleString('en-GB')} dot${pass.length === 1 ? '' : 's'}`;
+}
+
 /** The scene for a view choice — skyViewOf + skyPlotScene in one (every client calls this). */
-export function skySceneFor(choice: SkyMode, cells: SkyCells | null, dots: SkyDot[], nowSec: number, size = 300, maxDraw = 4000, norad = 0): SkyScene {
+export function skySceneFor(choice: SkyMode, cells: SkyCells | null, dots: SkyDot[], nowSec: number, size = 300, maxDraw = 4000, norad = 0,
+                            scope: SkyScope = 'all'): SkyScene {
+  if (scope === 'pass') return skyPlotScene(skyRecentPass(dots, norad), size, maxDraw, null);   // ★★ 12-16 one pass, as a track
   const v = skyViewOf(choice, cells, dots, nowSec, norad);
   return skyPlotScene(dots, size, maxDraw, v.base === 'heatmap' && cells ? { cells, overlay: v.overlay } : null);
 }
@@ -494,7 +528,9 @@ export function skyPlotSummary(dots: SkyDot[], truncated = false): string {
 
 /** ★★★ beta94 the line under the plot for a view choice: the heatmap's ("heatmap · 30 days · 1,240 cells heard · strongest
  *  east (az 70–110°) · 12,345 dots", "· the live pass on top" while one is), or the tracks' dot summary. */
-export function skySummaryFor(choice: SkyMode, cells: SkyCells | null, dots: SkyDot[], nowSec: number, truncated = false, norad = 0): string {
+export function skySummaryFor(choice: SkyMode, cells: SkyCells | null, dots: SkyDot[], nowSec: number, truncated = false, norad = 0,
+                              scope: SkyScope = 'all', gallery = false): string {
+  if (scope === 'pass') return skyPassSummary(skyRecentPass(dots, norad), nowSec, gallery);
   const v = skyViewOf(choice, cells, dots, nowSec, norad);
   if (v.base === 'heatmap' && cells) return skyHeatSummary(cells, dots.length) + (v.live ? ' · the live pass on top' : '');
   return skyPlotSummary(dots, truncated);

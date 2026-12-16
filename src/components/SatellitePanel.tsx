@@ -52,7 +52,7 @@ import { ORB_NO_TUNE, ORB_GUESS_COLOUR, orbRowGuess, type OrbLabelPlan } from '.
 import { xpdrAgo, xpdrFaded, xpdrFollowText, xpdrFreqText, xpdrHeardText, xpdrHint, xpdrListenable, xpdrListenLabel, xpdrRowsSorted, xpdrSkimLine, xpdrWhat, XPDR_SKIM_TITLE, type XpdrRow, type XpdrStatus } from '../services/xpdr';
 import { parseSkyPlotJson, skyCellsAddDots, skyDotIn, skyPlotMerge, skyPlotQuery, skySelKind, skySelValid, skySourcesLine, skySummaryFor, SKY_PLOT_WHAT, SKY_SEL_ALL,
          skyAnswerFits, skyPickKind, skyPickSel, skyPickTitle, skyRereadDue,   // ★★★ b100 the SKY PLOT key on a Meteor / FUNcube pick too
-         type SkyCells, type SkyDot, type SkyMode, type SkySel, type SkySource } from '../utils/skyPlot';
+         type SkyCells, type SkyDot, type SkyMode, type SkyScope, type SkySel, type SkySource } from '../utils/skyPlot';
 import { SAT_SCHED_CANCEL_WHAT, SAT_SCHED_PRIO_WHAT, SAT_SCHED_SHARED_NOTE, satPassKey, satSchedKeyText, satSchedPrioText, satSchedRowText,
          type SatSchedEntry, type SatSchedSlot, type SatSessionKind } from '../services/satSchedule';
 import { SAT_SINGLE_ONLY, SAT_SINGLE_WHY, satHybridText, satSingleHead, satSingleLastText, satSinglePlanRows, satSingleSub,
@@ -548,6 +548,7 @@ export default function SatellitePanel(p: SatellitePanelProps) {
   // ★★★ beta94 the sky by position + the view (AUTO: the heatmap once there is enough, the live pass as a track on top)
   const [skyCells, setSkyCells] = useState<SkyCells | null>(null);
   const [skyMode, setSkyMode] = useState<SkyMode>('auto');
+  const [skyScope, setSkyScope] = useState<SkyScope>('all');   // ★★ 12-16 CURRENT / ALL (Mac Ha) — never saved
   // ★★★ b100 every bird's history: what the store holds, and the plot's choice (ALL by default — Meteor beside ORBCOMM)
   const [skySources, setSkySources] = useState<SkySource[]>([]);
   const [skySelSt, setSkySelSt] = useState<{ pick: string; sel: SkySel }>({ pick: '', sel: SKY_SEL_ALL });
@@ -705,10 +706,10 @@ export default function SatellitePanel(p: SatellitePanelProps) {
   const skyDome = !!skyKind && skyOn && (
     <View style={s.orbSky}>
       <SkyPlotView dots={skyDots} ink={tk.value} muted={tk.muted} font={F} maxW={big ? 360 : 260} maxDraw={1500}
-                   cells={skyCells} mode={skyMode} onMode={setSkyMode} nowSec={skyNow} norad={p.picked?.norad ?? 0}
+                   cells={skyCells} mode={skyMode} onMode={setSkyMode} nowSec={skyNow} norad={p.picked?.norad ?? 0} scope={skyScope} onScope={setSkyScope}
                    sources={skySources} sel={skySel} onSel={setSkySel} keep={skyKind}
                    label="Sky plot: where this aerial hears the satellites" />
-      <Text style={[s.detailNp, s.center]}>{[skySummaryFor(skyMode, skyCells, skyDots, skyNow, false, p.picked?.norad ?? 0) || 'No dots yet — they appear as the birds are heard', skySourcesLine(skyDots), skyNote].filter(Boolean).join(' · ')}</Text>
+      <Text style={[s.detailNp, s.center]}>{[skySummaryFor(skyMode, skyCells, skyDots, skyNow, false, p.picked?.norad ?? 0, skyScope) || 'No dots yet — they appear as the birds are heard', skySourcesLine(skyDots), skyNote].filter(Boolean).join(' · ')}</Text>
       {big && <Text style={[s.detailNp, s.center]}>{SKY_PLOT_WHAT}</Text>}
     </View>
   );

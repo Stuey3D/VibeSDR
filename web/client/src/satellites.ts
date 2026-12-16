@@ -59,9 +59,9 @@ import { SAT_SINGLE_ONLY, SAT_SINGLE_WHY, satHybridText, satSingleHead, satSingl
 import { parseXpdrStatus, xpdrAgo, xpdrFaded, xpdrFollowText, xpdrFreqText, xpdrHeardText, xpdrHint, xpdrListenable, xpdrListenLabel, xpdrRowsSorted, xpdrSkimLine, xpdrWhat, XPDR_SKIM_TITLE, type XpdrRow, type XpdrStatus } from '../../../src/services/xpdr';
 import { ConstellationCard } from './constellationCard';   // ★★ beta98 the constellation + decoder-health card
 import { constellationFor } from '../../../src/services/constellation';
-import { parseSkyPlotJson, skyCellsAddDots, skyDotIn, skyLegendSourcesHtml, skyModeOf, skyModesHtml, skyPlotMerge, skyPlotQuery, skyPlotSvg, skySceneFor, skySelKind, skySelValid, skySelWith,
+import { parseSkyPlotJson, skyCellsAddDots, skyDotIn, skyLegendSourcesHtml, skyModeOf, skyModesHtml, skyScopeOf, skyScopesHtml, skyPlotMerge, skyPlotQuery, skyPlotSvg, skySceneFor, skySelKind, skySelValid, skySelWith,
   skyAnswerFits, skyPickKind, skyPickSel, skyPickTitle, skyRereadDue, type SkyKind,   // ★★★ b100 the SKY PLOT key on a Meteor / FUNcube pick too
-  skySourceChipsHtml, skySourcesLine, skySummaryFor, SKY_LEGEND, SKY_PLOT_WHAT, SKY_SEL_ALL, type SkyCells, type SkyDot, type SkyMode, type SkySel, type SkySource } from '../../../src/utils/skyPlot';
+  skySourceChipsHtml, skySourcesLine, skySummaryFor, SKY_LEGEND, SKY_PLOT_WHAT, SKY_SEL_ALL, type SkyCells, type SkyDot, type SkyMode, type SkyScope, type SkySel, type SkySource } from '../../../src/utils/skyPlot';
 
 /** ★★★ beta98 Replace a live area's markup keeping each fixed-height list's place (.sat-live, named by data-live): a list
  *  scrolled down keeps the row being read (its data-k) at the same spot as rows arrive above it; at the top, new rows show.
@@ -530,6 +530,8 @@ export class SatPanel {
   // ★★★ beta94 the sky by position + the view (AUTO: the heatmap once there is enough, the live pass a track on top)
   private skyCells: SkyCells | null = null;
   private skyMode: SkyMode = 'auto';
+  /** ★★ 12-16 CURRENT / ALL (skyPlot.ts SkyScope) — never saved: the next visit opens on ALL */
+  private skyScope: SkyScope = 'all';
   private skySeq = 0;
   // ★★★ b100 every bird's history: what the store holds and the plot's choice (ALL by default — Meteor beside ORBCOMM)
   private skySources: SkySource[] = [];
@@ -994,6 +996,7 @@ export class SatPanel {
     if (act === 'tlmall') { this.tlmAll = !this.tlmAll; this.paintPick(); return; }
     if (act === 'skyplot') { this.skyOn = !this.skyOn; this.paintPick(); return; }
     if (act === 'skymode') { this.skyMode = skyModeOf(b.dataset.v); this.paintPick(); return; }
+    if (act === 'skyscope') { this.skyScope = skyScopeOf(b.dataset.v); this.paintPick(); return; }
     // ★★★ b100 the source / band chips: a new read of the store for that choice
     if (act === 'skysrc' || act === 'skyband') {
       this.skySel = skySelWith(this.skySel, act === 'skysrc' ? 'kind' : 'band', act === 'skysrc' ? b.dataset.k : b.dataset.b);
@@ -1461,16 +1464,17 @@ export class SatPanel {
     return `<button data-act="skyplot" class="${this.skyOn ? 'on' : ''}" aria-pressed="${this.skyOn}" title="${esc(skyPickTitle(this.skyKind))}">SKY PLOT</button>`;
   }
   /** ★★★ b100 THE DOME — ORBCOMM's panel and a Meteor / FUNcube pick's block draw the same one: the plot (redrawn only when
-   *  its dots, view or choice change), AUTO / TRACKS / HEATMAP, the source and band keys, the legend, the summary ("No dots
+   *  its dots, view or choice change), CURRENT / ALL, AUTO / TRACKS / HEATMAP, the source and band keys, the legend, the summary ("No dots
    *  yet" with nothing stored for the choice). Returns the new key. */
   private paintDome(host: HTMLElement, was: string): string {
     const now = Math.floor(Date.now() / 10000) * 10, norad = this.picked?.norad ?? 0;
-    const sum = [skySummaryFor(this.skyMode, this.skyCells, this.skyDots, now, false, norad) || 'No dots yet — they appear as the birds are heard', this.skyNote].filter(Boolean).join(' · ');
+    const sum = [skySummaryFor(this.skyMode, this.skyCells, this.skyDots, now, false, norad, this.skyScope) || 'No dots yet — they appear as the birds are heard', this.skyNote].filter(Boolean).join(' · ');
     const bySrc = skySourcesLine(this.skyDots);   // ★★★ b100 "ORBCOMM 12,300 · METEOR 420 · FUNCUBE 96 (1.4 RS bytes fixed a frame)"
-    const key = `${this.skyDots.length}|${this.skyDots[0]?.t ?? 0}|${sum}|${bySrc}|${this.big ? 1 : 0}|${this.skyMode}|${now}|${this.skyCells?.cells.size ?? -1}|${this.skySel.kind}|${this.skySel.band}|${this.skySources.length}|${this.skyKind}`;
+    const key = `${this.skyDots.length}|${this.skyDots[0]?.t ?? 0}|${sum}|${bySrc}|${this.big ? 1 : 0}|${this.skyMode}|${this.skyScope}|${now}|${this.skyCells?.cells.size ?? -1}|${this.skySel.kind}|${this.skySel.band}|${this.skySources.length}|${this.skyKind}`;
     if (key === was) return was;
-    host.innerHTML = skyPlotSvg(skySceneFor(this.skyMode, this.skyCells, this.skyDots, now, 300, 3000, norad), 'Sky plot: where this aerial hears the satellites')
-      + (this.skyCells ? skyModesHtml(this.skyMode) : '')
+    host.innerHTML = skyPlotSvg(skySceneFor(this.skyMode, this.skyCells, this.skyDots, now, 300, 3000, norad, this.skyScope), 'Sky plot: where this aerial hears the satellites')
+      + (this.skyDots.length ? skyScopesHtml(this.skyScope) : '')   // ★★ 12-16 CURRENT / ALL (Mac Ha)
+      + (this.skyCells && this.skyScope === 'all' ? skyModesHtml(this.skyMode) : '')   // ★ HOW the history is drawn — none shown in CURRENT
       + skySourceChipsHtml(this.skySources, this.skySel, this.skyKind)
       + `<div class="sat-leg">${SKY_LEGEND.map((k) => `<span><i style="background:${k.css}"></i>${esc(k.label)}</span>`).join('')}</div>`
       + skyLegendSourcesHtml(this.skySources, this.skySel)

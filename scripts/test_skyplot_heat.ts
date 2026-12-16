@@ -7,7 +7,7 @@ import {
   parseSkyPlotJson, skyCellIndex, skyCellBounds, skyCellsAddDots, skyCellsHeatDue, skyLivePass, skyViewOf, skySceneFor, skyPlotSvg,
   skyStrongest, skySummaryFor, skyHeatPaths, skyModesHtml, skyModeOf, skyPlotQuery, SKY_LIVE_SEC, type SkyDot,
   skySourceChips, skySourceChipsHtml, skySelValid, skySelWith, skyDotIn, skySourcesLine, skyLegendSources, skyLegendSourcesHtml, skyBandOfHz,
-  SKY_KIND_WHAT, SKY_SEL_ALL, parseSkyDotsLive,
+  SKY_KIND_WHAT, SKY_SEL_ALL, parseSkyDotsLive, skyRecentPass, skyScopeOf, skyScopesHtml, skyScopes,
   skyPickKind, skyPickSel, skyPickTitle, skyAnswerFits, skyRereadDue, SKY_PICK_REREAD_MS,
 } from '../src/utils/skyPlot.ts';
 
@@ -66,6 +66,33 @@ console.log('── the live pass: pick → track over the heatmap → LOS → t
   // little data: the live pass is simply among the tracks
   const t = skyViewOf('auto', few.cells, [...live].reverse().concat(few.dots), now, norad);
   ok(t.base === 'tracks' && t.overlay.length === 0, 'little data: tracks (the live pass among them)');
+}
+console.log('── CURRENT / ALL (Mac Ha 12-16: "historical tracks temporarily turned off, showing only the current, live tracked sat") ──');
+{
+  const bird = 40069, other = 33591;
+  const mk = (t0: number, n: number, norad: number, az0: number): SkyDot[] => Array.from({ length: n }, (_, i) => ({ az: (az0 + i * 3) % 360, el: 10 + i, snr: 8, t: t0 + i * 5, norad }));
+  const old1 = mk(T - 86400, 40, bird, 10), old2 = mk(T - 3600, 40, other, 200), now1 = mk(T - 100, 21, bird, 90);
+  const all = [...now1, ...old2, ...old1].sort((a, b) => b.t - a.t);
+  const cur = skySceneFor('auto', heat.cells, all, T, 300, 3000, bird, 'pass');
+  ok(cur.mode === 'tracks' && cur.cells.length === 0 && cur.dots.length === 21, `CURRENT: only the pass now (${cur.dots.length} dots), no heatmap under it, no older pass`);
+  const allHeat = skySceneFor('auto', heat.cells, all, T, 300, 3000, bird, 'all'), allTracks = skySceneFor('tracks', heat.cells, all, T, 300, 3000, bird, 'all');
+  ok(allHeat.mode === 'heatmap' && allHeat.cells.length > 3 && allTracks.dots.length === all.length, `ALL: as before (AUTO's heatmap + the live pass; TRACKS every pass, ${allTracks.dots.length} dots)`);
+  ok(skyRecentPass(all, other).length === 40 && skyRecentPass(all, other).every((d) => d.norad === other), 'a picked bird: ITS most recent pass, however old');
+  const later = T + 2 * 3600;   // long after LOS — the gallery's MOST RECENT: still the pass just heard
+  ok(skySceneFor('auto', heat.cells, all, later, 300, 3000, 0, 'pass').dots.length === 21, 'after LOS: the most recent pass (not an empty dome)');
+  ok(/^the pass now · \d\d:\d\d–now · 21 dots$/.test(skySummaryFor('auto', heat.cells, all, T, false, bird, 'pass')), `the line, live: "${skySummaryFor('auto', heat.cells, all, T, false, bird, 'pass')}"`);
+  ok(/^the most recent pass · \d\d:\d\d–\d\d:\d\d UTC · 21 dots$/.test(skySummaryFor('auto', heat.cells, all, later, false, 0, 'pass', true)), `the line, gallery: "${skySummaryFor('auto', heat.cells, all, later, false, 0, 'pass', true)}"`);
+  ok(skySceneFor('auto', null, [], T, 300, 3000, 0, 'pass').dots.length === 0 && skySummaryFor('auto', null, [], T, false, 0, 'pass') === '', 'nothing stored: an empty dome, no line');
+  ok(skyScopes(false)[0].label === 'CURRENT' && skyScopes(true)[0].label === 'MOST RECENT' && skyScopes(true)[1].label === 'ALL', 'the words: CURRENT / ALL live, MOST RECENT / ALL in the gallery');
+  ok(skyScopeOf('pass') === 'pass' && skyScopeOf(undefined) === 'all' && skyScopeOf('x') === 'all'
+     && /data-v="pass" class="btn on" aria-pressed="true"[^>]*>MOST RECENT</.test(skyScopesHtml('pass', true)), 'the web buttons (ALL unless asked)');
+  const web = fs.readFileSync('web/client/src/satellites.ts', 'utf8'), gal = fs.readFileSync('web/client/src/galleryPanel.ts', 'utf8');
+  const app = fs.readFileSync('src/components/SatellitePanel.tsx', 'utf8'), appGal = fs.readFileSync('src/components/GalleryOverlay.tsx', 'utf8');
+  ok(/skyScopesHtml\(this\.skyScope\)/.test(web) && /skyScopesHtml\(galSkyScope, true\)/.test(gal)
+     && /scope=\{skyScope\} onScope=\{setSkyScope\}/.test(app) && /scope=\{skyScope\} onScope=\{setSkyScope\} gallery/.test(appGal),
+     'wired on both: web live + gallery, app SATELLITE box + gallery');
+  ok(/skyScope === 'all' && \(\s*<TouchableOpacity onPress=\{\(\) => \{ void saveOut\(skyPngPath/.test(appGal) && /galSkyScope === 'pass'\) \{ dl\.href = 'data:image\/svg/.test(gal),
+     "the save follows the picture: the app's whole-history PNG hidden in MOST RECENT, the web saves that pass's SVG");
 }
 console.log('── the overrides ──');
 ok(skyViewOf('tracks', heat.cells, heat.dots, T).base === 'tracks' && skyViewOf('heatmap', few.cells, few.dots, T).base === 'heatmap', 'TRACKS and HEATMAP override AUTO');

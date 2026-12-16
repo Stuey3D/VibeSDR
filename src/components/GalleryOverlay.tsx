@@ -84,7 +84,7 @@ import { NavtexQualityRow, SnrStripText, SnrTimeline } from './NavtexQuality';
 import { SnrLogText } from './SnrChip';   // ★ beta96 the day logs' kept SNRs
 import { SNR_LOG_MODE } from '../utils/snrColour';   // ★★ beta96 NAVTEX decode quality + SNR
 import { fileBodyStart, fileTextBase, navtexSnrLine, snrOfItem, snrRanges, splitOfItem, type NavtexQualityFields } from '../utils/navtexQuality';   // ★★ 2026-11-24 THE SKY PLOT (src/utils/skyPlot.ts)
-import { parseSkyPlotJson, skyPlotQuery, skySelKind, skySelValid, skySourcesLine, skySummaryFor, SKY_PLOT_WHAT, SKY_SEL_ALL, type SkyMode, type SkyPlotData, type SkySel } from '../utils/skyPlot';
+import { parseSkyPlotJson, skyPlotQuery, skySelKind, skySelValid, skySourcesLine, skySummaryFor, SKY_PLOT_WHAT, SKY_SEL_ALL, type SkyMode, type SkyScope, type SkyPlotData, type SkySel } from '../utils/skyPlot';
 // ★★ beta98 WAS IT THE SIGNAL OR US? every item's SNR chip + ⚠, a picture's strip, the open item's verdict (captureQuality.ts)
 import { CAPTURE_HELP, QUALITY_FILTERS, captureOf, qualityQuery, type QualityFilter } from '../utils/captureQuality';
 // ★★ b101 LIVE NOW — items being received right now, and watching one (src/utils/galleryLive.ts, the web gallery's rules)
@@ -638,6 +638,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   const [sky, setSky] = useState<SkyPlotData | null>(null);
   const [skyNote, setSkyNote] = useState('');
   const [skyMode, setSkyMode] = useState<SkyMode>('auto');   // ★★★ beta94 AUTO / TRACKS / HEATMAP
+  const [skyScope, setSkyScope] = useState<SkyScope>('all');   // ★★ 12-16 MOST RECENT / ALL — never saved
   const [skySel, setSkySel] = useState<SkySel>(SKY_SEL_ALL);   // ★★★ b100 every bird by default; the chips narrow it
   useEffect(() => {
     if (!visible || page !== 1 || !SKY_KINDS.includes(kind)) { setSkyRow(null); return; }
@@ -1022,16 +1023,18 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
               )}
               {sky ? (<>
                 <SkyPlotView dots={sky.dots} ink={pt.ink.text} muted={pt.ink.textDim} maxW={420}
-                             cells={sky.cells} mode={skyMode} onMode={setSkyMode} nowSec={skyNow}
+                             cells={sky.cells} mode={skyMode} onMode={setSkyMode} nowSec={skyNow} scope={skyScope} onScope={setSkyScope} gallery
                              sources={sky.sources} sel={skySel} onSel={setSkySel}
                              label="Sky plot: where this aerial hears the satellites" />
-                <Text style={[s.dim, { textAlign: 'center' }]}>{[skySummaryFor(skyMode, sky.cells, sky.dots, skyNow, sky.truncated) || 'No dots for this radio yet.', skySourcesLine(sky.dots)].filter(Boolean).join(' · ')}</Text>
+                <Text style={[s.dim, { textAlign: 'center' }]}>{[skySummaryFor(skyMode, sky.cells, sky.dots, skyNow, sky.truncated, 0, skyScope, true) || 'No dots for this radio yet.', skySourcesLine(sky.dots)].filter(Boolean).join(' · ')}</Text>
                 <Text style={s.dim}>{SKY_PLOT_WHAT}</Text>
                 {!!sky.radios && !skyPick && <Text style={s.dim}>Every radio together is only meaningful when they share an aerial.</Text>}
+                {/* ★★ 12-16 the server's PNG is the whole history — not offered while MOST RECENT shows one pass */}
+                {skyScope === 'all' && (
                 <TouchableOpacity onPress={() => { void saveOut(skyPngPath, (u) => u, GALLERY_SKY_NAME); }} style={[s.key, { alignSelf: 'flex-start', marginTop: 8 }]} accessibilityRole="button"
                                   accessibilityLabel="Open the server's own picture of this sky plot">
                   <Text style={s.keyText}>OPEN / SAVE PNG</Text>
-                </TouchableOpacity>
+                </TouchableOpacity>)}
               </>) : skyNote ? <Text style={s.dim}>{skyNote}</Text> : <ActivityIndicator style={{ marginTop: 24 }} />}
             </ScrollView>
           )}
