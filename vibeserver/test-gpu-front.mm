@@ -13,6 +13,8 @@
 //        thread running the channelizer (CPU: + 3 vibe-dsp-fftN workers), as the server does with VIBE_GPU_FRONT unset / =1.
 #include "vibedsp/gpu_front.h"
 #include "vibe_rx888_dsp.h"
+#include "vibe_wide_window.h"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -164,6 +166,10 @@ int main(int argc, char** argv) {
         for (int c = 0; c < 8; ++c) ch.push_back({-15000 + c * 517 * 7 + 3, 64, 4});
         for (int c = 0; c < 3; ++c) ch.push_back({-12000 + c * 4001 * 3, 512, 16});
         Channelizer cc(N), cg(N); cc.setParallel(3); cg.setBatchFft(gpufront::makeBatchFft(N));
+        // ★★ 12-16 the wide row's dB on the GPU (BatchFft::setRowDb) against vibe_wide_window.h bhPower on the CPU's bins
+        const float wScale = 1.0f / ((float)N * (float)N), wCal = -8.0f + vibe::widewin::kCoherentDb;
+        cg.setBatchRowDb(true, wScale, wCal);
+        double rowDbErr = 0, rowDbOverLvl = -1e9, rowDbTop = -1e9; long long rowDbBlocks = 0, rowDbMissing = 0, rowDbBins = 0, rowDbOver = 0, rowDbDeep = 0;
         std::vector<Channelizer::ExtractCtx> xc(ch.size()), xg(ch.size());
         std::vector<double> ee(ch.size(), 0), pp(ch.size(), 0);
         double eb = 0, pb = 0;
@@ -199,6 +205,25 @@ int main(int argc, char** argv) {
             size_t j = 0;
             cg.feed(buf.data(), chunk, [&](const cf32* b, int n) {
                 if (j < blocks.size()) for (int k = 0; k < n; ++k) { eb = std::max(eb, (double)std::abs(b[k] - blocks[j][k])); pb = std::max(pb, (double)std::abs(blocks[j][k])); }
+                if (const float* rd = cg.blockRowDb()) {
+                    if (j < blocks.size()) {
+                        // ★ judged down to 10 dB under this block's noise floor (its median): below that the window has
+                        //   cancelled nearly everything and the last bit of float rounding is all a dB figure can show
+                        static std::vector<float> cpuRow; cpuRow.resize((size_t)n);
+                        for (int i = 0; i < n; ++i) cpuRow[(size_t)i] = 10.0f * std::log10(vibe::widewin::bhPower(blocks[j].data(), n, (i + n / 2) % n) * wScale + 1e-30f) + wCal;
+                        std::vector<float> srt(cpuRow); std::nth_element(srt.begin(), srt.begin() + n / 2, srt.end());
+                        const float judgeFrom = srt[(size_t)n / 2] - 10.0f;
+                        for (int i = 0; i < n; ++i) {   // the row is fftshifted: row index i = bin (i + n/2) mod n
+                            const int k = (i + n / 2) % n;
+                            (void)k; const float want = cpuRow[(size_t)i];
+                            const double e = std::fabs(rd[i] - want);
+                            if (want >= judgeFrom) rowDbErr = std::max(rowDbErr, e); else ++rowDbDeep;
+                            ++rowDbBins; if (e > 0.01) { ++rowDbOver; rowDbOverLvl = std::max(rowDbOverLvl, (double)want); }
+                            rowDbTop = std::max(rowDbTop, (double)want);
+                        }
+                        ++rowDbBlocks;
+                    }
+                } else ++rowDbMissing;
                 for (size_t c = 0; c < ch.size(); ++c) {
                     const int k = cg.extract(b, ch[c].centre, ch[c].bins, tmp.data(), xg[c], cg.blockIndex(), ch[c].taperDiv);
                     if (c == 0) std::fwrite(tmp.data(), sizeof(cf32), (size_t)k, fg);
@@ -213,6 +238,14 @@ int main(int argc, char** argv) {
         std::printf("B. channelizer, MW band, %.1f s, %lld blocks (GPU FFT %s)\n", secs, nBlocks, cg.hasBatchFft() ? "on throughout" : "DROPPED");
         if (!cg.hasBatchFft()) g_ok = false;
         verdict("forward FFT bins", eb, pb);
+        {   // ★★ 12-16 the wide row's dB: every block, within 0.01 dB of the CPU's window on the CPU's bins
+            const bool ok = rowDbMissing == 0 && rowDbBlocks > 0 && rowDbErr <= 0.01;
+            std::printf("  %-44s max |gpu-cpu| %.4f dB over %lld blocks (%lld without)  %s\n", "wide row dB (to 10 dB under the floor)",
+                        rowDbErr, rowDbBlocks, rowDbMissing, ok ? "ok" : "FAIL");
+            std::printf("    bins off by > 0.01 dB: %lld of %lld, the loudest %.1f dB (row peak %.1f); %lld bins > 10 dB under the floor not judged\n",
+                        rowDbOver, rowDbBins, rowDbOverLvl, rowDbTop, rowDbDeep);
+            if (!ok) g_ok = false;
+        }
         for (size_t c = 0; c < ch.size(); ++c) {
             char w[96]; std::snprintf(w, sizeof w, "%d-bin channel at bin %d%s", ch[c].bins, ch[c].centre, c == 0 ? " (819 kHz)" : "");
             verdict(w, ee[c], pp[c]);

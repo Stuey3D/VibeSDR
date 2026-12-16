@@ -54,7 +54,12 @@ void Channelizer::feed(const cf32* in, int n,
             S = batch_->run(n_, hop, k);
         }
         if (S) {
-            for (int j = 0; j < k; ++j) { onBlock(S + (size_t)j * (size_t)n_, n_); ++blocks_; }
+            const float* D = batch_->rowDb();   // ★★ 12-16 each block's wide-row dB, when the offload made them
+            for (int j = 0; j < k; ++j) {
+                blockRowDb_ = D ? D + (size_t)j * (size_t)n_ : nullptr;
+                onBlock(S + (size_t)j * (size_t)n_, n_); ++blocks_;
+            }
+            blockRowDb_ = nullptr;
             const size_t used = (size_t)k * (size_t)hop;
             have_ = (int)(total - used - (size_t)ov);
             std::memcpy(hist_.data(), L + used, (size_t)(ov + have_) * sizeof(cf32));

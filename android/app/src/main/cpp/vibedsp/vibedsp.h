@@ -178,9 +178,19 @@ public:
         virtual ~BatchFft() {}
         virtual cf32* lin(size_t samples) = 0;
         virtual const cf32* run(int n, int hop, int k) = 0;
+        /** ★★ 12-16 THE WIDE ROW, EVERY BLOCK (Stuart: one zoom click out the waterfall "become[s] really low detail").
+         *  On: run() also writes each block's WIDE-ROW dB — the 4-term Blackman-Harris applied in frequency
+         *  (vibe_wide_window.h bhPower), × `scale`, 10·log10, + `calDb`, FFTSHIFTED (index 0 = −fs/2) — and rowDb()
+         *  returns them back to back (n each) until the next run(). nullptr = not offered (the CPU computes it). */
+        virtual void setRowDb(bool /*on*/, float /*scale*/, float /*calDb*/) {}
+        virtual const float* rowDb() const { return nullptr; }
     };
     void setBatchFft(std::unique_ptr<BatchFft> b) { batch_ = std::move(b); }
     bool hasBatchFft() const { return (bool)batch_; }
+    /** ★★ 12-16 the offload's wide-row dB for the block onBlock() is being handed right now (see BatchFft::setRowDb);
+     *  nullptr when this block came off the CPU or the offload does not offer it — the caller computes it then. */
+    const float* blockRowDb() const { return blockRowDb_; }
+    void setBatchRowDb(bool on, float scale, float calDb) { if (batch_) batch_->setRowDb(on, scale, calDb); }
 
     /** ★★★ PER-CALLER SCRATCH, so several threads can extract from the SAME block at once.
      *  extract() used to use members for its slice buffer and its cache of inverse transforms.
@@ -254,6 +264,7 @@ private:
     std::vector<cf32> lin_;                        // [overlap + carried][this feed's input], contiguous
     std::vector<std::vector<cf32>> specs_;         // one spectrum per block of the feed
     std::unique_ptr<BatchFft> batch_;              // ★ gpu-front-proto: the offloaded transforms (nullptr = the CPU)
+    const float* blockRowDb_ = nullptr;            // ★★ 12-16 the offload's wide-row dB for the block in onBlock()
     static void blockTask(void* ctx, int task, int who);
 };
 

@@ -7,6 +7,7 @@
 #import <Metal/Metal.h>
 #include "gpu_front.h"
 #include "../vibe_rx888_dsp.h"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -87,12 +88,25 @@ kernel void f4b(device const float2* tmp [[buffer(0)]], device float2* spec [[bu
   tgfft(s, p.N2, t, tw, p.N);
   for (uint k2=t; k2<p.N2; k2+=p.N2/2) spec[b*p.N + k1 + p.N1*k2] = s[k2];
 }
+// ── ★★ 12-16 the WIDE ROW of every block: 4-term Blackman-Harris in frequency (vibe_wide_window.h bhPower, the same taps
+//    and order), |Y|²·scale → dB + cal, written FFTSHIFTED (out index (k + N/2) mod N). N is a power of two. ──
+struct BhP { uint N; uint B; float scale; float cal; };
+kernel void bhdb(device const float2* spec [[buffer(0)]], device float* db [[buffer(1)]], constant BhP& p [[buffer(2)]],
+                 uint2 g [[thread_position_in_grid]]) {
+  const uint k = g.x, b = g.y; if (k >= p.N || b >= p.B) return;
+  const uint M = p.N - 1; device const float2* x = spec + b * p.N;
+  const float c0 = 0.35875f, c1 = -0.48829f * 0.5f, c2 = 0.14128f * 0.5f, c3 = -0.01168f * 0.5f;
+  const float2 y = c0 * x[k] + c1 * (x[(k - 1u) & M] + x[(k + 1u) & M])
+                 + c2 * (x[(k - 2u) & M] + x[(k + 2u) & M]) + c3 * (x[(k - 3u) & M] + x[(k + 3u) & M]);
+  db[b * p.N + ((k + p.N / 2u) & M)] = 10.0f * log10(dot(y, y) * p.scale + 1e-30f) + p.cal;
+}
 )MSL";
 
 struct R2CP { uint32_t nOut, L, D, hist, pair0par, rnd; };
 struct StP { uint32_t nPairs, hist, rnd, per; };
 struct Part { int64_t sum; uint64_t sq; uint32_t clips; int32_t peak; };
 struct F4P { uint32_t N, N1, N2, log1, log2, hop, B; };
+struct BhP { uint32_t N, B; float scale, cal; };
 static_assert(sizeof(Part) == 24, "Part layout must match the MSL struct");
 
 // ── shared Metal state ───────────────────────────────────────────────────────────────────────────────────────────
@@ -101,7 +115,7 @@ static std::once_flag g_initOnce;
 static bool g_ready = false;
 static id<MTLDevice> g_dev;
 static id<MTLCommandQueue> g_q;
-static id<MTLComputePipelineState> g_pR2c, g_pStats, g_pF4a, g_pF4b;
+static id<MTLComputePipelineState> g_pR2c, g_pStats, g_pF4a, g_pF4b, g_pBhdb;
 
 #define GLOG(...) do { std::fprintf(stderr, "[gpu-front] "); std::fprintf(stderr, __VA_ARGS__); std::fputc('\n', stderr); } while (0)
 
@@ -109,12 +123,14 @@ static bool envOn() {
     static const bool on = [] {
         const char* e = std::getenv("VIBE_GPU_FRONT");
         if (e) return std::atoi(e) == 1;                       // the env wins either way (0 = off)
-        /* ★ or a flag file beside the config — an app launched from the Dock/login gets no shell env,
-         *  and `launchctl setenv` from ssh never reaches the GUI session (12-10). Survives a reboot. */
+        /* ★★★ 12-16 ON BY DEFAULT — "Mac is always GPU" (Stuart: we support M-series only, and his M1 Air's 7-core GPU is
+         *  the weakest of them, where this was proved — rx888_gpu_frontend_verdict). The escape hatch is a file beside the
+         *  config, gpu-front.off (an app launched from the Dock/login gets no shell env; `launchctl setenv` from ssh never
+         *  reaches the GUI session, 12-10). A GPU fault still drops to the CPU by itself (fail()). */
         const char* h = std::getenv("HOME");
-        if (!h) return false;
-        std::string f = std::string(h) + "/Library/Application Support/VibeServer/gpu-front.on";
-        return ::access(f.c_str(), F_OK) == 0;
+        if (!h) return true;
+        std::string f = std::string(h) + "/Library/Application Support/VibeServer/gpu-front.off";
+        return ::access(f.c_str(), F_OK) != 0;
     }();
     return on;
 }
@@ -159,6 +175,7 @@ static bool init() {
             return p;
         };
         g_pR2c = pso("r2c"); g_pStats = pso("stats"); g_pF4a = pso("f4a"); g_pF4b = pso("f4b");
+        g_pBhdb = pso("bhdb");   // ★★ 12-16 optional: nil = the wide row stays on the CPU (BatchFftImpl::rowDb)
         if (!g_pR2c || !g_pStats || !g_pF4a || !g_pF4b) { fail("pipeline"); return; }
         if (g_pF4a.maxTotalThreadsPerThreadgroup < 512 || g_pF4b.maxTotalThreadsPerThreadgroup < 512) { fail("threadgroup too small"); return; }
         g_q = [g_dev newCommandQueue];
@@ -322,6 +339,7 @@ public:
             tmpB_ = [g_dev newBufferWithLength:(size_t)k * N_ * 8 options:MTLResourceStorageModeShared];
             specB_ = [g_dev newBufferWithLength:(size_t)k * N_ * 8 options:MTLResourceStorageModeShared];
             if (!tmpB_ || !specB_) { fail("FFT buffers"); return nullptr; }
+            dbB_ = [g_dev newBufferWithLength:(size_t)k * N_ * 4 options:MTLResourceStorageModeShared];   // nil = CPU row
         }
         const int N1 = 1 << lg1_, N2 = 1 << lg2_;
         @autoreleasepool {
@@ -336,6 +354,17 @@ public:
             [e setComputePipelineState:g_pF4b];
             [e setBuffer:tmpB_ offset:0 atIndex:0]; [e setBuffer:specB_ offset:0 atIndex:1];
             [e dispatchThreadgroups:MTLSizeMake((NSUInteger)N1, (NSUInteger)k, 1) threadsPerThreadgroup:MTLSizeMake((NSUInteger)N2 / 2, 1, 1)];
+            dbValid_ = false;
+            if (dbOn_ && g_pBhdb && dbB_) {   // ★★ 12-16 every block's wide-row dB, in the same command buffer
+                [e memoryBarrierWithScope:MTLBarrierScopeBuffers];
+                BhP bp{(uint32_t)N_, (uint32_t)k, dbScale_, dbCal_};
+                [e setComputePipelineState:g_pBhdb];
+                [e setBuffer:specB_ offset:0 atIndex:0]; [e setBuffer:dbB_ offset:0 atIndex:1];
+                [e setBytes:&bp length:sizeof bp atIndex:2];
+                const NSUInteger tw = std::min<NSUInteger>(256, g_pBhdb.maxTotalThreadsPerThreadgroup);
+                [e dispatchThreads:MTLSizeMake((NSUInteger)N_, (NSUInteger)k, 1) threadsPerThreadgroup:MTLSizeMake(tw, 1, 1)];
+                dbValid_ = true;
+            }
             [e endEncoding];
             const double t0 = nowMs();
             if (!commitAndWait(cb, "forward FFT")) return nullptr;
@@ -343,10 +372,14 @@ public:
         }
         return (const cf32*)specB_.contents;
     }
+    void setRowDb(bool on, float scale, float calDb) override { dbOn_ = on; dbScale_ = scale; dbCal_ = calDb; }
+    const float* rowDb() const override { return dbValid_ && dbB_ ? (const float*)dbB_.contents : nullptr; }
 private:
     int N_ = 0, lg1_ = 0, lg2_ = 0, kCap_ = 0;
     size_t linCap_ = 0;
-    id<MTLBuffer> twB_, linB_, tmpB_, specB_;
+    id<MTLBuffer> twB_, linB_, tmpB_, specB_, dbB_;
+    bool dbOn_ = false, dbValid_ = false;
+    float dbScale_ = 1.0f, dbCal_ = 0.0f;
     Meter meter_{"forward FFT"};
 };
 

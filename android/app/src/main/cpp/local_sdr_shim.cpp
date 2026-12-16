@@ -43481,6 +43481,17 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** ★★ 12-16 the VARA tag's own UNWINDOWED sum of wide rows (see emitWideFromBins) — the display's row is windowed. */
     std::vector<float> varaAccum_; int varaCount_ = 0; double varaCentre_ = 0.0;
     int wideDecim_ = 0;
+    // ★★ 12-16 the wide row's block average (emitWideFromBins)
+    std::vector<float> wideSum_;
+    int wideSumN_ = 0;
+    double wideSumCentre_ = 0.0;
+    int wideStride_ = 0;              // CPU: every this-many-th block (0 = not measured yet → one a row)
+    int wideCtlBlocks_ = 0, wideCpuBlocks_ = 0;
+    double wideCpuMs_ = 0.0;
+    bool wideGpuAsked_ = false;
+    /** ★ The CPU's share of real time for the wide row's averaging — the stride is steered to it. VIBE_WIDE_AVG_PCT. */
+    const double kWideCpuPct = [] { const char* e = std::getenv("VIBE_WIDE_AVG_PCT"); const double v = e ? std::atof(e) : 3.0;
+                                    return v > 0 ? std::min(50.0, v) : 3.0; }();
     void emitWideFromBins(const cf32* bins, int n) {
         // ★ MATCH THE OLD RATE. The pipeline's FFT ran at fftRate*FFT_AVG; this block callback
         //   runs far faster (hop is 3/4 of the FFT, so ~325/s at 8 MSPS). Feeding onSpectrum every
@@ -43488,28 +43499,72 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const double blockRate = sampleRate / (double)(n - n / vibedsp::Channelizer::OVERLAP_DIV);
         int decim = (int)std::lround(blockRate / std::max(1.0, fftRate * FFT_AVG));
         if (decim < 1) decim = 1;
-        if (++wideDecim_ < decim) return;
-        wideDecim_ = 0;
-        if ((int)wideRow_.size() != n) wideRow_.assign(n, -200.0f);
-        // ★★ FFTSHIFT ON THE WAY OUT. The channelizer leaves DC at bin 0 (natural FFT order);
-        //    onSpectrum has always been handed a SHIFTED row, bin 0 = -fs/2. Getting this wrong
-        //    puts the centre of the band at the edge of the screen.
         const int half = n / 2;
         const float scale = 1.0f / ((float)n * (float)n);
         /* ★★★ 12-16 THE WIDE ROW IS WINDOWED — IN FREQUENCY (vibe_wide_window.h; Stuart 12-13/12-16: zoomed out, strong MW
          *  carriers grew skirts tens of kHz wide and hid LW/NDB/weak MW beside them; zoomed in — its own Nuttall FFT — crisp).
-         *  These bins stay unwindowed for every listener and decoder; only this row is windowed, 7 taps a bin at the row rate.
+         *  These bins stay unwindowed for every listener and decoder; only this row is windowed, 7 taps a bin.
          *  ★ LEVELS: kWideBhCalDb puts a carrier's PEAK exactly where it was (S-meter, squelch, auto-contrast), and a carrier
          *    between bins reads 0.8 dB low, not 3.9; the floor reads 3.0 dB higher (the window's noise bandwidth, 2.0 bins) —
          *    the zoomed-in Nuttall view's own floor, so the two agree. Proved in vibeserver/test-wide-window.cpp.
          *  ★ VIBE_WIDE_RECT=1 = the old rectangular row (A/B only). */
         static const bool rect = [] { const char* e = std::getenv("VIBE_WIDE_RECT"); return e && e[0] == '1'; }();
-        for (int i = 0; i < n; i++) {
-            const int k = (i + half) % n;
-            const float p = rect ? (bins[k].real() * bins[k].real() + bins[k].imag() * bins[k].imag()) * scale
-                                 : vibe::widewin::bhPower(bins, n, k) * scale;
-            wideRow_[i] = 10.0f * std::log10(p + 1e-30f) + (rect ? kWideCalDb : kWideBhCalDb);
+        /* ★★★ 12-16 AND IT AVERAGES THE BLOCKS IT USED TO THROW AWAY (Stuart, screen recording 17:19: "in the same place where
+         *  the signals became wide before the waterfall detail drops massively … back off in increments"). One block in
+         *  `decim` made each row — 80 single-FFT snapshots a second out of ~1318 on the Air — so one zoom click past the
+         *  private view's handover the floor went from ~50 FFTs averaged (the zoom FFT) to 4 snapshots under a peak-hold:
+         *  rough, and the weak carriers gone. Now each row is the dB MEAN of every block it can afford (a dB mean like the
+         *  zoom FFT's and the 4-row average after it, so the floor's LEVEL is unchanged — only its roughness falls):
+         *   · the GPU front end (the Air): every block, windowed + dB on the GPU (BatchFft::setRowDb), the CPU only adds;
+         *   · the CPU: every `wideStride_`-th block, the stride steered to keep this work near kWideCpuPct of real time —
+         *     never fewer than the one block a row it always had (so a slow box costs exactly what it did).
+         *  ★ VIBE_WIDE_AVG=0 = one block a row, as before (A/B). */
+        static const bool avgOn = [] { const char* e = std::getenv("VIBE_WIDE_AVG"); return !(e && e[0] == '0'); }();
+        if (chan_ && chan_->hasBatchFft() && wideGpuAsked_ != (avgOn && !rect)) {
+            wideGpuAsked_ = avgOn && !rect;
+            chan_->setBatchRowDb(wideGpuAsked_, scale, kWideBhCalDb);
         }
+        const double sumAt = rtlCenter.load() + hwOffsetHz();
+        if ((int)wideSum_.size() != n || sumAt != wideSumCentre_) {   // a tuner move: the sum so far is the old position's
+            wideSum_.assign(n, 0.0f); wideSumN_ = 0; wideSumCentre_ = sumAt;
+        }
+        ++wideDecim_;
+        const float* gdb = (!rect && avgOn && chan_) ? chan_->blockRowDb() : nullptr;
+        const int stride = avgOn ? std::max(1, std::min(decim, wideStride_ > 0 ? wideStride_ : decim)) : decim;
+        const bool last = wideDecim_ >= decim;
+        if (gdb) {
+            for (int i = 0; i < n; i++) wideSum_[i] += gdb[i];
+            ++wideSumN_;
+        } else if (last || (avgOn && (decim - wideDecim_) % stride == 0)) {
+            const auto t0 = std::chrono::steady_clock::now();
+            for (int i = 0; i < n; i++) {
+                const int k = (i + half) % n;
+                const float p = rect ? (bins[k].real() * bins[k].real() + bins[k].imag() * bins[k].imag()) * scale
+                                     : vibe::widewin::bhPower(bins, n, k) * scale;
+                wideSum_[i] += 10.0f * std::log10(p + 1e-30f) + (rect ? kWideCalDb : kWideBhCalDb);
+            }
+            ++wideSumN_;
+            wideCpuMs_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            ++wideCpuBlocks_;
+        }
+        // ★ The CPU stride, steered about once a second: blocks a second this box can afford at kWideCpuPct of real time,
+        //   from its own measured cost a block. Starts at `decim` (one a row — the old cost) and only ever narrows from there.
+        if (++wideCtlBlocks_ >= (int)std::max(1.0, blockRate)) {
+            if (wideCpuBlocks_ > 0) {
+                const double msPerBlock = wideCpuMs_ / (double)wideCpuBlocks_;
+                const double afford = kWideCpuPct / 100.0 * 1000.0 / std::max(1e-6, msPerBlock);   // blocks a second
+                wideStride_ = std::max(1, std::min(decim, (int)std::ceil(blockRate / std::max(1.0, afford))));
+            }
+            wideCtlBlocks_ = 0; wideCpuMs_ = 0; wideCpuBlocks_ = 0;
+        }
+        if (!last) return;
+        wideDecim_ = 0;
+        if ((int)wideRow_.size() != n) wideRow_.assign(n, -200.0f);
+        if (wideSumN_ > 0) {
+            const float inv = 1.0f / (float)wideSumN_;
+            for (int i = 0; i < n; i++) wideRow_[i] = wideSum_[i] * inv;
+        }
+        std::fill(wideSum_.begin(), wideSum_.end(), 0.0f); wideSumN_ = 0;
         /* ★★ 12-16 THE VARA TAG KEEPS THE UNWINDOWED ROW. VARA's carriers are 46.9 Hz apart — under one 75 Hz bin — and the
          *  tagger finds them by the comb's ripple across the signal, which the window's 2-bin noise bandwidth smooths away:
          *  the fade case at 75 Hz bins tagged 6 of 16 fade/noise seeds windowed, 14 of 16 rectangular (sweep 12-16). The
