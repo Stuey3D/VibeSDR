@@ -27,6 +27,7 @@ import {
 } from '../../../src/utils/bookmarkEdit';
 import { portableReady, masterBookmarks, saveBookmarks, portableWasReset } from './portable';
 import { BAND_PLAN } from '../../../src/constants/bandPlan';
+import { collapseSchedule, onAirMarker, utcMinNow } from '../../../src/utils/scheduleCollapse';
 import type { SDRMode } from './spectrum';
 import { httpBase } from './origin';
 import { adminTicketQuery } from './adminticket';
@@ -46,6 +47,12 @@ export interface SearchResult {
   bandwidthHigh?: number | null;
   /** ★ A DAB service learnt from a multiplex: the service inside the block at `frequency`. */
   sid?: number;
+  /** ★★ 12-16 a schedule (EiBi) row stands for every slot of its station on its frequency (scheduleCollapse.ts):
+   *  on air now in any of them, and their times for the tooltip. Absent on every other row. */
+  onAir?: boolean;
+  times?: string[];
+  /** Its marker: "ON AIR" / "off air (on @1400)" (onAirMarker). */
+  air?: string;
 }
 
 /** A station as the shim serves it (src/services/stations.ts ServerBookmark). */
@@ -392,6 +399,14 @@ export function search(query: string, limit = 200): SearchResult[] {
   // alphabetical, but keep source order as the primary key.
   const rank: Record<ResultSource, number> = { user: 0, server: 1, eibi: 2, band: 3 };
   out.sort((a, b) => rank[a.source] - rank[b.source]);
+  // ★★ 12-16 ONE ROW A STATION A FREQUENCY (Stuart: "show all the frequencies once and put a On Air, Off Air marker") —
+  //    EiBi's slots (Voice of Korea on 12015 kHz: 14 rows, an hour and a language each) become one row with ON AIR /
+  //    off air. Before the limit, so 200 means 200 stations. The slot's own time and language are not the row's any more.
+  const now = utcMinNow();
+  const merged = collapseSchedule(out, (r) => ({ hz: r.frequency, name: r.name, comment: r.detail, eibi: r.source === 'eibi' }), now)
+    .map(({ row, onAir, times, slots }) => (onAir === null ? row
+      : { ...row, detail: undefined, onAir, times, air: onAirMarker(onAir, slots, now) }));
+  out.length = 0; out.push(...merged);
 
   // ★★ Filter LAST, so every source is narrowed by the same rule and none can be forgotten when
   //    a fourth is added. A band that merely OVERLAPS the window is kept and re-pointed at a

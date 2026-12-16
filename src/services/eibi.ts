@@ -14,6 +14,7 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { ServerBookmark } from './stations';
+import { EIBI_LANG_ISO } from '../utils/eibiLang';
 import {
   type EibiState, type FetchOutcome, seasonFor, previousSeason, seasonUrl, shouldFetch,
   refreshWithFallback, noteFor, utcDate,
@@ -250,17 +251,7 @@ export async function loadActiveEibiCached(): Promise<ServerBookmark[]> {
   return _entries ? activeNow(_entries) : [];
 }
 
-/* ★★ EiBi language codes → the ISO codes the on-device transcriber uses (EiBi README §language codes; checked
- *  2026-10-15). Only languages the phones can transcribe are listed — the rest are no help to TRANSCRIBE. */
-const EIBI_LANG_ISO: Record<string, string> = {
-  A: 'ar', C: 'zh', CA: 'yue', D: 'de', E: 'en', F: 'fr', HI: 'hi', I: 'it', IN: 'id', J: 'ja', K: 'ko',
-  M: 'zh', NL: 'nl', P: 'pt', PO: 'pl', R: 'ru', S: 'es', T: 'th', TU: 'tr', UK: 'uk', VN: 'vi',
-  // ★ Added 2026-10-15 — CRI's Czech hour on 7415 (CZ) gave AUTO no hint at all. A code the phone cannot transcribe
-  //   is dropped by the caller (`supported`), so listing it costs nothing.
-  CZ: 'cs', SK: 'sk', HU: 'hu', RO: 'ro', GR: 'el', SWE: 'sv', DA: 'da', NO: 'nb', FI: 'fi', HB: 'he', HR: 'hr',
-  SR: 'sr', BU: 'bg', CT: 'ca', FS: 'fa', ML: 'ms', UR: 'ur', BE: 'bn', TAM: 'ta', SWA: 'sw', LT: 'lt', LV: 'lv',
-  ES: 'et', AL: 'sq', BY: 'be', KZ: 'kk', AZ: 'az', GE: 'ka', IS: 'is', MA: 'mt',
-};
+// ★ EIBI_LANG_ISO moved to utils/eibiLang.ts (12-16) — the web's search reads it too, and this file is app-only.
 
 /** ★ TRANSCRIBE's AUTO hint (Stuart, 2026-10-15: "if i tune to china radio chinese needs to be a language to test").
  *  What EiBi says is on THIS frequency NOW goes first in AUTO's order — on iOS it orders the shortlist on a slow phone

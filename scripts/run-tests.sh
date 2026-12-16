@@ -1405,6 +1405,7 @@ if npx tsx scripts/test_constellation_app.ts; then pass=$((pass+1)); else fail=$
 if npx tsx scripts/test_orbcomm_app.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ beta94 the sky plot's heatmap in the clients (src/utils/skyPlot.ts): the server's cells, AUTO, the live pass, the overrides
 if npx tsx scripts/test_skyplot_heat.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+if npx tsx scripts/test_schedule_collapse.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ beta94 THE TRANSPONDER FINDER, the clients' half (src/services/xpdr.ts): xpdr_status parsed defensively, the rows' order
 #    and words, LISTEN only on voices (USB + xpdr_follow), the waterfall overlay through ORBCOMM's layout, the pick's decoder
 if npx tsx scripts/test_xpdr_app.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi

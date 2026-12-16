@@ -15737,7 +15737,10 @@ function initSearch() {
           `<span class="n">${r.flag ? escapeHtml(r.flag) + ' ' : ''}${escapeHtml(r.name)}` +
           (r.detail ? ` <span class="src">${escapeHtml(r.detail)}</span>` : '') +
           `</span>` +
+          // ★★ 12-16 a schedule row is every slot of its station here: ON AIR / off air, the times on hover
+          (r.air ? `<span class="src${r.onAir ? ' onAir' : ''}">${escapeHtml(r.air)}</span>` : '') +
           `<span class="src">${SRC_LABEL[r.source] ?? ''}</span>`;
+        if (r.times?.length) row.title = `${r.name} — ${(r.frequency / 1e3).toFixed(1)} kHz · ${r.times.join(', ')} UTC`;
         // A logo makes a long result list scannable at a glance. EiBi rows carry their
         // transmitter country, so those resolve without any guesswork at all.
         if (r.source !== 'band') void attachBookmarkLogo(row, r.name, r.itu);
@@ -16372,7 +16375,9 @@ async function primeStationLogo(name: string) {
   bmLogos.set(key, null);
   const url = await lookupStationLogo(name, undefined, serverIso || undefined)
     .catch(() => null);
-  bmLogos.set(key, url ?? null);
+  // ★★ 12-16 a miss is not kept here (see attachBookmarkLogo): the next draw asks again, and lookupStationLogo's own
+  //    cache answers at once — a real miss remembered, a failed lookup retried after its back-off
+  if (url) bmLogos.set(key, url); else bmLogos.delete(key);
 }
 
 async function attachBookmarkLogo(row: HTMLElement, name: string, itu?: string, hz?: number) {
@@ -16397,7 +16402,11 @@ async function attachBookmarkLogo(row: HTMLElement, name: string, itu?: string, 
     url = await lookupStationLogo(
       name, iso || undefined, iso ? undefined : (serverIso || undefined),
     ).catch(() => null);
-    bmLogos.set(key, url ?? null);
+    // ★★ 12-16 ONLY A FOUND LOGO IS KEPT HERE (Stuart: "that screenshot … had the logos now the logos are missing").
+    //    A miss was kept as null for the life of the page, so ONE lookup that timed out (radio-browser slow, a search
+    //    opening dozens at once) took the station's logo away until a reload. lookupStationLogo keeps its own cache,
+    //    and it tells a network failure (retried) from a real "no such station" (remembered) — the miss is its call.
+    if (url) bmLogos.set(key, url);
   }
   const safeUrl = webImageUrl(url);
   if (!safeUrl || !row.isConnected) return;

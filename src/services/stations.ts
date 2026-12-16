@@ -1,6 +1,7 @@
 import { cleanText, cleanMode } from '../utils/safeText';
 import { withReadAuth } from './vibeAuth';
 import { receiverPlaceLine } from './grid';
+import { collapseSchedule, onAirMarker, utcMinNow } from '../utils/scheduleCollapse';
 /**
  * stations.ts — VTS station/bookmark engine + search (skin parity).
  *
@@ -388,6 +389,10 @@ export interface SearchResult {
   isBand: boolean;
   bm?:    ServerBookmark;
   band?:  ServerBand;
+  /** ★★ 12-16 a schedule (EiBi) row stands for every slot of its station on its frequency (utils/scheduleCollapse.ts):
+   *  on air now in any of them, and its marker ("ON AIR" / "off air (on @1400)"). Absent on every other row. */
+  onAir?: boolean;
+  air?: string;
 }
 
 const BAND_GENERIC_RE = /^(band|bands|band\s*plan|bandplan)$/i;
@@ -428,9 +433,13 @@ export function searchStations(
   }
 
   const out: SearchResult[] = [];
-  for (const { bm } of scoredBms) {
+  // ★★ 12-16 ONE ROW A STATION A FREQUENCY, ON AIR / off air (Stuart) — EiBi's slots merged, before the limit
+  const now = utcMinNow();
+  const merged = collapseSchedule(scoredBms, ({ bm }) => ({ hz: bm.frequency, name: bm.name, comment: bm.comment,
+                                                          eibi: bm.source === 'eibi' }), now);
+  for (const { row: { bm }, onAir, slots } of merged) {
     if (out.length >= limit) break;
-    out.push({ isBand: false, bm });
+    out.push(onAir === null ? { isBand: false, bm } : { isBand: false, bm, onAir, air: onAirMarker(onAir, slots, now) });
   }
   for (const { band } of scoredBands) {
     if (out.length >= limit) break;
