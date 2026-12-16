@@ -165,6 +165,7 @@ static std::string ahfFirmwareJson(const vibe::AirspyHfSource& a) {
 #endif
 
 #include "vibedsp/vibedsp.h"        // V5 clean-room GPL-free DSP engine (RxPipeline)
+#include "vibe_wide_window.h"      // ★ 12-16 the wide row's window, in frequency
 #include "vibedsp/gpu_front.h"     // ★ gpu-front-proto: VIBE_GPU_FRONT=1 on the Mac server (inline "off" elsewhere)
 #include "vibedsp/simd_internal.h"  // convI16ToF32 — the 16-bit radios' IQ conversion, vectorised
 #include "vibe_adc_ovl_gate.h"     // ★ b101 sig.adcOvl debounced + held
@@ -43484,13 +43485,25 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         //    puts the centre of the band at the edge of the screen.
         const int half = n / 2;
         const float scale = 1.0f / ((float)n * (float)n);
+        /* ★★★ 12-16 THE WIDE ROW IS WINDOWED — IN FREQUENCY (vibe_wide_window.h; Stuart 12-13/12-16: zoomed out, strong MW
+         *  carriers grew skirts tens of kHz wide and hid LW/NDB/weak MW beside them; zoomed in — its own Nuttall FFT — crisp).
+         *  These bins stay unwindowed for every listener and decoder; only this row is windowed, 7 taps a bin at the row rate.
+         *  ★ LEVELS: kWideBhCalDb puts a carrier's PEAK exactly where it was (S-meter, squelch, auto-contrast), and a carrier
+         *    between bins reads 0.8 dB low, not 3.9; the floor reads 3.0 dB higher (the window's noise bandwidth, 2.0 bins) —
+         *    the zoomed-in Nuttall view's own floor, so the two agree. Proved in vibeserver/test-wide-window.cpp.
+         *  ★ VIBE_WIDE_RECT=1 = the old rectangular row (A/B only). */
+        static const bool rect = [] { const char* e = std::getenv("VIBE_WIDE_RECT"); return e && e[0] == '1'; }();
         for (int i = 0; i < n; i++) {
-            const cf32& c = bins[(i + half) % n];
-            const float p = (c.real() * c.real() + c.imag() * c.imag()) * scale;
-            wideRow_[i] = 10.0f * std::log10(p + 1e-30f) + kWideCalDb;
+            const int k = (i + half) % n;
+            const float p = rect ? (bins[k].real() * bins[k].real() + bins[k].imag() * bins[k].imag()) * scale
+                                 : vibe::widewin::bhPower(bins, n, k) * scale;
+            wideRow_[i] = 10.0f * std::log10(p + 1e-30f) + (rect ? kWideCalDb : kWideBhCalDb);
         }
         onSpectrum(wideRow_.data(), n);
     }
+    /** ★ The windowed row's offset: the rectangular one's, plus the window's coherent gain back (−20·log10 a0 = +8.90 dB),
+     *  so a carrier's peak reads exactly as it did. */
+    static constexpr float kWideBhCalDb = -8.0f + vibe::widewin::kCoherentDb;
     /** ★★ Level offset that lines this path up with the windowed FFT it replaces, MEASURED not
      *  guessed (tools/vibeserver-probes/framestats.mjs, before and after).
      *  The old path applied a Nuttall window, whose coherent gain is about 0.36 — so it read a

@@ -5,7 +5,7 @@
 //     the spacing measured on real signals: random QPSK on each carrier, no framing, no coding, nothing of VARA's own.
 //
 // The capture is simulated the way a VibeServer makes it: a complex capture → the shared Channelizer (fftSizeForRate's
-// bins, UNWINDOWED, as emitWideFromBins) → rows averaged FFT_AVG at 10 fps → Tagger::row; the comb's slice is cut from
+// bins, windowed in frequency as emitWideFromBins — vibe_wide_window.h) → rows averaged FFT_AVG at 10 fps → Tagger::row; the comb's slice is cut from
 // the SAME forward FFT by Channelizer::extract (sliceBins), exactly as the shim does.
 //
 // Cases (each must hold its verdict):
@@ -23,6 +23,7 @@
 // Silent (no audio device). Bounded: every case is ≤ 150 s of simulated capture at 192 kS/s.
 //   g++ -std=c++17 -O2 -I android/app/src/main/cpp vibeserver/test-varatag.cpp <vibedsp channelizer/fft, textmodes, mt63> <pffft, kiss>
 #include "vibe_varatag.h"
+#include "vibe_wide_window.h"
 #include "vibedsp/vibedsp.h"
 #include "decoders/textmodes.h"
 #include "decoders/mt63.h"
@@ -228,11 +229,12 @@ static Result runCapture(double fs, double secs, const std::vector<Placed>& sigs
                 if (got > 0) { tg.slice(slice.data(), got, fs * sb / fftSize, cb * binHz, now); res.sliceSecs += got / (fs * sb / fftSize); }
                 res.sliceUs += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
             }
-            // ★ the wide row, as emitWideFromBins + onSpectrum: unwindowed power, fftshifted, FFT_AVG averaged
+            // ★ the wide row, as emitWideFromBins + onSpectrum: since 12-16 Blackman-Harris IN FREQUENCY (vibe_wide_window.h —
+            //   the bins themselves stay unwindowed), fftshifted, FFT_AVG averaged
             if (++decimCnt < decim) return;
             decimCnt = 0;
             const float sc = 1.0f / ((float)nb * (float)nb);
-            for (int i = 0; i < nb; i++) { const cf& z = bins[(i + nb / 2) % nb]; acc[(size_t)i] += 10.0f * std::log10((z.real() * z.real() + z.imag() * z.imag()) * sc + 1e-30f); }
+            for (int i = 0; i < nb; i++) acc[(size_t)i] += 10.0f * std::log10(vibe::widewin::bhPower(bins, nb, (i + nb / 2) % nb) * sc + 1e-30f);
             if (++accN < FFT_AVG) return;
             const auto t0 = std::chrono::steady_clock::now();
             tg.row(acc.data(), 1.0f / accN, nb, 0.0, binHz, now);
