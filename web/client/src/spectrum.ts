@@ -2999,6 +2999,8 @@ export class SpectrumClient {
     this.drmPsSaidAt = Date.now();
     this._send({ type: 'drm_ps', raw: raw ? 1 : 0 });
   }
+  /** ★★ 12-16 play this DRM programme (a short id; −1 = the first, the default). On a shared dial it is the room's. */
+  setDrmService(i: number) { this._send({ type: 'drm_svc', i }); }
   private drmIqAt = 0;
   /** ★★ V12 the DRM Signal pane is showing: the server sends its constellation ({"type":"drm_iq"}) only then, and copies no
    *  cells while nobody looks. Sent only on a change; restated by the self-healing check in 'drm' after a reconnect. */

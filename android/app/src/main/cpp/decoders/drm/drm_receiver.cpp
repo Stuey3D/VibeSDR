@@ -131,7 +131,7 @@ void Receiver::loseSync(const char* why) {
     merInit_ = false;
     const Sdc keepSdc;   // ★ a lost signal forgets its station: nothing stale survives a resync
     st_.timeSync = st_.freqSync = st_.frameSync = st_.facOk = st_.sdcOk = st_.mscOk = st_.locked = false;
-    st_.mode = Mode::None; st_.so = -1; st_.sdc = keepSdc; st_.text.clear(); st_.bitrateBps = 0;
+    st_.mode = Mode::None; st_.so = -1; st_.sdc = keepSdc; st_.text.clear(); st_.bitrateBps = 0; st_.facSeen = 0;
     text_ = TextMessageDecoder();
 }
 
@@ -886,6 +886,7 @@ void Receiver::frameDone() {
         f = fac.frameInSuper();
         lastFac_ = fac; haveFac_ = true;
         st_.facOk = true; st_.fac = fac; markLock(3);
+        st_.facSvc[size_t(fac.shortId & 3)] = fac; st_.facSeen = uint8_t(st_.facSeen | (1u << (fac.shortId & 3)));
         if (facGoodRun_ >= 2) st_.locked = true;
         st_.so = fac.so; st_.mscLevels = fac.mscLevels(); st_.sdcLevels = fac.sdcLevels(); st_.longInterleave = fac.longInterleave;
     } else {
@@ -1004,13 +1005,16 @@ void Receiver::superFrameDone() {
             lf.bytes.insert(lf.bytes.end(), bytes.begin() + offA, bytes.begin() + offA + sd.lenA);
             lf.bytes.insert(lf.bytes.end(), bytes.begin() + offB, bytes.begin() + offB + sd.lenB);
             offA += sd.lenA; offB += sd.lenB;
-            // text message of the (first) audio service carried in this stream
-            for (const auto& sv : st_.sdc.svc)
-                if (sv.audio.present && sv.audio.streamId == int(si)) {
-                    if (sv.audio.text && lf.bytes.size() >= 4 && text_.push(lf.bytes.data() + lf.bytes.size() - 4)) st_.text = text_.text();
-                    st_.bitrateBps = int((lf.bytes.size() - (sv.audio.text ? 4 : 0)) * 8 / 0.4);
-                    break;
-                }
+            // ★★ 12-16 the text message and bit rate of the service being LISTENED TO (listenService; else the first audio
+            //    service) — only its stream feeds the text decoder, so a second programme's pieces never mix in
+            if (listenService != textFor_) { textFor_ = listenService; text_ = TextMessageDecoder(); st_.text.clear(); }
+            const ServiceSdc* tsv = nullptr;
+            if (listenService >= 0 && listenService < 4 && st_.sdc.svc[size_t(listenService)].audio.present) tsv = &st_.sdc.svc[size_t(listenService)];
+            else for (const auto& sv : st_.sdc.svc) if (sv.audio.present) { tsv = &sv; break; }
+            if (tsv && tsv->audio.streamId == int(si)) {
+                if (tsv->audio.text && lf.bytes.size() >= 4 && text_.push(lf.bytes.data() + lf.bytes.size() - 4)) st_.text = text_.text();
+                st_.bitrateBps = int((lf.bytes.size() - (tsv->audio.text ? 4 : 0)) * 8 / 0.4);
+            }
             if (onLogicalFrame) onLogicalFrame(lf);
         }
     }

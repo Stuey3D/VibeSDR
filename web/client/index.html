@@ -2530,6 +2530,9 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
 #drmBody .drmSigTxt { color: var(--text-dim); }
 #drmBody .drmCodec .drmDec { color: var(--text-dim); font-size: 11px; }
 /* ★★ V12 (Stuart 12-03): an out-of-spec PS station corrected (RAW / CORRECTED) — small, under the audio line, wraps on a phone */
+#drmBody .drmSvcKeys { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 2px; }
+#drmBody .drmSvcKeys .btn { font-size: 11px; padding: 2px 8px; min-height: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#drmBody .drmSvcKeys .btn.on { color: var(--text); border-color: var(--accent, currentColor); }
 #drmBody .drmPsNote { color: var(--text-dim); font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
 #drmBody .drmPsKeys { display: inline-flex; gap: 4px; vertical-align: middle; white-space: nowrap; }
 #drmBody .drmPsKeys .btn { font-size: 10px; padding: 1px 6px; min-height: 0; }

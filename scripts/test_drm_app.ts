@@ -45,8 +45,24 @@ const cases: Array<[string, DrmState | null]> = [
   ['locked, fair SNR, no codec yet', { type: 'drm', sync: true, freq: true, frame: true, fac: true, locked: true, robustness: 'A', snr: 11 }],
   ['locked, poor SNR, no meta', { type: 'drm', sync: true, freq: true, frame: true, fac: true, locked: true, snr: 4.2, offsetHz: 2 }],
   ['lang3 only', { ...RRI, language: undefined, lang3: 'deu', country: undefined, programme: undefined }],
+  // ★★ 12-16 the programme keys: two audio services (one unnamed yet) plus a data service; a lone audio service draws none
+  ['two programmes', { ...RRI, svc: 1, services: [{ i: 0, audio: true, label: 'RRI', lang: 'English', id: '3E1C2' },
+                                                   { i: 1, audio: true, lang: 'French' }, { i: 2, audio: false, label: 'Journaline' }] }],
+  ['one audio + data', { ...RRI, svc: 0, services: [{ i: 0, audio: true, label: 'RRI' }, { i: 1, audio: false, label: 'Journaline' }] }],
 ];
 for (const [what, s] of cases) eq(`box text: ${what}`, appText(s), webText(s));
+{ // ★★ 12-16 the programme keys: which, named how, which one lit; none for one programme, none before the lock
+  const two = cases.find(([w]) => w === 'two programmes')![1]!;
+  eq('programmes: two audio, the second lit, the unnamed one numbered', drmView(two).programmes,
+     [{ i: 0, on: false, name: 'RRI', tip: 'RRI · English · service 3E1C2' }, { i: 1, on: true, name: 'Programme 2', tip: 'Programme 2 · French' }]);
+  ok('programmes: none for one audio service + data', !drmView(cases.find(([w]) => w === 'one audio + data')![1]).programmes);
+  ok('programmes: none before the lock', !drmView({ ...two, locked: undefined }).programmes);
+  const h = { innerHTML: '' } as unknown as HTMLElement; drmRender(h, two);
+  ok('web: a key per programme, data-drmsvc, the playing one pressed',
+     /data-drmsvc="0" aria-pressed="false"/.test(h.innerHTML) && /data-drmsvc="1" aria-pressed="true"/.test(h.innerHTML) && !/data-drmsvc="2"/.test(h.innerHTML));
+  eq('sanitise: services kept, junk dropped', drmSanitise({ type: 'drm', svc: 1, services: [{ i: 1, audio: true, label: 'X\u0001', id: '123456' }, { i: 9 }, null, 'z'] }),
+     { type: 'drm', svc: 1, services: [{ i: 1, audio: true, label: 'X ', id: '123456' }] });
+}
 
 // ── ★★ V12 THE ZOOM NOTE (2026-10-29): shown only on the server's word (`zoomMovesRadio`), the same sentence on both ──
 eq('the zoom note: one sentence, two readers', DRM_ZOOM_NOTE, WEB_ZOOM_NOTE);

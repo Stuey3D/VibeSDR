@@ -105,6 +105,12 @@ public:
         std::fill(stereo + got * 2, stereo + frames * 2, 0.0f);
         if (raw) std::fill(raw + got * 2, raw + frames * 2, 0.0f);
     }
+    /** ★★ 12-16 THE PROGRAMME: which audio service to play — a short id 0–3, or −1 for the first audio service (the
+     *  default). Any thread; applied on the vibe-drm thread at the next logical frame. A choice the station does not carry
+     *  (or not as audio) plays the default, and the report says what plays. */
+    void setService(int shortId) { want_.store(shortId >= 0 && shortId < 4 ? shortId : -1, std::memory_order_relaxed); }
+    int wantedService() const { return want_.load(std::memory_order_relaxed); }
+
     /** ★ An out-of-spec PS station is being corrected right now: 0 no, 1 re-centred, 2 blended to mono (the report's psFix). */
     int psFix() const { return psFix_.load(std::memory_order_relaxed); }
 
@@ -155,19 +161,28 @@ private:
                 b = std::move(q_.front()); q_.pop_front(); queued_ -= b.iq.size();
             }
             rx_.wantConstellation = cellsOn_.load(std::memory_order_relaxed);   // ★ the constellation: only while a sink is set
+            rx_.listenService = want_.load(std::memory_order_relaxed);         // ★ 12-16 its text follows the programme
             const bool wasLocked = rx_.status().locked;
             rx_.feed(b.iq.data(), int(b.iq.size()), b.rate);
-            if (wasLocked && !rx_.status().locked) { dec_.close(); framer_ = vibedrm::AudioFramer(); psFix_.store(0); publish(); }
+            if (wasLocked && !rx_.status().locked) { dec_.close(); framer_ = vibedrm::AudioFramer(); psFix_.store(0); playing_ = -1; publish(); }
             std::vector<float> more; dec_.drain(more); pushPcm(more, more);
         }
     }
 
     void onLogical(const vibedrm::LogicalFrame& lf) {
         const vibedrm::RxStatus& st = rx_.status();
-        // the first audio service — its stream, its audio description
-        const vibedrm::ServiceSdc* sv = nullptr;
-        for (const auto& s : st.sdc.svc) if (s.audio.present) { sv = &s; break; }
-        if (!sv || sv->audio.streamId != lf.stream) return;
+        // ★★ 12-16 the CHOSEN audio service (setService), else the first — its stream, its audio description
+        const int want = want_.load(std::memory_order_relaxed);
+        int pick = want >= 0 && st.sdc.svc[size_t(want)].audio.present ? want : drmFirstAudio(st);
+        if (pick < 0) return;
+        const vibedrm::ServiceSdc* sv = &st.sdc.svc[size_t(pick)];
+        if (pick != playing_) {
+            // ★ a new programme: its own codec and framing — and the old one's buffered audio goes, so the switch is heard
+            //   at once rather than 0.8 s later
+            playing_ = pick; dec_.close(); decTried_ = false; framer_ = vibedrm::AudioFramer(); psFix_.store(0);
+            std::lock_guard<std::mutex> lk(pm_); pcm_.clear(); raw_.clear(); primed_ = false;
+        }
+        if (sv->audio.streamId != lf.stream) return;
         if (framer_.configure(sv->audio)) { dec_.close(); decTried_ = false; }
         if (!decTried_) { decTried_ = true; dec_.open(framer_); }
         const size_t n = lf.bytes.size() - (sv->audio.text && lf.bytes.size() >= 4 ? 4 : 0);
@@ -198,7 +213,8 @@ private:
     void publish() {
         const vibedrm::RxStatus& s = rx_.status();
         DrmReportExtras x;
-        const vibedrm::ServiceSdc& sv = s.sdc.svc[size_t(s.fac.shortId & 3)];
+        x.playing = playing_ >= 0 ? playing_ : drmFirstAudio(s);
+        const vibedrm::ServiceSdc& sv = s.sdc.svc[size_t(x.playing >= 0 ? x.playing : (s.fac.shortId & 3))];
         if (s.locked && sv.audio.present) {
             std::string why, backend;
             x.canDecode = DrmAudioDecoder::canDecode(sv.audio, why, backend);
@@ -256,6 +272,8 @@ private:
     uint64_t cellsSeq_ = 0;                                   // the vibe-drm thread's own: the last snapshot sent
 
     std::atomic<int> psFix_{0};
+    std::atomic<int> want_{-1};                               // ★★ 12-16 the programme asked for (setService)
+    int playing_ = -1;                                        // the vibe-drm thread's own: the service being decoded
 
     mutable std::mutex sm_;
     std::string status_ = "{\"type\":\"drm\",\"sync\":false}"; uint64_t statusVer_ = 1;

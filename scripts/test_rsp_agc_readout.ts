@@ -69,7 +69,9 @@ const healthy = (t: number): RspAgcSample => ({
   const w = new RspAgcWatch();
   w.push({ lna: 4, ifgr: 44, ifAgc: true, rfAgc: true, adcPeak: -31, agcSet: -30, vagc: 0, vst: 5, vrs: 13 }, 0);
   const r = w.read();
-  ok(r.warn && r.status === 'RF 4 · IF 44 · AGC HANDED BACK', `hand-back: amber at once (${r.status})`);
+  // ★★ 12-16 (Stuart): a hand-back is amber in the RADIO PANEL only — the status line stays plain (the SDRplay's AGC runs)
+  ok(r.warn && r.why.startsWith('VibeAGC handed back') && !r.statusWarn && r.status === 'RF 4 · IF 44',
+     `hand-back: panel amber at once, status line plain (${r.status})`);
   ok(r.why.includes('rejected 3 gain writes'), `hand-back reason: ${r.why}`);
   ok(r.line.startsWith('The SDRplay\'s own IF AGC + our RF walker'), `hand-back line names what runs now: ${r.line}`);
   for (let t = 0; t < 120_000; t += 100) w.push({ lna: 4, ifgr: 44, ifAgc: true, vagc: 0, vst: 5, vrs: 13 }, t);

@@ -30,6 +30,14 @@ struct TxConfig {
     AudioInfo audio;              // what the SDC declares (coding/sbr/mode/rate/text)
     /** The logical frame payload for mux frame n (without the 4 text bytes) — default: counter + pattern. */
     std::function<std::vector<uint8_t>(int64_t n, size_t len)> payload;
+    /** ★★ 12-16 A SECOND AUDIO SERVICE (short id 1) in its own stream — part B split in two — for the programme picker's
+     *  tests: the FAC then takes the two services in turn (frame by frame) and the SDC describes both. Its payload is
+     *  testPayload with the counter's top byte set (0x80…) so a test can tell the two streams apart. */
+    bool second = false;
+    std::string label2 = "VIBE TWO";
+    std::string text2 = "Second programme";
+    uint32_t serviceId2 = 0x123456;
+    int language2 = 6;
 };
 
 /** The default payload: 4-byte big-endian counter, then a byte pattern that depends on it. */
@@ -54,11 +62,15 @@ public:
         mscL_.buildMsc(c.mscLevels, map_.nMux, c.protA, c.protB, c.lenA);
         // the one audio stream fills part A (lenA) and as much of part B as the profile carries
         lenB_ = (mscL_.l1 + mscL_.l2) / 8 - c.lenA;
+        lenB0_ = c.second ? lenB_ / 2 : lenB_;
         cil_.reset(map_.nMux, c.longInterleave ? 5 : 1);
         textPieces_ = textMessagePieces(c.text, false);
+        textPieces2_ = textMessagePieces(c.text2, false);
         if (!cfg_.audio.present) { cfg_.audio.present = true; cfg_.audio.coding = 3; cfg_.audio.srCode = 4; cfg_.audio.audioMode = 0; cfg_.audio.text = 1; }
+        audio2_ = cfg_.audio; audio2_.streamId = 1;
     }
     int lenB() const { return lenB_; }
+    int lenB0() const { return lenB0_; }   // ★ the first stream's part B (all of it with one service)
     const MlcLayout& mscLayout() const { return mscL_; }
     const CellMap& map() const { return map_; }
 
@@ -71,8 +83,9 @@ public:
         // FAC per frame
         for (int f = 0; f < 3; ++f) {
             Fac fac; fac.identity = f == 0 ? 0 : f == 1 ? 1 : 2; fac.so = cfg_.so; fac.longInterleave = cfg_.longInterleave;
-            fac.mscMode = cfg_.mscLevels == 3 ? 0 : 3; fac.sdcMode = cfg_.sdcLevels == 2 ? 0 : 1; fac.services = 4;
+            fac.mscMode = cfg_.mscLevels == 3 ? 0 : 3; fac.sdcMode = cfg_.sdcLevels == 2 ? 0 : 1; fac.services = cfg_.second ? 8 : 4;
             fac.serviceId = cfg_.serviceId; fac.language = cfg_.language; fac.descriptor = cfg_.programmeType;
+            if (cfg_.second && ((sfCount_ * 3 + f) & 1)) { fac.shortId = 1; fac.serviceId = cfg_.serviceId2; fac.language = cfg_.language2; }
             std::vector<uint8_t> u = fac.toBits();
             prbs(u.data(), u.size());
             const auto z = mlcEncode(u, facL_);
@@ -85,10 +98,17 @@ public:
         // SDC
         {
             SdcBuilder sb;
+            if (cfg_.second) {
+                // ★ two streams; the labels take turns (the SDC keeps what earlier blocks said) so both fit any profile
+                sb.mux(cfg_.lenA > 0 ? cfg_.protA : 0, cfg_.protB, { StreamDesc{cfg_.lenA, lenB0_}, StreamDesc{0, lenB_ - lenB0_} });
+                sb.audio(0, cfg_.audio); sb.audio(1, audio2_);
+                if (sfCount_ % 2 == 0) sb.label(0, cfg_.label); else sb.label(1, cfg_.label2);
+            } else {
             sb.mux(cfg_.lenA > 0 ? cfg_.protA : 0, cfg_.protB, { StreamDesc{cfg_.lenA, lenB_} });
             sb.label(0, cfg_.label);
             sb.audio(0, cfg_.audio);
             if (sfCount_ % 2 == 0) sb.langCountry(0, "eng", "gb"); else sb.time(61340, 17, int(sfCount_ % 60));
+            }
             std::vector<uint8_t> u = sb.block(0, sdcBytes_, sdcL_.l1 + sdcL_.l2);
             prbs(u.data(), u.size());
             const auto z = mlcEncode(u, sdcL_);
@@ -102,9 +122,15 @@ public:
         std::vector<cf> msc;
         for (int m = 0; m < 3; ++m) {
             const int64_t n = muxCount_++;
-            std::vector<uint8_t> lf = cfg_.payload ? cfg_.payload(n, size_t(cfg_.lenA + lenB_ - 4)) : testPayload(n, size_t(cfg_.lenA + lenB_ - 4));
+            std::vector<uint8_t> lf = cfg_.payload ? cfg_.payload(n, size_t(cfg_.lenA + lenB0_ - 4)) : testPayload(n, size_t(cfg_.lenA + lenB0_ - 4));
             const auto& tp = textPieces_[size_t(n % int64_t(textPieces_.size()))];
             lf.insert(lf.end(), tp.begin(), tp.end());
+            if (cfg_.second) {   // ★ the second stream follows the first in part B (part A is the first stream's only)
+                std::vector<uint8_t> l2 = testPayload(n, size_t(lenB_ - lenB0_ - 4)); l2[0] |= 0x80;
+                const auto& tp2 = textPieces2_[size_t(n % int64_t(textPieces2_.size()))];
+                l2.insert(l2.end(), tp2.begin(), tp2.end());
+                lf.insert(lf.end(), l2.begin(), l2.end());
+            }
             std::vector<uint8_t> u; for (uint8_t b : lf) putBits(u, b, 8);
             u.resize(size_t(mscL_.l1 + mscL_.l2), 0);
             prbs(u.data(), u.size());
@@ -157,7 +183,8 @@ private:
     MlcLayout facL_, sdcL_, mscL_;
     int sdcBytes_ = 0, lenB_ = 0, tu_ = 0, tg_ = 0;
     CellInterleaver cil_;
-    std::vector<std::array<uint8_t, 4>> textPieces_;
+    std::vector<std::array<uint8_t, 4>> textPieces_, textPieces2_;
+    int lenB0_ = 0; AudioInfo audio2_;
     std::vector<cf> tw_;
     int64_t sfCount_ = 0, muxCount_ = 0;
 };

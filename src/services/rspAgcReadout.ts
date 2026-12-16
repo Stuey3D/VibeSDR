@@ -36,8 +36,12 @@ export interface RspAgcReadout {
   status: string;
   /** The radio panel's line. */
   line: string;
-  /** Amber. */
+  /** Amber — the radio panel's line. */
   warn: boolean;
+  /** ★★ 12-16 Amber on the STATUS LINE. A hand-back is NOT shown there (Stuart: "users dont need to know and it just adds
+   *  confusion as AGC will still be working, keep it in the SDR Hardware menu but remove it from the bottom") — the
+   *  SDRplay's own AGC is running, so the status line stays plain "RF n · IF nn"; the panel keeps the line and why. */
+  statusWarn: boolean;
   /** The reason in words while amber, '' otherwise. */
   why: string;
 }
@@ -152,13 +156,15 @@ export class RspAgcWatch {
 
   read(): RspAgcReadout {
     const s = this.last;
-    if (!s) return { status: '', line: '', warn: false, why: '' };
+    if (!s) return { status: '', line: '', warn: false, statusWarn: false, why: '' };
     const warn = this.warnSince >= 0 && !!this.cause;
+    const statusWarn = warn && this.cause![0] !== 'AGC HANDED BACK';
     const base = rspAgcStatus(s);
     return {
-      status: base && warn ? `${base} · ${this.cause![0]}` : base,
+      status: base && statusWarn ? `${base} · ${this.cause![0]}` : base,
       line: rspAgcLine(s),
       warn,
+      statusWarn,
       why: warn ? this.cause![1] : '',
     };
   }

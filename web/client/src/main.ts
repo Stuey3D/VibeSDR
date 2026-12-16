@@ -4326,7 +4326,7 @@ function rspAgcDraw(): void {
   if (tag) {
     const t = rd.status ? `· ${rd.status}` : '';
     if (tag.textContent !== t) tag.textContent = t;
-    tag.classList.toggle('warn', rd.warn);
+    tag.classList.toggle('warn', rd.statusWarn);   // ★★ 12-16 a hand-back stays in the radio panel only
     const title = rd.status ? `SDRplay AGC — RF = LNA state (0 = most gain), IF = IF gain reduction, dB. ${rd.line}${rd.why ? ` — ${rd.why}` : ''}` : '';
     if (tag.title !== title) tag.title = title;
   }
@@ -9474,6 +9474,8 @@ function drmBoxSync() {
     (box.querySelector('#drmMin') as HTMLElement).onclick = () => box!.classList.toggle('min');
     // ★★ V12 (Stuart 12-03): RAW / CORRECTED for an out-of-spec PS station — this listener's own audio; remembered here
     (box.querySelector('#drmBody') as HTMLElement).addEventListener('click', (e) => {
+      const svcKey = (e.target as HTMLElement).closest('[data-drmsvc]') as HTMLElement | null;
+      if (svcKey && spec) { spec.setDrmService(Number(svcKey.dataset.drmsvc)); return; }   // ★★ 12-16 the programme
       const k = (e.target as HTMLElement).closest('[data-drmps]') as HTMLElement | null;
       if (!k || !spec) return;
       const raw = k.dataset.drmps === 'raw';

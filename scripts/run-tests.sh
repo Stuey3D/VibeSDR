@@ -397,7 +397,7 @@ flags_for() {
     # ★★ V12 DRM (decoders/drm/, docs/v12/DRM.md): the standard's tables, the coding layer, the test transmitter through annex
     #    B's channels in every robustness mode (every frame byte-checked), ±1.2 kHz / ±30 ppm, 10 min of noise + an AM signal =
     #    nothing, the audio framing, a CPU row. VIBE_TEST_AUDIO adds RRI off air (drm/). Optimised: ~2 min.
-    test-drm|test-drm-signal|test-drm-constellation) echo "-O2 -I $VDSP -I $KISS" ;;
+    test-drm|test-drm-signal|test-drm-constellation|test-drm-services) echo "-O2 -I $VDSP -I $KISS" ;;
     # ★★ DRM's AAC through FAAD2 on the real RRI recording: decodes, programme, concealment without clicks or gaps, CPU.
     test-drm-xaac)         echo "-O2 -I android/app/src/main/cpp -I $VDSP $XAAC_FLAGS" ;;
     test-drm-faad|test-drm-ps-balance) echo "-O2 -I $VDSP -I $KISS $FAAD_FLAGS $XAAC_FLAGS $( [ "$(uname)" = Darwin ] && echo "-framework AudioToolbox -framework CoreFoundation")" ;;
@@ -724,7 +724,7 @@ deps_for() {
     test-wefax-phasing|test-wefax-demod) echo "android/app/src/main/cpp/decoders/radiofax.cpp" ;;   # ★ b101 the clean-room WEFAX receiver (decoders/radiofax.cpp)
     test-sstv-kernels) echo "android/app/src/main/cpp/decoders/sstv_rx.cpp" ;;   # ★ b101 SSTV v2 (decoders/sstv_rx.cpp)
     test-sstv-snr) echo "android/app/src/main/cpp/decoders/sstv_rx.cpp $VDSP/ddc.cpp $VDSP/resampler.cpp $VDSP/fft.cpp" ;;   # ★ + TapAudio (the canceller half); kiss + pffft: cobjs_for
-    test-drm|test-drm-signal|test-drm-constellation) echo "android/app/src/main/cpp/decoders/drm/drm_receiver.cpp $VDSP/fft.cpp" ;;   # ★ pffft + kiss from cobjs_for
+    test-drm|test-drm-signal|test-drm-constellation|test-drm-services) echo "android/app/src/main/cpp/decoders/drm/drm_receiver.cpp $VDSP/fft.cpp" ;;   # ★ pffft + kiss from cobjs_for
     test-drm-faad|test-drm-ps-balance) echo "android/app/src/main/cpp/decoders/drm/drm_receiver.cpp $VDSP/fft.cpp $FAAD_LIB $XAAC_LIB" ;;
     test-drm-xaac) echo "$XAAC_LIB" ;;   # ★ after the source, like FAAD2   # ★ pffft + kiss from cobjs_for
     test-dab-faad|test-dab-faad-queue|test-dab-tii-air) echo "$FAAD_DAB_LIB" ;;   # ★ after the source, so a Linux link resolves it
@@ -774,7 +774,7 @@ cobjs_for() {
           || cc -O3 -ffp-contract=fast -c $AHF_USB_CFLAGS -o "$o" "$f" || return 1
         printf '%s ' "$o"
       done ;;
-    test-sstv-snr|test-selcal|test-vormap|test-voice-skim|test-ndb|test-ndb-suspect|test-community|test-drm|test-drm-faad|test-drm-ps-balance|test-drm-signal|test-drm-constellation|test-tone-id|test-textmodes|test-varatag|test-feld-hell|test-dxscan-fm|test-acars|test-acars-apps|test-vdl2|test-hfdl|test-avi-service|test-aircraft-share|test-rs41|test-rs41-service|test-sondes-types|test-dab-bank|test-orbcomm-slice|test-xpdr|test-maritime-combo|test-handheld-fmg)
+    test-sstv-snr|test-selcal|test-vormap|test-voice-skim|test-ndb|test-ndb-suspect|test-community|test-drm|test-drm-faad|test-drm-ps-balance|test-drm-signal|test-drm-constellation|test-drm-services|test-tone-id|test-textmodes|test-varatag|test-feld-hell|test-dxscan-fm|test-acars|test-acars-apps|test-vdl2|test-hfdl|test-avi-service|test-aircraft-share|test-rs41|test-rs41-service|test-sondes-types|test-dab-bank|test-orbcomm-slice|test-xpdr|test-maritime-combo|test-handheld-fmg)
       local d="$OUT/cobj-ndb"; mkdir -p "$d"
       for f in $VDSP/third_party/pffft/pffft.c $KISS/kiss_fft.c $KISS/kiss_fftr.c; do
         local o="$d/$(basename "$f" .c).o"

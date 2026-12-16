@@ -8,7 +8,7 @@
 //    codec. When the server cannot play the codec, its own sentence says why — prominently, because silence with no
 //    reason reads as a broken receiver (AGENTS.md: the user concludes the FEATURE is broken).
 
-import { DRM_IQ_COLOURS, DRM_IQ_ORDER, DRM_IQ_TIP, drmPsNote, drmIqLegend, drmQamGrid, type DrmIq } from '../../../src/services/drm';
+import { DRM_IQ_COLOURS, DRM_IQ_ORDER, DRM_IQ_TIP, drmProgrammes, drmPsNote, type DrmService, drmIqLegend, drmQamGrid, type DrmIq } from '../../../src/services/drm';
 import { DRM_SNR_EXPLAIN } from '../../../src/utils/drmQuality';
 
 export interface DrmState {
@@ -31,6 +31,9 @@ export interface DrmState {
   /** ★★ V12 (Stuart 2026-12-03): an out-of-spec PS station being corrected — 'recentre' or 'mono' (src/services/drm.ts).
    *  Present only while it is. Each listener chooses CORRECTED (the default) or RAW: {"type":"drm_ps","raw":0|1}. */
   psFix?: 'recentre' | 'mono';
+  /** ★★ 12-16 the programmes on a multi-service signal (src/services/drm.ts drmProgrammes) — {"type":"drm_svc","i":n}. */
+  svc?: number;
+  services?: DrmService[];
 }
 /** ★★ The note under the audio line while the server corrects an out-of-spec PS station (psFix): Stuart's words (the app's
  *  too — drmPsNote), and the listener's own RAW / CORRECTED keys (data-drmps — main.ts handles the press). */
@@ -82,6 +85,12 @@ export function drmRender(host: HTMLElement, s: DrmState | null, psRaw = false):
     .filter(Boolean).map((x) => esc(String(x))).join(' · ');
   parts.push(`<div class="drmHead"><span class="drmLabel">${esc(label)}</span>${s.serviceId ? `<span class="drmSid" title="Service identifier">${esc(s.serviceId)}</span>` : ''}</div>`);
   if (meta) parts.push(`<div class="drmMeta">${meta}</div>`);
+  { // ★★ 12-16 the programme keys: two or more audio services on this signal (main.ts handles data-drmsvc)
+    const p = drmProgrammes(s);
+    if (p) parts.push(`<div class="drmSvcKeys" role="group" aria-label="Programme">`
+      + p.map((x) => `<button type="button" class="btn${x.on ? ' on' : ''}" data-drmsvc="${x.i}" aria-pressed="${x.on}" title="${esc(x.tip)}">${esc(x.name)}</button>`).join('')
+      + '</div>');
+  }
   if (s.text) parts.push(`<div class="drmText">${esc(s.text)}</div>`);
   parts.push(`<div class="drmLights">${lights}</div>`);
   if (s.locked) {

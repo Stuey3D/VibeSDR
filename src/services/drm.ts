@@ -32,6 +32,26 @@ export interface DrmState {
    *  imbalance, folded) — vibe_drm_audiodec.h DrmFaad. Present only while it is. Each listener chooses CORRECTED (the
    *  default) or RAW for their own audio: {"type":"drm_ps","raw":0|1}. */
   psFix?: 'recentre' | 'mono';
+  /** ★★ 12-16 (Stuart: "do DRM stations send multiple services … do we have a switcher"): sent only when the signal carries
+   *  more than one service (vibe_drm_report.h). `svc` = the short id playing; `services` each as far as it is known yet.
+   *  The listener picks a programme with {"type":"drm_svc","i":n} — on a shared dial, the room's (gated like FreeDV's). */
+  svc?: number;
+  services?: DrmService[];
+}
+export interface DrmService { i: number; audio: boolean; label?: string; lang?: string; id?: string }
+
+/** ★★ 12-16 THE PROGRAMME KEYS — the audio services, only when there are two or more (one programme: no keys, the box as
+ *  before). The web's drmRender and the app's DrmPanel both draw these, word for word. */
+export interface DrmProgramme { i: number; name: string; on: boolean; tip: string }
+export function drmProgrammes(s: DrmState | null): DrmProgramme[] | undefined {
+  if (!s || !s.locked || !Array.isArray(s.services)) return undefined;
+  const a = s.services.filter((x) => x.audio);
+  if (a.length < 2) return undefined;
+  return a.map((x) => ({
+    i: x.i, on: x.i === s.svc,
+    name: x.label || `Programme ${x.i + 1}`,
+    tip: [x.label || `Programme ${x.i + 1}`, x.lang, x.id ? `service ${x.id}` : ''].filter(Boolean).join(' · '),
+  }));
 }
 
 /** ★★ The note under the audio line while the server corrects an out-of-spec PS station (psFix) — Stuart's words, the web's
@@ -73,6 +93,17 @@ export function drmSanitise(m: any): DrmState | null {
       ? { pk: m.srch.pk, fl: m.srch.fl, m: s(m.srch.m, 1) ?? '-', n: m.srch.n, rs: m.srch.rs, why: s(m.srch.why, 8) } : undefined,
     reacq: n(m.reacq), lostWhy: s(m.lostWhy, 12), lostAtS: n(m.lostAtS), blankedPct: n(m.blankedPct), iqGaps: n(m.iqGaps),
     zoomMovesRadio: b(m.zoomMovesRadio), psFix: m.psFix === 'recentre' || m.psFix === 'mono' ? m.psFix : undefined,
+    svc: typeof m.svc === 'number' && Number.isInteger(m.svc) && m.svc >= 0 && m.svc < 4 ? m.svc : undefined,
+    services: Array.isArray(m.services)
+      ? (m.services as any[]).slice(0, 4).filter((x) => x && typeof x === 'object' && Number.isInteger(x.i) && x.i >= 0 && x.i < 4)
+          .map((x): DrmService => {
+            const o: DrmService = { i: x.i, audio: x.audio === true };
+            const l = s(x.label, 64); if (l) o.label = l;
+            const g = s(x.lang, 40); if (g) o.lang = g;
+            const d = s(x.id, 8); if (d) o.id = d;
+            return o;
+          })
+      : undefined,
   };
   for (const k of Object.keys(out) as Array<keyof DrmState>) if (out[k] === undefined) delete out[k];
   return out;
@@ -109,6 +140,8 @@ export interface DrmView {
   note?: string;
   /** ★★ drmPsNote while the server corrects an out-of-spec PS station (psFix) and the audio plays — under the audio line. */
   psNote?: string;
+  /** ★★ 12-16 the programme keys (drmProgrammes) — under the station's meta line, two or more audio services only. */
+  programmes?: DrmProgramme[];
 }
 
 /** ★ The box for `s` — the web's drmRender, as data, word for word. */
@@ -124,6 +157,7 @@ export function drmView(s: DrmState | null): DrmView {
     .filter(Boolean).map((x) => String(x)).join(' · ');
   if (meta) v.meta = meta;
   if (s.text) v.text = s.text;
+  { const p = drmProgrammes(s); if (p) v.programmes = p; }
   if (s.locked) {
     const sig = [`Robustness ${s.robustness || '?'}`, s.bwKhz ? `${s.bwKhz} kHz` : '', s.mscQam ? `${s.mscQam}-QAM` : '',
                  s.codeRate ? `rate ${s.codeRate.toFixed(2)}` : '', s.interleave ? `${s.interleave} interleave` : '']
@@ -154,6 +188,7 @@ export function drmViewText(v: DrmView): string[] {
   const out: string[] = [];
   if (v.label) out.push(v.label + (v.sid ? ` ${v.sid}` : ''));
   if (v.meta) out.push(v.meta);
+  if (v.programmes) out.push(v.programmes.map((p) => p.name).join(''));
   if (v.text) out.push(v.text);
   if (v.lights) out.push(v.lights.map((l) => l.name).join(''));
   if (v.sig) out.push(`${v.sig.snr}${v.sig.line}`);

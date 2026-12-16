@@ -3563,6 +3563,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [drmPsRaw, setDrmPsRaw] = useState(false);
   const drmPsRawRef = useRef(false);
   useEffect(() => { AsyncStorage.getItem('lsv_drm_ps_raw').then(v => { if (v === '1') { drmPsRawRef.current = true; setDrmPsRaw(true); client.current?.initDrmPsRaw?.(true); } }).catch(() => {}); }, []);
+  const onDrmService = useCallback((i: number) => { client.current?.setDrmService?.(i); }, []);   // ★★ 12-16 the programme
   const onDrmPsRaw = useCallback((v: boolean) => {
     drmPsRawRef.current = v; setDrmPsRaw(v); client.current?.setDrmPsRaw?.(v);
     AsyncStorage.setItem('lsv_drm_ps_raw', v ? '1' : '0').catch(() => {});
@@ -7104,8 +7105,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   const drawRspAgc = (panel: boolean) => {
     const rd = rspAgcWatch.current.read();
     const b = meterBus.current;
-    if (b && ((b.value.rspText ?? '') !== rd.status || !!b.value.rspWarn !== rd.warn))
-      b.emit({ ...b.value, rspText: rd.status, rspWarn: rd.warn });
+    if (b && ((b.value.rspText ?? '') !== rd.status || !!b.value.rspWarn !== rd.statusWarn))
+      b.emit({ ...b.value, rspText: rd.status, rspWarn: rd.statusWarn });   // ★★ 12-16 a hand-back: the panel only
     if (panel) { setRspAgcLine(rd.line); setRspAgcWarn(rd.warn); setRspAgcWhy(rd.why); }   // equal values: no render
   };
   const hwOpenRef = useRef(false); hwOpenRef.current = hwOpen;
@@ -19660,7 +19661,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         <PanelBoundary name="DRM" onClose={() => setDrmState(null)}>
         <DrmPanel state={drmState} topLimit={boxTopLimit} topSafe={boxTopSafe} tall={drmTall} onTall={onDrmTall}
                   iq={drmIq?.q ?? null} iqAt={drmIq?.at ?? 0} onSignalPane={onDrmSignalPane} onExit={() => onMode('am')}
-                  psRaw={drmPsRaw} onPsRaw={onDrmPsRaw}
+                  psRaw={drmPsRaw} onPsRaw={onDrmPsRaw} onService={onDrmService}
                   bottomOffset={pillBottom + 8 + (!controlsHidden && vtsBarH ? vtsBarH + 6 : 0) + noticeStackH} />
         </PanelBoundary>
       )}

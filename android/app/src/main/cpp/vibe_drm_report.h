@@ -38,7 +38,14 @@ struct DrmReportExtras {
     uint64_t gaps = 0;                // holes in the IQ before it reached the listener (DrmListener::noteGap), bridged
     double blanked = 0;               // fraction of samples the pulse blanker zeroed
     int psFix = 0;                    // ★ an out-of-spec PS station corrected: 1 re-centred, 2 blended to mono (DrmFaad::Fix)
+    int playing = -1;                 // ★★ 12-16 the short id of the audio service being played (−1: none yet → drmFirstAudio)
 };
+
+/** ★★ 12-16 The first service the SDC calls audio (the default programme), −1 if none yet. */
+inline int drmFirstAudio(const vibedrm::RxStatus& s) {
+    for (int i = 0; i < 4; ++i) if (s.sdc.svc[size_t(i)].audio.present) return i;
+    return -1;
+}
 
 inline std::string drmReportJson(const vibedrm::RxStatus& s, const DrmReportExtras& x) {
     std::string j = "{\"type\":\"drm\"";
@@ -61,14 +68,44 @@ inline std::string drmReportJson(const vibedrm::RxStatus& s, const DrmReportExtr
         if (s.sdcMerDb != 0) { std::snprintf(buf, sizeof buf, ",\"sdcMer\":%.1f", double(s.sdcMerDb)); j += buf; }
         if (s.delayMs >= 0) { std::snprintf(buf, sizeof buf, ",\"delayMs\":%.2f", double(s.delayMs)); j += buf; }
         if (s.dopplerHz >= 0) { std::snprintf(buf, sizeof buf, ",\"dopplerHz\":%.2f", double(s.dopplerHz)); j += buf; }
-        if (s.fac.serviceId) { std::snprintf(buf, sizeof buf, ",\"serviceId\":\"%06X\"", unsigned(s.fac.serviceId)); j += buf; }
-        const vibedrm::ServiceSdc& sv = s.sdc.svc[size_t(s.fac.shortId & 3)];
+        // ★★ 12-16 THE SERVICE BEING PLAYED, not whichever one the last FAC happened to describe (the FAC takes the services
+        //    in turn — on a two-programme station the name flickered between them). Its own FAC once one has come.
+        int pi = x.playing >= 0 ? x.playing : drmFirstAudio(s);
+        if (pi < 0) pi = s.fac.shortId & 3;
+        const vibedrm::Fac& pf = (s.facSeen >> pi) & 1 ? s.facSvc[size_t(pi)] : s.fac;
+        if (pf.serviceId) { std::snprintf(buf, sizeof buf, ",\"serviceId\":\"%06X\"", unsigned(pf.serviceId)); j += buf; }
+        const vibedrm::ServiceSdc& sv = s.sdc.svc[size_t(pi)];
         if (!sv.label.empty()) j += ",\"label\":" + drmJsonStr(sv.label);
-        const char* lang = vibedrm::languageName(s.fac.language);
+        const char* lang = vibedrm::languageName(pf.language);
         if (*lang) j += ",\"language\":" + drmJsonStr(lang);
         if (!sv.lang3.empty()) j += ",\"lang3\":" + drmJsonStr(sv.lang3);
         if (!sv.country2.empty()) j += ",\"country\":" + drmJsonStr(sv.country2);
-        if (!s.fac.isData) { const char* pty = vibedrm::programmeTypeName(s.fac.descriptor); if (*pty) j += ",\"programme\":" + drmJsonStr(pty); }
+        if (!pf.isData) { const char* pty = vibedrm::programmeTypeName(pf.descriptor); if (*pty) j += ",\"programme\":" + drmJsonStr(pty); }
+        /* ★★ 12-16 EVERY SERVICE ON THE SIGNAL — sent only when the FAC says there is more than one, so a one-programme
+         *  station's report is exactly as before. "svc" = the short id playing; "services" = [{i, label, lang, audio, id}],
+         *  in short-id order, each as far as it is known yet (the FAC and SDC describe them in turn). Clients show a
+         *  picker when two or more are audio and send {"type":"drm_svc","i":n}. */
+        if (s.fac.audioServices() + s.fac.dataServices() > 1) {
+            std::snprintf(buf, sizeof buf, ",\"svc\":%d,\"services\":[", pi); j += buf;
+            bool first = true;
+            for (int i = 0; i < 4; ++i) {
+                const vibedrm::ServiceSdc& si = s.sdc.svc[size_t(i)];
+                const bool seen = (s.facSeen >> i) & 1;
+                if (!seen && si.label.empty() && !si.audio.present) continue;
+                const vibedrm::Fac& fi = s.facSvc[size_t(i)];
+                const bool audio = si.audio.present || (seen && !fi.isData);
+                std::snprintf(buf, sizeof buf, "%s{\"i\":%d,\"audio\":%s", first ? "" : ",", i, audio ? "true" : "false"); j += buf;
+                first = false;
+                if (!si.label.empty()) j += ",\"label\":" + drmJsonStr(si.label);
+                if (seen) {
+                    const char* li = vibedrm::languageName(fi.language);
+                    if (*li) j += ",\"lang\":" + drmJsonStr(li);
+                    if (fi.serviceId) { std::snprintf(buf, sizeof buf, ",\"id\":\"%06X\"", unsigned(fi.serviceId)); j += buf; }
+                }
+                j += "}";
+            }
+            j += "]";
+        }
         if (!s.text.empty()) j += ",\"text\":" + drmJsonStr(s.text);
         if (s.sdc.haveTime) { std::snprintf(buf, sizeof buf, ",\"utc\":\"%02d:%02d\"", s.sdc.hour, s.sdc.minute); j += buf; }
         if (sv.audio.present) {

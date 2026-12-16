@@ -65,6 +65,8 @@ export interface DrmPanelProps {
    *  the server says it is correcting one — services/drm.ts drmPsNote). Their own audio; the screen remembers it. */
   psRaw?: boolean;
   onPsRaw?: (raw: boolean) => void;
+  /** ★★ 12-16 a programme key pressed (services/drm.ts drmProgrammes — two or more audio services only). */
+  onService?: (i: number) => void;
 }
 
 type NavKey = { key: string; row: number };
@@ -89,7 +91,7 @@ const DrmConstellation = React.memo(function DrmConstellation({ iq, size, plot, 
   );
 });
 
-export default function DrmPanel({ state, bottomOffset, topLimit, topSafe, tall: tallPref = false, onTall, iq = null, iqAt = 0, onSignalPane, onExit, psRaw = false, onPsRaw }: DrmPanelProps) {
+export default function DrmPanel({ state, bottomOffset, topLimit, topSafe, tall: tallPref = false, onTall, iq = null, iqAt = 0, onSignalPane, onExit, psRaw = false, onPsRaw, onService }: DrmPanelProps) {
   const tk = useDecoderTokens();
   const s = useDecoderStyles(makeStyles);
   const { height: winH } = useWindowDimensions();
@@ -178,6 +180,13 @@ export default function DrmPanel({ state, bottomOffset, topLimit, topSafe, tall:
               </View>
             )}
             {!!v.meta && <Text style={[s.meta, { color: tk.muted }]}>{v.meta}</Text>}
+            {!!v.programmes && !!onService && (
+              <View style={s.svcKeys} accessibilityRole="radiogroup" accessibilityLabel="Programme">
+                {v.programmes.map((p) => (
+                  <DecoderKey key={p.i} label={p.name} active={p.on} onPress={() => onService(p.i)} accessibilityLabel={p.tip} />
+                ))}
+              </View>
+            )}
             {!!v.text && <Text style={[s.text, { color: tk.value }]}>{v.text}</Text>}
             {!!v.lights && (
               <View style={s.lights}>
@@ -277,6 +286,7 @@ const makeStyles = (_T: DecoderTokens) => StyleSheet.create({
   // ★★ V12 the out-of-spec PS note: small, under the audio line; the keys wrap under it on a narrow phone
   psRow:  { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
   psNote: { fontFamily: DECODER_FONT, fontSize: 11, lineHeight: 15, flexShrink: 1 },
+  svcKeys: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: 4, marginBottom: 2 },
   psKeys: { flexDirection: 'row', gap: 6 },
   why:    { fontFamily: DECODER_FONT, fontSize: 12, lineHeight: 17, borderLeftWidth: 3, borderLeftColor: '#E8C547',
             backgroundColor: 'rgba(255,184,51,0.08)', paddingHorizontal: 8, paddingVertical: 4 },

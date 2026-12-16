@@ -16046,6 +16046,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  An older client's `nr` without `at` is still the room's one master NR, and stays gated. ONE RULE, THREE READERS: the
      *  clients' copy is src/services/dialChat.ts askHoldsFrame. Call WITHOUT clientMtx held. */
     bool askOwnFrame(const std::shared_ptr<net::Socket>& sock, const std::string& type, const std::string& msg) {
+        if (type == "drm_svc" && dspFor(sock)) return true;   // ★★ 12-16 their own DRM receiver on their own VFO
         if (!sharedFxPerListener()) return false;
         if ((type == "nr" || type == "notch") && msg.find("\"at\"") != std::string::npos) return true;
         if ((type == "nb" || type == "nbx") && g_vsSharedExtras.load(std::memory_order_relaxed) && !dspFor(sock)) return true;
@@ -16070,6 +16071,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             "tunerbw", "sampleRate", "directSampling",
             "nr", "notch", "deemph", "stereo", "nfmvoice", "wsp", "nb", "nbx", "ceq", "ims", "autobw",
             "freedv_sub",   // ★ V12 FreeDV's AUTO / sub-mode choice — what the room hears on a shared dial
+            "drm_svc",      // ★★ 12-16 the DRM programme — what the room hears on a shared dial (a listener's own VFO: askOwnFrame)
             // ★ An Icom's own controls (mode, FIL, span, scope, ATT/preamp/AGC/RF gain/NB/NR/ANF) — the same rule as
             //   every other radio's front end (2026-11-04: an Icom "acts like the shared VFO does already").
             "icom_control",
@@ -16182,7 +16184,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         static const std::set<std::string> kMoves = {
             "tune", "mode", "bandwidth", "dab", "dab_service", "adsb", "ism", "ndb", "ais", "mode_resume", "iqtune", "avdata",
             "sondes", "vormap", "sat", "gain", "agc", "rsp_control", "rsp_agc_restart", "ahf_control", "airspy_control",
-            "hackrf_control", "antenna", "tunerbw", "sampleRate", "directSampling", "freedv_sub", "icom_control", "tef_control", "watch" };
+            "hackrf_control", "antenna", "tunerbw", "sampleRate", "directSampling", "freedv_sub", "drm_svc", "icom_control", "tef_control", "watch" };
         if (!kMoves.count(type)) return false;
         if (type == "sat") { const std::string op = jsonStr(msg, "op"); if (op == "drop" || op == "unlock") return false; }
         /* ★★★ beta96 THE HYBRID (a linear transponder pass): each listener has their own VFO, so what moves only THEIR channel
@@ -30282,6 +30284,17 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 }
             }
             if (auto me = dspFor(sock)) me->drmPsRaw.store(raw != 0);
+            return;
+        }
+        /* ★★ 12-16 THE DRM PROGRAMME (Stuart: "do we have a switcher to change programmes?"): {"type":"drm_svc","i":0–3}
+         *  plays that audio service, "i":-1 the first (the default). On a range-locked radio it is this listener's own
+         *  receiver; on a shared dial the room's one receiver — the last listener to choose, as FreeDV's sub-mode is (gated
+         *  with it, askRefuses). The next report says what plays ("svc"). A new station starts on the default again. */
+        if (type == "drm_svc") {
+            double i = -1; jsonNum(msg, "i", i);
+            const int sid = i >= 0 && i < 4 ? int(i) : -1;
+            if (auto me = dspFor(sock)) { std::lock_guard<std::mutex> lk(me->mtx); if (me->drm) me->drm->setService(sid); }
+            else { std::lock_guard<std::mutex> lk(drmSharedMtx); if (drmShared) drmShared->setService(sid); }
             return;
         }
         if (type == "drm_scopes") {

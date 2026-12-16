@@ -31,6 +31,7 @@
 // ★ No threads, no locks, no allocation in the steady state beyond vector reuse: the caller (the server's DRM listener)
 //   owns the thread and feeds it behind a drop-never-wait queue.
 #pragma once
+#include <array>
 #include "drm_info.h"
 #include "drm_mlc.h"
 #include "drm_params.h"
@@ -57,6 +58,10 @@ struct RxStatus {
     double codeRateB = 0;             // overall MSC code rate of part B
     int bitrateBps = 0;               // the audio stream's net rate
     Fac fac; Sdc sdc;
+    /** ★★ 12-16 EVERY SERVICE'S FAC (Stuart: "do DRM stations send multiple services"): the FAC carries ONE service's
+     *  parameters per frame, in turn by short id — `fac` is only the last one. facSvc[i] is service i's last good FAC,
+     *  facSeen bit i set once one arrived. Forgotten with the station (loseSync). */
+    std::array<Fac, 4> facSvc{}; uint8_t facSeen = 0;
     std::string text;
     int64_t facGood = 0, facBad = 0, sdcGood = 0, sdcBad = 0, superFrames = 0;
 
@@ -126,6 +131,10 @@ public:
     /** ★ Set by the owner, on the receiver's own thread, while somebody is looking at the constellation (see Constellation).
      *  False: not one cell is copied. */
     bool wantConstellation = false;
+    /** ★★ 12-16 The service being LISTENED TO (short id 0–3; −1 = the first audio service): its text message and bit rate
+     *  are the ones status() reports — two audio services' text pieces must not be fed to one decoder. Set by the owner on
+     *  the receiver's own thread; a change restarts the text. */
+    int listenService = -1;
     /** The last snapshot (valid after onSuperFrame); empty channels while not wanted or not decoded. */
     const Constellation& constellation() const { return constel_; }
     /** Samples processed since reset, and the DSP time those cost (for the CPU row). */
@@ -212,6 +221,7 @@ private:
     MlcLayout facL_;
     CellDeinterleaver cdi_;
     TextMessageDecoder text_;
+    int textFor_ = -1;   // ★ the listenService the text decoder was fed for
     RxStatus st_;
     float facMerAcc_ = 0, mscMerAcc_ = 0, sdcMerAcc_ = 0; bool merInit_ = false; int sdcMerN_ = 0;
     // ── ★★ V12 channel diagnostics (the Signal pane): delay spread and Doppler, from what the equaliser already has ──

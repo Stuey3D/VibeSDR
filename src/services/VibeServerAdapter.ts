@@ -390,6 +390,7 @@ export class VibeServerAdapter implements SDRBackend {
   drmScopes(on: boolean): void { this.vibe.drmScopes(on); }
   setDrmPsRaw(raw: boolean): void { this.vibe.setDrmPsRaw(raw); }   // ★ V12 DRM RAW / CORRECTED
   initDrmPsRaw(raw: boolean): void { this.vibe.initDrmPsRaw(raw); }
+  setDrmService(i: number): void { this.vibe.setDrmService(i); }   // ★★ 12-16 the DRM programme
   handOnSession(): void { this.vibe.handOnSession(); }   // ★★ 103-3 SDRScreen → TunerScreen (VibeServer TEF)
   freedvSub(sub: import('./freedv').FreeDvChoice | null, sb?: import('./freedv').FreeDvSideband | null): void { this.vibe.freedvSub(sub, sb); }   // ★ V12 FreeDV
   m17Status(): void { this.vibe.m17Status(); }   // ★ V12 M17

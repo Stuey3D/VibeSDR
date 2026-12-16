@@ -167,6 +167,8 @@ export class VibeServerClient extends VibeServerWsClient {
   }
   /** The remembered choice at start-up — said to the server on the first report that needs it. */
   initDrmPsRaw(raw: boolean) { this.drmPsRawOn = raw; }
+  /** ★★ 12-16 play this DRM programme (a short id; −1 = the first). On a shared dial it is the room's (gated). */
+  setDrmService(i: number) { this.sendSpectrum({ type: 'drm_svc', i }); }
   drmScopes(on: boolean) {
     if (on === this.drmScopesOn) return;
     this.drmScopesOn = on;
