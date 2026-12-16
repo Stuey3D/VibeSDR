@@ -1700,6 +1700,7 @@ html #vts { bottom: calc(var(--mcard-bottom) + var(--mcard-h, 190px) + 0.7em); }
 .sigCount { letter-spacing: 1px; text-transform: uppercase; font-size: 9.5px; }
 .sigGroup { color: var(--unit); font-size: 9px; font-weight: 700; letter-spacing: 1.4px; padding: 6px 9px 1px; }
 .sres .src.onAir { color: var(--freq); }   /* ★ 12-16 a station row's ON AIR too */
+.sres .n .src.air { display: block; margin-top: 2px; }   /* ★ 12-16 under the name, never beside it */
 /* ★★ A second line under a menu label. Used by VIBE AGC, where the NAME is doing real work:
    everything written online says the RTL-SDR's automatic gain is broken, and it is — so a control
    simply called "AGC" would be read as that one and avoided. This says whose it is. */

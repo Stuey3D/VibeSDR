@@ -15736,9 +15736,10 @@ function initSearch() {
           `<span class="f">${(r.frequency / 1e6).toFixed(3)}</span>` +
           `<span class="n">${r.flag ? escapeHtml(r.flag) + ' ' : ''}${escapeHtml(r.name)}` +
           (r.detail ? ` <span class="src">${escapeHtml(r.detail)}</span>` : '') +
+          // ★★ 12-16 a schedule row is every slot of its station here: ON AIR / off air, the times on hover. On its OWN
+          //    line under the name (Stuart: "now it truncates too much" — beside it, both were cut to "Voice of …")
+          (r.air ? `<span class="src air${r.onAir ? ' onAir' : ''}">${escapeHtml(r.air)}</span>` : '') +
           `</span>` +
-          // ★★ 12-16 a schedule row is every slot of its station here: ON AIR / off air, the times on hover
-          (r.air ? `<span class="src${r.onAir ? ' onAir' : ''}">${escapeHtml(r.air)}</span>` : '') +
           `<span class="src">${SRC_LABEL[r.source] ?? ''}</span>`;
         if (r.times?.length) row.title = `${r.name} — ${(r.frequency / 1e3).toFixed(1)} kHz · ${r.times.join(', ')} UTC`;
         // A logo makes a long result list scannable at a glance. EiBi rows carry their

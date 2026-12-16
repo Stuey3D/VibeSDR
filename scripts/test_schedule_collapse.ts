@@ -1,6 +1,6 @@
 // test_schedule_collapse.ts — ★★ 12-16 ONE ROW A STATION A FREQUENCY in the search (src/utils/scheduleCollapse.ts), with
 // ON AIR / "off air (on @1400)" (Stuart). Fixture: the Air's real /stations rows for 12015 kHz (17 slots, 2 programmes).
-import { collapseSchedule, nextStart, onAirMarker } from '../src/utils/scheduleCollapse.ts';
+import { collapseSchedule, nextStart, onAirMarker, sameStation } from '../src/utils/scheduleCollapse.ts';
 import { eibiLangsOf } from '../src/utils/eibiLang.ts';
 
 let pass = 0, fail = 0;
@@ -22,26 +22,35 @@ const at = (h: number, m = 0) => h * 60 + m;
 
 console.log('── collapse ──');
 const c = collapseSchedule(rows, view, at(16, 54));
-ok(c.length === 5, `20 rows → 5 (VoK 12015, KCBS 12015, VoK 13650, 2 bookmarks untouched): ${c.length}`);
-ok(c[0].row === rows[0] && c[1].row === rows[4], 'a group sits where its first row was, and tunes as that row');
-ok(c[0].times.length === 11 && c[1].times.length === 3, `times kept, no repeats: ${c[0].times.length} / ${c[1].times.length}`);
-ok(c[0].onAir === true && c[1].onAir === false && c[2].onAir === false, 'ON AIR when any slot covers 16:54');
-ok(c[3].onAir === null && c[4].onAir === null, 'a bookmark is not a schedule row (and never merged)');
+ok(c.length === 4, `20 rows → 4 (VoK+KCBS 12015 one station, VoK 13650, 2 bookmarks untouched): ${c.length}`);
+ok(c[0].name === 'Voice of Korea', `the group takes the shorter name: ${c[0].name}`);
+ok(c[0].row === rows[0] && c[1].row === rows[17], 'a group sits where its first row was, and tunes as that row');
+ok(c[0].times.length === 14, `times kept, no repeats (11 + KCBS 3): ${c[0].times.length}`);
+ok(c[0].onAir === true && c[1].onAir === false, 'ON AIR when any slot covers 16:54');
+ok(c[2].onAir === null && c[3].onAir === null, 'a bookmark is not a schedule row (and never merged)');
 ok(collapseSchedule(rows, view, at(1, 0))[0].onAir === false, '01:00: VoK 12015 off air');
 
 console.log('── the marker (Stuart: "On Air (EN)", "Off Air (On @1800 FR)") ──');
-const m = (g: number, h: number, mm = 0) => onAirMarker(collapseSchedule(rows, view, at(h, mm))[g].onAir!, c[g].slots, at(h, mm));
-ok(m(0, 13, 30) === 'ON AIR (EN)', `VoK 13:30 → ${m(0, 13, 30)}`);
-ok(m(0, 16, 54) === 'ON AIR (FR/DE)', `VoK 16:54, two slots at once → ${m(0, 16, 54)}`);
-ok(m(0, 23, 10) === 'off air (on @1300 EN)', `VoK 23:10 → tomorrow ${m(0, 23, 10)}`);
-ok(m(1, 16, 54) === 'off air (on @1700 KO)', `KCBS 16:54 → ${m(1, 16, 54)}`);
-ok(m(1, 17, 50) === 'off air (on @2000 KO)', 'just after a slot ends → the next one');
-ok(m(0, 2, 0) === 'off air (on @1300 EN)', '02:00 → 1300');
+const m = (h: number, mm = 0) => { const g = collapseSchedule(rows, view, at(h, mm))[0]; return onAirMarker(g.onAir!, g.slots, at(h, mm)); };
+ok(m(13, 30) === 'ON AIR (EN)', `13:30 → ${m(13, 30)}`);
+ok(m(16, 54) === 'ON AIR (FR/DE)', `16:54, two slots at once → ${m(16, 54)}`);
+ok(m(17, 10) === 'ON AIR (KO/RU)', `17:10, KCBS + the Russian hour → ${m(17, 10)}`);
+ok(m(23, 10) === 'ON AIR (KO)', `23:10 KCBS → ${m(23, 10)}`);
+ok(m(23, 55) === 'off air (on @1300 EN)', `23:55 → tomorrow ${m(23, 55)}`);
+ok(m(2, 0) === 'off air (on @1300 EN)', '02:00 → 1300');
 ok(onAirMarker(false, [], at(12)) === 'off air', 'no time known → plain off air');
 ok(onAirMarker(true, [{ langs: [] }], at(12)) === 'ON AIR', 'no language known → plain ON AIR');
 ok(onAirMarker(true, [{ langs: ['EN', 'ES'] }], at(12)) === 'ON AIR (EN/ES)', 'the app\'s own schedule (no time, on air) → its languages');
 ok(nextStart(['0000-0100'], at(23, 59)) === '0000', '0000 next after 23:59');
 ok(nextStart(['1400-1500'], at(14, 0)) === '1400', 'a slot starting now → a day ahead, still 1400');
+
+console.log('── the same station ──');
+ok(sameStation('Voice of Korea', 'Voice of Korea KCBS') && sameStation('voice of  korea', 'Voice of Korea'), 'a longer name, whole words');
+ok(!sameStation('Radio France', 'Radio France Internationale') === false, 'RFI joins Radio France on one carrier (a prefix)');
+ok(!sameStation('Radio Free Asia', 'Radio France') && !sameStation('Voice of Korea', 'Voice of Koreans'), 'different words stay apart');
+const two = collapseSchedule([vok('1300-1400', 'E'), { name: 'Voice of Korea KCBS', frequency: 12015200, comment: '1700-1750 · K', source: 'eibi' },
+  { name: 'Voice of Korea', frequency: 12016000, comment: '0100-0200 · E', source: 'eibi' }], view, at(12));
+ok(two.length === 2, `15245 / 15245.2 one carrier; a whole kHz away is another: ${two.length}`);
 
 console.log('── the languages ──');
 ok(eibiLangsOf('1400-1500 · F').join() === 'FR', 'server comment "1400-1500 · F" → FR');

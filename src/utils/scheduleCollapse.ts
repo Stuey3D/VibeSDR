@@ -18,6 +18,8 @@ export interface ScheduleView { hz: number; name?: string; comment?: string; eib
 export interface CollapsedRow<T> {
   /** The first row of its group — the tune target. */
   row: T;
+  /** ★★ The group's name: the SHORTEST of its names ("Voice of Korea" over "Voice of Korea KCBS"). */
+  name: string;
   /** Schedule rows: on air now (any slot)? null for a row that is not from the schedule. */
   onAir: boolean | null;
   /** Every "HHMM-HHMM" of the group, in schedule order, no repeats (for a tooltip). */
@@ -27,25 +29,49 @@ export interface CollapsedRow<T> {
 }
 
 const TIME_RE = /\d{4}-\d{4}/;
+/** One carrier: rows within this of each other (EiBi's 15245 and 15245.2). */
+const SAME_HZ = 500;
+
+/** One name is the other plus whole words ("voice of korea" / "voice of korea kcbs"), case and spacing aside. */
+export function sameStation(a: string, b: string): boolean {
+  const n = (x: string) => x.toLowerCase().replace(/\s+/g, ' ').trim();
+  const x = n(a), y = n(b);
+  if (!x || !y) return x === y;
+  const [s, l] = x.length <= y.length ? [x, y] : [y, x];
+  return l === s || l.startsWith(s + ' ');
+}
 
 /** Merge the schedule rows that share a frequency and a name. Order is kept: a group sits where its first row was. */
 export function collapseSchedule<T>(rows: readonly T[], view: (r: T) => ScheduleView, nowMin: number): CollapsedRow<T>[] {
   const out: CollapsedRow<T>[] = [];
-  const at = new Map<string, number>();
+  const at = new Map<number, number[]>();   // kHz → its groups
+  const gHz: number[] = [];                 // a group's frequency (its first row's)
   for (const r of rows) {
     const v = view(r);
-    if (!v.eibi) { out.push({ row: r, onAir: null, times: [], slots: [] }); continue; }
-    const key = `${Math.round(v.hz)}|${String(v.name || '').trim().toLowerCase()}`;
+    if (!v.eibi) { out.push({ row: r, name: String(v.name || ''), onAir: null, times: [], slots: [] }); continue; }
+    const hz = Math.round(v.hz);
+    const nm = String(v.name || '').trim();
     const air = eibiOnAir(v.comment, nowMin);
     const t = TIME_RE.exec(v.comment || '')?.[0];
     const slot = { t, langs: eibiLangsOf(v.comment) };
-    const i = at.get(key);
+    // ★★ 12-16 THE SAME STATION UNDER A LONGER NAME JOINS IT (Stuart: "still getting duplicates because of the language")
+    //    — "Voice of Korea KCBS" (the domestic service, same transmitter) is "Voice of Korea" plus a word. Whole words
+    //    only, the same frequency only: "Radio Free Asia" and "Radio France" stay apart.
+    //    ★ Within half a kHz: EiBi lists KCBS on 15245.2 and the overseas service on 15245 — one carrier.
+    const k = Math.round(hz / 1000);
+    let i: number | undefined;
+    for (const kk of [k, k - 1, k + 1]) {
+      i = (at.get(kk) ?? []).find((gi) => Math.abs(gHz[gi] - hz) <= SAME_HZ && sameStation(out[gi].name, nm));
+      if (i !== undefined) break;
+    }
     if (i === undefined) {
-      at.set(key, out.length);
-      out.push({ row: r, onAir: air, times: t ? [t] : [], slots: [slot] });
+      const groups = at.get(k) ?? [];
+      groups.push(out.length); at.set(k, groups); gHz[out.length] = hz;
+      out.push({ row: r, name: nm, onAir: air, times: t ? [t] : [], slots: [slot] });
       continue;
     }
     const g = out[i];
+    if (nm && nm.length < g.name.length) g.name = nm;
     g.onAir = g.onAir === true || air;
     if (t && !g.times.includes(t)) g.times.push(t);
     g.slots.push(slot);

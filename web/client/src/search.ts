@@ -404,8 +404,8 @@ export function search(query: string, limit = 200): SearchResult[] {
   //    off air. Before the limit, so 200 means 200 stations. The slot's own time and language are not the row's any more.
   const now = utcMinNow();
   const merged = collapseSchedule(out, (r) => ({ hz: r.frequency, name: r.name, comment: r.detail, eibi: r.source === 'eibi' }), now)
-    .map(({ row, onAir, times, slots }) => (onAir === null ? row
-      : { ...row, detail: undefined, onAir, times, air: onAirMarker(onAir, slots, now) }));
+    .map(({ row, name, onAir, times, slots }) => (onAir === null ? row
+      : { ...row, name: name || row.name, detail: undefined, onAir, times, air: onAirMarker(onAir, slots, now) }));
   out.length = 0; out.push(...merged);
 
   // ★★ Filter LAST, so every source is narrowed by the same rule and none can be forgotten when

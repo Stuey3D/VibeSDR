@@ -437,9 +437,10 @@ export function searchStations(
   const now = utcMinNow();
   const merged = collapseSchedule(scoredBms, ({ bm }) => ({ hz: bm.frequency, name: bm.name, comment: bm.comment,
                                                           eibi: bm.source === 'eibi' }), now);
-  for (const { row: { bm }, onAir, slots } of merged) {
+  for (const { row: { bm }, name, onAir, slots } of merged) {
     if (out.length >= limit) break;
-    out.push(onAir === null ? { isBand: false, bm } : { isBand: false, bm, onAir, air: onAirMarker(onAir, slots, now) });
+    out.push(onAir === null ? { isBand: false, bm }
+      : { isBand: false, bm: name && name !== bm.name ? { ...bm, name } : bm, onAir, air: onAirMarker(onAir, slots, now) });
   }
   for (const { band } of scoredBands) {
     if (out.length >= limit) break;

@@ -1386,13 +1386,16 @@ export default function FreqModal({
                     <Text style={[st.searchFreq, { color: winC }]}>{r.isBand && r.band ? fmtRange(r.band.start, r.band.end) : fmtFreq(r.bm?.frequency ?? 0)}</Text>
                     <Text style={[st.searchMode, { color: winDim }]}>{r.isBand ? grpAbbr(r.band?.group) : (r.bm?.mode ?? '—').toUpperCase()}</Text>
                     {!r.isBand && r.bm?.name ? <StationLogo name={r.bm.name} itu={r.bm.itu} /> : null}
-                    <Text style={[st.searchName, { color: winName }]} numberOfLines={1}>
-                      {!r.isBand && r.bm?.flag ? r.bm.flag + ' ' : ''}{r.isBand ? (r.band?.label ?? '') : (r.bm?.name ?? '')}
-                    </Text>
-                    {/* ★★ 12-16 a schedule row is every slot of its station here: ON AIR / off air (as the web) */}
-                    {r.air ? (
-                      <Text style={[st.searchAir, { color: r.onAir ? winC : winDim }]} numberOfLines={1}>{r.air}</Text>
-                    ) : null}
+                    {/* ★★ 12-16 a schedule row is every slot of its station here: ON AIR / off air (as the web), on its
+                        own line UNDER the name — beside it, both were cut short (Stuart, the web's "truncates too much") */}
+                    <View style={st.searchNameCol}>
+                      <Text style={[st.searchName, st.searchNameIn, { color: winName }]} numberOfLines={1}>
+                        {!r.isBand && r.bm?.flag ? r.bm.flag + ' ' : ''}{r.isBand ? (r.band?.label ?? '') : (r.bm?.name ?? '')}
+                      </Text>
+                      {r.air ? (
+                        <Text style={[st.searchAir, { color: r.onAir ? winC : winDim }]} numberOfLines={1}>{r.air}</Text>
+                      ) : null}
+                    </View>
                   </TouchableOpacity>
                   );
                 })}
@@ -1675,7 +1678,9 @@ const makeSt = (pt: PopupTokens) => StyleSheet.create({
   searchFreq:   { fontSize: 12, fontWeight: '700', minWidth: 70 },
   searchMode:   { fontSize: 10, minWidth: 34 },
   searchName:   { flex: 1, fontSize: 12 },
-  searchAir:    { fontSize: 11 },   // ★ 12-16 a station row's ON AIR / off air (on @1400)
+  searchNameCol: { flex: 1, minWidth: 0 },
+  searchNameIn: { flex: 0 },   // ★ inside the column: sized by its text (flex 1 there would size it to 0)
+  searchAir:    { fontSize: 11, marginTop: 1 },   // ★ 12-16 a station row's ON AIR / off air (on @1400)
   bmToggleRow:  { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8, marginBottom: 4 },
   bmToggle:     { paddingHorizontal: 16, paddingVertical: 4, borderRadius: 6, borderWidth: 1 },
   bmSub:        onMetal(pt, { fontSize: 10, letterSpacing: 1, marginTop: 12, marginBottom: 5 }, { ...engraveText(pt, pt.note), fontWeight: '700', letterSpacing: 1.4 }),
