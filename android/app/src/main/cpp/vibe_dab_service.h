@@ -11,6 +11,7 @@
 #pragma once
 #include "vibe_dab_level_guard.h"
 #include "vibe_dab_cache_name.h"
+#include "vibe_png_read.h"
 #include <functional>
 
 #include <algorithm>
@@ -2114,6 +2115,22 @@ public:
             if (FILE* f = fopen(tmp.c_str(), "wb")) { fwrite(o->body.data(), 1, o->body.size(), f); fclose(f); rename(tmp.c_str(), file.c_str()); }
         }
     }
+    /* ★★ 12-16 A "SQUARE" THAT IS A PADDED RECTANGLE (Stuart, NNDAB 7D: "still got the blurry logo issue even though the
+     *  multiplex is giving us decent quality images"). Every 7D station's 128×128 is its 320×240 art shrunk to 128 wide
+     *  with flat bars above and below, so the square-first rule above drew the SAME letterboxed layout at 40 % of the
+     *  resolution — soft in the list while the 320×240 slide in the header was sharp. BBC 12B's squares are real
+     *  full-bleed art and stay first. One decode per object (vibe_png_read.h, bounded), remembered by name + size; a JPEG or a
+     *  file that will not read counts as a real square (the old behaviour). */
+    std::map<std::string, bool> paddedSquare_;
+    bool paddedSquare(const std::string& name, const MotCarousel::Object& o) {
+        const std::string key = name + "|" + std::to_string(o.body.size());   // ★ a new logo under the same name is asked again
+        auto it = paddedSquare_.find(key);
+        if (it != paddedSquare_.end()) return it->second;
+        const bool v = !o.body.empty() && vibe::pngread::letterboxed(o.body.data(), o.body.size());
+        if (paddedSquare_.size() > 512) paddedSquare_.clear();
+        paddedSquare_[key] = v;
+        return v;
+    }
 public:
     /** The best off-air logo for a service: the largest square/unrestricted PNG or JPEG we hold. */
     bool airLogo(uint32_t sid, std::vector<uint8_t>& bytes, std::string& mime, int& w, int& h) {
@@ -2130,6 +2147,7 @@ public:
                 const MotCarousel::Object* o = carousel_.find(r.url);
                 if (!o) continue;
                 if (pass == 0 && !(r.width == r.height && r.width >= 64)) continue;
+                if (pass == 0 && paddedSquare(r.url, *o)) continue;   // ★★ 12-16 a wider picture with bars: the big file instead
                 const int px = r.width * r.height;
                 if (px > bestPx && px <= 320 * 240) { best = o; bestPx = px; bestRef = &r; }
             }
