@@ -17373,7 +17373,16 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             const double vtCentre = rtlCenter.load() + hwOffsetHz();
             const bool vtOn = vtOwnerOn && perClientDsp() && vtCentre + sampleRate / 2 < 30.5e6
                               && s_listenersCached.load(std::memory_order_relaxed) > 0;
-            if (vtOn) g_varaTag.row(fftAccum.data(), inv, bins, vtCentre, sampleRate / (double)bins, vtNow);
+            /* ★★ 12-16 the tag reads the rectangular sum (varaAccum_, emitWideFromBins) — the display's row is windowed and
+             *  blurs VARA's sub-bin comb. VIBE_WIDE_RECT=1 (no window anywhere) or no sum yet (the first row after it
+             *  goes live, or another path's rows): fftAccum when it is unwindowed, else this row waits. */
+            if (vtOn) {
+                static const bool wideRect = [] { const char* e = std::getenv("VIBE_WIDE_RECT"); return e && e[0] == '1'; }();
+                if (varaCount_ > 0 && (int)varaAccum_.size() == bins) {
+                    g_varaTag.row(varaAccum_.data(), 1.0f / (float)varaCount_, bins, vtCentre, sampleRate / (double)bins, vtNow);
+                    std::fill(varaAccum_.begin(), varaAccum_.end(), 0.0f); varaCount_ = 0;
+                } else if (wideRect) g_varaTag.row(fftAccum.data(), inv, bins, vtCentre, sampleRate / (double)bins, vtNow);
+            }
             else if (g_varaTagLive.load(std::memory_order_relaxed)) g_varaTag.reset();
             g_varaTagLive.store(vtOn, std::memory_order_relaxed);
         }
@@ -43469,6 +43478,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** Convert one forward-FFT block into the dB row the display path expects, and hand it to
      *  onSpectrum exactly as the pipeline's own FFT used to. */
     std::vector<float> wideRow_;
+    /** ★★ 12-16 the VARA tag's own UNWINDOWED sum of wide rows (see emitWideFromBins) — the display's row is windowed. */
+    std::vector<float> varaAccum_; int varaCount_ = 0; double varaCentre_ = 0.0;
     int wideDecim_ = 0;
     void emitWideFromBins(const cf32* bins, int n) {
         // ★ MATCH THE OLD RATE. The pipeline's FFT ran at fftRate*FFT_AVG; this block callback
@@ -43499,6 +43510,21 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                                  : vibe::widewin::bhPower(bins, n, k) * scale;
             wideRow_[i] = 10.0f * std::log10(p + 1e-30f) + (rect ? kWideCalDb : kWideBhCalDb);
         }
+        /* ★★ 12-16 THE VARA TAG KEEPS THE UNWINDOWED ROW. VARA's carriers are 46.9 Hz apart — under one 75 Hz bin — and the
+         *  tagger finds them by the comb's ripple across the signal, which the window's 2-bin noise bandwidth smooths away:
+         *  the fade case at 75 Hz bins tagged 6 of 16 fade/noise seeds windowed, 14 of 16 rectangular (sweep 12-16). The
+         *  window is for eyes. So while the tag is live this row's rectangular twin is summed for it (one |X|² + log10 a
+         *  bin, only then), on the tuner position it came from — a move starts the sum again. */
+        if (!rect && g_varaTagLive.load(std::memory_order_relaxed)) {
+            const double c = rtlCenter.load() + hwOffsetHz();
+            if ((int)varaAccum_.size() != n || c != varaCentre_) { varaAccum_.assign(n, 0.0f); varaCount_ = 0; varaCentre_ = c; }
+            for (int i = 0; i < n; i++) {
+                const int k = (i + half) % n;
+                const float p = (bins[k].real() * bins[k].real() + bins[k].imag() * bins[k].imag()) * scale;
+                varaAccum_[i] += 10.0f * std::log10(p + 1e-30f) + kWideCalDb;
+            }
+            ++varaCount_;
+        } else if (varaCount_) { varaCount_ = 0; }
         onSpectrum(wideRow_.data(), n);
     }
     /** ★ The windowed row's offset: the rectangular one's, plus the window's coherent gain back (−20·log10 a0 = +8.90 dB),
