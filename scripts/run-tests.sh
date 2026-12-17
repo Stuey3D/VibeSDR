@@ -1890,6 +1890,9 @@ if g++ -std=c++17 -O2 -I "$VDSP" "$SPX/test_binaural_sink.cpp" "$SPX/binaural_si
 if g++ -std=c++17 -O2 android/app/src/main/cpp/test_net_shim_close.cpp android/app/src/main/cpp/net_shim.cpp -o "$OUT/test_net_shim_close" && "$OUT/test_net_shim_close"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ 12-17 the native GPU renderer's pacer (gpu_pace.h) gives the TS pacer's rows frame for frame (docs/v12/NATIVE-GPU-RENDERER.md)
 if npx tsx scripts/test_gpu_pace.ts "$OUT/gpu_pace.log" && g++ -std=c++17 -O2 "$SPX/test_gpu_pace.cpp" -o "$OUT/test_gpu_pace" && "$OUT/test_gpu_pace" "$OUT/gpu_pace.log"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ 12-17 the native GPU meters' motion (meter_ballistics.h): LED eye filter / σ / steady, the needle's Reanimated spring,
+#    the peak needle, the lamp dim, the bar's fixed-zone gradient — replayed from the REAL meters.ts / sigBar.ts (to 1e-9)
+if node --no-warnings scripts/test_meter_ballistics.ts "$OUT/meter_ballistics.log" && g++ -std=c++17 -O2 "$SPX/test_meter_ballistics.cpp" -o "$OUT/test_meter_ballistics" && "$OUT/test_meter_ballistics" "$OUT/meter_ballistics.log"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ b101 The native SpectrumProcessor vs the REAL signalProcessor.ts (rows, dB window, the few-giants waterfall top EXACT),
 #    with HF scenarios that engage the rule and ones that must not — and those byte-identical to the pre-rule TS. ~5 s.
 echo "── b101 Android SpectrumProcessor ↔ signalProcessor.ts vectors (few-giants waterfall top) ──"
