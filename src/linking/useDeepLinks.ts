@@ -15,6 +15,7 @@ import { useEffect, useRef } from 'react';
 import { Linking, NativeModules, ToastAndroid, Platform } from 'react-native';
 import { CommonActions } from '@react-navigation/native';
 import * as FileSystem from 'expo-file-system/legacy';
+import { renderTraceRun } from '../utils/renderTrace';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { navigationRef } from '../../App';
@@ -182,6 +183,14 @@ export function useDeepLinks(ready: boolean) {
     if (jp) { runJsProfile(0, Number(jp[1]) || 20); return; }
     // ★ 12-17 TEST HOOK (S-core experiment): vibesdr://dev/qos?js=ut&eng=ut — the QoS class of the JS thread and of the
     //   spectrum engine's (ui / in / ut / def). spectrum_jsi.cpp __vibeQos; Apple only, a no-op elsewhere.
+    // ★ 12-17 TEST HOOK (utils/renderTrace): which state re-renders SDRScreen — Documents/renders.json after s seconds.
+    const rm = /^vibesdr:\/\/dev\/renders(?:\?s=(\d+))?$/i.exec(url);
+    if (rm) {
+      const dir = FileSystem.documentDirectory ?? '';
+      if (dir) renderTraceRun(Math.max(1, Math.min(120, Number(rm[1]) || 20)),
+        (json) => { void FileSystem.writeAsStringAsync(dir + 'renders.json', json).catch(() => {}); });
+      return;
+    }
     const qm = /^vibesdr:\/\/dev\/qos\?(.*)$/i.exec(url);
     if (qm) {
       const Q = (globalThis as unknown as { __vibeQos?: (w: string, k: string) => number }).__vibeQos;

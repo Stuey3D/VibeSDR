@@ -82,7 +82,20 @@ export interface RecordingsOverlayProps {
   onActiveChange?: (active: boolean) => void;
 }
 
-export default function RecordingsOverlay({ visible, onClose, onActiveChange, currentServer }: RecordingsOverlayProps) {
+/** ★ 12-17 MOUNTED ONLY WHILE OPEN (and for its close animation): it was always mounted under the SDR screen, so its
+ *  audio player and useAudioPlayerStatus ran for the whole session — the Mac app's JS profile at rest found them there.
+ *  Closing already stops playback (the visible effect below), so unmounting changes nothing a user can hear. */
+export default function RecordingsOverlay(props: RecordingsOverlayProps) {
+  const [mounted, setMounted] = useState(props.visible);
+  useEffect(() => {
+    if (props.visible) { setMounted(true); return; }
+    const t = setTimeout(() => setMounted(false), 800);   // after the modal's slide-out
+    return () => clearTimeout(t);
+  }, [props.visible]);
+  return mounted ? <RecordingsOverlayOpen {...props} /> : null;
+}
+
+function RecordingsOverlayOpen({ visible, onClose, onActiveChange, currentServer }: RecordingsOverlayProps) {
   // ★ An opaque full-screen modal: the receiver's clocks under it stop drawing (useScreenCovered).
   useCoversScreen(visible);
   const styles = usePopupStyles(makeStyles);

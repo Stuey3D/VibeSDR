@@ -44,6 +44,7 @@ import { scrollLane, scrollLaneOutset } from '../constants/popupTokens';
 import React, {
   useCallback, useEffect, useMemo, useRef, useState,
 } from 'react';
+import { renderTraceBegin, useTrackedState } from '../utils/renderTrace';
 import { setSessionTeardown } from '../services/crashGuard';
 import { guardJson } from '../services/faultLog';
 import { vagcIfOwner, RspAgcWatch, rspAgcSampleOf } from '../services/rspAgcReadout';
@@ -819,15 +820,16 @@ function appendDecoderText(prev: string, add: string): string {
 export const DAB_ONLY_WHY = 'This receiver is DAB only \u2014 its owner has set it up for DAB listeners.';
 
 export default function SDRScreen({ route, navigation }: Props) {
+  renderTraceBegin();   // ★ 12-17 renderTrace: which state re-renders this screen
   const { baseUrl, instanceName, password } = route.params;
   /* ★★ V12 TWO SERVERS AT ONCE (src/services/dualServer.ts; Stuart's design, GitHub discussion #57). Which side of a
    *  pairing this screen is, decided on its FIRST RENDER — before any child's effect — because a second server's audio
    *  player must open the second voice from its very first run: opened on the main pump even once, it would replace
    *  server 1's socket. null = an ordinary screen (and, on a VibeServer, a possible server 1: see dualMyId). */
-  const [dualSideId] = useState<string | null>(() => roleOnMount(route.params as never, uuidv4));
+  const [dualSideId] = useTrackedState<string | null>(() => roleOnMount(route.params as never, uuidv4));
   /** ★★★ Coming BACK to a side still playing (a swap, ‹ Back from the server list): its radio was chosen when it began,
    *  so the door is not opened again (dualServer.returningSide — Stuart's recording, 2026-10-28). Read once, on mount. */
-  const [dualBack] = useState(() => returningSide(dualSideId, route.params as never));
+  const [dualBack] = useTrackedState(() => returningSide(dualSideId, route.params as never));
   /** The pairing's shape (who is where) — NOT its card facts, so this screen does not re-render on them. */
   const dualShape = useDualShape();
   const dualCan = dualSupported && dualEligible(route.params);
@@ -883,16 +885,16 @@ export default function SDRScreen({ route, navigation }: Props) {
   // ★★ `doorPending` HOLDS THE CONNECT. Resolving after the socket was already opening would mean
   //    every multi-radio connect began with a failed handshake to the door, and the client's own
   //    reconnect logic would race the resolution.
-  const [doorPending, setDoorPending] = useState(true);
-  const [door, setDoor] = useState<VibeFrontDoor | null>(null);
-  const [radioBase, setRadioBase] = useState<string | null>(null);
+  const [doorPending, setDoorPending] = useTrackedState(true);
+  const [door, setDoor] = useTrackedState<VibeFrontDoor | null>(null);
+  const [radioBase, setRadioBase] = useTrackedState<string | null>(null);
   /** ★★★ beta96 (Stuart 11-27, Almere) the radio's only mode as its /vibeserver.json says it BEFORE the connect (null = not
    *  known) — a map-locked radio goes straight to its map, never through a radio screen (mapExit.ts). hwinfo, once it has
    *  spoken, is the word. */
-  const [preOnly, setPreOnly] = useState<string | null>(null);
+  const [preOnly, setPreOnly] = useTrackedState<string | null>(null);
   /** ★★★ beta96 how many radios the server behind an address that names its radio (`…/r/<id>`) has — the Servers menu's
    *  OTHER RADIOS ON THIS SERVER row (mapExit.otherRadiosDoor). 0 = not known / none. */
-  const [siblingRadios, setSiblingRadios] = useState(0);
+  const [siblingRadios, setSiblingRadios] = useTrackedState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -1049,8 +1051,8 @@ export default function SDRScreen({ route, navigation }: Props) {
    *    previous radio is worse than no answer. */
   // ★★ THE AERIAL'S RANGES AND FILTERS (2026-10-06) — read from the same probe, per RADIO for the
   //    same reason (connectBase is the radio once it is resolved). Drawn by AntennaBandNotice.
-  const [antBands, setAntBands] = useState<AntennaBands | null>(null);
-  const [antNoticeH, setAntNoticeH] = useState(0);
+  const [antBands, setAntBands] = useTrackedState<AntennaBands | null>(null);
+  const [antNoticeH, setAntNoticeH] = useTrackedState(0);
   useEffect(() => {
     let dead = false;
     setDabCapable(false);
@@ -1155,7 +1157,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    * ★ Proved against the DOOR, which owns the machine-wide admin password, and then carried on
    *   every radio's connect URL: one credential, every radio, which is what the ticket is for.
    */
-  const [adminAuthQ, setAdminAuthQ] = useState(() => visit?.adminAuthQ ?? '');
+  const [adminAuthQ, setAdminAuthQ] = useTrackedState(() => visit?.adminAuthQ ?? '');
   /** ★★★ THE CONNECT EFFECT MUST NOT RE-RUN WHEN THIS CHANGES. It is in that effect's deps so a
    *  ticket minted at the PICKER rides the first connect — but minting one MID-SESSION (the menu's
    *  password box) then tore the connection down and rebuilt it, which threw the listener back to
@@ -1204,7 +1206,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    * ★ ABSENT means "may evict", so servers and clients that predate the flag behave exactly as
    *   before; only a client that knows to say 0 gets the new restraint.
    */
-  const [takeoverIntent, setTakeoverIntent] = useState(false);
+  const [takeoverIntent, setTakeoverIntent] = useTrackedState(false);
   /** The credential AS IT GOES ON THE WIRE — bare `adminAuthQ` everywhere else, because the ticket
    *  renewal and the admin-page URLs must not carry a takeover flag.
    *  ★★ BOTH SOCKETS GET THE SAME STRING. Whichever arrives first is the one that would evict, so
@@ -1214,9 +1216,9 @@ export default function SDRScreen({ route, navigation }: Props) {
     : '';
   const adminAuthWireRef = useRef('');
   useEffect(() => { adminAuthWireRef.current = adminAuthWire; }, [adminAuthWire]);
-  const [adminPickPw, setAdminPickPw] = useState('');
-  const [adminPickBusy, setAdminPickBusy] = useState(false);
-  const [adminPickBad, setAdminPickBad] = useState(false);
+  const [adminPickPw, setAdminPickPw] = useTrackedState('');
+  const [adminPickBusy, setAdminPickBusy] = useTrackedState(false);
+  const [adminPickBad, setAdminPickBad] = useTrackedState(false);
   /**
    * Unlock at the picker — ONE implementation, reached by the button and by the Return key.
    *
@@ -1284,16 +1286,16 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** PIN per unlocked radio id. The PIN itself, because the CONNECTION needs a fresh nonce of its
    *  own (see resolveRadioAuth) — a verify's nonce is spent and cannot be replayed at the socket. */
   const radioPins = useRef<Record<string, string>>({ ...(visit?.pins ?? {}) });
-  const [unlockedRadios, setUnlockedRadios] = useState<Record<string, true>>(
+  const [unlockedRadios, setUnlockedRadios] = useTrackedState<Record<string, true>>(
     () => Object.fromEntries(Object.keys(visit?.pins ?? {}).map((id) => [id, true as const])));
-  const [radioPin, setRadioPin] = useState('');
-  const [radioPinBusy, setRadioPinBusy] = useState(false);
-  const [radioPinBad, setRadioPinBad] = useState(false);
+  const [radioPin, setRadioPin] = useTrackedState('');
+  const [radioPinBusy, setRadioPinBusy] = useTrackedState(false);
+  const [radioPinBad, setRadioPinBad] = useTrackedState(false);
   /** The chosen radio's auth suffix, once a PIN has opened it.
    *  ★ A ref as well as state: the client is built inside an effect that fires on the same render
    *    as the radio choice, and reading the state there would read the value from BEFORE the tap. */
   const radioAuthRef = useRef('');
-  const [radioAuthSuffix, setRadioAuthSuffix] = useState('');
+  const [radioAuthSuffix, setRadioAuthSuffix] = useTrackedState('');
   /**
    * Try the typed PIN against every radio still locked, and open the ones it fits.
    *
@@ -1378,7 +1380,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *    radio, so it is the only honest source. In parallel, and failures simply stay unknown: a
    *    radio that does not answer must not be labelled free.
    */
-  const [radioBusy, setRadioBusy] = useState<Record<string, { busy: boolean; freeInSec: number; dab?: boolean; inUse?: boolean }>>({});
+  const [radioBusy, setRadioBusy] = useTrackedState<Record<string, { busy: boolean; freeInSec: number; dab?: boolean; inUse?: boolean }>>({});
   useEffect(() => {
     if (!door || !door.radios.length) { setRadioBusy({}); return; }
     /* ★★★ ONLY WHILE THE PICKER IS ON SCREEN — which is what the note below always said, and the
@@ -1472,10 +1474,10 @@ export default function SDRScreen({ route, navigation }: Props) {
   const netLinkRef = useRef<0|1|2|3>(3);
   // SpyServer with canControl=0: another client holds the tuner, so tuning would
   // silently do nothing. Show it rather than letting the user fight a dead dial.
-  const [readOnly, setReadOnly] = useState(false);
+  const [readOnly, setReadOnly] = useTrackedState(false);
   // True when the local session's IQ comes from a SpyServer: most RTL-specific
   // hardware controls then belong to the server operator, not us.
-  const [isSpy, setIsSpy] = useState(false);
+  const [isSpy, setIsSpy] = useTrackedState(false);
   /** ★★★ V12 PAGING'S GATE (docs/v12/DECODERS-WAVE2.md "PAGING"): Android, and the radio plugged into THIS phone — a
    *  loopback session (no localHost), not rtl_tcp, not a SpyServer. The engine says the same from its side. */
   const pagingHere = Platform.OS === 'android' && isLocal && !route.params.localHost && !route.params.isTcp && !isSpy;
@@ -1490,7 +1492,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   //    carries no param, and used to run with no limit at all.
   const sessionLimitMins: number =
     route.params.sessionLimitMins ?? sessionLimitForUrl(baseUrl) ?? 0;
-  const [sessionEndsAt, setSessionEndsAt] = useState<number | null>(null);
+  const [sessionEndsAt, setSessionEndsAt] = useTrackedState<number | null>(null);
   /* ★★★ WHAT THE RECEIVER ITSELF SAYS ABOUT ITS LIMIT AND ITS CAPACITY.
    *  `sessionLimitMins` above comes from the route param or the DIRECTORY — which is why an
    *  UberSDR gets a countdown and a VibeServer does not: a VibeServer reached directly is in no
@@ -1498,25 +1500,25 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  always parsed `limitMin` and `maxUsers` out of vibeserver.json and the screen used neither:
    *  fetched and discarded. Stuart, 2026-09-13: "this receiver is yours for 30 minutes when
    *  opening it, that is fine, but the clock is missing." */
-  const [occLimitMin, setOccLimitMin] = useState(0);
-  const [occMaxUsers, setOccMaxUsers] = useState(0);
+  const [occLimitMin, setOccLimitMin] = useTrackedState(0);
+  const [occMaxUsers, setOccMaxUsers] = useTrackedState(0);
   /** Counting down to handing a shared receiver back — null when not idle. */
-  const [idleWarnLeftMs, setIdleWarnLeftMs] = useState<number | null>(null);
+  const [idleWarnLeftMs, setIdleWarnLeftMs] = useTrackedState<number | null>(null);
   /** The RECEIVER's own idle limit in seconds, 0 = it declares none. From POST /connection. */
-  const [serverIdleSecs, setServerIdleSecs] = useState(0);
+  const [serverIdleSecs, setServerIdleSecs] = useTrackedState(0);
   /** ★ Height of the notice pills stacked above the controls (POWER SAVE, idle terms). The decoder
    *  panel adds this to its bottom offset so it sits ABOVE them instead of covering them — and,
    *  because the panel's available height is derived from that offset, the box shrinks to suit
    *  instead of running off the top on a small screen. One pill ≈ 34 pt including its gap. */
   const NOTICE_PILL_H = 34;
   /** ★ Shown briefly ON CONNECTION so the terms are known BEFORE they bite. */
-  const [showIdleTerms, setShowIdleTerms] = useState(false);
+  const [showIdleTerms, setShowIdleTerms] = useTrackedState(false);
   /* ★★ THE SECONDS LEFT ARE NOT SCREEN STATE ANY MORE — <SessionClock> counts them itself. Held
    *  here, the 1 Hz tick re-rendered this entire screen every second for the whole of a
    *  time-limited session (power audit, 2026-10-01). `sessionEndsAt` is the deadline and is still
    *  the one thing to clear to stop the clock. */
   /** A deliberate refusal from the server (time up / cooldown), shown full-screen. */
-  const [refusal, setRefusal] = useState<{ title: string; body: string; note: string } | null>(null);
+  const [refusal, setRefusal] = useTrackedState<{ title: string; body: string; note: string } | null>(null);
   /** ★ The socket callbacks are created once, so they cannot read `refusal` state directly — a
    *  stale closure would let the connection-lost card cover a terminal one. */
   const refusalRef = useRef<{ title: string; body: string; note: string } | null>(null);
@@ -1525,8 +1527,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   const connectedOnceRef = useRef(false);
   refusalRef.current = refusal;
   /** Admin takeover, offered on the IN USE refusal. See the modal for why it reconnects. */
-  const [takeoverPwState, setTakeoverPw] = useState('');
-  const [takeoverErr, setTakeoverErr] = useState<string | null>(null);
+  const [takeoverPwState, setTakeoverPw] = useTrackedState('');
+  const [takeoverErr, setTakeoverErr] = useTrackedState<string | null>(null);
   /** ★ Set while a takeover attempt is in flight. resolveVibeAdminAuth CANNOT tell a wrong
    *  password from a right one — it just HMACs whatever was typed — so the only evidence is
    *  the server refusing us a second time. Without this, a wrong password looked identical to
@@ -1560,15 +1562,15 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  by the radio's own `/vibeserver.json` once connected (see the effect further down).
    *  ★ Declared HERE, above `bookmarkScope`, which reads the identity — putting them beside the
    *    effect that fills them left them in the temporal dead zone and tsc said so plainly. */
-  const [limitSoft, setLimitSoft] = useState(false);
+  const [limitSoft, setLimitSoft] = useTrackedState(false);
   /** ★★ B10: back after our turn ended, on a free radio — kept until somebody else wants it, on a HARD
    *  server too. The clock reads like a soft limit's at zero instead of a red 0:00 that never fires. */
-  const [borrowed, setBorrowed] = useState(false);
+  const [borrowed, setBorrowed] = useTrackedState(false);
   const borrowedRef = useRef(false);   // ★ hwinfo is re-sent; the hint is said once per connection
   /** ★ How many people are on this receiver. From the dial state where there is one (it is live
    *  and per-message), otherwise from the occupancy poll. */
-  const [occListeners, setOccListeners] = useState<number | null>(null);
-  const [serverInstance, setServerInstance] = useState<string | null>(null);
+  const [occListeners, setOccListeners] = useTrackedState<number | null>(null);
+  const [serverInstance, setServerInstance] = useTrackedState<string | null>(null);
 
   const urlScope = (isLocal && !isVibeServer) ? `local:${localDeviceKey}` : baseUrl;
   /** ★★★ THE RECEIVER'S IDENTITY BEATS THE ROUTE YOU TOOK TO IT. Keyed on the URL, one server
@@ -1585,29 +1587,29 @@ export default function SDRScreen({ route, navigation }: Props) {
     [urlScope, baseUrl],
   );
   const LocalHw = (NativeModules as any).VibeLocalSDR;
-  const [hwOpen,        setHwOpen]        = useState(false);
-  const [hwGains,       setHwGains]       = useState<number[]>([]);
-  const [hwServerRates, setHwServerRates] = useState<number[] | null>(null);  // VibeServer-offered rates
-  const [hwGain,        setHwGain]        = useState(0);     // tenths of dB
-  const [hwAutoGain,    setHwAutoGain]    = useState(true);
-  const [hwPpm,         setHwPpm]         = useState(0);
-  const [hwSampleRate,  setHwSampleRate]  = useState(2_400_000);
+  const [hwOpen,        setHwOpen]        = useTrackedState(false);
+  const [hwGains,       setHwGains]       = useTrackedState<number[]>([]);
+  const [hwServerRates, setHwServerRates] = useTrackedState<number[] | null>(null);  // VibeServer-offered rates
+  const [hwGain,        setHwGain]        = useTrackedState(0);     // tenths of dB
+  const [hwAutoGain,    setHwAutoGain]    = useTrackedState(true);
+  const [hwPpm,         setHwPpm]         = useTrackedState(0);
+  const [hwSampleRate,  setHwSampleRate]  = useTrackedState(2_400_000);
   /** ★ The radio's own centre and the owner's lock, from hwinfo — see localRf. */
-  const [hwRfCentre,     setHwRfCentre]     = useState(0);
-  const [hwDcHz,         setHwDcHz]         = useState(0);   // ★ V12 beta25: the DC spike (0 = none) — see dcSpikeShown
-  const [hwLockedCentre, setHwLockedCentre] = useState(0);
+  const [hwRfCentre,     setHwRfCentre]     = useTrackedState(0);
+  const [hwDcHz,         setHwDcHz]         = useTrackedState(0);   // ★ V12 beta25: the DC spike (0 = none) — see dcSpikeShown
+  const [hwLockedCentre, setHwLockedCentre] = useTrackedState(0);
   /** ★ Storms about (server-decided): flashes per minute and seconds since the last. */
-  const [storms, setStorms] = useState<{ rate: number; ago: number } | null>(null);
+  const [storms, setStorms] = useTrackedState<{ rate: number; ago: number } | null>(null);
   /** ★ RAW IQ OUT: the owner's policy from /vibeserver.json (null = not offered) and the server's
    *  answer to our last request. The audio sheet draws the row only when `onIqOut` is passed. */
-  const [rawIqMode, setRawIqMode] = useState<'off' | 'local' | 'public' | null>(null);
-  const [iqState, setIqState] = useState<{ on: boolean; rate?: number; host?: string; port?: number; code?: string; public?: boolean } | null>(null);
-  const [hwBiasTee,     setHwBiasTee]     = useState(false);
-  const [hwAgc,         setHwAgc]         = useState(false);
-  const [hwDirectSamp,  setHwDirectSamp]  = useState(0);
+  const [rawIqMode, setRawIqMode] = useTrackedState<'off' | 'local' | 'public' | null>(null);
+  const [iqState, setIqState] = useTrackedState<{ on: boolean; rate?: number; host?: string; port?: number; code?: string; public?: boolean } | null>(null);
+  const [hwBiasTee,     setHwBiasTee]     = useTrackedState(false);
+  const [hwAgc,         setHwAgc]         = useTrackedState(false);
+  const [hwDirectSamp,  setHwDirectSamp]  = useTrackedState(0);
   /* ★ AUTO direct sampling and its crossover, as the radio reports them (hwinfo). */
-  const [hwAutoDs,      setHwAutoDs]      = useState(false);
-  const [hwDsBelowHz,   setHwDsBelowHz]   = useState(24_000_000);
+  const [hwAutoDs,      setHwAutoDs]      = useTrackedState(false);
+  const [hwDsBelowHz,   setHwDsBelowHz]   = useTrackedState(24_000_000);
   /* ★★★ TWO KINDS OF HARDWARE STATE, AND ONLY ONE OF THEM IS SAVED (Stuart, 2026-09-28).
    *  The fields above are what the per-device blob REMEMBERS and restores. For the phone's own
    *  dongle (local hardware, not a VibeServer) they are this app's settings: restored → sent →
@@ -1619,26 +1621,26 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  The fields below are LIVE readings from hwinfo in both modes and are never saved. */
   const adoptHw = isVibeServer;
   /** ★ VibeAGC is running on the radio right now (hwinfo `agc`). NOT the digital-AGC switch. */
-  const [hwVibeAgc,     setHwVibeAgc]     = useState(false);
+  const [hwVibeAgc,     setHwVibeAgc]     = useTrackedState(false);
   /** ★ The gain the radio is at right now, tenths of dB; -1 = not reported. */
-  const [hwGainLive,    setHwGainLive]    = useState(-1);
+  const [hwGainLive,    setHwGainLive]    = useTrackedState(-1);
   /** ★ Direct sampling live on the hardware now (0 off / 2 on) — under AUTO it moves by itself. */
-  const [hwDsLive,      setHwDsLive]      = useState(0);
+  const [hwDsLive,      setHwDsLive]      = useTrackedState(0);
   /** ★ The server stated its direct-sampling setting at all — AUTO is offered only then. */
-  const [hwHasAutoDs,   setHwHasAutoDs]   = useState(false);
+  const [hwHasAutoDs,   setHwHasAutoDs]   = useTrackedState(false);
   /** ★ A REMOTE server has stated these (undefined = not yet, or an older server that never
    *  does). Until then the panel shows no figure rather than this phone's guess. */
-  const [hwStated, setHwStated] = useState<{ ppm?: boolean; biasT?: boolean; digitalAgc?: boolean }>({});
+  const [hwStated, setHwStated] = useTrackedState<{ ppm?: boolean; biasT?: boolean; digitalAgc?: boolean }>({});
   /** ★★ V12 the server's automatic frequency correction (hwinfo `afc`, vibe_afc.h) — the hardware panel's AUTO line. */
-  const [afc, setAfc] = useState<AfcState | null>(null);
+  const [afc, setAfc] = useTrackedState<AfcState | null>(null);
   /** ★ The IF filter's manual widths as the SERVER publishes them (null = an older server that
    *  does not), the owner's ceiling for this band (Hz, -1 = none) and whether it is fixed. */
-  const [hwIfWidths,    setHwIfWidths]    = useState<number[] | null>(null);
-  const [hwIfCap,       setHwIfCap]       = useState(-1);
-  const [hwIfLocked,    setHwIfLocked]    = useState(false);
-  const [hwDeemph,      setHwDeemph]      = useState(50e-6);  // FM de-emphasis tau (0/50µs/75µs)
+  const [hwIfWidths,    setHwIfWidths]    = useTrackedState<number[] | null>(null);
+  const [hwIfCap,       setHwIfCap]       = useTrackedState(-1);
+  const [hwIfLocked,    setHwIfLocked]    = useTrackedState(false);
+  const [hwDeemph,      setHwDeemph]      = useTrackedState(50e-6);  // FM de-emphasis tau (0/50µs/75µs)
   const serverAudioRef = useRef<{ deemph?: number; stereo?: boolean }>({});   // ★ hwinfo's — see onHwAudio
-  const [hwStereo,      setHwStereo]      = useState(true);   // WFM stereo on / forced mono (local)
+  const [hwStereo,      setHwStereo]      = useTrackedState(true);   // WFM stereo on / forced mono (local)
   // ★★ THE BROADCAST-FM TREATMENTS. All four default ON, matching the server: each only acts on the
   //    fault it can fix, so a listener who never opens the sheet gets the better sound. The RADIO is
   //    the authority — these are re-rendered from hwinfo (onFmDsp), because they are sticky AND
@@ -1647,24 +1649,24 @@ export default function SDRScreen({ route, navigation }: Props) {
   //     — an older VibeServer, a Kiwi, an OWRX or an FM-DX backend never sends them, so the row
   //     does not draw at all. That is the AGENTS.md rule: a control that cannot work on this
   //     receiver should not be there, rather than sitting inert and making the FEATURE look broken.
-  const [vibeFmDsp, setVibeFmDsp] = useState(false);
+  const [vibeFmDsp, setVibeFmDsp] = useTrackedState(false);
   // ★★★ 12-12 the FM 'NR' key (wsp) is gone — the NR slider runs G on FM stereo (listenerDsp FmMemory.retireWsp) —
   //     EXCEPT as an OFF-SWITCH while a server (an older one, or an owner default) reports it ON (WspOffSwitch)
-  const [fmWspOn, setFmWspOn] = useState(false);
+  const [fmWspOn, setFmWspOn] = useTrackedState(false);
   const wspSwRef = useRef(new WspOffSwitch());
-  const [fmIms, setFmIms] = useState(true);
+  const [fmIms, setFmIms] = useTrackedState(true);
   // ★ Server-wide and DEFAULTS ON, matching the server's own default and the web client's button.
-  const [fmAutoBw, setFmAutoBw] = useState(false);   // ★★ first paint only — the server reports the current mode's AUTO (off by default outside WFM)
-  const [fmCeq, setFmCeq] = useState(true);
-  const [fmNb,  setFmNb]  = useState(true);
-  const [fmNbx, setFmNbx] = useState(false);   // the audio-menu NOISE BLANKER (every mode but WFM); off until chosen, as the web
+  const [fmAutoBw, setFmAutoBw] = useTrackedState(false);   // ★★ first paint only — the server reports the current mode's AUTO (off by default outside WFM)
+  const [fmCeq, setFmCeq] = useTrackedState(true);
+  const [fmNb,  setFmNb]  = useTrackedState(true);
+  const [fmNbx, setFmNbx] = useTrackedState(false);   // the audio-menu NOISE BLANKER (every mode but WFM); off until chosen, as the web
   /* ★★★ NFM AUDIO: VOICE (300 Hz-3 kHz, the default) or RAW (flat, for external decoders). Stuart,
    *  2026-09-27: we had no NFM audio filtering at all, so a repeater's 67 Hz CTCSS tone played as
    *  "ground hum" and the hiss between overs was harsh. The row appears only once the server has
    *  REPORTED the setting (`nfmVoiceKnown`) — an older server has no filter, and a button that does
    *  nothing reads as a broken feature (AGENTS.md). */
-  const [fmNfmVoice, setFmNfmVoice] = useState(true);
-  const [nfmVoiceKnown, setNfmVoiceKnown] = useState(false);
+  const [fmNfmVoice, setFmNfmVoice] = useTrackedState(true);
+  const [nfmVoiceKnown, setNfmVoiceKnown] = useTrackedState(false);
   /** The listener's remembered choice (NFM_VOICE_KEY), and whether it has been stated to THIS
    *  connection yet. A ref, because the server's report arrives in a socket callback made once. */
   const nfmVoiceWantRef = useRef(true);
@@ -1674,7 +1676,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const aprsWasOpenRef = useRef(false);
   /* ★★ b101 BINAURAL AM / I/Q — the server's word (hwinfo `binaural`; null = never sent: neither row), the remembered
    *  choice (BINAURAL_AM_KEY / BINAURAL_IQ_KEY) and whether it has been stated on THIS connection (as AGC New). */
-  const [binCaps, setBinCaps] = useState<BinauralCaps | null>(null);
+  const [binCaps, setBinCaps] = useTrackedState<BinauralCaps | null>(null);
   const binCapsRef = useRef<BinauralCaps | null>(null);
   const binWantRef = useRef<{ am: boolean | null; iq: boolean | null }>({ am: null, iq: null });
   const binSentRef = useRef(false);
@@ -1689,29 +1691,29 @@ export default function SDRScreen({ route, navigation }: Props) {
       if (v === '0') { nfmVoiceWantRef.current = false; setFmNfmVoice(false); }
     }).catch(() => {});
   }, []);
-  const [hwSquelch,     setHwSquelch]     = useState(VS_SQL_OFF);   // audio squelch dBFS (VS_SQL_OFF = off — vibeSquelch.ts)
+  const [hwSquelch,     setHwSquelch]     = useTrackedState(VS_SQL_OFF);   // audio squelch dBFS (VS_SQL_OFF = off — vibeSquelch.ts)
   /** ★★★ b103 AUTO BANDWIDTH STYLE: what the server reports for this listener (undefined = no such choice — no row), and
    *  the listener's own wish (AUTO_STYLE_KEY; null = never pressed), re-stated when a server reports something else. */
-  const [autoStyleSrv, setAutoStyleSrv] = useState<0 | 1 | 2 | undefined>(undefined);
+  const [autoStyleSrv, setAutoStyleSrv] = useTrackedState<0 | 1 | 2 | undefined>(undefined);
   /** ★★★ 103-2 the server reports this listener's NOISE BLANKER (hwinfo nbx) — the web draws its row on exactly that. It was
    *  gated on fmReach (the broadcast-FM keys' rule), so a radio locked below FM — the RX888 on 0–32 MHz — had no NB at all
    *  in the app (Stuart 12-07). */
-  const [nbxOffered, setNbxOffered] = useState(false);
+  const [nbxOffered, setNbxOffered] = useTrackedState(false);
   const autoStyleWantRef = useRef<0 | 1 | 2 | null>(null);
   const autoStylePressAt = useRef(0);
   useEffect(() => { AsyncStorage.getItem(AUTO_STYLE_KEY).then((v) => { if (v === '0' || v === '1' || v === '2') autoStyleWantRef.current = Number(v) as 0 | 1 | 2; }).catch(() => {}); }, []);
-  const [hwNrLevel,     setHwNrLevel]     = useState(0);      // audio NR strength 0=off..20 (÷15 → native 0..1.33)
+  const [hwNrLevel,     setHwNrLevel]     = useTrackedState(0);      // audio NR strength 0=off..20 (÷15 → native 0..1.33)
   /** ★★★ ADAPTIVE NR (Stuart 12-02): the slider is the maximum, the server backs off from it while the station is strong.
    *  VibeServer only (the server measures the channel SNR it follows). `hwNrLive` = the slider % in use, for the badge. */
-  const [hwNrAuto,      setHwNrAuto]      = useState(false);
-  const [hwNrLive,      setHwNrLive]      = useState(-1);
+  const [hwNrAuto,      setHwNrAuto]      = useTrackedState(false);
+  const [hwNrLive,      setHwNrLive]      = useTrackedState(-1);
   const hwNrAutoRef = useRef(false);
-  const [hwNotch,       setHwNotch]       = useState(false);  // auto notch — LOCAL (shim)
+  const [hwNotch,       setHwNotch]       = useTrackedState(false);  // auto notch — LOCAL (shim)
   /* ★★★ b101 VFO A's NR + auto notch ON A REMOTE VIBESERVER, as the web does (onDspState + its connect restore): the server's
    *  hwinfo report (onNrState) is PAINTED, and the remembered level / Adaptive / notch are stated ONCE a connection, when
    *  both the report and this device's saved blob are in. Before this the app restored the level into the slider only, never
    *  told the server, and never read its report — after a relaunch NRxx was lit with the server's NR off (audit 12-05). */
-  const [nrAutoOffered, setNrAutoOffered] = useState(false);   // ★ hwinfo carries nrAuto: this server HAS Adaptive NR
+  const [nrAutoOffered, setNrAutoOffered] = useTrackedState(false);   // ★ hwinfo carries nrAuto: this server HAS Adaptive NR
   const nrSentRef = useRef(false);
   const nrRestoredRef = useRef(false);
   /** ★★ 12-12 the restate was skipped because NR looked like the room's — see onSharedDial. */
@@ -1767,8 +1769,8 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  reports `hetNotch` runs a carrier-aware heterodyne canceller in the AM family — ON by default, acting only where the IQ
    *  shows a neighbour's carrier and its beat is in the audio — and no LMS notch there. So in the AM family the AUTO NOTCH
    *  row shows and switches THAT; every other mode / server, the LMS notch as before (the web page does the same). */
-  const [hetNotch, setHetNotch] = useState(true);
-  const [hetNotchKnown, setHetNotchKnown] = useState(false);
+  const [hetNotch, setHetNotch] = useTrackedState(true);
+  const [hetNotchKnown, setHetNotchKnown] = useTrackedState(false);
   const hetNotchSentRef = useRef(false);
   const hetNotchPressAt = useRef(0);
   useEffect(() => {
@@ -1784,9 +1786,9 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  (their own stream on a shared dial). Offered where the server reports `mainsNotch`; the switch and the grid are the
    *  listener's, remembered on this device and stated once a connection (as the whistle notch). Default OFF; the grid is
    *  the server's region until they pick. The web page does the same (main.ts mainsWire). */
-  const [mainsKnown, setMainsKnown] = useState(false);
-  const [mainsOn, setMainsOn] = useState(false);
-  const [mainsHz, setMainsHz] = useState<50 | 60>(50);
+  const [mainsKnown, setMainsKnown] = useTrackedState(false);
+  const [mainsOn, setMainsOn] = useTrackedState(false);
+  const [mainsHz, setMainsHz] = useTrackedState<50 | 60>(50);
   const mainsWantRef = useRef<boolean | null>(null);
   const mainsHzWantRef = useRef<50 | 60 | null>(null);
   const mainsSentRef = useRef(false);
@@ -1816,12 +1818,12 @@ export default function SDRScreen({ route, navigation }: Props) {
       if (hz === '50' || hz === '60') mainsHzWantRef.current = hz === '60' ? 60 : 50;
     }).catch(() => {});
   }, []);
-  const [netNotch,      setNetNotch]      = useState(false);  // auto notch — NETWORK (UberSDR/OWRX/Kiwi)
+  const [netNotch,      setNetNotch]      = useTrackedState(false);  // auto notch — NETWORK (UberSDR/OWRX/Kiwi)
   /** ★ 0 sensitive, 1 linear, 2 free — SDR++'s three modes. See AirspySource::GainMode.
    *  ★ DECLARED UP HERE WITH THE OTHER REMEMBERED HARDWARE SETTINGS, not down with the rest of the
    *    Airspy stages: it is written into the per-device blob by the persist effect below, and a
    *    `const` declared after that effect is a block-scoped use-before-declaration (tsc says so). */
-  const [aspGainMode, setAspGainMode] = useState(1);
+  const [aspGainMode, setAspGainMode] = useTrackedState(1);
 
   // Load saved RTL-SDR hardware settings and apply them to the running session,
   // so gain/bias-T/PPM/etc. persist across connections.
@@ -1840,7 +1842,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  ★ rtl_tcp and SpyServer DO get it: they are bare IQ sources with no notion of an LO in
    *    either wire protocol, one listener each, and the converter is the listener's own. */
   const canConvert = isLocal && !isVibeServer;
-  const [converter, setConverter] = useState<ConverterProfile>(NO_CONVERTER);
+  const [converter, setConverter] = useTrackedState<ConverterProfile>(NO_CONVERTER);
   /** Read LIVE by the backend decorator, so engaging or bypassing takes effect on a running
    *  session without rebuilding the client. A ref, not the state, because the decorator outlives
    *  any single render and a captured value would freeze at whatever was set when it was built. */
@@ -2412,7 +2414,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  "If you select the free gain mode, go back to the server list, and launch airspy again, the
    *  linear gain mode will be automatically selected, even though the free mode should remain"
    *  (Onfliner, 2026-09-25). Two halves, and both were missing: the mode was pure React state
-   *  (useState(1) = linear) so leaving the screen lost it, and the driver's own `mode_` is
+   *  (useTrackedState(1) = linear) so leaving the screen lost it, and the driver's own `mode_` is
    *  `GainLinear` at construction, so re-opening the radio put the HARDWARE back on linear too.
    *  Nothing wrote it down at either end — the same shape as the FM treatments beside this, found
    *  by the same tester one day earlier.
@@ -2505,7 +2507,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const autoBwPassSentRef = useRef(false);
   const autoBwReportRef = useRef<{ mode: string; on: boolean } | null>(null);   // the server's last word, and its mode
   const autoBwModesRef = useRef<string[]>([]);
-  const [autoBwPassLoaded, setAutoBwPassLoaded] = useState(false);
+  const [autoBwPassLoaded, setAutoBwPassLoaded] = useTrackedState(false);
   useEffect(() => {
     AsyncStorage.getItem(AUTO_BW_PASS_KEY).then((v) => {
       if (v === '1' || v === '0') autoBwPassWantRef.current = v === '1';
@@ -2759,15 +2761,15 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, []);
 
   // ── Spec ratio (portrait + landscape stored separately) ───────────────────
-  const [specRatioPortrait,  setSpecRatioPortrait]  = useState(0.28);
-  const [specRatioLandscape, setSpecRatioLandscape] = useState(0.20);
+  const [specRatioPortrait,  setSpecRatioPortrait]  = useTrackedState(0.28);
+  const [specRatioLandscape, setSpecRatioLandscape] = useTrackedState(0.20);
   /* ★★★ FOUR CASES ON THE iPHONE DUO (Stuart, 2026-11-25: "we need 4 ratio options for spectrum/waterfall,
    *  portrait/landscape, front and inner screens"). The FRONT screen (folded, either way up — isFrontScreenWindow)
    *  keeps its own pair; the inner screen, and every other device, keeps today's pair. Front portrait defaults to
    *  more waterfall (its deck takes a larger share of a short screen). */
-  const [specRatioFrontPortrait,  setSpecRatioFrontPortrait]  = useState(0.24);
-  const [specRatioFrontLandscape, setSpecRatioFrontLandscape] = useState(0.22);
-  const [ratioOverlayOpen,   setRatioOverlayOpen]   = useState(false);
+  const [specRatioFrontPortrait,  setSpecRatioFrontPortrait]  = useTrackedState(0.24);
+  const [specRatioFrontLandscape, setSpecRatioFrontLandscape] = useTrackedState(0.22);
+  const [ratioOverlayOpen,   setRatioOverlayOpen]   = useTrackedState(false);
   const frontAnyWay = isFrontScreenWindow(screenW, screenH, physScreen.width, physScreen.height);
   const specFrac = frontAnyWay
     ? (isLandscape ? specRatioFrontLandscape : specRatioFrontPortrait)
@@ -2782,14 +2784,14 @@ export default function SDRScreen({ route, navigation }: Props) {
   // sockets lands in a broken half-state (frozen waterfall/zoom, no audio), and by Connection
   // Refresh. ★ It does NOT mint a new session id any more (see sessionUuid) — which is exactly why
   // the audio stopped following it: both audio players were keyed on the id. See fullReconnect.
-  const [connEpoch, setConnEpoch] = useState(0);
+  const [connEpoch, setConnEpoch] = useTrackedState(0);
   /** ★★★ REBUILD THE NATIVE AUDIO SOCKET AFTER A TAKEOVER. The engine carries no admin credential
    *  — the native side takes only a PIN — so on a busy receiver its socket is refused ("audio WS
    *  refused — server busy … no credential") while the spectrum socket, which does carry one,
    *  evicts the occupant. The listener then owns the radio and hears nothing, because the refused
    *  audio socket never tries again. Reconnecting afterwards needs no credential: by then we ARE
    *  the occupant. Bumped only when we connected holding one, so an ordinary session is untouched. */
-  const [audioRestart, setAudioRestart] = useState(0);
+  const [audioRestart, setAudioRestart] = useTrackedState(0);
   /** ★★★ WHICH server+session the preflight has actually registered — NOT a boolean.
    *
    *  UberSDR drops an audio WebSocket whose session id it has never seen in a POST /connection:
@@ -2804,7 +2806,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *      Holding the KEY instead makes the answer derive from what is being asked: a registration
    *      for another server, or another session id, simply does not match, and there is no window
    *      in which it can. Seen on the device at 19:03 with the gate supposedly in place. */
-  const [registeredKey, setRegisteredKey] = useState<string | null>(null);
+  const [registeredKey, setRegisteredKey] = useTrackedState<string | null>(null);
   /** ★★ A full reconnect is waiting for the new session registration to restart the native Opus
    *  engine — see fullReconnect and onSessionRegistered. Ref: read in a backend callback. */
   const audioRestartOnRegisterRef = useRef(false);
@@ -3029,18 +3031,18 @@ export default function SDRScreen({ route, navigation }: Props) {
 
   // ── SDR state ─────────────────────────────────────────────────────────────
 
-  const [connected, setConnected] = useState(false);
-  const [serverLost, setServerLost] = useState(false);   // OWRX server crashed/restarted
+  const [connected, setConnected] = useTrackedState(false);
+  const [serverLost, setServerLost] = useTrackedState(false);   // OWRX server crashed/restarted
   /** ★ What the socket said, and whether we ever got past the handshake (GitHub #52). */
-  const [serverLostWhy, setServerLostWhy] = useState<{ reason: string; neverConnected: boolean } | null>(null);
-  const [serverBusy, setServerBusy] = useState(false);   // Kiwi receiver full (too_busy)
-  const [kiwiRefused, setKiwiRefused] = useState<string | null>(null);  // Kiwi refusal card (msg)
-  const [compatWarn,  setCompatWarn]  = useState(false); // "leaving VibeSDR" warning before web view
+  const [serverLostWhy, setServerLostWhy] = useTrackedState<{ reason: string; neverConnected: boolean } | null>(null);
+  const [serverBusy, setServerBusy] = useTrackedState(false);   // Kiwi receiver full (too_busy)
+  const [kiwiRefused, setKiwiRefused] = useTrackedState<string | null>(null);  // Kiwi refusal card (msg)
+  const [compatWarn,  setCompatWarn]  = useTrackedState(false); // "leaving VibeSDR" warning before web view
   // ★★★ RESTRICTED RECEIVER: skip the doomed connection entirely. The picker already knows from
   //     the directory that this owner does not allow third-party apps, so connecting would take a
   //     slot on their radio, stream for ten seconds and end with a silent close. Open the page they
   //     DO publish, immediately. Initialiser, not an effect, so no socket is ever opened.
-  const [compatUrl,   setCompatUrl]   = useState<string | null>(null);  // Kiwi web UI in a WebView
+  const [compatUrl,   setCompatUrl]   = useTrackedState<string | null>(null);  // Kiwi web UI in a WebView
   // ★★★ AFTER THE FIRST RENDER, NOT IN THE INITIALISER. BrowserOverlay is an RN Modal, and it has
   //     to use the NATIVE SafeAreaView because the insets HOOK returns 0 inside a Modal (its own
   //     note says so). Opening it from the initialiser mounted the Modal in the very first render,
@@ -3059,8 +3061,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   // callbacks below read it without stale closures.
   const kiwiRefusedRef = useRef(false);
   const clearKiwiRefused = useCallback(() => { kiwiRefusedRef.current = false; setKiwiRefused(null); }, []);
-  const [connLost,   setConnLost]   = useState(false);   // UberSDR link down — auto-reconnecting
-  const [connTimedOut, setConnTimedOut] = useState(false); // initial connect never completed
+  const [connLost,   setConnLost]   = useTrackedState(false);   // UberSDR link down — auto-reconnecting
+  const [connTimedOut, setConnTimedOut] = useTrackedState(false); // initial connect never completed
   const connLostTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Initialised from AppState.currentState — a cold launch INTO THE BACKGROUND (the
   // watch waking the phone) fires no `change` event, so assuming foreground here made
@@ -3077,20 +3079,20 @@ export default function SDRScreen({ route, navigation }: Props) {
   // link reads 0 for a moment while the waterfall re-subscribes. Show a calm
   // "reinitialising" notice instead of the alarming "connection lost" one, and
   // only fall back to the real disconnect popup if it doesn't recover in time.
-  const [reinit, setReinit] = useState(false);
+  const [reinit, setReinit] = useTrackedState(false);
   const reinitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const resumingRef = useRef(false);   // true during the post-background reinit window
   // Audio came back fine but the spectrum/waterfall never re-subscribed — give
   // the user a way out (reconnect / instance list) instead of a stuck notice.
-  const [specFailed, setSpecFailed] = useState(false);
-  const [profiles, setProfiles]   = useState<ProfileInfo[]>([]);  // OWRX only
-  const [activeProfileId, setActiveProfileId] = useState<string | undefined>(undefined);
-  const [sdrUsage, setSdrUsage] = useState<Record<string, { name: string; inUse: boolean; activeProfileId?: string }>>({});  // OWRX: per-SDR usage
-  const [clientCount, setClientCount] = useState(0);  // OWRX: live user count
+  const [specFailed, setSpecFailed] = useTrackedState(false);
+  const [profiles, setProfiles]   = useTrackedState<ProfileInfo[]>([]);  // OWRX only
+  const [activeProfileId, setActiveProfileId] = useTrackedState<string | undefined>(undefined);
+  const [sdrUsage, setSdrUsage] = useTrackedState<Record<string, { name: string; inUse: boolean; activeProfileId?: string }>>({});  // OWRX: per-SDR usage
+  const [clientCount, setClientCount] = useTrackedState(0);  // OWRX: live user count
   /** ★★★ THE EXTENSION SLUGS THIS RECEIVER PUBLISHES, or null for "never asked / could not ask".
    *  null must keep the old behaviour — offer everything — because a failed fetch is not evidence
    *  a decoder is missing. See onExtensions. */
-  const [srvExtensions, setSrvExtensions] = useState<string[] | null>(null);
+  const [srvExtensions, setSrvExtensions] = useTrackedState<string[] | null>(null);
   /* ★★★ OWRX'S MAGIC KEY — the operator's password for the controls they have locked.
    *  Confirmed against owrx/connection.py: it rides as `params.key` on `selectprofile` (a LOCKED
    *  profile is refused without it) and on `setfrequency` (centre-frequency changes). A GitHub
@@ -3101,35 +3103,35 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  DL8LDN (2026-09-14) found the trap: the saved key came back on the next connect but the
    *  server no longer honoured it, so the field showed a key that did not work and had to be
    *  cleared and retyped. Going back to the server list drops this screen, and the key with it. */
-  const [owrxMagicKey, setOwrxMagicKey] = useState('');
+  const [owrxMagicKey, setOwrxMagicKey] = useTrackedState('');
   const onOwrxMagicKey = useCallback((k: string) => {
     const v = (k ?? '').trim();
     setOwrxMagicKey(v);
     (client.current as any)?.setMagicKey?.(v);
   }, []);
-  const [serverModes, setServerModes] = useState<BackendMode[]>([]);  // OWRX gated demod list
+  const [serverModes, setServerModes] = useTrackedState<BackendMode[]>([]);  // OWRX gated demod list
   // OWRX: server/profile preset DSP defaults (initial_squelch_level / initial_nr_level)
   // pushed on connect + every profile switch; seeds the menu's squelch/NR sliders so
   // they reflect the owner's preset (e.g. an NFM 2 m profile with a fixed squelch).
   const [owrxDspDefaults, setOwrxDspDefaults] =
-    useState<{ squelchDb?: number; nrEnabled?: boolean; nrThreshold?: number; seq: number }>({ seq: 0 });
+    useTrackedState<{ squelchDb?: number; nrEnabled?: boolean; nrThreshold?: number; seq: number }>({ seq: 0 });
   // Live RDS (FM) / DAB station metadata (OWRX). liveStationRef mirrors the name
   // for the VTS resolver (reads in a debounced callback, avoids stale closures).
-  const [dabProgrammes, setDabProgrammes] = useState<DabProgramme[]>([]);  // OWRX DAB ensemble
+  const [dabProgrammes, setDabProgrammes] = useTrackedState<DabProgramme[]>([]);  // OWRX DAB ensemble
   /* ── DAB on a VibeServer ────────────────────────────────────────────────────────────────────
    * ★★★ SEPARATE STATE FROM dabProgrammes ON PURPOSE. OWRX's DAB arrives as a PROFILE — you leave
    *     it by choosing a non-DAB profile, and the ensemble is whatever the owner configured — and
    *     it has none of the measurement this does. Folding VibeServer's DAB into those two fields
    *     would have meant every reader guessing which server it was looking at, which is the very
    *     shape of bug the VibeServer/UberSDR split was done to end. */
-  const [dabState, setDabState] = useState<DabState | null>(null);
+  const [dabState, setDabState] = useTrackedState<DabState | null>(null);
   /** ★★★ b101 the RTL DAB AGC's last readout and when it came (the SIGNAL pane's AGC row; only where the server runs it). */
-  const [dabAgc, setDabAgc] = useState<{ r: DabAgcReadout; at: number } | null>(null);
+  const [dabAgc, setDabAgc] = useTrackedState<{ r: DabAgcReadout; at: number } | null>(null);
   /** ★★ b101 the RX888's AGC STATUS line (the web's SDR HARDWARE row — utils/rx888Status.ts), RX888 only. */
-  const [rx888Line, setRx888Line] = useState<{ text: string; amber: boolean } | null>(null);
+  const [rx888Line, setRx888Line] = useTrackedState<{ text: string; amber: boolean } | null>(null);
   const rx888Mark = useRef<Rx888ClipMark>(null);
   /** ★★ 12-14 the RX888 loop's gain while VibeAGC runs (VGA − ATT, tenths of dB — the web's rx888LiveGain); -1 = none. */
-  const [rx888AgcTenth, setRx888AgcTenth] = useState(-1);
+  const [rx888AgcTenth, setRx888AgcTenth] = useTrackedState(-1);
   const rx888LineFrom = useCallback((rx: unknown) => {
     if (!rx || typeof rx !== 'object') { setRx888Line(null); setRx888AgcTenth(-1); return; }
     { const r = rx as { agc?: unknown; att?: unknown; vga?: unknown };
@@ -3140,144 +3142,144 @@ export default function SDRScreen({ route, navigation }: Props) {
     rx888Mark.current = st.mark;
     setRx888Line((p) => (p && p.text === st.text && p.amber === st.amber ? p : { text: st.text, amber: st.amber }));
   }, []);
-  const [dabError, setDabError] = useState<string | undefined>(undefined);
+  const [dabError, setDabError] = useTrackedState<string | undefined>(undefined);
   /* ★★ V12 DAB BAND SCAN (M7EIW, 2026-10-26): the server's answer for this socket (hwinfo `dabScan`) and the last
    *  `dab_scan`. The panel draws SCAN only with dabScanOk — never inferred here (no hardcoded settings vs a server). */
-  const [dabScanOk, setDabScanOk] = useState(false);
+  const [dabScanOk, setDabScanOk] = useTrackedState(false);
   // ★★★ V12 THE DX LOG: hwinfo `dxLog`, the overlay, and this device's opt-in alerts (per server: the last seq shown)
-  const [dxLogOk, setDxLogOk] = useState(false);
-  const [dxLogOpen, setDxLogOpen] = useState(false);
-  const [dxAlertsOn, setDxAlertsOn] = useState(false);
+  const [dxLogOk, setDxLogOk] = useTrackedState(false);
+  const [dxLogOpen, setDxLogOpen] = useTrackedState(false);
+  const [dxAlertsOn, setDxAlertsOn] = useTrackedState(false);
   useEffect(() => { AsyncStorage.getItem('vibesdr.dxAlerts').then((v) => setDxAlertsOn(v === '1')).catch(() => {}); }, []);
-  const [dabScan, setDabScan] = useState<DabScanState | null>(null);
-  const [dabOn, setDabOn] = useState(false);            // we have ASKED for DAB (see dabBoxOpen)
+  const [dabScan, setDabScan] = useTrackedState<DabScanState | null>(null);
+  const [dabOn, setDabOn] = useTrackedState(false);            // we have ASKED for DAB (see dabBoxOpen)
   /* ★★★ THE DAB RECEPTION METER (Stuart, 2026-10-06) — what the signal bar shows in DAB: can this multiplex be
    *  HEARD, judged on ~5 s of the report's own counters (utils/dabQuality.ts, shared with the web client). A US
    *  listener sat on a multiplex that listed its stations and never played, under a bar reading S9. Fed from
    *  `dabState` below; reset the moment DAB is left, so no verdict outlives the mode (the RC15 Exit DAB lesson). */
   const dabMeterRef = useRef<DabQualityMeter | null>(null);
-  const [dabQuality, setDabQuality] = useState<DabQuality | null>(null);
+  const [dabQuality, setDabQuality] = useTrackedState<DabQuality | null>(null);
   /** ★★ 12-12 the server's `dabgain` (utils/dabGainStage.ts): the meter's line says "Setting the gain…" / "Gain set 1.4 dB". */
-  const [dabGain, setDabGain] = useState<DabGainStage | null>(null);
-  const [dabGainTick, setDabGainTick] = useState(0);
+  const [dabGain, setDabGain] = useTrackedState<DabGainStage | null>(null);
+  const [dabGainTick, setDabGainTick] = useTrackedState(0);
   /** ★★★ THE BOX AND THE MODE ARE TWO DIFFERENT THINGS. Stuart, 2026-09-08: "the X button on the
    *  decoder box closes the decoder but leaves DAB active but when you press DAB again from the
    *  demodulator menu it deactivates DAB fully rather than restore the box." Closing a window is
    *  not leaving a mode; the panel now carries both doors and this is the window's half. */
-  const [dabBoxOpen, setDabBoxOpen] = useState(false);
-  const [dabBlock, setDabBlock] = useState<number>(-1);
+  const [dabBoxOpen, setDabBoxOpen] = useTrackedState(false);
+  const [dabBlock, setDabBlock] = useTrackedState<number>(-1);
   /** BIG/SMALL for the DAB window, remembered — the same control the RDS analyser has. */
-  const [dabTall, setDabTall] = useState(true);
+  const [dabTall, setDabTall] = useTrackedState(true);
   useEffect(() => { AsyncStorage.getItem('lsv_dab_tall').then(v => { if (v === '0') setDabTall(false); }).catch(() => {}); }, []);
   const onDabTall = useCallback((v: boolean) => { setDabTall(v); AsyncStorage.setItem('lsv_dab_tall', v ? '1' : '0').catch(() => {}); }, []);
-  const [dabCapable, setDabCapable] = useState(false);  // the SERVER decides — /vibeserver.json
+  const [dabCapable, setDabCapable] = useTrackedState(false);  // the SERVER decides — /vibeserver.json
   /** ★ V12 CW: this radio's server runs its own CW decoder + skimmer (`"cw": true`, per radio). No word = no CW key. */
-  const [cwCapable, setCwCapable] = useState(false);
+  const [cwCapable, setCwCapable] = useTrackedState(false);
   /** ★ V12 false = this radio has no SKIMMER view (an Icom: `"skim": false`) — CW / PSK are ONE SIGNAL only. */
-  const [skimCapable, setSkimCapable] = useState(true);
-  const [pskCapable, setPskCapable] = useState(false);
-  const [rttySkimCapable, setRttySkimCapable] = useState(false);
-  const [skimBands, setSkimBands] = useState<SkimBands | null>(null);   // ★ V12 beta90 (utils/skimBands — the server's, never a table here)   // ★ V12 the RTTY skimmer ("rttyskim": true)
-  const [jttyCapable, setJttyCapable] = useState(false);
-  const [ncdxfCapable, setNcdxfCapable] = useState(false);   // ★ V12 NCDXF beacons: this server tracks them
-  const [balloonCapable, setBalloonCapable] = useState(false);   // ★ V12 balloons: this server decodes them
-  const [tonesCapable, setTonesCapable] = useState(false);   // ★ V12 DTMF + 5-tone: this server decodes them
-  const [lrptCapable, setLrptCapable] = useState(false);     // ★ V12 METEOR LRPT: this server decodes the weather satellites
-  const [vorCapable, setVorCapable] = useState(false);       // ★ V12 VOR / ILS: this server decodes them
-  const [sarsatCapable, setSarsatCapable] = useState(false); // ★ V12 406 MHz beacons
-  const [timeTdfCapable, setTimeTdfCapable] = useState(false);   // ★ V12 TDF (ALS162): this server's TIME decoder reads it
-  const [dscCapable, setDscCapable] = useState(false);
-  const [sitoraCapable, setSitoraCapable] = useState(false);   // ★ V12 SITOR-A: this VibeServer decodes it
-  const [sameCapable, setSameCapable] = useState(false);       // ★ V12 EAS / SAME: this VibeServer decodes it
+  const [skimCapable, setSkimCapable] = useTrackedState(true);
+  const [pskCapable, setPskCapable] = useTrackedState(false);
+  const [rttySkimCapable, setRttySkimCapable] = useTrackedState(false);
+  const [skimBands, setSkimBands] = useTrackedState<SkimBands | null>(null);   // ★ V12 beta90 (utils/skimBands — the server's, never a table here)   // ★ V12 the RTTY skimmer ("rttyskim": true)
+  const [jttyCapable, setJttyCapable] = useTrackedState(false);
+  const [ncdxfCapable, setNcdxfCapable] = useTrackedState(false);   // ★ V12 NCDXF beacons: this server tracks them
+  const [balloonCapable, setBalloonCapable] = useTrackedState(false);   // ★ V12 balloons: this server decodes them
+  const [tonesCapable, setTonesCapable] = useTrackedState(false);   // ★ V12 DTMF + 5-tone: this server decodes them
+  const [lrptCapable, setLrptCapable] = useTrackedState(false);     // ★ V12 METEOR LRPT: this server decodes the weather satellites
+  const [vorCapable, setVorCapable] = useTrackedState(false);       // ★ V12 VOR / ILS: this server decodes them
+  const [sarsatCapable, setSarsatCapable] = useTrackedState(false); // ★ V12 406 MHz beacons
+  const [timeTdfCapable, setTimeTdfCapable] = useTrackedState(false);   // ★ V12 TDF (ALS162): this server's TIME decoder reads it
+  const [dscCapable, setDscCapable] = useTrackedState(false);
+  const [sitoraCapable, setSitoraCapable] = useTrackedState(false);   // ★ V12 SITOR-A: this VibeServer decodes it
+  const [sameCapable, setSameCapable] = useTrackedState(false);       // ★ V12 EAS / SAME: this VibeServer decodes it
   /** ★★★ V12 DECODER REACH (vibe_decoder_reach.h): id → why, for each fixed-frequency decoder THIS radio cannot tune — drawn
    *  greyed with the reason (never hidden, never live). */
-  const [decWhy, setDecWhy] = useState<Record<string, string>>({});
-  const [selcalCapable, setSelcalCapable] = useState(false);   // ★ V12 SELCAL: this VibeServer decodes it
-  const [aleCapable, setAleCapable] = useState(false);         // ★ V12 2G HF ALE: this VibeServer decodes it
-  const [hfdlCapable, setHfdlCapable] = useState(false);       // ★ V12 HFDL: this VibeServer decodes it on the dial
+  const [decWhy, setDecWhy] = useTrackedState<Record<string, string>>({});
+  const [selcalCapable, setSelcalCapable] = useTrackedState(false);   // ★ V12 SELCAL: this VibeServer decodes it
+  const [aleCapable, setAleCapable] = useTrackedState(false);         // ★ V12 2G HF ALE: this VibeServer decodes it
+  const [hfdlCapable, setHfdlCapable] = useTrackedState(false);       // ★ V12 HFDL: this VibeServer decodes it on the dial
   const hfdlCapRef = useRef(false); hfdlCapRef.current = hfdlCapable;
-  const [avCap, setAvCap] = useState<{ ok: boolean; why: string; bands: AvBand[]; text: boolean } | undefined>(undefined);   // ★ V12 Aircraft datalink
+  const [avCap, setAvCap] = useTrackedState<{ ok: boolean; why: string; bands: AvBand[]; text: boolean } | undefined>(undefined);   // ★ V12 Aircraft datalink
   /* ★★ V12 THE AIRCRAFT DATALINK (ACARS / VDL2) — a whole-radio mode in AIS's pattern, ISM's box (AvdataPanel). The
    *  server leaves the other whole-radio modes itself (their _off arrives); here it is the box and its reports. */
-  const [avOn, setAvOn] = useState(false);
+  const [avOn, setAvOn] = useTrackedState(false);
   /* ★★★ beta97 THE MAP DRAWER'S WATERFALL NEEDS A beta97 SERVER (Stuart, build 587): "specPause":1 in vibeserver.json — it
    *  honours spec on / off and keeps a map mode's display at its floor. Absent → no swap button at all (no dead control). */
-  const [specPauseOk, setSpecPauseOk] = useState(false);
+  const [specPauseOk, setSpecPauseOk] = useTrackedState(false);
   const avOnRef = useRef(false);
-  const [avReport, setAvReport] = useState<AvReport | null>(null);
-  const [avError, setAvError] = useState<string | undefined>(undefined);
-  const [avBoxOpen, setAvBoxOpen] = useState(false);
-  const [avMapOpen, setAvMapOpen] = useState(false);   // ★ V12 the DATALINK box's MAP (MapOverlay 'avdata'; the mode carries on)
+  const [avReport, setAvReport] = useTrackedState<AvReport | null>(null);
+  const [avError, setAvError] = useTrackedState<string | undefined>(undefined);
+  const [avBoxOpen, setAvBoxOpen] = useTrackedState(false);
+  const [avMapOpen, setAvMapOpen] = useTrackedState(false);   // ★ V12 the DATALINK box's MAP (MapOverlay 'avdata'; the mode carries on)
   /* ★★★ V12 beta90 ONE AIRCRAFT MAP (Stuart, 2026-11-21): the same map from DATALINK, VIEWS' AVIATION and HFDL — which
    *  source it was opened for goes first (aviationMap.ts avLayersPresent); open without the DATALINK mode too. */
-  const [avMapFocus, setAvMapFocus] = useState<'datalink' | 'hfdl' | 'adsb'>('datalink');
+  const [avMapFocus, setAvMapFocus] = useTrackedState<'datalink' | 'hfdl' | 'adsb'>('datalink');
   const avUiOff = useCallback(() => { avOnRef.current = false; setAvOn(false); setAvReport(null); setAvBoxOpen(false); setAvMapOpen(false); setAvError(undefined); }, []);
   /* ★★ V12 RADIOSONDES (RS41) — the datalink's pattern and box (SondesPanel), with a MAP (MapOverlay 'sondes'). */
-  const [sdCap, setSdCap] = useState<{ ok: boolean; why: string; bands: SondeBand[] } | undefined>(undefined);
-  const [sdOn, setSdOn] = useState(false);
+  const [sdCap, setSdCap] = useTrackedState<{ ok: boolean; why: string; bands: SondeBand[] } | undefined>(undefined);
+  const [sdOn, setSdOn] = useTrackedState(false);
   const sdOnRef = useRef(false);
-  const [sdReport, setSdReport] = useState<SondeReport | null>(null);
+  const [sdReport, setSdReport] = useTrackedState<SondeReport | null>(null);
   const sdReportRef = useRef<SondeReport | null>(null); sdReportRef.current = sdReport;
-  const [sdError, setSdError] = useState<string | undefined>(undefined);
-  const [sdBoxOpen, setSdBoxOpen] = useState(false);
-  const [sdMapOpen, setSdMapOpen] = useState(false);
+  const [sdError, setSdError] = useTrackedState<string | undefined>(undefined);
+  const [sdBoxOpen, setSdBoxOpen] = useTrackedState(false);
+  const [sdMapOpen, setSdMapOpen] = useTrackedState(false);
   const sdUiOff = useCallback(() => { sdOnRef.current = false; setSdOn(false); setSdReport(null); setSdBoxOpen(false); setSdMapOpen(false); setSdError(undefined); }, []);
   /* ★★ V12 THE VOR / ILS MAP (docs/v12/VOR-MAP.md) — NDB's rules, the sondes' map: the mode IS its map (MapOverlay 'vormap',
    *  the shared track layer). None on the Apple TV (no maps there), as NDB. */
-  const [vmCap, setVmCap] = useState<{ ok: boolean; why: string; wins: number; dwell: number; lo?: number; hi?: number } | undefined>(undefined);
-  const [vmOn, setVmOn] = useState(false);
+  const [vmCap, setVmCap] = useTrackedState<{ ok: boolean; why: string; wins: number; dwell: number; lo?: number; hi?: number } | undefined>(undefined);
+  const [vmOn, setVmOn] = useTrackedState(false);
   const vmOnRef = useRef(false);
-  const [vmReport, setVmReport] = useState<VorMapReport | null>(null);
-  const [vmMapOpen, setVmMapOpen] = useState(false);
+  const [vmReport, setVmReport] = useTrackedState<VorMapReport | null>(null);
+  const [vmMapOpen, setVmMapOpen] = useTrackedState(false);
   const vmUiOff = useCallback(() => { vmOnRef.current = false; setVmOn(false); setVmReport(null); setVmMapOpen(false); }, []);
   /* ★★★ V12 SATELLITE MODE (docs/v12/SATELLITE-MODE.md) — a whole-radio mode: the box (SatellitePanel) IS the mode. A row
    *  asks {"op":"pick"}; the server tunes, locks the Doppler and attaches the decoder, answering {"state":"picked"}; the app
    *  follows that decoder on its decoder socket (satFollow) with the box as its view; leaving sends {"op":"drop"}. The lock's
    *  readout beside the digits (ControlsBar satTag) is what the server last said. */
-  const [satCap, setSatCap] = useState<{ ok: boolean; why: string; need?: 'location'; place?: 'client' } | undefined>(undefined);
+  const [satCap, setSatCap] = useTrackedState<{ ok: boolean; why: string; need?: 'location'; place?: 'client' } | undefined>(undefined);
   /** ★★ b101 a VibeServer Simple asks for THIS listener's position (satPlace.ts satPlaceTo 'server') */
   const satPlaceServerRef = useRef(false);
   const satGiveDoneRef = useRef(false);   // ★★ b101 orbit data from this phone: once per session
-  const [satOn, setSatOn] = useState(false);
+  const [satOn, setSatOn] = useTrackedState(false);
   const satOnRef = useRef(false);
   /* ★★★ beta96 SINGLE MODE: SATELLITES — hwinfo singleMode, the watch view's facts (sat_single), the transponder hybrid */
-  const [hwSingleMode, setHwSingleMode] = useState('');
-  const [satSingle, setSatSingle] = useState<SatSingle | null>(null);
-  const [satHybrid, setSatHybrid] = useState<SatHybridInfo | null>(null);
+  const [hwSingleMode, setHwSingleMode] = useTrackedState('');
+  const [satSingle, setSatSingle] = useTrackedState<SatSingle | null>(null);
+  const [satHybrid, setSatHybrid] = useTrackedState<SatHybridInfo | null>(null);
   const satWatchRef = useRef(false);
-  const [satList, setSatList] = useState<SatList | null>(null);
+  const [satList, setSatList] = useTrackedState<SatList | null>(null);
   const satListRef = useRef<SatList | null>(null);
-  const [satRo, setSatRo] = useState<SatReadout | null>(null);
+  const [satRo, setSatRo] = useTrackedState<SatReadout | null>(null);
   const satRoRef = useRef<SatReadout | null>(null);
-  const [satPicked, setSatPicked] = useState<SatPicked | null>(null);
-  const [satPending, setSatPending] = useState<{ norad: number; tx: number } | null>(null);
+  const [satPicked, setSatPicked] = useTrackedState<SatPicked | null>(null);
+  const [satPending, setSatPending] = useTrackedState<{ norad: number; tx: number } | null>(null);
   const satPendingRef = useRef<{ norad: number; tx: number } | null>(null);
-  const [satAutoDoppler, setSatAutoDoppler] = useState(true);   // ★ AUTO DOPPLER — default ON (spec item 3)
-  const [satWhy, setSatWhy] = useState('');
-  const [satPicture, setSatPicture] = useState(false);
-  const [satPictureDone, setSatPictureDone] = useState(false);
+  const [satAutoDoppler, setSatAutoDoppler] = useTrackedState(true);   // ★ AUTO DOPPLER — default ON (spec item 3)
+  const [satWhy, setSatWhy] = useTrackedState('');
+  const [satPicture, setSatPicture] = useTrackedState(false);
+  const [satPictureDone, setSatPictureDone] = useTrackedState(false);
   /** The decoder SATELLITE owns (the server attached it on the pick) — '' = none; the decoder box stays shut for it. */
   const satDecRef = useRef<SatPicked['decoder']>('');
-  const [satDec, setSatDec] = useState<SatPicked['decoder']>('');
+  const [satDec, setSatDec] = useTrackedState<SatPicked['decoder']>('');
   /** satFollow, reached from the client's callbacks (made before it). */
   const satFollowRef = useRef<(d: SatPicked['decoder'], t: SatTx | null) => void>(() => {});
   const satPickedRef = useRef<SatPicked | null>(null); satPickedRef.current = satPicked;
   /* ★★ SATELLITE-BEST 1.7 the pick's pass path (the track reply's geo → the dotted orbit), asked once per pick and again
    *  when the next pass begins; 1.3 the pick's telemetry (fctlm) */
-  const [satOrbit, setSatOrbit] = useState<{ geo: GeoPt[]; tcaIdx?: number } | null>(null);
+  const [satOrbit, setSatOrbit] = useTrackedState<{ geo: GeoPt[]; tcaIdx?: number } | null>(null);
   const satTrackAsk = useRef<{ norad: number; aos: number } | null>(null);
   /** ★★★ beta97 PASS PREVIEW: every pass track the server sends, by pass (bounded), and a bump when one arrives */
   const satTracksRef = useRef(new Map<string, SatTrack>());
-  const [satTracksV, setSatTracksV] = useState(0);
-  const [satTlm, setSatTlm] = useState<SatTelemetry | null>(null);
+  const [satTracksV, setSatTracksV] = useTrackedState(0);
+  const [satTlm, setSatTlm] = useTrackedState<SatTelemetry | null>(null);
   /* ★★ 2026-11-24 ORBCOMM (services/orbcomm.ts): the pick's decoder state + recent packets, and the manual fallback under
    *  AUTO — carriers at most (0 = AUTO), this app session only (a later pick re-attaches with it). */
-  const [satOrb, setSatOrb] = useState<OrbView | null>(null);
-  const [satOrbMax, setSatOrbMax] = useState(0);
+  const [satOrb, setSatOrb] = useTrackedState<OrbView | null>(null);
+  const [satOrbMax, setSatOrbMax] = useTrackedState(0);
   const satOrbMaxRef = useRef(0);
   /** ★★ 2026-11-24 the ORBCOMM pick's slice + carriers on the waterfall (from each status — it follows the dial) */
   /** ★★★ beta94 the transponder finder's rows for this pick (services/xpdr.ts) */
-  const [satXp, setSatXp] = useState<XpdrStatus | null>(null);
+  const [satXp, setSatXp] = useTrackedState<XpdrStatus | null>(null);
   const satXpKeyRef = useRef('');   // ★★ b98 the last finder report shown (onXpdr skips an identical one)
   /* ★★★ beta94 THE BOX FOLLOWS THE DECODER (services/orbcomm.ts orbFollowChoice — Stuart 11-25): an ORBCOMM pick whose pass
    *  is over shows the bird its whole-band decoder hears now (else the next ORBCOMM bird to rise) — name, pass, half-globe,
@@ -3291,15 +3293,15 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  parameters — it JOINS that run; one socket parses one decoder's frames) whose output goes to the SATELLITE box only.
    *  Closed (never detached — a detach would stop whatever the B host runs NOW, perhaps a re-aim's next decoder) when B
    *  leaves the satellite, the mode ends or the screen goes. ★ beta92 also: a CW beacon on A shows its decoded text. */
-  const [satVfoB, setSatVfoB] = useState<SatVfoB | null>(null);
-  const [satBText, setSatBText] = useState('');
-  const [satBPackets, setSatBPackets] = useState<string[]>([]);
-  const [satBStatus, setSatBStatus] = useState('');
-  const [satBPicture, setSatBPicture] = useState(false);
-  const [satCwText, setSatCwText] = useState('');
+  const [satVfoB, setSatVfoB] = useTrackedState<SatVfoB | null>(null);
+  const [satBText, setSatBText] = useTrackedState('');
+  const [satBPackets, setSatBPackets] = useTrackedState<string[]>([]);
+  const [satBStatus, setSatBStatus] = useTrackedState('');
+  const [satBPicture, setSatBPicture] = useTrackedState(false);
+  const [satCwText, setSatCwText] = useTrackedState('');
   /** ★★ beta92 a CW beacon is SKIMMED (24 kHz around the corrected prediction): the skimmer's list, on A and on B */
-  const [satBeacon, setSatBeacon] = useState<CwList | null>(null);
-  const [satBBeacon, setSatBBeacon] = useState<CwList | null>(null);
+  const [satBeacon, setSatBeacon] = useTrackedState<CwList | null>(null);
+  const [satBBeacon, setSatBBeacon] = useTrackedState<CwList | null>(null);
   const satBImageRef = useRef<DecoderImageHandle | null>(null);
   const satDecB = useRef<{ dc: DecoderClient; key: string } | null>(null);
   /** made below, once the decoder socket's base and proof are known; reached from the spectrum client's callbacks */
@@ -3326,10 +3328,10 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  forgets them, and a reminder whose connection is gone never fires. The pop-up is an IN-APP BANNER (no OS notification
    *  module, Stuart's decision); LISTEN enters SATELLITE and picks through the ordinary pick (ask-before-tuning). */
   const satRemRef = useRef(new SatReminders());
-  const [satRemN, setSatRemN] = useState(0);
-  const [satToasts, setSatToasts] = useState<SatRemindToast[]>([]);
+  const [satRemN, setSatRemN] = useTrackedState(0);
+  const [satToasts, setSatToasts] = useTrackedState<SatRemindToast[]>([]);
   const satToastsRef = useRef<SatRemindToast[]>([]);
-  const [satRemLead, setSatRemLead] = useState<number>(SAT_REMIND_LEAD_DEFAULT);
+  const [satRemLead, setSatRemLead] = useTrackedState<number>(SAT_REMIND_LEAD_DEFAULT);
   const satRemLeadRef = useRef<number>(SAT_REMIND_LEAD_DEFAULT); satRemLeadRef.current = satRemLead;
   const satRemListAt = useRef(0);
   const connectedNowRef = useRef(false); connectedNowRef.current = connected;
@@ -3341,7 +3343,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   useEffect(() => { AsyncStorage.getItem('vibe.satRemindLead').then((v) => { if (v) setSatRemLead(satRemindLead(v)); }).catch(() => {}); }, []);
   /* ★★ beta94 SHOW (Stuart 11-25): which satellites' passes the list shows — this viewer's, kept by NORAD number so it carries
    *  from server to server (a satellite this server does not list is ignored); null = All, the default. SHOW filters the LIST only — a reminder set on a pass always fires (Stuart 11-25). */
-  const [satShow, setSatShow] = useState<SatShow>(null);
+  const [satShow, setSatShow] = useTrackedState<SatShow>(null);
   useEffect(() => { AsyncStorage.getItem(SAT_SHOW_KEY).then((v) => setSatShow(satShowParse(v))).catch(() => {}); }, []);
   const satShowSet = useCallback((f: SatShow) => {
     setSatShow(f);
@@ -3355,10 +3357,10 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  connected (in-app banners, no OS notification module — Stuart's 1.6 decision). The tick is set further down, where
    *  the pick, the tune and the mode switches are in scope. */
   const satSchedRef = useRef(new SatSchedule());
-  const [satSchedV, setSatSchedV] = useState(0);
+  const [satSchedV, setSatSchedV] = useTrackedState(0);
   const satSchedRunRef = useRef<SatSchedRun>(SAT_SCHED_IDLE);
   const satSchedFiredRef = useRef(new Set<string>());
-  const [satSchedNote, setSatSchedNote] = useState('');
+  const [satSchedNote, setSatSchedNote] = useTrackedState('');
   const satSchedTickRef = useRef<(now: number, conn: boolean) => void>(() => {});
   const satSchedSave = useCallback(() => {
     setSatSchedV((v) => v + 1);
@@ -3410,70 +3412,70 @@ export default function SDRScreen({ route, navigation }: Props) {
     const t = setInterval(() => c?.satList?.(), satListEveryMs(satFetching ? satList : null));
     return () => clearInterval(t);
   }, [satOn, satFetching]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const [hellCapable, setHellCapable] = useState(false);       // ★ V12 FELD HELL: this VibeServer draws it
+  const [hellCapable, setHellCapable] = useTrackedState(false);       // ★ V12 FELD HELL: this VibeServer draws it
   /** ★ V12 MFSK / OLIVIA / THOR: each family this VibeServer offers, with its choices (AUTO first); absent = not offered. */
-  const [tmModes, setTmModes] = useState<Partial<Record<TextFamily, TextMode[]>>>({});
+  const [tmModes, setTmModes] = useTrackedState<Partial<Record<TextFamily, TextMode[]>>>({});
   const tmModesRef = useRef<Partial<Record<TextFamily, TextMode[]>>>({});
   useEffect(() => { tmModesRef.current = tmModes; }, [tmModes]);
-  const [tmMode, setTmMode] = useState<Record<TextFamily, string>>({ mfsk: 'auto' });
+  const [tmMode, setTmMode] = useTrackedState<Record<TextFamily, string>>({ mfsk: 'auto' });
   const tmModeRef = useRef<Record<TextFamily, string>>({ mfsk: 'auto' });
   /** ★★★ V12 PAGING — ANDROID LOCAL HARDWARE ONLY: the server's `pagingModes` (AUTO first), [] = not offered. The server
    *  offers it only on the phone's own engine; the key is ALSO gated here on a genuine local USB session (pagingHere). */
-  const [pagingModes, setPagingModes] = useState<PagingMode[]>([]);
+  const [pagingModes, setPagingModes] = useTrackedState<PagingMode[]>([]);
   const pagingModesRef = useRef<PagingMode[]>([]);
   useEffect(() => { pagingModesRef.current = pagingModes; }, [pagingModes]);
-  const [pagingMode, setPagingMode] = useState('auto');
+  const [pagingMode, setPagingMode] = useTrackedState('auto');
   const pagingModeRef = useRef('auto');
   /** ★ V12: vibeserver.json `tunable` — the windows this radio can be tuned in (DSC / JTTY keys outside them are not drawn). */
-  const [radioTunable, setRadioTunable] = useState<Array<[number, number]>>([]);
+  const [radioTunable, setRadioTunable] = useTrackedState<Array<[number, number]>>([]);
   /** ★ V12 DIGITAL SPOTS (docs/v12/DIGITAL-SPOTS.md): vibeserver.json spotModes / spotsBand + spotBands. */
-  const [spotModesSrv, setSpotModesSrv] = useState<string[] | undefined>(undefined);
-  const [spotsBandCap, setSpotsBandCap] = useState<SpotsBandCap | undefined>(undefined);
+  const [spotModesSrv, setSpotModesSrv] = useTrackedState<string[] | undefined>(undefined);
+  const [spotsBandCap, setSpotsBandCap] = useTrackedState<SpotsBandCap | undefined>(undefined);
   /* ★★ V12 DRM (docs/v12/DRM.md): a DEMODULATOR like AM, offered only where the radio's vibeserver.json `modes` lists
    *  "drm" (an older server has no such mode — a dead key). The server receives it per listener and reports about once per
    *  super frame; the DRM box (DrmPanel) shows the report while the mode is DRM. */
-  const [drmCapable, setDrmCapable] = useState(false);
+  const [drmCapable, setDrmCapable] = useTrackedState(false);
   /** ★★ V12 the synchronous AM family this server lists (vibeserver.json modes) — none on an older VibeServer. */
-  const [amSyncCap, setAmSyncCap] = useState<AmSyncId[]>([]);
+  const [amSyncCap, setAmSyncCap] = useTrackedState<AmSyncId[]>([]);
   /* ★★ V12 FreeDV (freedv.ts): the sub-modes this server's libcodec2 runs — [] = no FreeDV key (no libcodec2, an older
    *  server, any other backend). And its receiver's last report, while the mode is FreeDV: the VTS line and the lit key
    *  under AUTO. A report after leaving the mode is a ghost. */
-  const [freedvCap, setFreedvCap] = useState<FreeDvSub[]>([]);
-  const [freedvState, setFreedvState] = useState<FreeDvState | null>(null);
+  const [freedvCap, setFreedvCap] = useTrackedState<FreeDvSub[]>([]);
+  const [freedvState, setFreedvState] = useTrackedState<FreeDvState | null>(null);
   /* ★★ V12 M17 (m17.ts): offered by this server (false = no key: no libcodec2, no 2 m / 70 cm, an older server, any other
    *  backend), and its receiver's last report while the mode is M17 — the VTS line and its info. A report after leaving
    *  the mode is a ghost. */
-  const [m17Cap, setM17Cap] = useState(false);
-  const [m17State, setM17State] = useState<M17State | null>(null);
+  const [m17Cap, setM17Cap] = useTrackedState(false);
+  const [m17State, setM17State] = useTrackedState<M17State | null>(null);
   /* ★★ V12 DV ID (dvsig.ts): offered by this server, and its receiver's last report while the mode is DV ID — the VTS line
    *  and the DV ID box. WHAT it names is the server's decision (identities only on an amateur band). */
-  const [dvsigCap, setDvsigCap] = useState(false);
-  const [dvState, setDvState] = useState<DvState | null>(null);
+  const [dvsigCap, setDvsigCap] = useTrackedState(false);
+  const [dvState, setDvState] = useTrackedState<DvState | null>(null);
   /* ★★ V12 THE AUTO KEY BY THE PASSBAND SLIDERS (bwAuto.ts): the modes the server says AUTO can act on, and what it has
    *  done. Both from the server only; reset with the connection. */
-  const [autoBwModes, setAutoBwModes] = useState<string[]>([]);
-  const [bwAutoState, setBwAutoState] = useState<BwAutoState | null>(null);
-  const [amSyncState, setAmSyncState] = useState<AmSyncState | null>(null);
-  const [drmState, setDrmState] = useState<DrmState | null>(null);
+  const [autoBwModes, setAutoBwModes] = useTrackedState<string[]>([]);
+  const [bwAutoState, setBwAutoState] = useTrackedState<BwAutoState | null>(null);
+  const [amSyncState, setAmSyncState] = useTrackedState<AmSyncState | null>(null);
+  const [drmState, setDrmState] = useTrackedState<DrmState | null>(null);
   /** ★★ V12 THE DRM CONSTELLATION (2026-11-12): the server's last drm_iq and when it came — sent only while the DRM Signal
    *  pane asks (onDrmSignalPane); never from an older server, whose pane then has no picture. */
-  const [drmIq, setDrmIq] = useState<{ q: DrmIq; at: number } | null>(null);
+  const [drmIq, setDrmIq] = useTrackedState<{ q: DrmIq; at: number } | null>(null);
   /* ★★★ THE DRM RECEPTION METER (2026-11-12) — DAB's meter for DRM (utils/drmQuality.ts, shared with the web client):
    *  the signal bar becomes the decoder's verdict and the mode box the decoder's own SNR. Stuart: the decoder read 17–20 dB
    *  on a signal the S-meter called S9+20 (42 dB on the R36S) — both right, and the decoder's decides whether it plays.
    *  Fed from `drmState` below; reset the moment DRM is left. */
   const drmMeterRef = useRef<DrmQualityMeter | null>(null);
-  const [drmQuality, setDrmQuality] = useState<DabQuality | null>(null);
+  const [drmQuality, setDrmQuality] = useTrackedState<DabQuality | null>(null);
   const spotsBandCapRef = useRef<SpotsBandCap | undefined>(undefined);
   spotsBandCapRef.current = spotsBandCap;
   /** Band running (the subscription's scope is 'band'), and the governor's per-mode chips. */
-  const [spotsBandOn, setSpotsBandOn] = useState(false);
+  const [spotsBandOn, setSpotsBandOn] = useTrackedState(false);
   // ★ Band muting — see preBandMuteRef; the effect sits below VFO A/B's state (round 3: with B on it mutes VFO A, not the speaker)
   const spotsBandOnRef = useRef(false);
-  const [spotModeStates, setSpotModeStates] = useState<SpotModeState[]>([]);
+  const [spotModeStates, setSpotModeStates] = useTrackedState<SpotModeState[]>([]);
   /** ★★ beta92 THE BAND SKIMMER's band_skim frame (services/bandSkim.ts): its CW / RTTY windows (the VFO's width), the
    *  signals followed ("waiting for callsign" rows, EXPAND's text, the waterfall marks). null = not Band / an older server. */
-  const [bandSkim, setBandSkim] = useState<BandSkim | null>(null);
+  const [bandSkim, setBandSkim] = useTrackedState<BandSkim | null>(null);
   /** Band's step, set where tuning lives (below) — true when it took the gesture. A ref: the gestures are built earlier. */
   const bandSpotsStepRef = useRef<(dir: number) => boolean>(() => false);
   /* ★ Refs beside the state because the two callbacks below are created ONCE (empty dep list, so
@@ -3511,11 +3513,11 @@ export default function SDRScreen({ route, navigation }: Props) {
   useEffect(() => { dabOnRef.current = dabOn; if (dabOn) client.current?.dabScanGet?.(); }, [dabOn]);   // ★ V12: the kept list (MULTIPLEXES) on entering DAB
   useEffect(() => { dabBoxOpenRef.current = dabBoxOpen; }, [dabBoxOpen]);
   useEffect(() => { dabBlockRef.current = dabBlock; }, [dabBlock]);
-  const [activeDabId, setActiveDabId] = useState<number>(0);
-  const [dabEnsemble, setDabEnsemble] = useState('');
+  const [activeDabId, setActiveDabId] = useTrackedState<number>(0);
+  const [dabEnsemble, setDabEnsemble] = useTrackedState('');
   /** OWRX ADS-B: the live aircraft table. Structured — it used to be flattened to
    *  text on arrival, which is why nothing but the decoder panel could use it. */
-  const [aircraft, setAircraft] = useState<Aircraft[]>([]);
+  const [aircraft, setAircraft] = useTrackedState<Aircraft[]>([]);
   /* ── ADS-B on a VibeServer (V12, docs/v12/ADSB.md) ────────────────────────────────────────────
    * ★★★ THE DAB PATTERN, NOT THE OWRX ONE. OWRX's ADS-B is a PROFILE and fills `aircraft` above through
    *     onAircraft; VibeServer's is a MODE the phone enters and leaves by name (like DAB), so it has DAB's
@@ -3529,14 +3531,14 @@ export default function SDRScreen({ route, navigation }: Props) {
    *     hides the waterfall (and stops it drawing, useCoversScreen; the server slows it to 1 fps meanwhile).
    *     ★ `adsbViewOpen` is that screen — the MAP, or on Apple TV (no WebView there; IS_APPLE_TV — Android TV has one
    *       and gets the map) the old box, AdsbPanel. */
-  const [adsbCap, setAdsbCap] = useState<AdsbCap | undefined>(undefined);   // undefined = no control at all
-  const [adsbOn, setAdsbOn] = useState(false);
+  const [adsbCap, setAdsbCap] = useTrackedState<AdsbCap | undefined>(undefined);   // undefined = no control at all
+  const [adsbOn, setAdsbOn] = useTrackedState(false);
   const adsbOnRef = useRef(false);
-  const [adsbViewOpen, setAdsbViewOpen] = useState(false);
+  const [adsbViewOpen, setAdsbViewOpen] = useTrackedState(false);
   const adsbViewOpenRef = useRef(false);
-  const [adsbReport, setAdsbReport] = useState<AdsbReport | null>(null);
-  const [adsbError, setAdsbError] = useState<string | undefined>(undefined);
-  const [adsbTall, setAdsbTall] = useState(false);
+  const [adsbReport, setAdsbReport] = useTrackedState<AdsbReport | null>(null);
+  const [adsbError, setAdsbError] = useTrackedState<string | undefined>(undefined);
+  const [adsbTall, setAdsbTall] = useTrackedState(false);
   useEffect(() => { AsyncStorage.getItem('lsv_adsb_tall').then(v => { if (v === '1') setAdsbTall(true); }).catch(() => {}); }, []);
   const onAdsbTall = useCallback((v: boolean) => { setAdsbTall(v); AsyncStorage.setItem('lsv_adsb_tall', v ? '1' : '0').catch(() => {}); }, []);
   useEffect(() => { adsbOnRef.current = adsbOn; }, [adsbOn]);
@@ -3545,22 +3547,22 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  the view are held, and the device list is a box over the lower waterfall (IsmPanel). ★★ The SERVER owns the band (the
    *  shared-dial contract): a press sends a step, the next report says where the radio is. ★ Offered only where the
    *  radio's vibeserver.json says so (ismCap: absent = no control, an HF+ reaches no band; ok false = greyed with why). */
-  const [ismCap, setIsmCap] = useState<IsmCap | undefined>(undefined);
-  const [ismOn, setIsmOn] = useState(false);
+  const [ismCap, setIsmCap] = useTrackedState<IsmCap | undefined>(undefined);
+  const [ismOn, setIsmOn] = useTrackedState(false);
   const ismOnRef = useRef(false);
   const ismChsHeld = useRef<IsmChsHeld | null>(null);   // ★★ b98-2 the last LoRa channel list, held over a decoder restart (ismChsHold)
   const landedLatch = useRef(new LandedMapLatch());   // ★★ b98-2 the owner's landing map: opened once per screen (utils/landedMap.ts)
-  const [ismReport, setIsmReport] = useState<IsmReport | null>(null);
-  const [ismError, setIsmError] = useState<string | undefined>(undefined);
-  const [ismBoxOpen, setIsmBoxOpen] = useState(false);
-  const [ismTall, setIsmTall] = useState(false);
+  const [ismReport, setIsmReport] = useTrackedState<IsmReport | null>(null);
+  const [ismError, setIsmError] = useTrackedState<string | undefined>(undefined);
+  const [ismBoxOpen, setIsmBoxOpen] = useTrackedState(false);
+  const [ismTall, setIsmTall] = useTrackedState(false);
   useEffect(() => { AsyncStorage.getItem('lsv_ism_tall').then(v => { if (v === '1') setIsmTall(true); }).catch(() => {}); }, []);
   const onIsmTall = useCallback((v: boolean) => { setIsmTall(v); AsyncStorage.setItem('lsv_ism_tall', v ? '1' : '0').catch(() => {}); }, []);
-  const [drmTall, setDrmTall] = useState(false);
+  const [drmTall, setDrmTall] = useTrackedState(false);
   useEffect(() => { AsyncStorage.getItem('lsv_drm_tall').then(v => { if (v === '1') setDrmTall(true); }).catch(() => {}); }, []);
   const onDrmTall = useCallback((v: boolean) => { setDrmTall(v); AsyncStorage.setItem('lsv_drm_tall', v ? '1' : '0').catch(() => {}); }, []);
   // ★★ V12 (Stuart 12-03): RAW / CORRECTED for an out-of-spec PS station — this listener's own audio, remembered on the device
-  const [drmPsRaw, setDrmPsRaw] = useState(false);
+  const [drmPsRaw, setDrmPsRaw] = useTrackedState(false);
   const drmPsRawRef = useRef(false);
   useEffect(() => { AsyncStorage.getItem('lsv_drm_ps_raw').then(v => { if (v === '1') { drmPsRawRef.current = true; setDrmPsRaw(true); client.current?.initDrmPsRaw?.(true); } }).catch(() => {}); }, []);
   const onDrmService = useCallback((i: number) => { client.current?.setDrmService?.(i); }, []);   // ★★ 12-16 the programme
@@ -3583,17 +3585,17 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  ADS-B's NM rings, the live list bottom-left; EXIT NDB leaves the mode). No audio (spectrum-only; the waterfall slows
    *  to 1 fps behind the map). ★ Offered only where the radio's vibeserver.json says so (ndbCap: absent = no LF on this
    *  radio, no key; ok false = greyed with why) and never on Apple TV (no WebView: the map is the mode's only screen). */
-  const [ndbCap, setNdbCap] = useState<NdbCap | undefined>(undefined);
-  const [ndbOn, setNdbOn] = useState(false);
+  const [ndbCap, setNdbCap] = useTrackedState<NdbCap | undefined>(undefined);
+  const [ndbOn, setNdbOn] = useTrackedState(false);
   const ndbOnRef = useRef(false);
-  const [ndbViewOpen, setNdbViewOpen] = useState(false);
+  const [ndbViewOpen, setNdbViewOpen] = useTrackedState(false);
   const ndbViewOpenRef = useRef(false);
-  const [ndbReport, setNdbReport] = useState<NdbReport | null>(null);
+  const [ndbReport, setNdbReport] = useTrackedState<NdbReport | null>(null);
   const ndbTracks = useRef(new NdbTracks());
-  const [ndbSeq, setNdbSeq] = useState(0);
-  const [ndbFound, setNdbFound] = useState<NdbFound[]>([]);
-  const [ndbFindResult, setNdbFindResult] = useState<{ q: string; pos?: boolean; list: NdbFound[] } | null>(null);
-  const [ndbStats, setNdbStats] = useState<NdbStats | null>(null);
+  const [ndbSeq, setNdbSeq] = useTrackedState(0);
+  const [ndbFound, setNdbFound] = useTrackedState<NdbFound[]>([]);
+  const [ndbFindResult, setNdbFindResult] = useTrackedState<{ q: string; pos?: boolean; list: NdbFound[] } | null>(null);
+  const [ndbStats, setNdbStats] = useTrackedState<NdbStats | null>(null);
   useEffect(() => { ndbOnRef.current = ndbOn; }, [ndbOn]);
   useEffect(() => { ndbViewOpenRef.current = ndbViewOpen; }, [ndbViewOpen]);
   /** ★ Everything NDB leaves behind, in one place — EXIT NDB, the key, a mode pick, another whole-radio mode, ndb_off. */
@@ -3606,14 +3608,14 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  decoded on the server, NO audio, and THE SHIP MAP IS THE MODE'S SCREEN (MapOverlay 'ais', EXIT AIS leaves the mode).
    *  ★ Offered only where the radio's vibeserver.json says so (aisCap: absent = no key — an Icom, an HF-only radio; ok false =
    *  greyed with why) and never on Apple TV (no WebView, so no map — a key that opens nothing is a dead control). ── */
-  const [aisCap, setAisCap] = useState<AisCap | undefined>(undefined);
-  const [aisOn, setAisOn] = useState(false);
+  const [aisCap, setAisCap] = useTrackedState<AisCap | undefined>(undefined);
+  const [aisOn, setAisOn] = useTrackedState(false);
   const aisOnRef = useRef(false);
   useEffect(() => { aisOnRef.current = aisOn; }, [aisOn]);
-  const [aisReport, setAisReport] = useState<AisReport | null>(null);
+  const [aisReport, setAisReport] = useTrackedState<AisReport | null>(null);
   const aisReportRef = useRef<AisReport | null>(null);   // ★★★ beta96 which AIS runs (combo) for the keys' callbacks
   useEffect(() => { aisReportRef.current = aisReport; }, [aisReport]);
-  const [aisViewOpen, setAisViewOpen] = useState(false);
+  const [aisViewOpen, setAisViewOpen] = useTrackedState(false);
   /** ★ A ship's track asked for by the map's card, waiting for the server's ais_trail (mmsi → resolve). */
   const aisTrailWait = useRef(new Map<number, (pts: [number, number][]) => void>());
   /** ★ Everything AIS leaves behind, in one place — EXIT, the key, a mode pick, the server's ais_off, entering another
@@ -3626,75 +3628,75 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, []);
   /* ★★ V12 APRS's map (the decoder box's MAP): the stations heard, on the same track layer. The decoder carries on
    *  whether it is open or not; `aprsFocus` = the station a box row asked for. */
-  const [aprsCap, setAprsCap] = useState<{ on: boolean; hz: number }>({ on: false, hz: 144.8e6 });
-  const [aprsMapOpen, setAprsMapOpen] = useState(false);
+  const [aprsCap, setAprsCap] = useTrackedState<{ on: boolean; hz: number }>({ on: false, hz: 144.8e6 });
+  const [aprsMapOpen, setAprsMapOpen] = useTrackedState(false);
   /* ★★ V12 THE ISM MAP (Stuart, 2026-10-27: "add a map button to the ISM decoder to switch to a Map view for the nodes etc"):
    *  the ISM box's MAP — Meshtastic / MeshCore nodes and anything else ISM lists with a position — on the shared track
    *  layer (MapOverlay 'ism'). CLOSE MAP goes back to the box; ISM carries on under it. */
-  const [ismMapOpen, setIsmMapOpen] = useState(false);
+  const [ismMapOpen, setIsmMapOpen] = useTrackedState(false);
   /** ★ V12 2026-11-01: the node a position link in the ISM list asked for (Stuart: "make the coordinates clickable"). */
-  const [ismFocus, setIsmFocus] = useState('');
+  const [ismFocus, setIsmFocus] = useTrackedState('');
   /** ★ V12 2026-11-01: a gallery "stations received" card on the ISM map (GalleryOverlay MAP); CLOSE MAP goes back to the
    *  gallery. Its own data — not a live report — so ISM need not be running. */
-  const [ismGal, setIsmGal] = useState<{ title: string; nodes: IsmGalNode[]; rx: { lat: number; lon: number } | null;
+  const [ismGal, setIsmGal] = useTrackedState<{ title: string; nodes: IsmGalNode[]; rx: { lat: number; lon: number } | null;
                                          refresh: (() => Promise<IsmGalNode[] | null>) | null } | null>(null);
   /* ★★ V12 2026-11-01 THE NAVTEX MAP — the stations received (the web's navMapOpen; src/services/navtexMap.ts): this
    *  server's gallery folded per station by the server, refetched every 30 s while open (a message saved by a listener or
    *  background decoding appears, pulsing). Opened from the NAVTEX box's MAP and the gallery. `navAvail`: the key is
    *  drawn only where the server holds NAVTEX (no dead control). */
-  const [navMapOpen, setNavMapOpen] = useState(false);
-  const [navReport, setNavReport] = useState<NavReport | null>(null);
-  const [navRange, setNavRange] = useState('all');
+  const [navMapOpen, setNavMapOpen] = useTrackedState(false);
+  const [navReport, setNavReport] = useTrackedState<NavReport | null>(null);
+  const [navRange, setNavRange] = useTrackedState('all');
   /* ★★ V12 2026-11-01 stages 2 and 3: the WARNINGS and the MET LABELS on the same map, each a layer (remembered). */
-  const [navWarnRep, setNavWarnRep] = useState<NavWarnReport | null>(null);
-  const [navMetRep, setNavMetRep] = useState<NavMetReport | null>(null);
-  const [navLayers, setNavLayers] = useState<NavLayers>(navLayersOf(null));
+  const [navWarnRep, setNavWarnRep] = useTrackedState<NavWarnReport | null>(null);
+  const [navMetRep, setNavMetRep] = useTrackedState<NavMetReport | null>(null);
+  const [navLayers, setNavLayers] = useTrackedState<NavLayers>(navLayersOf(null));
   useEffect(() => { AsyncStorage.getItem('lsv_nav_map_layers').then((v) => setNavLayers(navLayersOf(v))).catch(() => {}); }, []);
   /* ★★ V12 2026-11-02 THE SHIPPING MAP: the NAVTEX map became ONE map — SHIPS (the live report + the gallery's ship store,
    *  vibe_ais_store.h, which any radio here writes), DSC (the box's calls + the gallery's pinned alerts), and the NAVTEX
    *  layers. `shipFocus`: which layer it was opened for (first, and always present); `shipKey`: the item asked for. */
-  const [shipFocus, setShipFocus] = useState<ShipFocus>('navtex');
-  const [shipKey, setShipKey] = useState('');
-  const [shipLayers, setShipLayers] = useState<ShipLayers>(shipLayersOf(null));
+  const [shipFocus, setShipFocus] = useTrackedState<ShipFocus>('navtex');
+  const [shipKey, setShipKey] = useTrackedState('');
+  const [shipLayers, setShipLayers] = useTrackedState<ShipLayers>(shipLayersOf(null));
   /* ★★ beta95 THE SEA AREAS WORLDWIDE: the map's padded view [s, w, n, e] (MapOverlay 'trkView', rounded to 2°) — the
    *  areas in it are sent to the map, so panning to Japan draws JMA's. null until the map has reported one. */
-  const [shipView, setShipView] = useState<[number, number, number, number] | null>(null);
+  const [shipView, setShipView] = useTrackedState<[number, number, number, number] | null>(null);
   const onShipView = useCallback((b: [number, number, number, number]) => {
     setShipView((cur) => (cur && cur.every((v, i) => v === b[i]) ? cur : b));
   }, []);
   useEffect(() => {
     AsyncStorage.multiGet(['lsv_ship_map_layers', 'lsv_nav_map_layers']).then((kv) => setShipLayers(shipLayersOf(kv[0][1], kv[1][1]))).catch(() => {});
   }, []);
-  const [shipStore, setShipStore] = useState<StoredShips | null>(null);
-  const [dscGal, setDscGal] = useState<DscPin[]>([]);
-  const [ndbHeardRep, setNdbHeardRep] = useState<NdbHeardReport | null>(null);   // ★★ V12 12-12 the NDB beacons this server heard (ndb-heard.json)
-  const [coastRep, setCoastRep] = useState<CoastReport | null>(null);   // ★★ V12 11-30 the DSC coast stations heard (dsc-coast.json)
+  const [shipStore, setShipStore] = useTrackedState<StoredShips | null>(null);
+  const [dscGal, setDscGal] = useTrackedState<DscPin[]>([]);
+  const [ndbHeardRep, setNdbHeardRep] = useTrackedState<NdbHeardReport | null>(null);   // ★★ V12 12-12 the NDB beacons this server heard (ndb-heard.json)
+  const [coastRep, setCoastRep] = useTrackedState<CoastReport | null>(null);   // ★★ V12 11-30 the DSC coast stations heard (dsc-coast.json)
   /* ★★★ beta96 THE MAPS' SCOPE (services/mapScope.ts, airSeaScope.ts — the web's asScoped): OTHER RADIOS ON THIS SERVER (on by
    *  default, remembered in AsyncStorage, never sent; drawn only with 2+ sources, never on the viewer) and THIS SESSION
    *  (this visit's own: first heard since this viewer opened the mode; reset on re-entry). The AIR & SEA map's SOURCES go
    *  through it here — before anything is composed — so the SHOW counts, the tabs, the items and the rows all follow. */
-  const [avShared, setAvShared] = useState<SharedAircraft | null>(null);
-  const [sdStored, setSdStored] = useState<GalPos[]>([]);
-  const [vmStored, setVmStored] = useState<GalPos[]>([]);
-  const [vmLearnt, setVmLearnt] = useState<GalPos[]>([]);   // ★★ b100 logged VOR stations for the drawer's labels while the VOR map runs (the web's vmLearnt)
-  const [asViewer, setAsViewer] = useState(false);   // ★ VIEWS' AIR & SEA: the map as a viewer (★★★ 12-09 TUNE there, closed, never asking)
-  const [asAsk, setAsAsk] = useState(0);   // ★★★ 12-09 AIR & SEA LIVE's entry: bumped → TUNE opens once, asking (MapChrome)
-  const [mapRadio, setMapRadio] = useState<{ mine: string; count: number }>({ mine: '', count: 0 });
-  const [mapOthers, setMapOthers] = useState(true);
+  const [avShared, setAvShared] = useTrackedState<SharedAircraft | null>(null);
+  const [sdStored, setSdStored] = useTrackedState<GalPos[]>([]);
+  const [vmStored, setVmStored] = useTrackedState<GalPos[]>([]);
+  const [vmLearnt, setVmLearnt] = useTrackedState<GalPos[]>([]);   // ★★ b100 logged VOR stations for the drawer's labels while the VOR map runs (the web's vmLearnt)
+  const [asViewer, setAsViewer] = useTrackedState(false);   // ★ VIEWS' AIR & SEA: the map as a viewer (★★★ 12-09 TUNE there, closed, never asking)
+  const [asAsk, setAsAsk] = useTrackedState(0);   // ★★★ 12-09 AIR & SEA LIVE's entry: bumped → TUNE opens once, asking (MapChrome)
+  const [mapRadio, setMapRadio] = useTrackedState<{ mine: string; count: number }>({ mine: '', count: 0 });
+  const [mapOthers, setMapOthers] = useTrackedState(true);
   useEffect(() => { AsyncStorage.getItem(OTHER_RADIOS_KEY_APP).then((v) => setMapOthers(otherRadiosOf(v))).catch(() => {}); }, []);
   const mapOthersSet = useCallback((on: boolean) => {
     setMapOthers(on);
     (on ? AsyncStorage.removeItem(OTHER_RADIOS_KEY_APP) : AsyncStorage.setItem(OTHER_RADIOS_KEY_APP, '0')).catch(() => {});
   }, []);
-  const [asSess, setAsSess] = useState(false);
-  const [asSessSt, setAsSessSt] = useState<{ mode: string; t0: number } | null>(null);
+  const [asSess, setAsSess] = useTrackedState(false);
+  const [asSessSt, setAsSessSt] = useTrackedState<{ mode: string; t0: number } | null>(null);
   const asFirst = useRef(new FirstSeen());
   const avSkewRef = useRef(0), navSkewRef = useRef(0);   // ★ each answer's clock minus ours when it arrived (s)
   const asOthersOffered = useMemo(() => otherRadiosOffered({ mine: mapRadio.mine, radioCount: mapRadio.count, viewer: asViewer,
     seen: radiosSeen([avShared?.aircraft, shipStore?.vessels, navReport?.stations, dscGal, sdStored, vmStored]) }), [mapRadio, asViewer, avShared, shipStore, navReport, dscGal, sdStored, vmStored]);
   const asSessOk = sessionOffered({ viewer: asViewer, onRadio: true });   // ★ every map the app opens is on a server's radio (the viewer excepted)
   /* ★★★ beta97 the MAP card's SOURCES: the radios / feeds this viewer hid (this device's view, never sent) — through the scope */
-  const [asSrcHidden, setAsSrcHidden] = useState<string[]>([]);
+  const [asSrcHidden, setAsSrcHidden] = useTrackedState<string[]>([]);
   useEffect(() => { AsyncStorage.getItem('lsv_map_sources_hidden').then((v) => {
     try { const j = JSON.parse(v || '[]'); if (Array.isArray(j)) setAsSrcHidden(j.filter((x) => typeof x === 'string').slice(0, 64)); } catch { /* none */ } }).catch(() => {}); }, []);
   const asSrcSet = useCallback((id: string, on: boolean) => {
@@ -3725,21 +3727,21 @@ export default function SDRScreen({ route, navigation }: Props) {
     return asSc.t0 ? { ...ndbReport, beacons: keep } : ndbReport;
   },
     [asSc, ndbReport]);
-  const [navAvail, setNavAvail] = useState(false);
+  const [navAvail, setNavAvail] = useTrackedState(false);
   const navFromGallery = useRef(false);
   useEffect(() => { AsyncStorage.getItem('lsv_nav_map_range').then((v) => setNavRange(navRangeOf(v))).catch(() => {}); }, []);
   /* ★★ V12 2026-11-01 THE TIME FILTER (the web's ismMapRange / ismGalRange): 24 h live, ALL in the gallery, remembered. */
-  const [ismRange, setIsmRange] = useState('7d');   // ★★★ beta98-2 the receiver keeps 7 days
-  const [ismSess, setIsmSess] = useState(false);   // ★★★ beta96 THIS SESSION on the mesh map (this visit's own)
-  const [ismSessSt, setIsmSessSt] = useState<{ mode: string; t0: number } | null>(null);
-  const [ismGalRange, setIsmGalRange] = useState('all');
+  const [ismRange, setIsmRange] = useTrackedState('7d');   // ★★★ beta98-2 the receiver keeps 7 days
+  const [ismSess, setIsmSess] = useTrackedState(false);   // ★★★ beta96 THIS SESSION on the mesh map (this visit's own)
+  const [ismSessSt, setIsmSessSt] = useTrackedState<{ mode: string; t0: number } | null>(null);
+  const [ismGalRange, setIsmGalRange] = useTrackedState('all');
   /* ★★ beta96 the NODES list's order (Stuart 11-26): NEAREST | LATEST, per viewer, remembered — the live map and the
    *  gallery's (meshRoute.ts meshSortRows; the web's meshSort). Offered only while the receiver's position is known. */
-  const [meshSort, setMeshSort] = useState<MeshSort>('nearest');
+  const [meshSort, setMeshSort] = useTrackedState<MeshSort>('nearest');
   const meshSortSet = useCallback((v: string) => { const m = meshSortParse(v); setMeshSort(m); AsyncStorage.setItem(MESH_SORT_STORE, m).catch(() => {}); }, []);
   /* ★★ beta98 the mesh maps' MESHCORE / MESHTASTIC pair (Stuart 11-29; src/services/meshNets.ts — the web's the same): LAYERS
    *  rows, offered only when both networks have nodes; this viewer's own, remembered */
-  const [meshNets, setMeshNets] = useState<MeshNets>(meshNetsParse(null));
+  const [meshNets, setMeshNets] = useTrackedState<MeshNets>(meshNetsParse(null));
   const meshNetsSet = useCallback((n: MeshNets) => { setMeshNets(n); AsyncStorage.setItem(MESH_NETS_KEY, meshNetsSerial(n)).catch(() => {}); }, []);
   useEffect(() => {
     AsyncStorage.multiGet(['lsv_ism_map_range', 'lsv_ism_gal_range', MESH_SORT_STORE, MESH_NETS_KEY]).then((kv) => {
@@ -3758,7 +3760,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  merged) give every node heard in the LAST 24 H; the live map draws those this session has not heard itself, each with
    *  the gallery's first / last heard, and ISM's MAP is offered for them. Loaded on entering ISM / a band change, and each
    *  minute while the map is open. No gallery on the server: the live ones only, as before. */
-  const [ismStored, setIsmStored] = useState<{ band: string; nodes: IsmGalNode[]; cut?: number } | null>(null);
+  const [ismStored, setIsmStored] = useTrackedState<{ band: string; nodes: IsmGalNode[]; cut?: number } | null>(null);
   const ismStoredBusy = useRef(false);
   const ismBand = ismReport?.band || '';
   const loadIsmStored = useCallback(async (band: string) => {
@@ -3788,13 +3790,13 @@ export default function SDRScreen({ route, navigation }: Props) {
     return () => clearInterval(t);
   }, [ismMapOpen, ismOn, ismBand, loadIsmStored]);
   const ismRemembered = !!ismStored && ismStored.band === ismBand && ismStored.nodes.length > 0;
-  const [aprsFocus, setAprsFocus] = useState('');
+  const [aprsFocus, setAprsFocus] = useTrackedState('');
   /** ★ V12 DSC: the box's MAP — the positions sent, on the track layer (MapOverlay 'dsc'), opened on the call pressed. */
-  const [dscMapOpen, setDscMapOpen] = useState(false);
+  const [dscMapOpen, setDscMapOpen] = useTrackedState(false);
   /* ★★★ 12-14 THE DV ID BOX's MAP (the web's dvMap → openPinsMap): the amateur stations that sent a position, on the 'dsc'
    *  track page (its plain pins), titled and closed as DV ID's; leaving DV ID puts it away */
-  const [dvMapOpen, setDvMapOpen] = useState(false);
-  const [dscFocus, setDscFocus] = useState('');
+  const [dvMapOpen, setDvMapOpen] = useTrackedState(false);
+  const [dscFocus, setDscFocus] = useTrackedState('');
   /* ★★ V12 QUIET — ADS-B lets go of the audio output while it runs (the AirPods followed silence; the web's syncAudioQuiet,
    *  1f0b204a). One rule for every mode with nothing to hear — see audioQuiet. Released when the screen goes. */
   const quietSaid = useRef(false);
@@ -3893,10 +3895,10 @@ export default function SDRScreen({ route, navigation }: Props) {
   const noTuneNow = (c: { getStatus(): { mode: unknown } }): boolean =>
     adsbOnRef.current || ismOnRef.current || ndbOnRef.current || aisOnRef.current || isWholeProfileMode(String(c.getStatus().mode));
   // DAB speed correction (dablin chipmunk workaround) — 1 = off; persisted.
-  const [dabSpeed, setDabSpeed] = useState<number>(1);
+  const [dabSpeed, setDabSpeed] = useTrackedState<number>(1);
   // ★ `name` is the STABILISED name (see psStab); `psRaw` is the PS exactly as it arrived, for the
   //   Advanced RDS instrument, which must show what is on air rather than what we display.
-  const [liveStation, setLiveStation] = useState<{ name?: string; psRaw?: string; text?: string; badge?: string; countryIso?: string; pi?: string; ecc?: number; sid?: string;
+  const [liveStation, setLiveStation] = useTrackedState<{ name?: string; psRaw?: string; text?: string; badge?: string; countryIso?: string; pi?: string; ecc?: number; sid?: string;
     rdsFlags?: { tp: boolean; ta: boolean; af: boolean }; dabPlus?: boolean | null; call?: string; progImg?: string; progText?: string }>({});
   const liveBadgeRef = useRef<string | undefined>(undefined);
   const liveStationRef = useRef<string>('');
@@ -3970,11 +3972,11 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (liveBadgeRef.current === 'DAB') { liveBadgeRef.current = undefined; liveStationRef.current = ''; }
     setLiveStation((cur) => liveStationAfterDab(was, dabOn, cur));
   }, [dabOn]);
-  const [liveLogo, setLiveLogo] = useState<string | null>(null);   // WFM RDS station favicon
-  const [dabActiveLogo, setDabActiveLogo] = useState<string | null>(null);   // the playing DAB service's logo
+  const [liveLogo, setLiveLogo] = useTrackedState<string | null>(null);   // WFM RDS station favicon
+  const [dabActiveLogo, setDabActiveLogo] = useTrackedState<string | null>(null);   // the playing DAB service's logo
   const lastLiveLogoKey = useRef('');
   const lastLiveLogoStation = useRef('');   // ★ see the logo effect: cleared per STATION, not per name
-  const [fmStereo, setFmStereo] = useState(false);   // WFM stereo pilot (local hardware)
+  const [fmStereo, setFmStereo] = useTrackedState(false);   // WFM stereo pilot (local hardware)
 
   // DAB speed correction is remembered PER STATION (ensemble + programme), since
   // the chipmunk is per-service: you set ×0.67 on a bad station once and it
@@ -4151,7 +4153,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const ismCapRef = useRef<IsmCap | undefined>(undefined);
   ismCapRef.current = ismCap;
   /** The band the keys show while a burst settles or an ask is unanswered (index into ismCap.bands), else -1. */
-  const [ismHopIdx, setIsmHopIdx] = useState(-1);
+  const [ismHopIdx, setIsmHopIdx] = useTrackedState(-1);
   const ismHopIdxRef = useRef(-1);
   const ismAskGuard = useRef(new DabAskGuard());
   const ismStepper = useRef<{ n: number; s: DabBlockStepper } | null>(null);
@@ -4330,7 +4332,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     }
     return true;
   }, []);
-  const [freqModalDab, setFreqModalDab] = useState(false);
+  const [freqModalDab, setFreqModalDab] = useTrackedState(false);
 
   /** Step to another multiplex WITHOUT leaving DAB — the one door the hold leaves open. */
   const onDabBlock = useCallback((i: number) => {
@@ -4412,7 +4414,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     setDabSpeed(saved);
     client.current?.setDabAudioScale?.(saved);
   }, []);
-  const [status, setStatus]       = useState<SDRStatus>({
+  const [status, setStatus]       = useTrackedState<SDRStatus>({
     frequency: 14_074_000, mode: 'usb',
     bandwidthLow: -3000, bandwidthHigh: 3000,
     binCount: 1024, binBandwidth: 0, centerHz: 0, bwHz: 0,
@@ -4472,12 +4474,12 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  ★ Turned on and off ONLY from the frequency card (FreqModal — the step sheet until build 498). PER SESSION: a
    *    reconnect starts with one VFO, but what the screen shows is the SERVER'S word (its watch state), never a local
    *    flag a socket reopen or a rotation resets (vfoAB.ts PER SESSION). Offered only where hwinfo says `watch` > 0. */
-  const [abOfferedSrv, setAbOffered] = useState(0);
+  const [abOfferedSrv, setAbOffered] = useTrackedState(0);
   /* ★★★ TWO SERVERS OR VFO A/B — NEVER BOTH (Stuart, GitHub #57: "There will only be 2 channels at a time, either A/B on
    *  one server or Server 1 and Server 2"). While a pairing exists the server's offer is ignored — the A/B row, its
    *  STEREO row and B's colour go, on BOTH servers' screens; unpairing gives them back (vfoAB.ts abOfferNow). */
   const abOffered = abOfferNow(abOfferedSrv, dualShape.phase);
-  const [abInfo, setAbInfo] = useState<VfoABInfo | null>(null);
+  const [abInfo, setAbInfo] = useTrackedState<VfoABInfo | null>(null);
   const abOn = !!abInfo?.on;
   const abActive: VfoId = abInfo?.active ?? 'A';
   const abActiveRef = useRef<VfoId>('A');
@@ -4487,13 +4489,13 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  box's taps tune that VFO (onDecTuneHz), Band's arrows, span and mute are that VFO's, and it carries a DEC tag. */
   const decVfoRef = useRef<VfoId>('A');
   const spotsVfoRef = useRef<VfoId>('A');
-  const [decVfo, setDecVfo] = useState<VfoId>('A');
-  const [spotsVfo, setSpotsVfo] = useState<VfoId>('A');
+  const [decVfo, setDecVfo] = useTrackedState<VfoId>('A');
+  const [spotsVfo, setSpotsVfo] = useTrackedState<VfoId>('A');
   /** ★★ V12 HOP KEYS (services/hopKeys.ts): the mode whose decoder moves the radio itself and so owns the tune keys —
    *  DAB, ISM, DIGI BAND (on the VFO it runs on) — or null (the user's own drum / keys). */
   const hopMode = hopKeysMode({ dab: dabOn, ism: ismOn, spotsBand: spotsBandOn, spotsOnActiveVfo: !abOn || abActive === spotsVfo });
   const earOrder = useRef(new EarOrder());
-  const [vfoStereo, setVfoStereoState] = useState(true);
+  const [vfoStereo, setVfoStereoState] = useTrackedState(true);
   const vfoStereoRef = useRef(true);
   useEffect(() => {
     AsyncStorage.getItem(VFO_STEREO_KEY).then((v) => { if (v === '0') { vfoStereoRef.current = false; setVfoStereoState(false); } }).catch(() => {});
@@ -4509,9 +4511,9 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  each vfo"). Shown while B is on and the server reports B's own (abInfo.dspB). A press sends to B only (watch, id 1) and
    *  holds off B's reports for 1.5 s; a report only PAINTS — nothing here re-sends what the server said (the echo ring the
    *  web page had). */
-  const [nrLevelB, setNrLevelB] = useState(0);
-  const [notchB, setNotchB] = useState(false);
-  const [nbxB, setNbxB] = useState(false);
+  const [nrLevelB, setNrLevelB] = useTrackedState(0);
+  const [notchB, setNotchB] = useTrackedState(false);
+  const [nbxB, setNbxB] = useTrackedState(false);
   const dspBPressAt = useRef(0);
   const dspBRep = abInfo?.on ? abInfo.dspB : null;
   useEffect(() => {
@@ -4543,7 +4545,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  any stereo or mono placement, so it works with VFO STEREO off and on a mono output too. Remembered per device; held
    *  by the client and sent with B's `on`, re-sent on every hwinfo (a reconnect). The row is in the Audio sheet, right
    *  under the two VFO squelch rows, only on a server that takes it (hwinfo watchBal). */
-  const [vfoBalance, setVfoBalanceState] = useState(0);
+  const [vfoBalance, setVfoBalanceState] = useTrackedState(0);
   const vfoBalanceRef = useRef(0);
   useEffect(() => {
     AsyncStorage.getItem(VFO_BALANCE_KEY).then((v) => {
@@ -4599,7 +4601,7 @@ export default function SDRScreen({ route, navigation }: Props) {
                           bookmarks: (): UserBookmark[] => [], tuneTo: (_hz: number, _mode?: string, _bw?: [number, number] | null) => {},
                           storeBookmark: () => {}, mapOpen: (): boolean => false,
                           wf: () => ({ bright: WF_BRIGHT_BASE, contrast: 0, auto: 5 }), setWf: (_k: 'bright' | 'contrast' | 'auto', _v: number) => {} });
-  const [ctlHideTap, setCtlHideTap] = useState(false);
+  const [ctlHideTap, setCtlHideTap] = useTrackedState(false);
   useEffect(() => {
     const ac = appControllers();
     const F = ctlFns.current;
@@ -4725,7 +4727,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  (src/utils/sqlAutoTrack.ts — the same steps, a class so it runs per VFO), in the frame emit, sending B's `watch`
    *  squelch; the ABOVE NOISE margin is the one slider, shared. MUTE: the server takes the VFO out of the mix and pans the
    *  other home to both ears; a muted VFO keeps decoding and metering ("the ability to mute a VFO that is decoding"). */
-  const [sqlBAuto, setSqlBAutoState] = useState(false);
+  const [sqlBAuto, setSqlBAutoState] = useTrackedState(false);
   const sqlBAutoRef = useRef(false);
   const sqlBTrack = useRef(new SqlAutoTrack());
   const abRefreshInfo = useCallback(() => { const i = abClient()?.abInfo?.(); if (i) onWatchInfo(i); }, [abClient, onWatchInfo]);
@@ -4744,7 +4746,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   useEffect(() => { if (!abOn && sqlBAutoRef.current) { sqlBAutoRef.current = false; setSqlBAutoState(false); } }, [abOn]);
   // ★★ BINAURAL STANDS ASIDE WHILE VFO B IS ON — it would re-pan the server's L/R mix. Back when B goes, a little after
   //    the server's 400 ms fade, so A ends wherever binaural places it, with binaural's own smoothing.
-  const [abAudio, setAbAudio] = useState(false);
+  const [abAudio, setAbAudio] = useTrackedState(false);
   useEffect(() => {
     if (abOn) { setAbAudio(true); return; }
     const t = setTimeout(() => setAbAudio(false), 450);
@@ -4793,7 +4795,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** ★★★ VFO A's tuning, for the AUDIO SOCKET — the listener's own channel, never B (vfoAB.ts vfoATune: handing it the
    *  selected VFO's status is what snapped A onto B on a switch, build 498). */
   const abDoor = vfoATune(status, abInfo);
-  const [doorSeq] = useState(() => new DoorSeq());
+  const [doorSeq] = useTrackedState(() => new DoorSeq());
 
   /* ★★ V12 BINAURAL TUNING — the audio leans toward the ear on the side the signal lies and comes back to the
    *  middle of the head as you tune onto it (services/binauralOffset.ts, vibedsp/binaural.h). ONE setting, in the
@@ -4807,7 +4809,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *     same amount. The GUIDE / SPREAD choice (lsv_binaural_style) is gone; the tracker sends each mode's spread
    *     map by itself (binauralOffset.ts spreadKindFor).
    *  ★ Below `status` (it reads status.mode) — see the note on the lock-screen logo above. */
-  const [binaural, setBinauralState] = useState(false);
+  const [binaural, setBinauralState] = useTrackedState(false);
   const binauralRef = useRef(false);
   const binauralTracker = useRef<BinauralTracker | null>(null);
   if (!binauralTracker.current) binauralTracker.current = new BinauralTracker((VibePowerModule ?? {}) as BinauralSink);
@@ -4898,7 +4900,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const wfFrameSink = useRef<((b: Float32Array, s: SDRStatus) => void) | null>(null);
   // Muted via media controls (AirPods squeeze → pause = mute) — native emits
   // VibeMuted so the UI can show a tap-to-unmute banner.
-  const [isMuted, setIsMuted] = useState(false);
+  const [isMuted, setIsMuted] = useTrackedState(false);
   const isMutedRef = useRef(false);
   useEffect(() => { isMutedRef.current = isMuted; }, [isMuted]);
   /** The iPhone's real SYSTEM volume (0…1), kept current by the VibeVolume KVO event.
@@ -4906,7 +4908,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  owns the value and the wrist is only allowed to nudge it. */
   const sysVolRef = useRef(1);
   // True when the data saver has dropped the SDR stream after a muted spell.
-  const [dataSaverOff, setDataSaverOff] = useState(false);
+  const [dataSaverOff, setDataSaverOff] = useTrackedState(false);
   const dataSaverOffRef = useRef(false);
   useEffect(() => { dataSaverOffRef.current = dataSaverOff; }, [dataSaverOff]);
   const unmute = useCallback(() => {
@@ -4915,7 +4917,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, []);
 
   // Full-screen waterfall: hide the controls bar, floating chevron restores.
-  const [controlsHidden, setControlsHidden] = useState(false);
+  const [controlsHidden, setControlsHidden] = useTrackedState(false);
   const onHideControls = useCallback(() => { setControlsHidden(true); setMenuOpen(false); }, []);
 
   // Centre the spectrum view on the tuned frequency at the current zoom
@@ -4966,7 +4968,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   // Default locked = today's behaviour (view follows the VFO). Unlocked lets the
   // waterfall pan freely. Persisted in lsv_vfo_lock; mirrored to the client as
   // followVfo. Disabled (but shown) on local hardware until Phase 2.
-  const [vfoLocked, setVfoLocked] = useState(true);
+  const [vfoLocked, setVfoLocked] = useTrackedState(true);
   const vfoLockedRef = useRef(true);
   useEffect(() => { vfoLockedRef.current = vfoLocked; }, [vfoLocked]);
 
@@ -5055,8 +5057,8 @@ export default function SDRScreen({ route, navigation }: Props) {
 
   // ── Step ──────────────────────────────────────────────────────────────────
 
-  const [step,      setStep]      = useState(1000);
-  const [stepOpen,  setStepOpen]  = useState(false);
+  const [step,      setStep]      = useTrackedState(1000);
+  const [stepOpen,  setStepOpen]  = useTrackedState(false);
   const stepRef = useRef(step);
   useEffect(() => { stepRef.current = step; }, [step]);
   /* ★★ 12-12 FINE — ONE state for the screen (utils/fineBySpeed FineLatch, components/fineIndicator useFineLatch): the key
@@ -5084,7 +5086,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  The rule and its sources live in utils/airband.ts. A ref for the tuning paths (they run outside
    *  render), state so the readout follows. */
   const airDesigRef = useRef<AirDesig | null>(null);
-  const [airDesig, setAirDesig] = useState<AirDesig | null>(null);
+  const [airDesig, setAirDesig] = useTrackedState<AirDesig | null>(null);
   const pinAirDesig = useCallback((d: AirDesig | null) => {
     airDesigRef.current = d;
     setAirDesig(d);
@@ -5101,18 +5103,18 @@ export default function SDRScreen({ route, navigation }: Props) {
 
   // ── Display settings ──────────────────────────────────────────────────────
 
-  const [dbMin,         setDbMin]         = useState(-120);
-  const [dbMax,         setDbMax]         = useState(-20);
-  const [colormap,      setColormap]      = useState('Jet');       // production default
-  const [nr,            setNr]            = useState(false);
-  const [nb,            setNb]            = useState(false);
+  const [dbMin,         setDbMin]         = useTrackedState(-120);
+  const [dbMax,         setDbMax]         = useTrackedState(-20);
+  const [colormap,      setColormap]      = useTrackedState('Jet');       // production default
+  const [nr,            setNr]            = useTrackedState(false);
+  const [nb,            setNb]            = useTrackedState(false);
   // NR: off ⇄ on. SERV state controlled by server DSP section.
-  const [nrMode,        setNrMode]        = useState<'off'|'nr'>('off');
+  const [nrMode,        setNrMode]        = useTrackedState<'off'|'nr'>('off');
   // Waterfall / spectrum display settings
-  const [specShow,      setSpecShow]      = useState(true);
-  const [specSmoothing, setSpecSmoothing] = useState(5);
-  const [avgFrames,     setAvgFrames]     = useState(0);       // averaging weight 0…0.9 (0 = off), OWRX-style
-  const [specFloor,     setSpecFloor]     = useState(0);
+  const [specShow,      setSpecShow]      = useTrackedState(true);
+  const [specSmoothing, setSpecSmoothing] = useTrackedState(5);
+  const [avgFrames,     setAvgFrames]     = useTrackedState(0);       // averaging weight 0…0.9 (0 = off), OWRX-style
+  const [specFloor,     setSpecFloor]     = useTrackedState(0);
   /* ★★★ VISUAL GAIN — a display-only dB trim over the WHOLE readout, as SDR Console has.
    *
    *  From a GitHub discussion: a listener's OWRX reads "S9+ noise floor all the time", so every
@@ -5136,7 +5138,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *    says so where it consumes it: "parent's reused buffers are safe" because it reads them
    *    synchronously) — so adding the offset in place would accumulate it every frame, a drift of
    *    20 dB per frame. It goes in at the points where a dB value becomes something VISIBLE. */
-  const [visualGain,    setVisualGain]    = useState(0);
+  const [visualGain,    setVisualGain]    = useTrackedState(0);
   /** ★ Read from the per-frame spectrum callback, whose closure is built once at connect — a
    *  state value captured there would be frozen at whatever it was when the socket opened. */
   const visualGainRef = useRef(0);
@@ -5148,30 +5150,30 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  VibeServer sends the display SNR. The drags and the line read it (frameNow) — never their own copy of a map. */
   const meterMapRef = useRef<SigBarMap>('level');
   useEffect(() => { visualGainRef.current = visualGain; }, [visualGain]);
-  const [specPeakScale, setSpecPeakScale] = useState(10);
-  const [specFillPct, setSpecFillPct] = useState(85);   // ★★ 12-14 FILL OPACITY, the web's specAlpha (default 85 %)
-  const [peakHold,      setPeakHold]      = useState(true);
+  const [specPeakScale, setSpecPeakScale] = useTrackedState(10);
+  const [specFillPct, setSpecFillPct] = useTrackedState(85);   // ★★ 12-14 FILL OPACITY, the web's specAlpha (default 85 %)
+  const [peakHold,      setPeakHold]      = useTrackedState(true);
   /** ★★ KNOWN-SIGNAL LABELS (utils/knownSignals.ts — Stuart, 2026-10-30): Display settings' SIGNAL LABELS, ON by default,
    *  remembered with the rest of the display prefs on this device. */
-  const [knownLabels,   setKnownLabels]   = useState(true);
+  const [knownLabels,   setKnownLabels]   = useTrackedState(true);
   // ★★★ b101 THE HF VOICE SKIMMER's list (services/voiceSkim.ts): the drawn copy (state) and the scanner's (refs, every message)
-  const [voiceList, setVoiceList] = useState<VoiceList | null>(null);
+  const [voiceList, setVoiceList] = useTrackedState<VoiceList | null>(null);
   const voiceListRef = useRef<VoiceList | null>(null);
   const voiceKeyRef = useRef('');
   const scanActRef = useRef<ScanAct | null>(null);
-  const [wfBrightness,  setWfBrightness]  = useState(WF_BRIGHT_BASE);   // ★★ 12-02 the old +5 is the new 0 (utils/wfBright.ts)
-  const [wfContrast,    setWfContrast]    = useState(0);
-  const [wfSharpness,   setWfSharpness]   = useState(5);
+  const [wfBrightness,  setWfBrightness]  = useTrackedState(WF_BRIGHT_BASE);   // ★★ 12-02 the old +5 is the new 0 (utils/wfBright.ts)
+  const [wfContrast,    setWfContrast]    = useTrackedState(0);
+  const [wfSharpness,   setWfSharpness]   = useTrackedState(5);
   // UberSDR auto-range symmetric contrast (0–20). Web client calibration = 10.
-  const [hwLockedRate, setHwLockedRate] = useState(0);   // >0 = server pinned the rate
-  const [hwAgcLocked, setHwAgcLocked] = useState(false);
+  const [hwLockedRate, setHwLockedRate] = useTrackedState(0);   // >0 = server pinned the rate
+  const [hwAgcLocked, setHwAgcLocked] = useTrackedState(false);
   /* ★★★ V12 DAB ONLY (Stuart, 2026-11-17: "if DAB is the only allowed mode then the exit button goes, also the exit button
    *  needs to be removed on existing servers that have been locked to DAB"): EXIT DAB REMOVED, the box says once why, and
    *  Back says it instead of leaving. The server's word (`dabOnly`, null = an older server that never said), else its
    *  blocked modes — services/dabOnly.ts, the web page's rule. */
-  const [hwDabOnly, setHwDabOnly] = useState<boolean | null>(null);
+  const [hwDabOnly, setHwDabOnly] = useTrackedState<boolean | null>(null);
   /** ★★ V12 THE ONLY MODE — the server's hwinfo `onlyMode` ("" none / the admin), null = an older server that never said. */
-  const [hwOnlyMode, setHwOnlyMode] = useState<string | null>(null);
+  const [hwOnlyMode, setHwOnlyMode] = useTrackedState<string | null>(null);
   /* ★★★ beta96 A RADIO LOCKED TO A MAP MODE (Stuart 11-27, Almere's ADS-B radio from the Mac app: the map had CLOSE MAP and no
    *  Servers chip, and CLOSE MAP dropped him on a 1090 MHz waterfall "which may have caused the server to exit a mode its not
    *  meant to exit"). The server's onlyMode (hwinfo; before it, the radio's /vibeserver.json) is one of the AIR & SEA map's
@@ -5179,43 +5181,43 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  chip on it. The signed-in admin is told '' and has the radio screen. Not Apple TV (no WebView: its box stands in). */
   const mapLockedHere = IS_APPLE_TV ? '' : mapLockedMode(onlyModeBeforeHwinfo(hwOnlyMode, hwOnlyMode ?? '', preOnly));
   /** The owner has FIXED the gain on this band — no gain controls at all. See onHwGainLocked. */
-  const [hwGainLocked, setHwGainLocked] = useState(false);
+  const [hwGainLocked, setHwGainLocked] = useTrackedState(false);
   /** The least IF gain reduction the owner allows on this band, in dB; -1 = none. */
-  const [hwIfGrFloor, setHwIfGrFloor] = useState(-1);
-  const [hwTunerBw, setHwTunerBw] = useState(0);
-  const [hwTunerBwAuto, setHwTunerBwAuto] = useState(false);
+  const [hwIfGrFloor, setHwIfGrFloor] = useTrackedState(-1);
+  const [hwTunerBw, setHwTunerBw] = useTrackedState(0);
+  const [hwTunerBwAuto, setHwTunerBwAuto] = useTrackedState(false);
   /** ★ Absent on a server that has no such filter — then the picker is not drawn at all, rather
    *  than offering a control for hardware we have not been told about. */
-  const [hwHasTunerBw, setHwHasTunerBw] = useState(false);
-  const [autoContrast,  setAutoContrast]  = useState(5);  // production default (10 too dark)
+  const [hwHasTunerBw, setHwHasTunerBw] = useTrackedState(false);
+  const [autoContrast,  setAutoContrast]  = useTrackedState(5);  // production default (10 too dark)
   // M9PSY 5-tap spatial waterfall smooth
-  const [spatialSmooth, setSpatialSmooth] = useState(true);
-  const [wfCoarse,      setWfCoarse]      = useState<'auto'|'manual'>('auto');
-  const [frameRate,     setFrameRate]     = useState<'10fps'|'20fps'|'30fps'>('20fps');
+  const [spatialSmooth, setSpatialSmooth] = useTrackedState(true);
+  const [wfCoarse,      setWfCoarse]      = useTrackedState<'auto'|'manual'>('auto');
+  const [frameRate,     setFrameRate]     = useTrackedState<'10fps'|'20fps'|'30fps'>('20fps');
   // ★ SHARP by default: one row per received frame, exactly what the app has always drawn.
-  const [wfScroll,      setWfScroll]      = useState<WfSpeedSetting>('sharp');
+  const [wfScroll,      setWfScroll]      = useTrackedState<WfSpeedSetting>('sharp');
   /* ★★ V12 2026-10-30: the speed keys are DISPLAY ONLY (src/assets/wfSpeedCap.ts) — rows drawn a second, a faster feed
    *  combined down. What the server sends is the separate DATA control (LOW · AUTO · FULL = linkMode below). Stuart: "we
    *  cannot slow the incoming data rate down automatically when the waterfall is slowed down as that will effect the
    *  spectrum too". */
   /** The server's own top waterfall rate (the link controller's uncapped top rung; 0 = not known) — the live numbers on
    *  the Waterfall Speed buttons are worked out from it. */
-  const [wfNativeFps, setWfNativeFps] = useState(0);
+  const [wfNativeFps, setWfNativeFps] = useTrackedState(0);
   // Smooth tune: 120Hz interpolated scroll while interacting; discrete row
   // steps + ~30fps spectrum tween once settled (ProMotion idles → battery).
-  const [smoothTune,    setSmoothTune]    = useState(true);
+  const [smoothTune,    setSmoothTune]    = useTrackedState(true);
   // Idle saver: after 30s without touch, ask the server for ⅓ frame rate
   // (set_rate 3 — skin default-waterfall parity). Meters/waterfall/spectrum
   // all slow with the data; any touch restores full rate instantly.
   /** ★ The RECEIVER's clock, from hwinfo — shown in the status row instead of the phone's own time,
    *  which the phone is already displaying two centimetres higher. null = not yet told. */
-  const [srvTz, setSrvTz] = useState<{ offsetMin: number | null; abbr: string; id: string }>({ offsetMin: null, abbr: '', id: '' });
+  const [srvTz, setSrvTz] = useTrackedState<{ offsetMin: number | null; abbr: string; id: string }>({ offsetMin: null, abbr: '', id: '' });
   // Adaptive waterfall-rate policy — see services/linkManager.ts. 'adaptive' is the default:
   // follow what the link will actually carry rather than asking for the maximum and stuttering.
   // ★★ V12 2026-10-30: this is the DATA control — LOW · AUTO · FULL on screen (wfSpeedCap.ts DATA_LABEL; 'lowData' /
   //    'adaptive' / 'full' stored, so a saved Link Management choice loads as it was). LOW is the 5 fps floor; AUTO never
   //    drops below it. Separate from the speed keys, which are display only (Stuart, 2026-10-30).
-  const [linkMode,      setLinkMode]      = useState<'full'|'adaptive'|'lowData'>('adaptive');
+  const [linkMode,      setLinkMode]      = useTrackedState<'full'|'adaptive'|'lowData'>('adaptive');
   const linkModeRef = useRef<'full'|'adaptive'|'lowData'>('adaptive');
   useEffect(() => {
     linkModeRef.current = linkMode;
@@ -5230,8 +5232,8 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  and 'off' never offers raw PCM at all. Null until fetched, and for every non-VibeServer
    *  backend, which is the same as 'off' for our purposes: we must not spend an owner's uplink on
    *  a setting they did not enable. */
-  const [rawAudioPolicy, setRawAudioPolicy] = useState<'off' | 'choice' | 'compat' | null>(null);
-  const [rawAudio, setRawAudio] = useState(false);
+  const [rawAudioPolicy, setRawAudioPolicy] = useTrackedState<'off' | 'choice' | 'compat' | null>(null);
+  const [rawAudio, setRawAudio] = useTrackedState(false);
 
   /** Ask the server what it permits, once per connection. A failure or an older server that
    *  predates the field leaves the policy null, which HIDES the switch — the safe direction. */
@@ -5265,47 +5267,47 @@ export default function SDRScreen({ route, navigation }: Props) {
   // this same offset, so a taller stack shrinks the body rather than pushing it past the notch.
   // ★ The "still listening?" card is CENTRED, not stacked, so it contributes nothing here.
   const noticeStackH = (showIdleTerms ? NOTICE_PILL_H : 0) + (antNoticeH ? antNoticeH + 6 : 0);
-  const [vfoNeedle,     setVfoNeedle]     = useState('#ffffff');   // production default
+  const [vfoNeedle,     setVfoNeedle]     = useTrackedState('#ffffff');   // production default
   /** ★★ V12 VFO B's needle colour — 'auto' (a contrast to A's, the default) or the listener's swatch. Saved with A's,
    *  in the same display blob (this server / global), and reset with it. */
-  const [vfoNeedleB,    setVfoNeedleB]    = useState<string>(VFO_B_AUTO);
+  const [vfoNeedleB,    setVfoNeedleB]    = useTrackedState<string>(VFO_B_AUTO);
   // Needle/glow brightness 1-10 (5 = original look) — bright palettes can
   // swallow the needle whatever colour it is (Stuart 2026-06-12 eve)
-  const [vfoIntensity,  setVfoIntensity]  = useState(5);
+  const [vfoIntensity,  setVfoIntensity]  = useTrackedState(5);
   // Frost 0-10 (0 = off): smoked-glass band over the passband
-  const [vfoFrost,      setVfoFrost]      = useState(5);           // production default
+  const [vfoFrost,      setVfoFrost]      = useTrackedState(5);           // production default
   // Instance spectrum backdrop (/api/spectrum-bg-image) + opacity 0-10
   // (3 = web default 0.30); follows the server's configured opacity until
   // the user moves the slider (or a saved pref exists)
-  const [bgImageUrl,    setBgImageUrl]    = useState<string | null>(null);
-  const [bgOpacity,     setBgOpacity]     = useState(3);
+  const [bgImageUrl,    setBgImageUrl]    = useTrackedState<string | null>(null);
+  const [bgOpacity,     setBgOpacity]     = useTrackedState(3);
   const bgOpacityUserSet = useRef(false);
   // Station-ID overlay (web drawStationIdOverlay parity)
-  const [stationId,     setStationId]     = useState<{ line1: string; line2?: string; color: string } | null>(null);
+  const [stationId,     setStationId]     = useTrackedState<{ line1: string; line2?: string; color: string } | null>(null);
   /** How tall the station-ID overlay actually is, so the session clock can clear it. 0 = none.
    *  ★ Zeroed when the overlay goes: onLayout only fires while it EXISTS, so a stale height would
    *    leave the clock hovering below nothing after a server switch. */
-  const [stationIdH,    setStationIdH]    = useState(0);
-  const [serversChipW,  setServersChipW]  = useState(0);   // the collapsed Servers chip — the name stops short of it
+  const [stationIdH,    setStationIdH]    = useTrackedState(0);
+  const [serversChipW,  setServersChipW]  = useTrackedState(0);   // the collapsed Servers chip — the name stops short of it
   useEffect(() => { if (!stationId) setStationIdH(0); }, [stationId]);
   // Server software version (menu footer — identifies the backend type)
-  const [serverVersion, setServerVersion] = useState<string | null>(null);
-  const [serverLabel,   setServerLabel]   = useState<string | null>(null);  // OWRX: OpenWebRX/+
+  const [serverVersion, setServerVersion] = useTrackedState<string | null>(null);
+  const [serverLabel,   setServerLabel]   = useTrackedState<string | null>(null);  // OWRX: OpenWebRX/+
   /** ★★★ THE SERVER'S OWN VERDICT ON HOW IT IS COPING — and null until it says so. `health` is a
    *  message an older VibeServer simply never sends, and there is no capability bit to ask: the
    *  resting state is "never heard from", which draws NOTHING. ✗ Not an empty pill, not a
    *  placeholder — the same rule as HealthPill's own "never a dead slot". */
-  const [health,        setHealth]        = useState<Health | null>(null);
+  const [health,        setHealth]        = useTrackedState<Health | null>(null);
   /** How tall the pill actually is, so the clock beneath it clears it. ★ MEASURED, not a constant:
    *  the pill's width and height change with which slots the server sends (no thermometer, no
    *  battery), and a hand-kept number here would describe whichever machine it was written against.
    *  ★ Zeroed when the pill goes — onLayout only fires while it EXISTS (same trap as stationIdH). */
-  const [healthPillH,   setHealthPillH]   = useState(0);
+  const [healthPillH,   setHealthPillH]   = useTrackedState(0);
   useEffect(() => { if (!health) setHealthPillH(0); }, [health]);
-  const [aboutOpen,     setAboutOpen]     = useState(false);
-  const [keyHelpOpen,   setKeyHelpOpen]   = useState(false);
-  const [recordingsOpen, setRecordingsOpen] = useState(false);
-  const [galleryOpen, setGalleryOpen] = useState(false);   // ★★ V12: the server's GALLERY (GalleryOverlay)
+  const [aboutOpen,     setAboutOpen]     = useTrackedState(false);
+  const [keyHelpOpen,   setKeyHelpOpen]   = useTrackedState(false);
+  const [recordingsOpen, setRecordingsOpen] = useTrackedState(false);
+  const [galleryOpen, setGalleryOpen] = useTrackedState(false);   // ★★ V12: the server's GALLERY (GalleryOverlay)
   /* ★★ BAND MUTES THE SPEAKER, as on the web (Stuart, 2026-10-27: "you cannot hear anything anyway"): muted when Band
    *  starts, and put back as it was when Band ends. Declared after spotsBandOn — see the effect below it. */
   const preBandMuteRef = useRef<boolean | null>(null);
@@ -5379,18 +5381,18 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [baseUrl, connectBase]);
 
   // SNR squelch (audio gate) — value ≤ -999 = open/disabled
-  const [snrSquelch,    setSnrSquelch]    = useState(-999);
+  const [snrSquelch,    setSnrSquelch]    = useTrackedState(-999);
   // FM squelch — value ≤ -999 = open. Only active on fm/nfm modes.
-  const [fmSquelch,     setFmSquelch]     = useState(-999);
+  const [fmSquelch,     setFmSquelch]     = useTrackedState(-999);
   /* ── AUTO SQUELCH — see the constants at the top of this file for the algorithm and the brief ──
    * ★ A MODE LAID OVER THE EXISTING CONTROL, not a new setting: while it is on the same threshold
    *   path is driven automatically, and switching it off puts back the manual value the listener
    *   remembers. So there is no second mapping and no second gate — see onSquelchDrag. */
-  const [sqlAuto,        setSqlAutoState]  = useState(false);
-  const [sqlAutoMargin,  setSqlAutoMarginState] = useState(SQL_AUTO_MARGIN_DEFAULT);
+  const [sqlAuto,        setSqlAutoState]  = useTrackedState(false);
+  const [sqlAutoMargin,  setSqlAutoMarginState] = useTrackedState(SQL_AUTO_MARGIN_DEFAULT);
   /** Does THIS backend give a usable channel figure? Set from the frame emit, which is the only
    *  place that knows. False = the toggle is offered DISABLED with the reason, never silently dead. */
-  const [sqlAutoOk,      setSqlAutoOk]     = useState(false);
+  const [sqlAutoOk,      setSqlAutoOk]     = useTrackedState(false);
   const sqlAutoRef       = useRef(false);
   const sqlAutoMarginRef = useRef(SQL_AUTO_MARGIN_DEFAULT);
   const sqlAutoOkRef     = useRef(false);
@@ -5405,10 +5407,10 @@ export default function SDRScreen({ route, navigation }: Props) {
   // Server-side NR (DSP insert) — filter list + param descriptors arrive via
   // the native audio WS (get_dsp_filters → dsp_filters); params are STRINGS
   // on the wire (server paramInfo is all string-typed).
-  const [serverDspEnabled, setServerDspEnabled] = useState(false);
-  const [serverDspFilter,  setServerDspFilter]  = useState('');
-  const [serverDspParams,  setServerDspParams]  = useState<Record<string,string>>({});
-  const [dspFilters,       setDspFilters]       = useState<DspFilterDesc[]>([]);
+  const [serverDspEnabled, setServerDspEnabled] = useTrackedState(false);
+  const [serverDspFilter,  setServerDspFilter]  = useTrackedState('');
+  const [serverDspParams,  setServerDspParams]  = useTrackedState<Record<string,string>>({});
+  const [dspFilters,       setDspFilters]       = useTrackedState<DspFilterDesc[]>([]);
   /** ★★ b101 a SERVER's own NR is in use (UberSDR server-side DSP / a Kiwi's noise filter) — its blanker lights NB instead. */
   const serverNrOn = serverDspEnabled && dspFilters.length > 0 && !isServerBlanker(serverDspFilter);
   const serverNbOn = serverDspEnabled && dspFilters.length > 0 && isServerBlanker(serverDspFilter);
@@ -5425,7 +5427,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   // Kiwi squelch is a CLIENT-SIDE dBFS gate (the server SNR-based squelch is
   // unreliable). Threshold in dBm: −130 = Off (open), up to −20. Driven from the
   // S-meter dBm in onSMeter → native setSquelchOpen, with a short release tail.
-  const [kiwiSquelch,      setKiwiSquelch]      = useState(-130); // dBm threshold (−130 = off)
+  const [kiwiSquelch,      setKiwiSquelch]      = useTrackedState(-130); // dBm threshold (−130 = off)
   const kiwiSqDbmRef  = useRef(-130);
   const kiwiSqOpenRef = useRef(true);
   const kiwiSqAboveAt = useRef(0);
@@ -5443,7 +5445,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const scanImpulse    = useRef(new ImpulseDetector());
   /** The floor (in the meter's level units) the last frame measured — what a TAG captures as its noise reference. */
   const scanFloorRef   = useRef(NaN);
-  const [scanEngaged, setScanEngaged] = useState(false);
+  const [scanEngaged, setScanEngaged] = useTrackedState(false);
   const onKiwiSquelch = useCallback((db: number) => {
     setKiwiSquelch(db); kiwiSqDbmRef.current = db;
     if (db <= -130) {  // Off → force the gate open immediately
@@ -5463,11 +5465,11 @@ export default function SDRScreen({ route, navigation }: Props) {
       applyNativeGate();
     }
   }, [applyNativeGate]);
-  const [dspError,         setDspError]         = useState<string | null>(null);
+  const [dspError,         setDspError]         = useTrackedState<string | null>(null);
 
   // ── UI overlay state ──────────────────────────────────────────────────────
 
-  const [menuOpen,      setMenuOpen]      = useState(false);
+  const [menuOpen,      setMenuOpen]      = useTrackedState(false);
   /* ★★ HOW FAR IN FROM THE RIGHT THE HEADER BLOCKS SIT (Stuart, 2026-09-20: "the clock seems to be moved over
    *  too much in landscape"). The safe-area inset on the notch side of a landscape iPhone is ~50pt, and taking
    *  it whole pushed the clock and the receiver name a long way inside an edge nothing was covering — the
@@ -5505,7 +5507,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  icon-only tab on the left edge (ServersChip `compact`), over a plain waterfall it is the full button. It tucks at
    *  once and comes back only after CHIP_EXPAND_DELAY_MS with nothing over it, so a box resizing never makes it flicker. */
   const boxRectsRef = useRef(new Map<number, ChipRect[]>());
-  const [boxRectsVer, setBoxRectsVer] = useState(0);
+  const [boxRectsVer, setBoxRectsVer] = useTrackedState(0);
   const onBoxRects = useCallback((id: number, rects: ChipRect[] | null) => {
     const m = boxRectsRef.current, prev = m.get(id);
     if (!rects) { if (!prev) return; m.delete(id); }
@@ -5522,7 +5524,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     [...boxRectsRef.current.values()].flat()),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [serversLeft, serversTop, serversChipW, boxRectsVer]);
-  const [chipCompact, setChipCompact] = useState(false);
+  const [chipCompact, setChipCompact] = useTrackedState(false);
   useEffect(() => {
     if (chipOverlap) { setChipCompact(true); return; }
     const t = setTimeout(() => setChipCompact(false), CHIP_EXPAND_DELAY_MS);
@@ -5545,7 +5547,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  so a few pixels of travel for the clock is preferable to shrinking it until it cannot be read.
    *  0 when no server has sent health — nothing moves on an older receiver. */
   const healthStackShift = healthPillH > 0 ? healthPillH + 8 : 0;
-  const [freqModalOpen, setFreqModalOpen] = useState(false);
+  const [freqModalOpen, setFreqModalOpen] = useTrackedState(false);
   /** ★ Re-reads the receiver's learned bookmarks — set by the bookmark-load effect, called when the frequency card
    *  (search + bookmarks) opens. No timer: see that effect (Stuart, 2026-10-10). */
   const reloadServerBmRef = useRef<(() => void) | null>(null);
@@ -5556,13 +5558,13 @@ export default function SDRScreen({ route, navigation }: Props) {
   useEffect(() => { if (freqModalOpen) reloadServerBmRef.current?.(); }, [freqModalOpen]);
 
   // Server map overlays (HFDL / Digital spots / CW spots — skin parity)
-  const [mapKind, setMapKind] = useState<MapKind | null>(null);
+  const [mapKind, setMapKind] = useTrackedState<MapKind | null>(null);
   /* ★★★ beta97 THE MAP CARDS: the drawer's live waterfall — its sink (fed from onSpectrum only while it shows) and its
    *  history (kept for the map's session, freed when the map closes); STATS' store (mapStats.ts). */
   const mapWfSink = useRef<((f: MwfFrame) => void) | null>(null);
   const mapWfStore = useRef<MwfStore>(mwfStoreNew());
   const mapWfSeen = useRef<WfSeen>(new Map());
-  const [mapWfShown, setMapWfShown] = useState(false);
+  const [mapWfShown, setMapWfShown] = useTrackedState(false);
   const mapStats = useRef<StatsStore>(new Map());
   const mapStatsOpened = useRef(0);
   /** ★ What the server-map overlay shows: ADS-B's map while its view is up (it is the mode's screen), else the server
@@ -5582,11 +5584,11 @@ export default function SDRScreen({ route, navigation }: Props) {
     lockedMap: !!mapLockedHere,   // ★★★ beta96 a map-locked radio: the AIR & SEA map is up, whatever view flag says otherwise
   });
   // On-device FT8 spots map (Local/Kiwi) + its no-GPS city-picker fallback.
-  const [localMapOpen, setLocalMapOpen]   = useState(false);
-  const [cityPickerOpen, setCityPickerOpen] = useState(false);
+  const [localMapOpen, setLocalMapOpen]   = useTrackedState(false);
+  const [cityPickerOpen, setCityPickerOpen] = useTrackedState(false);
 
   // Admin pages (skin menu Admin section) — in-app browser overlay
-  const [adminPage, setAdminPage] = useState<{ url: string; title: string } | null>(null);
+  const [adminPage, setAdminPage] = useTrackedState<{ url: string; title: string } | null>(null);
   const onAdminLink = useCallback((path: string, title: string) => {
     if (!baseUrl) return;
     setMenuOpen(false);
@@ -5780,7 +5782,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   /* ★★ b101 (6c65da5a7) SETUP ONLY WHERE THE SERVER SERVES /setup — vibeserver.json "setupPage": false on a server whose
    *  setup is native (the Android app's own server, VibeServer Lite): there the key would open a page that is not there.
    *  Absent (an older server) = offered, as before. Asked once the key could be drawn. */
-  const [noSetupPage, setNoSetupPage] = useState(false);
+  const [noSetupPage, setNoSetupPage] = useTrackedState(false);
   useEffect(() => {
     if (!pageTicketQ) return;
     let live = true;
@@ -5791,7 +5793,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const vibeSetupUrl = pageTicketQ && !noSetupPage ? `${baseUrl.replace(/\/+$/, '')}/setup?${pageTicketQ}` : undefined;
 
   // Frequency display unit — chosen in FreqModal, drives the main readout too.
-  const [freqUnit, setFreqUnit] = useState<'hz' | 'khz' | 'mhz'>('khz');
+  const [freqUnit, setFreqUnit] = useTrackedState<'hz' | 'khz' | 'mhz'>('khz');
   useEffect(() => {
     AsyncStorage.getItem('lsv_fq_unit').then((u: string | null) => {
       if (u === 'hz' || u === 'khz' || u === 'mhz') setFreqUnit(u);
@@ -5802,8 +5804,8 @@ export default function SDRScreen({ route, navigation }: Props) {
       else if (v === '20fps' || v === '30fps') setFrameRate(v);
     }).catch(() => {});
   }, []);
-  const [modeSelOpen,   setModeSelOpen]   = useState(false);
-  const [audioSheetOpen, setAudioSheetOpen] = useState(false);
+  const [modeSelOpen,   setModeSelOpen]   = useTrackedState(false);
+  const [audioSheetOpen, setAudioSheetOpen] = useTrackedState(false);
 
   // ── Signal / SNR ──────────────────────────────────────────────────────────
 
@@ -5903,7 +5905,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   // store the latest value and let it drive the absolute (S-meter/dBFS) meter
   // for OWRX, where there's no native VibeSignal feed. null until first reading.
   const owrxSmeterRef = useRef<number | null>(null);
-  const [signalMode,   setSignalMode]   = useState<'snr' | 'smeter' | 'dbfs'>('snr');
+  const [signalMode,   setSignalMode]   = useTrackedState<'snr' | 'smeter' | 'dbfs'>('snr');
   const signalModeRef = useRef<'snr' | 'smeter' | 'dbfs'>('snr');
   useEffect(() => { signalModeRef.current = signalMode; }, [signalMode]);
 
@@ -6038,14 +6040,14 @@ export default function SDRScreen({ route, navigation }: Props) {
 
   // ── Recording ─────────────────────────────────────────────────────────────
 
-  const [isRecording, setIsRecording] = useState(false);
+  const [isRecording, setIsRecording] = useTrackedState(false);
   const isRecordingRef = useRef(false); isRecordingRef.current = isRecording;
   /** ★ V12 scanner: resolves once its recorder work has finished (useScanner recIdle). */
   const scannerRecIdleRef = useRef<(() => Promise<unknown>) | null>(null);
   /** ★★ WHEN the recording started (ms since epoch), or null. Not a seconds counter: a 1 Hz setState here
    *  rendered this whole screen every second of a recording, screen locked included, and counting
    *  interval firings drifted low. The displays derive the seconds themselves — RecElapsed.tsx. */
-  const [recStartedAt, setRecStartedAt] = useState<number | null>(null);
+  const [recStartedAt, setRecStartedAt] = useTrackedState<number | null>(null);
   // iOS: the native share sheet (UIActivityViewController) must NOT present while
   // the AudioSheet Modal is up — it presents OVER the modal and RN loses track,
   // wedging all touch/render on dismiss. So on stop we stash the path, close the
@@ -6152,7 +6154,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *     server sends a VFO's stream only while it is recorded — or while the REC BUFFER is on, so its recording can still
    *     start with the seconds before the press (the bandwidth the server setup page warns of). */
   const vfoRecMode = abOn && !!abInfo?.recOffered;
-  const [vfoRecAt, setVfoRecAt] = useState<[number | null, number | null]>([null, null]);
+  const [vfoRecAt, setVfoRecAt] = useTrackedState<[number | null, number | null]>([null, null]);
   const vfoRecAtRef = useRef(vfoRecAt); vfoRecAtRef.current = vfoRecAt;
   const vfoRecBusy = useRef([false, false]);
   const vfoTune = useCallback((v: 0 | 1) => {
@@ -6262,11 +6264,11 @@ export default function SDRScreen({ route, navigation }: Props) {
 
   // ★★ THE SHARED DIAL. Null on every ordinary receiver — the server only sends `dial` when one
   //    tuner is shared between listeners, so this doubles as "is this that kind of receiver".
-  const [dialState,    setDialState]    = useState<DialState | null>(null);
+  const [dialState,    setDialState]    = useTrackedState<DialState | null>(null);
   /** A brief line when SOMEBODY ELSE moves the dial. A frequency that changes under you with no
    *  explanation reads as the radio glitching, which is the one thing a shared dial must not look
    *  like — and the chat may well be closed when it happens. */
-  const [dialHint,     setDialHint]     = useState('');
+  const [dialHint,     setDialHint]     = useTrackedState('');
   /** ★ Said once per connection — see where it is set. A ref, not state: it must not re-render, and
    *  it must survive the occupancy fetch running again. */
   const limitToldRef = useRef(false);
@@ -6286,14 +6288,14 @@ export default function SDRScreen({ route, navigation }: Props) {
   const dcSpikeOnScreen = dcSpikeShown && status.bwHz > 0
     && hwDcHz >= status.centerHz - status.bwHz / 2 && hwDcHz <= status.centerHz + status.bwHz / 2;
 
-  const [chatOpen,     setChatOpen]     = useState(false);
+  const [chatOpen,     setChatOpen]     = useTrackedState(false);
   /* ★★ The chat's language (dialChat chatLangChoice) as STATE, so a pick in the drawer or the server's country arriving
    *  redraws the pad, the transcript and the shared-tuner banner at once. */
   //   ★ What Default resolves to is in the key too: the country arriving with a language picked changes only that.
-  const [chatLangNow,  setChatLangNow]  = useState<string>(`${chatLang()}|${chatLangDetected()}`);
+  const [chatLangNow,  setChatLangNow]  = useTrackedState<string>(`${chatLang()}|${chatLangDetected()}`);
   useEffect(() => onChatLang((l) => setChatLangNow(`${l}|${chatLangDetected()}`)), []);
-  const [chatUnread,   setChatUnread]   = useState(false);
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatUnread,   setChatUnread]   = useTrackedState(false);
+  const [chatMessages, setChatMessages] = useTrackedState<ChatMessage[]>([]);
   /* ★★ A CHAT LINE ON THE SHARED-TUNER BANNER (Stuart, 2026-10-09). Somebody else's line, while the drawer is shut,
    *  — a TUNING line only (isTuningPhrase) — takes over the banner for BANNER_SAID_MS: three flashes (the text alternating with the usual banner), then held.
    *  The CHAT key keeps its unread mark until the drawer is opened. */
@@ -6303,11 +6305,11 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  not the unlocked admin, the SHARED TUNER line alternates "ADMIN TRIGGERED A SCAN" / "PLEASE WAIT · n / N" (the web's
    *  scanLockLine), the drum dims and every reach is refused (askGate) — the server refuses them too (scanLockRefuses).
    *  Lapses after 45 s without a scan message (a socket that dropped mid-scan). */
-  const [scanLock, setScanLock] = useState<{ on: boolean; done: number; total: number; seen: number }>({ on: false, done: 0, total: 0, seen: 0 });
-  const [scanLockPhase, setScanLockPhase] = useState(0);
+  const [scanLock, setScanLock] = useTrackedState<{ on: boolean; done: number; total: number; seen: number }>({ on: false, done: 0, total: 0, seen: 0 });
+  const [scanLockPhase, setScanLockPhase] = useTrackedState(0);
   const scanLockRef = useRef(false);
-  const [bannerSaid, setBannerSaid] = useState<{ text: string; at: number } | null>(null);
-  const [bannerSaidShown, setBannerSaidShown] = useState('');
+  const [bannerSaid, setBannerSaid] = useTrackedState<{ text: string; at: number } | null>(null);
+  const [bannerSaidShown, setBannerSaidShown] = useTrackedState('');
   useEffect(() => {
     if (!bannerSaid) { setBannerSaidShown(''); return; }
     const timers = [0, 450, 900, 1350, 1800].map((ms, i) =>
@@ -6316,18 +6318,18 @@ export default function SDRScreen({ route, navigation }: Props) {
     return () => timers.forEach(clearTimeout);
   }, [bannerSaid]);
   /** ★ When the open "Anyone know what this is?" stops offering its answer row (0 = none open). See onSaid. */
-  const [questionOpenUntil, setQuestionOpenUntil] = useState(0);
+  const [questionOpenUntil, setQuestionOpenUntil] = useTrackedState(0);
   useEffect(() => {
     if (!questionOpenUntil) return;
     const t = setTimeout(() => setQuestionOpenUntil(0), Math.max(0, questionOpenUntil - Date.now()));
     return () => clearTimeout(t);
   }, [questionOpenUntil]);
-  const [myCallsign,   setMyCallsign]   = useState<string | null>(null);
-  const [chatMuted,    setChatMuted]    = useState(false);
-  const [chatUsers,    setChatUsers]    = useState<ChatUserRow[]>([]);
-  const [chatEnabled,  setChatEnabled]  = useState(false);   // OWRX: from config allow_chat
-  const [syncedUser,   setSyncedUser]   = useState<string | null>(null);
-  const [zoomSync,     setZoomSync]     = useState(false);
+  const [myCallsign,   setMyCallsign]   = useTrackedState<string | null>(null);
+  const [chatMuted,    setChatMuted]    = useTrackedState(false);
+  const [chatUsers,    setChatUsers]    = useTrackedState<ChatUserRow[]>([]);
+  const [chatEnabled,  setChatEnabled]  = useTrackedState(false);   // OWRX: from config allow_chat
+  const [syncedUser,   setSyncedUser]   = useTrackedState<string | null>(null);
+  const [zoomSync,     setZoomSync]     = useTrackedState(false);
   const myCallsignRef = useRef<string | null>(null);
   const chatMutedRef  = useRef(false);
   const syncedUserRef = useRef<string | null>(null);
@@ -6539,7 +6541,7 @@ export default function SDRScreen({ route, navigation }: Props) {
                                    bw?: [number, number] | null) => void) | null>(null);
 
   // ── Media skip mode: lock-screen ⏮⏭ tune by step or jump bookmarks ───────
-  const [mediaSkip, setMediaSkip] = useState<'step' | 'bookmark'>('step');
+  const [mediaSkip, setMediaSkip] = useTrackedState<'step' | 'bookmark'>('step');
   const mediaSkipRef = useRef(mediaSkip);
   useEffect(() => { mediaSkipRef.current = mediaSkip; }, [mediaSkip]);
   // Lock-screen ⏮⏭ step-tune for backends whose tuning lives in JS (OWRX/Kiwi):
@@ -6617,7 +6619,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   // a full reconnect. If that reconnect doesn't land within a few seconds (server
   // full / rate-limited) we flag it so the lock-screen card + an in-app banner
   // tell the user to open the app.
-  const [reconnectFailedUi, setReconnectFailedUi] = useState(false);
+  const [reconnectFailedUi, setReconnectFailedUi] = useTrackedState(false);
   const connectedRef = useRef(false);
   useEffect(() => {
     connectedRef.current = connected;
@@ -6684,7 +6686,7 @@ export default function SDRScreen({ route, navigation }: Props) {
 
   // Chat drawer doesn't fit landscape even on a 17 Pro Max (let alone SE) —
   // the button stays live for the unread pulse, but opening demands portrait.
-  const [chatRotateHint, setChatRotateHint] = useState(false);
+  const [chatRotateHint, setChatRotateHint] = useTrackedState(false);
   const chatHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showChatRotateHint = useCallback(() => {
     setChatRotateHint(true);
@@ -6751,7 +6753,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  of each tuning handler, so the screen never draws a move the radio will not make; the client's own gate
    *  (VibeServerWsClient.askBlocked) is the backstop for every other path, and calls onTuneLocked → nudgeAsk.
    *  ★ Once per 2.5 s: a drum flick or a held key is one reach, not forty. */
-  const [askNudge, setAskNudge] = useState(false);
+  const [askNudge, setAskNudge] = useTrackedState(false);
   const askNudgeAt = useRef(0);
   const nudgeAsk = useCallback(() => {
     const now = Date.now();
@@ -6823,7 +6825,7 @@ export default function SDRScreen({ route, navigation }: Props) {
 
   // ── Decoder ───────────────────────────────────────────────────────────────
 
-  const [activeDecoder,  setActiveDecoder]  = useState<DecoderType>(null);
+  const [activeDecoder,  setActiveDecoder]  = useTrackedState<DecoderType>(null);
   /* ★★★ V12 PAGING IS SILENT WHILE IT RUNS (Stuart, 2026-10-31): the pager data is not played out of the speaker. The
    *  mute is DERIVED from one fact — the open decoder is `paging` — never set by the PAGE key itself, so nothing can leave
    *  it stuck on: closing the box, switching to another decoder, a disconnect that clears the decoder, or leaving the
@@ -6850,7 +6852,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  picked in SATELLITE is the same activeDecoder (satFollow → openDecoder). A reconnect brings the audio back unmuted
    *  (every native start clears its mute), so a speaker unmuted by anything but the listener is muted again. The mute is
    *  the native mute IN PLACE on a VibeServer (external 'resume' mode) — the stream is never stopped. */
-  const [silentMute] = useState(() => new SilentMute());
+  const [silentMute] = useTrackedState(() => new SilentMute());
   const silentOn = isSilentDecoder(activeDecoder);
   useEffect(() => {
     const VM = NativeModules.VibePowerModule as { setMuted?: (m: boolean) => void };
@@ -6887,7 +6889,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, []);
   // ★ Advanced RDS. Separate from activeDecoder on purpose: it is a server-side analyser, not
   // a DecoderClient decoder, and the two can be open at once without fighting.
-  const [advRdsOpen, setAdvRdsOpen] = useState(false);
+  const [advRdsOpen, setAdvRdsOpen] = useTrackedState(false);
   // ★ DAB has no RDS: entering it closes the Advanced RDS box, which otherwise sat underneath the
   //   DAB list (Stuart's screenshot, 2026-09-15 01:28). Below both states it reads, deliberately.
   useEffect(() => { if (dabOn) setAdvRdsOpen(false); }, [dabOn]);
@@ -6895,11 +6897,11 @@ export default function SDRScreen({ route, navigation }: Props) {
   const advRdsBus = useRef(createValueBus<RdsExt | null>(null)).current;
   // ★ RAW is per user, per SESSION — deliberately not persisted. It is a diagnostic view, and
   // finding the panel mysteriously full of red labels weeks later would read as a fault.
-  const [advRdsRaw,  setAdvRdsRaw]  = useState(false);
-  const [advRdsTall, setAdvRdsTall] = useState(false);
+  const [advRdsRaw,  setAdvRdsRaw]  = useTrackedState(false);
+  const [advRdsTall, setAdvRdsTall] = useTrackedState(false);
   // ★ What the serving radio IS. Everything the hardware panel offers hangs off this, so the
   // controls match the receiver instead of assuming a dongle.
-  const [radioCaps, setRadioCaps] = useState<RadioCaps | null>(null);
+  const [radioCaps, setRadioCaps] = useTrackedState<RadioCaps | null>(null);
   /* ★★ b103 A VIBESERVER-HOSTED TEF6686 GETS THE FM-DX TUNER SCREEN (Stuart 12-06: "the same screen as it does now for
    *  standard FM-DX"). hwinfo `radio.driver === "tef"` (a tuner with no spectrum, local_sdr_shim.cpp radioCapsJsonCore) —
    *  nothing else ever says it, so every other radio and every older server stays exactly here. The connection is handed
@@ -6932,7 +6934,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  to 4×/s for the S-meter; ONLY the non-meter part goes into screen state (mode, FIL, TX, link, span), and the
    *  meter goes to a ref the frame emit reads — re-rendering this whole screen 4×/s for a needle is the power-audit
    *  fault the RSP stats once had. `icom` is null for every other radio, and every Icom branch below tests it. */
-  const [icomLive, setIcomLive] = useState<IcomStatus | null>(null);
+  const [icomLive, setIcomLive] = useTrackedState<IcomStatus | null>(null);
   const icomLiveKey = useRef('');
   /** The S-meter as dBm (S9 = −73, the meters' own S9_DB), or null. Fed to the bar like OWRX's S-meter. */
   const icomDbmRef = useRef<number | null>(null);
@@ -6942,18 +6944,18 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [radioCaps, icomLive]);
   const icomRef = useRef(icom); icomRef.current = icom;
   /** The listener note under the owner lock, once dismissed — for this screen's life (one connection). */
-  const [icomNoteSeen, setIcomNoteSeen] = useState(false);
+  const [icomNoteSeen, setIcomNoteSeen] = useTrackedState(false);
   // ★ Admin lock, mirrored from the server. `set` comes with hwinfo, `ok` changes when we
   // unlock — so the panel can show the lock the server is ALREADY enforcing.
   /** The owner's message to listeners, or '' — see onNotice. */
-  const [ownerNotice, setOwnerNotice] = useState('');
+  const [ownerNotice, setOwnerNotice] = useTrackedState('');
   /** ★ Dismissed by THIS text: having read it you can watch your waterfall, but a NEW notice
    *  reappears, because the next one may say something else entirely. */
-  const [noticeSeen, setNoticeSeen] = useState('');
-  const [adminSet, setAdminSet] = useState(false);
-  const [adminOk,  setAdminOk]  = useState(false);
+  const [noticeSeen, setNoticeSeen] = useTrackedState('');
+  const [adminSet, setAdminSet] = useTrackedState(false);
+  const [adminOk,  setAdminOk]  = useTrackedState(false);
   /** ★★★ b101 hwinfo `ownerOnly` (src/utils/ownerOnly.ts) — null until a server says, and from one that never does. */
-  const [ownerOnly, setOwnerOnly] = useState<string[] | null>(null);
+  const [ownerOnly, setOwnerOnly] = useTrackedState<string[] | null>(null);
   const scanLockMine = scanLock.on && !adminOk;
   useEffect(() => {
     scanLockRef.current = scanLockMine;
@@ -6971,7 +6973,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  timer runs only while it can show: in DAB, own stations on, a shared dial with company. */
   const dabOwnFree = !!dabState?.own?.on;
   const dabFreeShown = dabOwnFree && sharedDial && !!dialState && !dialAlone(dialState);
-  const [dabFreeOn, setDabFreeOn] = useState(false);
+  const [dabFreeOn, setDabFreeOn] = useTrackedState(false);
   useEffect(() => {
     if (!dabFreeShown) { setDabFreeOn(false); return; }
     setDabFreeOn(dabFreePhase(Date.now()));
@@ -7022,12 +7024,12 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (action !== 'next' && action !== 'prev') setDialHint(blindTuneRefusal(r));
     return false;
   }, []);
-  const [adminRefused, setAdminRefused] = useState(false);
+  const [adminRefused, setAdminRefused] = useTrackedState(false);
   /* ★★ WHY it was refused, because the two causes want different words and the old single flag
    *  could only say "locked". A password the SERVER rejected is a typo; a challenge we could not
    *  fetch is a network problem, and telling somebody their password is wrong when the receiver is
    *  unreachable sends them to change a password that was fine. */
-  const [adminFailReason, setAdminFailReason] = useState<null | 'wrong' | 'unreachable'>(null);
+  const [adminFailReason, setAdminFailReason] = useTrackedState<null | 'wrong' | 'unreachable'>(null);
   /* ★★★ WHEN WE LAST ASKED, because the server does not say "refused" and never has. A wrong
    *   password is answered with {"type":"admin","ok":false} — the same shape as an ordinary state
    *   broadcast saying we are simply not admin — while the client only raised a refusal on a
@@ -7048,7 +7050,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  gets neither the refusal card (which is terminal and offers a retry) nor silence (which is
    *  what made every earlier demotion read as the server ignoring the password). Clears itself —
    *  there is nothing here to acknowledge. */
-  const [adminNote, setAdminNote] = useState('');
+  const [adminNote, setAdminNote] = useTrackedState('');
   /** ★★ 12-14 when LOCK was pressed: the server's "not admin" answer to it is the lock asked for, never a refusal. */
   const adminLockingAt = useRef(0);
   useEffect(() => {
@@ -7061,33 +7063,33 @@ export default function SDRScreen({ route, navigation }: Props) {
   // ★★ SDRplay RSP live state + control. The panel had no RSP branch at all, so an RSP was
   //    drawn with the DONGLE's single gain slider — see LocalHardwarePanel. The web client has
   //    had these since the RSP landed; this is the app catching up to it.
-  const [rspSys,     setRspSys]     = useState(0);
-  const [rspOvl,     setRspOvl]     = useState(false);
-  const [rspSettling, setRspSettling] = useState(false);
-  const [rspLna,     setRspLna]     = useState(0);
-  const [rspIfGr,    setRspIfGr]    = useState(40);
-  const [rspIfAgc,   setRspIfAgc]   = useState(true);
+  const [rspSys,     setRspSys]     = useTrackedState(0);
+  const [rspOvl,     setRspOvl]     = useTrackedState(false);
+  const [rspSettling, setRspSettling] = useTrackedState(false);
+  const [rspLna,     setRspLna]     = useTrackedState(0);
+  const [rspIfGr,    setRspIfGr]    = useTrackedState(40);
+  const [rspIfAgc,   setRspIfAgc]   = useTrackedState(true);
   const rspIfAgcRef = useRef(true); rspIfAgcRef.current = rspIfAgc;
-  const [rspRfNotch, setRspRfNotch] = useState(false);
-  const [rspDabNotch, setRspDabNotch] = useState(false);
+  const [rspRfNotch, setRspRfNotch] = useTrackedState(false);
+  const [rspDabNotch, setRspDabNotch] = useTrackedState(false);
   /* ★★★ THE REST OF WHAT rspstat HAS ALWAYS CARRIED. The server sends seventeen fields; this
    *  screen read five, so the panel could not know who owned the notches, how many LNA states the
    *  CURRENT BAND has, what the AGC target is, or that the gain API had frozen. See onRspStat. */
-  const [rspAutoNotch, setRspAutoNotch] = useState(false);
-  const [rspUserNotch, setRspUserNotch] = useState(true);
-  const [rspRfAgc,    setRspRfAgc]    = useState(true);
-  const [rspAgcSet,   setRspAgcSet]   = useState(-30);
-  const [rspLnaN,     setRspLnaN]     = useState(0);
-  const [rspGainStuck, setRspGainStuck] = useState(false);
+  const [rspAutoNotch, setRspAutoNotch] = useTrackedState(false);
+  const [rspUserNotch, setRspUserNotch] = useTrackedState(true);
+  const [rspRfAgc,    setRspRfAgc]    = useTrackedState(true);
+  const [rspAgcSet,   setRspAgcSet]   = useTrackedState(-30);
+  const [rspLnaN,     setRspLnaN]     = useTrackedState(0);
+  const [rspGainStuck, setRspGainStuck] = useTrackedState(false);
   /* ★★★ THE AGC CHOICE'S LIVE FACTS (the radio panel's AGC row, 2026-10-30): is VibeAGC running (rspstat `vagc`) and at
    *  what target (`vtgt`). The owner's choice itself is hwinfo radio.vagcMode, read by the panel from `radio`. */
-  const [rspVagcRunning, setRspVagcRunning] = useState<boolean | undefined>(undefined);
-  const [rspVagcTgt,     setRspVagcTgt]     = useState<number | undefined>(undefined);
+  const [rspVagcRunning, setRspVagcRunning] = useTrackedState<boolean | undefined>(undefined);
+  const [rspVagcTgt,     setRspVagcTgt]     = useTrackedState<number | undefined>(undefined);
   /* ★★★ THE WHOLE AGC START-UP CYCLE, not the six-step kick. The app has no initialising chip on
    *  the main screen at all — only "settling…" inside the hardware panel, which nobody is looking
    *  at when they first connect. Stuart, 2026-09-13: "maybe the VTS should scroll it too as in the
    *  app the chip is far less visible." */
-  const [rspAgcInit, setRspAgcInit] = useState(false);
+  const [rspAgcInit, setRspAgcInit] = useTrackedState(false);
   /* ★★ THE NEWEST rspstat, HELD WHILE THE HARDWARE PANEL IS SHUT — see onRspStat. Applied the
    *  moment the panel opens, so it opens on the radio's current reading, never a stale one. */
   type RspStat = Parameters<NonNullable<SDRCallbacks['onRspStat']>>[0];
@@ -7099,9 +7101,9 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  screen never re-renders at the rspstat rate. */
   const rspAgcWatch = useRef(new RspAgcWatch());
   const rspAgcDrawnAt = useRef(0);
-  const [rspAgcLine, setRspAgcLine] = useState('');
-  const [rspAgcWarn, setRspAgcWarn] = useState(false);
-  const [rspAgcWhy,  setRspAgcWhy]  = useState('');
+  const [rspAgcLine, setRspAgcLine] = useTrackedState('');
+  const [rspAgcWarn, setRspAgcWarn] = useTrackedState(false);
+  const [rspAgcWhy,  setRspAgcWhy]  = useTrackedState('');
   const drawRspAgc = (panel: boolean) => {
     const rd = rspAgcWatch.current.read();
     const b = meterBus.current;
@@ -7141,9 +7143,9 @@ export default function SDRScreen({ route, navigation }: Props) {
    *   a retune. Held here rather than in RadioCaps because it is LIVE STATE, not a property of
    *   the hardware. Feeds every gain control in the panel — the dongle's slider as well as the
    *   HackRF's two stages, because a client that offers gain the server clamps is lying. */
-  const [hwGainCap,  setHwGainCap]  = useState(-1);
+  const [hwGainCap,  setHwGainCap]  = useTrackedState(-1);
   /** Modes and decoders the owner has switched off on this receiver — hwinfo.blocked. */
-  const [blockedModes, setBlockedModes] = useState<Set<string>>(new Set());
+  const [blockedModes, setBlockedModes] = useTrackedState<Set<string>>(new Set());
   const dabOnlyHere = dabOnlyFrom(hwDabOnly !== null, hwDabOnly === true, blockedModes, adminOk);   // ★★ V12 DAB only (see hwDabOnly)
   /* ★★ V12 THE ONLY MODE (see onlyRefuses) — the server's word, else an older server's blocked modes among the whole-radio
    *  modes it offers (DAB counted as offered: an unknown never makes another mode look like the only one). */
@@ -7177,7 +7179,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    * ★★ Dismissed by the user OR by the gain coming up — never on a timer, because the thing it
    *   explains is still on screen. A note that fades while the flat waterfall remains has told
    *   nobody anything. */
-  const [showGainMinWarning, setShowGainMinWarning] = useState(false);
+  const [showGainMinWarning, setShowGainMinWarning] = useTrackedState(false);
   /** Once per connection. A radio legitimately parked at minimum must not re-announce itself. */
   const gainMinShownRef = useRef(false);
   /* ★★★ WHAT "MINIMUM" MEANS PER RADIO, and only where the gain is actually MANUAL — a radio whose
@@ -7231,14 +7233,14 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [gainIsAtMinimum]);
   /* ★ Airspy R2 / Mini stages — mirrored from the radio's own caps (hwinfo) so the panel shows what
    *  the RADIO has, not what we last sent. See LocalHardwarePanel's isAsp block. */
-  const [aspCurve,    setAspCurve]    = useState<'linearity' | 'sensitivity'>('linearity');
-  const [aspLna,      setAspLna]      = useState(0);
-  const [aspMixer,    setAspMixer]    = useState(0);
-  const [aspVga,      setAspVga]      = useState(0);
-  const [aspLnaAgc,   setAspLnaAgc]   = useState(false);
-  const [aspMixerAgc, setAspMixerAgc] = useState(false);
-  const [aspBiasT,    setAspBiasT]    = useState(false);
-  const [aspPacking,  setAspPacking]  = useState(false);
+  const [aspCurve,    setAspCurve]    = useTrackedState<'linearity' | 'sensitivity'>('linearity');
+  const [aspLna,      setAspLna]      = useTrackedState(0);
+  const [aspMixer,    setAspMixer]    = useTrackedState(0);
+  const [aspVga,      setAspVga]      = useTrackedState(0);
+  const [aspLnaAgc,   setAspLnaAgc]   = useTrackedState(false);
+  const [aspMixerAgc, setAspMixerAgc] = useTrackedState(false);
+  const [aspBiasT,    setAspBiasT]    = useTrackedState(false);
+  const [aspPacking,  setAspPacking]  = useTrackedState(false);
   /* ★★★ STATE THE REMEMBERED GAIN MODE ONCE THE RADIO HAS OWNED UP TO BEING AN AIRSPY.
    *
    *  `radioCaps.driver` is the radio describing itself, and the same hwinfo carries `gainMode` —
@@ -7265,26 +7267,26 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (want !== 2) setAspCurve(want === 0 ? 'sensitivity' : 'linearity');
     aspSend({ mode: want });
   }, [isLocal, route.params.localHost, radioCaps, aspSend]);
-  const [hrfAmp,     setHrfAmp]     = useState(false);
-  const [hrfLna,     setHrfLna]     = useState(0);
-  const [hrfVga,     setHrfVga]     = useState(0);
-  const [hrfBiasT,   setHrfBiasT]   = useState(false);
-  const [ahfAgc,     setAhfAgc]     = useState(true);
-  const [ahfAgcHigh, setAhfAgcHigh] = useState(false);
-  const [ahfAtt,     setAhfAtt]     = useState(0);
-  const [ahfLna,     setAhfLna]     = useState(false);
+  const [hrfAmp,     setHrfAmp]     = useTrackedState(false);
+  const [hrfLna,     setHrfLna]     = useTrackedState(0);
+  const [hrfVga,     setHrfVga]     = useTrackedState(0);
+  const [hrfBiasT,   setHrfBiasT]   = useTrackedState(false);
+  const [ahfAgc,     setAhfAgc]     = useTrackedState(true);
+  const [ahfAgcHigh, setAhfAgcHigh] = useTrackedState(false);
+  const [ahfAtt,     setAhfAtt]     = useTrackedState(0);
+  const [ahfLna,     setAhfLna]     = useTrackedState(false);
   // ★ The idle saver reads TOUCHES, and an open analyser produces none — see the exemption
   // in the saver's tick. A ref because that tick closes over its creation-time scope.
   const advRdsOpenRef = useRef(false);
   useEffect(() => { advRdsOpenRef.current = advRdsOpen; }, [advRdsOpen]);
-  const [decoderText,    setDecoderTextNow]   = useState('');
+  const [decoderText,    setDecoderTextNow]   = useTrackedState('');
   /* ★★★ b104 PAGE: one row per page (paging.ts pageRowsAdd — the web's pagingRowAdd): the line and when it arrived. The
    *  text (decoderText) is unchanged and still what copying reads; a cleared text (CLR, open, close) clears the rows. */
-  const [pageRows, setPageRows] = useState<PageRow[]>([]);
+  const [pageRows, setPageRows] = useTrackedState<PageRow[]>([]);
   useEffect(() => { if (!decoderText) setPageRows([]); }, [decoderText]);
-  const [decoderStatus,  setDecoderStatusNow] = useState('listening…');
+  const [decoderStatus,  setDecoderStatusNow] = useTrackedState('listening…');
   // ★★★ b101 the server's clean-up status (decoder_note) for the strip under the WEFAX picture; null = none
-  const [decCleanup, setDecCleanup] = useState<CleanupStatus | null>(null);
+  const [decCleanup, setDecCleanup] = useTrackedState<CleanupStatus | null>(null);
   /* ★★ DECODER OUTPUT IS BATCHED, ~4 RENDERS A SECOND AT MOST (audit 2026-10-03). Every text chunk
    *   (and every CW status — its WPM changed in the tenths on each message) was a setState on THIS
    *   screen, i.e. a render of the whole receiver per chunk while a decoder ran. Chunks now gather in
@@ -7319,7 +7321,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   if (!navtexAsmRef.current) navtexAsmRef.current = new NavtexAssembler();
   /** ★ A VibeServer's per-message FEC count (0x07) lands after the text batch may already have drawn — one render
    *  per finished message puts "2 repaired · 1 lost" in the title (2026-10-05). */
-  const [, setNavtexFecSeq] = useState(0);
+  const [, setNavtexFecSeq] = useTrackedState(0);
   /** Decoder text arriving from a decoder: append (or, for `replace`, supersede the buffer) on the next flush. */
   const queueDecoderText = useCallback((add: string, replace = false) => {
     if (!replace && activeDecRef.current === 'navtex') navtexAsmRef.current?.push(add, Date.now());
@@ -7332,7 +7334,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const tuneHintText = useRef('');
   /** ★★ b101 RTTY's tone line ("Searching for tones…" / "Tones 147.343 / 147.258 kHz · 85 Hz shift · 50 Bd") — pinned at
    *  the top of the RTTY text area (DecoderPanel toneLine), never the header. '' = none (an older server sends no 0x09). */
-  const [rttyToneLine, setRttyToneLine] = useState('');
+  const [rttyToneLine, setRttyToneLine] = useTrackedState('');
   const decStateText = useRef('');
   const queueDecoderStatus = useCallback((st: string) => {
     decStatusPending.current = st;
@@ -7370,15 +7372,15 @@ export default function SDRScreen({ route, navigation }: Props) {
     setDecoderStatusNow(v);
   }, []);
   useEffect(() => () => { if (decFlushTimer.current) { clearTimeout(decFlushTimer.current); decFlushTimer.current = null; } }, []);
-  const [decoding,       setDecoding]       = useState(false);
-  const [rootH,          setRootH]          = useState(0);   // measured root height
+  const [decoding,       setDecoding]       = useTrackedState(false);
+  const [rootH,          setRootH]          = useTrackedState(0);   // measured root height
   /* ★★ pillBottom is DERIVED, never stored (2026-10-06). It was state written from the pill's
    *  onLayout as `rootH - y`, with `rootH` read from the closure of whichever render last set the
    *  callback. When the window grows, the root and the pill re-lay out in the same pass and the
    *  pill's handler could subtract its NEW top from the OLD root height — a pillBottom far too low,
    *  and the VTS bar (anchored at pillBottom + 8) drawn behind the controls: "missing". Keep the
    *  two measurements separate and combine them here, so whichever lands last, the sum is right. */
-  const [pillY,          setPillY]          = useState<number | null>(null); // pill's top, root coords
+  const [pillY,          setPillY]          = useTrackedState<number | null>(null); // pill's top, root coords
   const pillBottom = pillY == null ? 200 : (rootH > 0 ? rootH : screenH) - pillY;
 
   // Real decoders — UberSDR server audio extensions over /ws/dxcluster,
@@ -7398,40 +7400,40 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  view and the width are remembered; changing either while CW runs is a re-attach (a different decoder on the server).
    *  The list (at most once a second) and the spots go to the decoder box's CW view (CwView); the primary signal's text
    *  is the ordinary decoder text. */
-  const [cwSkim, setCwSkim] = useState(false);
-  const [cwWidth, setCwWidth] = useState<number>(CW_DEFAULT_WIDTH);
-  const [cwList, setCwList] = useState<CwList | null>(null);
-  const [cwSpots, setCwSpots] = useState<CwSpot[]>([]);
+  const [cwSkim, setCwSkim] = useTrackedState(false);
+  const [cwWidth, setCwWidth] = useTrackedState<number>(CW_DEFAULT_WIDTH);
+  const [cwList, setCwList] = useTrackedState<CwList | null>(null);
+  const [cwSpots, setCwSpots] = useTrackedState<CwSpot[]>([]);
   /* ★★ V12 PSK31/63 (docs/v12/PSK.md) — CW's two views on the same list (cwList / cwSpots carry PSK's while it runs): ONE
    *  SIGNAL ('psk', the signal nearest the passband's middle) or SKIMMER ('pskskim' over `pskWidth` Hz). Remembered. */
-  const [pskSkim, setPskSkim] = useState(false);
-  const [pskWidth, setPskWidth] = useState<number>(PSK_DEFAULT_WIDTH);
+  const [pskSkim, setPskSkim] = useTrackedState(false);
+  const [pskWidth, setPskWidth] = useTrackedState<number>(PSK_DEFAULT_WIDTH);
   /* ★★ V12 THE RTTY SKIMMER (docs/v12/RTTY-SKIMMER.md) — the RTTY key's VIEW: ONE SIGNAL (the RTTY decoder as always) or
    *  SKIMMER ('rttyskim' over `rttyWidth` Hz, 24/48/96 as CW's). The list rides cwList / cwSpots like PSK's; `rttyHist`
    *  joins each signal's 160-character windows into the whole of what it sent, for its card. Remembered. */
-  const [rttySkim, setRttySkim] = useState(false);
-  const [rttyWidth, setRttyWidth] = useState<number>(CW_DEFAULT_WIDTH);
-  const [rttyHist, setRttyHist] = useState<Record<number, string>>({});
+  const [rttySkim, setRttySkim] = useTrackedState(false);
+  const [rttyWidth, setRttyWidth] = useTrackedState<number>(CW_DEFAULT_WIDTH);
+  const [rttyHist, setRttyHist] = useTrackedState<Record<number, string>>({});
   const rttyHistRef = useRef<Record<number, string>>({});
   /* ★★ V12 JTTY (docs/v12/JTTY.md) — one row per station and the spots (JttyView). */
-  const [jttyList, setJttyList] = useState<JttySignal[]>([]);
-  const [jttySpots, setJttySpots] = useState<JttySpot[]>([]);
-  const [ncdxfReport, setNcdxfReport] = useState<NcdxfReport | null>(null);   // ★ V12 NCDXF beacons: the grid
+  const [jttyList, setJttyList] = useTrackedState<JttySignal[]>([]);
+  const [jttySpots, setJttySpots] = useTrackedState<JttySpot[]>([]);
+  const [ncdxfReport, setNcdxfReport] = useTrackedState<NcdxfReport | null>(null);   // ★ V12 NCDXF beacons: the grid
   /* ★★ V12 VOR / ILS: the reading for the box's compass card / ILS needle, and the FIX line where this radial crosses another
    *  station's heard this session (navaids.ts navFixLine — the web's renderNavCard, one copy). vorHeard lives for the app run. */
-  const [vorReading, setVorReading] = useState<{ s: VorStatus | null; fix: string }>({ s: null, fix: '' });
+  const [vorReading, setVorReading] = useTrackedState<{ s: VorStatus | null; fix: string }>({ s: null, fix: '' });
   const vorHeardRef = useRef<VorHeard>(new Map());
   /** ★★ V12 NCDXF FOLLOW (services/ncdxf.ts): one beacon up the bands on this listener's OWN dial — never a shared one. */
-  const [ncdxfFollow, setNcdxfFollow] = useState<{ on: boolean; beacon: number }>({ on: false, beacon: -1 });
+  const [ncdxfFollow, setNcdxfFollow] = useTrackedState<{ on: boolean; beacon: number }>({ on: false, beacon: -1 });
   const ncdxfFollowPut = useRef(0);       // the frequency FOLLOW last tuned (a hand tune elsewhere stops it)
   const ncdxfClockOff = useRef(0);        // server UTC − this clock (the report's `now`), as the tracker keeps time
   /* ★★ V12 balloons — the payloads, the SSDV pictures so far (as data URIs, ≤ 3, the newest drawn last) and the pins. */
-  const [balloonReport, setBalloonReport] = useState<BalloonReport | null>(null);
-  const [balloonSeen, setBalloonSeen] = useState<BalloonPayload[]>([]);   // ★ every payload since the box opened (balloonMerge)
-  const [balloonPics, setBalloonPics] = useState<BalloonPic[]>([]);
-  const [balloonSettings, setBalloonSettings] = useState<BalloonSettings>({ ...BALLOON_AUTO });
+  const [balloonReport, setBalloonReport] = useTrackedState<BalloonReport | null>(null);
+  const [balloonSeen, setBalloonSeen] = useTrackedState<BalloonPayload[]>([]);   // ★ every payload since the box opened (balloonMerge)
+  const [balloonPics, setBalloonPics] = useTrackedState<BalloonPic[]>([]);
+  const [balloonSettings, setBalloonSettings] = useTrackedState<BalloonSettings>({ ...BALLOON_AUTO });
   const balloonSetRef = useRef<BalloonSettings>({ ...BALLOON_AUTO });
-  const [tonesSettings, setTonesSettings] = useState<TonesOptions>({ ...TONES_DEFAULTS });   // ★ V12 DTMF + 5-tone (this session)
+  const [tonesSettings, setTonesSettings] = useTrackedState<TonesOptions>({ ...TONES_DEFAULTS });   // ★ V12 DTMF + 5-tone (this session)
   const tonesSetRef = useRef<TonesOptions>({ ...TONES_DEFAULTS });
   const balloonPictureIn = useCallback((p: BalloonPicture) => {
     const pic: BalloonPic = { key: p.key, uri: 'data:image/jpeg;base64,' + bytesToBase64(p.jpeg), w: p.w, h: p.h,
@@ -7439,25 +7441,25 @@ export default function SDRScreen({ route, navigation }: Props) {
     setBalloonPics((prev) => [...prev.filter((x) => x.key !== p.key), pic].slice(-3));
   }, []);
   /* ★★ V12 DSC (docs/v12/DSC.md) — the calls, newest first (DscView). */
-  const [dscCalls, setDscCalls] = useState<DscCall[]>([]);
+  const [dscCalls, setDscCalls] = useTrackedState<DscCall[]>([]);
   /* ★★ V12 APRS (docs/v12/AIS-APRS.md) — the web's APRS box (main.ts renderAprs): the server's own packet decoder on THIS
    *  listener's audio, VHF 1200 Bd (NFM on the region's channel) or HF 300 Bd (USB). The station list (every 2 s), the
    *  packets as they come (the track grown from each), MAP = the stations on the track layer. The baud is remembered. */
-  const [aprsBaud, setAprsBaud] = useState<AprsBaud>(1200);
+  const [aprsBaud, setAprsBaud] = useTrackedState<AprsBaud>(1200);
   const aprsBaudRef = useRef<AprsBaud>(1200);
   useEffect(() => { AsyncStorage.getItem('lsv_aprs_baud').then((v) => { const b = aprsBaudOf(v); aprsBaudRef.current = b; setAprsBaud(b); }).catch(() => {}); }, []);
   /* ★★ V12 PACKET (src/services/packet.ts, the web's packetSegRender): the choice (AUTO where 9600 runs), FX.25 / IL2P, the
    *  frame log. `aprsBaud` follows it (300 for HF, else 1200) for everything that only knew the two. */
-  const [packetCaps, setPacketCaps] = useState<PacketCaps>(parsePacketCaps({}));
+  const [packetCaps, setPacketCaps] = useTrackedState<PacketCaps>(parsePacketCaps({}));
   const packetCapsRef = useRef<PacketCaps>(parsePacketCaps({}));
-  const [packetMode, setPacketMode] = useState<PacketMode>('1200');
+  const [packetMode, setPacketMode] = useTrackedState<PacketMode>('1200');
   const packetModeRef = useRef<PacketMode>('1200');
   const satPacketRef = useRef<PacketMode | null>(null);   // ★★ beta92 a satellite pick's baud — never the listener's (satFollow)
   const packetStored = useRef<string | null>(null);
-  const [pktFec, setPktFec] = useState<{ fx25: boolean; il2p: boolean }>({ fx25: true, il2p: true });
+  const [pktFec, setPktFec] = useTrackedState<{ fx25: boolean; il2p: boolean }>({ fx25: true, il2p: true });
   const pktFecRef = useRef({ fx25: true, il2p: true });
-  const [aprsFrames, setAprsFrames] = useState<{ f: PacketFrame; t: number }[]>([]);
-  const [aprsStatusExtra, setAprsStatusExtra] = useState('');
+  const [aprsFrames, setAprsFrames] = useTrackedState<{ f: PacketFrame; t: number }[]>([]);
+  const [aprsStatusExtra, setAprsStatusExtra] = useTrackedState('');
   useEffect(() => {
     AsyncStorage.getItem('lsv_packet_mode').then((v) => { packetStored.current = v; }).catch(() => {});
     AsyncStorage.getItem('lsv_packet_fec').then((v) => { if (v && v.length === 2) { const f = { fx25: v[0] !== '0', il2p: v[1] !== '0' }; pktFecRef.current = f; setPktFec(f); } }).catch(() => {});
@@ -7468,9 +7470,9 @@ export default function SDRScreen({ route, navigation }: Props) {
     packetModeRef.current = m; setPacketMode(m);
     const b: AprsBaud = m === '300' ? 300 : 1200; aprsBaudRef.current = b; setAprsBaud(b);
   }, []);
-  const [aprsList, setAprsList] = useState<AprsList | null>(null);
+  const [aprsList, setAprsList] = useTrackedState<AprsList | null>(null);
   const aprsListRef = useRef<AprsList | null>(null);
-  const [aprsLog, setAprsLog] = useState<{ t: number; line: string }[]>([]);
+  const [aprsLog, setAprsLog] = useTrackedState<{ t: number; line: string }[]>([]);
   const aprsTrails = useRef(new Map<string, [number, number][]>());
   const aprsReset = useCallback(() => {
     aprsListRef.current = null; setAprsList(null); setAprsLog([]); aprsTrails.current.clear(); setAprsFrames([]); setAprsStatusExtra('');
@@ -7490,7 +7492,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *    single-radio server — which is why this was invisible everywhere except behind a door.
    * ★ Kiwi still starts null: its decoders run in an on-device sidecar whose port arrives later.
    */
-  const [decoderBase, setDecoderBase] = useState<string | null>(isKiwi ? null : connectBase);
+  const [decoderBase, setDecoderBase] = useTrackedState<string | null>(isKiwi ? null : connectBase);
   // ★ And FOLLOW the radio: switching receivers behind a door must move the decoders with it,
   //   or they keep listening to the one you left.
   useEffect(() => {
@@ -7739,7 +7741,7 @@ export default function SDRScreen({ route, navigation }: Props) {
 
   // Selected decoder mode — persists across stop/start (skin _mode vs _on)
   const [selDecoder, setSelDecoder] =
-    useState<'rtty'|'navtex'|'wefax'|'sstv'|'morse'|'whisper'|'time'|'transcribe'|'cw'|'psk'|'jtty'|'ncdxf'|'balloon'|'tones'|'vor'|'sarsat'|'dsc'|'sitora'|'same'|'selcal'|'ale'|'mfsk'|'hell'|'paging'|'aprs'|'hfdl'|null>(null);
+    useTrackedState<'rtty'|'navtex'|'wefax'|'sstv'|'morse'|'whisper'|'time'|'transcribe'|'cw'|'psk'|'jtty'|'ncdxf'|'balloon'|'tones'|'vor'|'sarsat'|'dsc'|'sitora'|'same'|'selcal'|'ale'|'mfsk'|'hell'|'paging'|'aprs'|'hfdl'|null>(null);
 
   // Digital/CW spots — share the dxcluster WS; mutually exclusive with decoders.
   // Spots are BUFFERED in a ref and flushed to state on a 400ms tick: the
@@ -7747,8 +7749,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   // burst) and a setState per spot re-renders the entire screen tree — that's
   // what stuttered the waterfall. The skin never had this because DOM rows
   // append incrementally.
-  const [spotsKind, setSpotsKind] = useState<SpotsKind | null>(null);
-  const [spots,     setSpots]     = useState<SpotRow[]>([]);
+  const [spotsKind, setSpotsKind] = useTrackedState<SpotsKind | null>(null);
+  const [spots,     setSpots]     = useTrackedState<SpotRow[]>([]);
   const spotsKindRef  = useRef<SpotsKind | null>(null);
   const spotBufRef    = useRef<SpotRow[]>([]);
   const spotTimerRef  = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -7756,11 +7758,11 @@ export default function SDRScreen({ route, navigation }: Props) {
   // Kiwi: server gps=(lat,lon) via onReceiverLoc. Local hardware: the phone's GPS
   // (same permission as instance-list distance sorting); null until resolved.
   const recvLocRef = useRef<{ lat: number; lon: number } | null>(null);
-  const [recvLoc, setRecvLoc] = useState<{ lat: number; lon: number } | null>(null);
+  const [recvLoc, setRecvLoc] = useTrackedState<{ lat: number; lon: number } | null>(null);
   /** ★ V12: a VibeServer's own position from /location (lat/lon or its locator) — names NAVTEX stations, and it is THE
    *  receiver for the maps and spot distances (receiverPlace.ts: the server first, then this phone's place).
    *  undefined = not answered yet, null = answered with none (only then is this phone asked). */
-  const [serverPos, setServerPos] = useState<LatLon | null | undefined>(undefined);
+  const [serverPos, setServerPos] = useTrackedState<LatLon | null | undefined>(undefined);
   const serverPosRef = useRef<LatLon | null | undefined>(undefined);
   serverPosRef.current = serverPos;
   /** For callbacks and timers: read at the moment, so a Kiwi gps / picked town set a tick ago counts. */
@@ -7777,7 +7779,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   /* ★★ beta94 LOCAL HARDWARE's POSITION (Stuart 11-25: "in local hardware mode the location goes nowhere anyway"): a town
    *  or locator the user ENTERED (kept on this phone — their choice wins), else the phone's location. The same one feeds
    *  the spot distances, the maps and THIS app's satellite engine (setSatObserver, grid-square centre) — never a server. */
-  const [localPlace, setLocalPlace] = useState<LocalPlace | null>(null);
+  const [localPlace, setLocalPlace] = useTrackedState<LocalPlace | null>(null);
   const satCapRefresh = useCallback(() => {
     if (!satOwnHere) return;   // ★ loopback only: this phone's own engine (no Worker, no remote server asked)
     fetchOccupancy(connectBase.replace(/\/+$/, '')).then(o => { if (!destroyed.current && o?.sat) setSatCap(o.sat); }).catch(() => {});
@@ -7821,7 +7823,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     })().catch(() => {});
     return () => { cancelled = true; };
   }, [satCap?.need, satCap?.place]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const [satPlaceBusy, setSatPlaceBusy] = useState(false);
+  const [satPlaceBusy, setSatPlaceBusy] = useTrackedState(false);
   /** ENABLE LOCATION: the OS permission, then the phone's location (an entered one is dropped — this is the user's choice now). */
   const satPlaceEnable = useCallback(async () => {
     markInteract();
@@ -7898,7 +7900,7 @@ export default function SDRScreen({ route, navigation }: Props) {
 
   /** Time-signal station: 'auto' picks from the tuned frequency (see timeStationFor). */
   //  ★★★ AUTO unless a station was picked by hand THIS session (decoderSession.ts) — never stored.
-  const [timeStationPref, setTimeStationPref] = useState<string>(() => sessionChoice('time.station', 'auto'));
+  const [timeStationPref, setTimeStationPref] = useTrackedState<string>(() => sessionChoice('time.station', 'auto'));
   /** What the running TIME decoder was actually attached AS, so a retune can notice a change. */
   const timeStationRef = useRef<string>('');
 
@@ -7906,15 +7908,15 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  language when it is another one. Client-side, so every backend has it (OWRX included); UberSDR's STT key is the
    *  server's whisper and is untouched. Offered only where the device can run it (transcribeCaps) — iOS 26+, Android
    *  12+ with an on-device recogniser (12: choose the language, no AUTO/GET). Language: 'auto' (detect) or a locale id; target: a language code, '' = off. */
-  const [txCaps, setTxCaps] = useState<TranscribeCaps | null>(null);
-  const [txLang, setTxLang] = useState('auto');
-  const [txTo,   setTxTo]   = useState<string | null>(null);     // null = not loaded yet → the phone's language
+  const [txCaps, setTxCaps] = useTrackedState<TranscribeCaps | null>(null);
+  const [txLang, setTxLang] = useTrackedState('auto');
+  const [txTo,   setTxTo]   = useTrackedState<string | null>(null);     // null = not loaded yet → the phone's language
   /** ★ AUTO's PREFERRED languages, in the user's order (codes) — the numbered ★ in the LANGUAGE list (2026-10-17).
    *  ★★ At most 4, and on iOS each KEEPS its speech model on the device (one of Apple's 5 places; the phone's
    *  language has the fifth) — see the keep effect below. */
-  const [txPref, setTxPref] = useState<string[]>([]);
+  const [txPref, setTxPref] = useTrackedState<string[]>([]);
   const txPrefRef = useRef<string[]>([]); txPrefRef.current = txPref;
-  const [txPrefLoaded, setTxPrefLoaded] = useState(false);
+  const [txPrefLoaded, setTxPrefLoaded] = useTrackedState(false);
   useEffect(() => {
     let dead = false;
     transcribeCaps().then(c => { if (!dead) setTxCaps(c); });
@@ -7969,11 +7971,11 @@ export default function SDRScreen({ route, navigation }: Props) {
   const txStateRef = useRef('');
   /** ★ The language it is hearing ("Mandarin", "Russian") — on the status row in front of every partial and on the
    *  AUTO key, so a detection is always visible, not just for the moment its status line is up (Stuart, 10-15). */
-  const [txHeard, setTxHeard] = useState('');
+  const [txHeard, setTxHeard] = useTrackedState('');
   /** The box's DOWNLOAD offer: the language EiBi says this station is in, when it is not on the phone. */
-  const [txOffer, setTxOffer] = useState<{ code: string; station: string } | null>(null);
+  const [txOffer, setTxOffer] = useTrackedState<{ code: string; station: string } | null>(null);
   /** DOWNLOAD… row: the locale being fetched, and what the last fetch said. */
-  const [txDl, setTxDl] = useState<{ id: string; note: string }>({ id: '', note: '' });
+  const [txDl, setTxDl] = useTrackedState<{ id: string; note: string }>({ id: '', note: '' });
   const txHeardRef = useRef(''); txHeardRef.current = txHeard;
   /** ★ SSB AUTO-TUNE's correction (dial Hz, 0 = none) — a quiet note after the engine's status line, only while it
    *  is applied: "auto-tuned −60 Hz". It moves the RECOGNISER's copy only; what is heard is never touched. */
@@ -8038,7 +8040,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *    native side adds the phone's languages and the rest installed, and drops anything not on the device. */
   const txCapsRef = useRef<TranscribeCaps | null>(null); txCapsRef.current = txCaps;
   /** Android 13: the one language AUTO listens in, and why (set when AUTO starts; see txHintsFor). */
-  const [txLikely, setTxLikely] = useState<{ code: string; why: LikelyWhy } | null>(null);
+  const [txLikely, setTxLikely] = useTrackedState<{ code: string; why: LikelyWhy } | null>(null);
   const txHintsFor = useCallback(async (freq: number): Promise<{ langs: string[]; label: string; eibi: string[]; station: string }> => {
     const caps = txCapsRef.current;
     const supported = (c: string) => !!pickLocale(caps, c) || (c === 'zh' && !!pickLocale(caps, 'cmn'));
@@ -8642,7 +8644,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [onSpotsToggle]);
 
   // RTTY settings — applying requires a re-attach (server reads params at attach)
-  const [rttySettings, setRttySettings] = useState<RttySettings>(() => ({ ...sessionChoice<RttySettings>('rtty', RTTY_PRESETS.auto) }));
+  const [rttySettings, setRttySettings] = useTrackedState<RttySettings>(() => ({ ...sessionChoice<RttySettings>('rtty', RTTY_PRESETS.auto) }));
   const rttySettingsRef = useRef(rttySettings);
   useEffect(() => { rttySettingsRef.current = rttySettings; }, [rttySettings]);
   /**
@@ -8674,7 +8676,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, []);
 
   // Morse quality — client-side filter in DecoderClient, no re-attach needed
-  const [morseQuality, setMorseQuality] = useState<MorseQuality>('all');
+  const [morseQuality, setMorseQuality] = useTrackedState<MorseQuality>('all');
   const onMorseQuality = useCallback((q: MorseQuality) => {
     setMorseQuality(q);
     if (decoderClient.current) decoderClient.current.morseQuality = q;
@@ -8871,7 +8873,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [openDecoder]);
 
   // WEFAX LPM — same re-attach rule
-  const [wefaxLpm, setWefaxLpm] = useState(120);
+  const [wefaxLpm, setWefaxLpm] = useTrackedState(120);
   // ★ Same reasoning as the RTTY preset: 60/120/240 LPM decode different services, and the wrong
   //   one draws a skewed picture rather than nothing — which is subtler and just as unusable.
   useEffect(() => {
@@ -11568,19 +11570,19 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** ★ Forces a redraw so the userTuneSeq REF reaches LocalAudioPlayer as a prop. A restore
    *  happens on a quiet reconnect where nothing else redraws, so without this the bump is
    *  invisible to the component that needs it. See onRestoredTune. */
-  const [tuneAssertNonce, setTuneAssertNonce] = useState(0);
+  const [tuneAssertNonce, setTuneAssertNonce] = useTrackedState(0);
   /**
    * ★★★ THE SAME FACT, AS STATE, BECAUSE THE AUDIO SOCKET NEEDS IT AS A PROP. The ref decides at
    *  connect time; this is what stops `LocalAudioPlayer` asserting a tune the moment it opens —
    *  which was the OTHER way a frequency escaped this app and the one that actually moved Stuart's
    *  dial (2026-08-23). Suppressing the saved tune alone left the hijack in place.
    */
-  const [sharedDialNow, setSharedDialNow] = useState(false);
+  const [sharedDialNow, setSharedDialNow] = useTrackedState(false);
   /** ★ May this connection assert its remembered tune at the server? Only when we have POSITIVELY
    *  established the dial is ours alone — never on "unknown". Kept separate from `sharedDialNow`,
    *  which describes the room and drives the dial chat: conflating "it is shared" with "we could
    *  not find out" would put the chat strip in front of people on a private receiver. */
-  const [assertTuneOk, setAssertTuneOk] = useState(false);
+  const [assertTuneOk, setAssertTuneOk] = useTrackedState(false);
   // One-shot: a deep-link initial tune is applied on the first connect only.
   const deepLinkTuneApplied = useRef(false);
   // Start the session countdown once we're actually connected.
@@ -11720,14 +11722,14 @@ export default function SDRScreen({ route, navigation }: Props) {
   // directly (the instance password gets around per-IP limits); submitting
   // replaces the screen with a fresh session carrying the password on every
   // WS URL (audio, spectrum, dxcluster).
-  const [pwPrompt, setPwPrompt] = useState(false);
+  const [pwPrompt, setPwPrompt] = useTrackedState(false);
 
   // Audio engine start is GATED on the restore (ms-fast): the engine used to
   // start with the default 14.074/USB in the audio-WS URL and the corrective
   // restore tune could lose the race against the WS handshake — server stayed
   // on 20m FT8/USB while the UI showed the restored station (sounded like
   // "broken AM"), and zoom anchored on the stale server frequency.
-  const [tuneLoaded, setTuneLoaded] = useState(false);
+  const [tuneLoaded, setTuneLoaded] = useTrackedState(false);
 
   // Initial-connect timeout: if the link never comes up (e.g. a wedged local
   // shim, dead host, or USB not ready) there's no error event to surface an
@@ -12220,7 +12222,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   /* ★★ V12 2026-10-30 "SPEED UP WHILE TUNING" (GitHub #57 — the interaction boost raced the waterfall just as a phone user
    *  zoomed toward a signal spotted on MINIMUM). Default ON (the behaviour as it was); OFF = the rows stay at the chosen
    *  speed through a tune or zoom (wfClock.ts boostRowRate). Per device, every radio. */
-  const [wfBoost, setWfBoost] = useState(true);
+  const [wfBoost, setWfBoost] = useTrackedState(true);
   const onWfBoost = useCallback((v: boolean) => {
     setWfBoost(v);
     AsyncStorage.setItem('lsv_wf_boost', v ? '1' : '0').catch(() => {});
@@ -12231,7 +12233,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   /* ★★★ 12-17 TEMPORARY A/B: THE NATIVE GPU RENDERER (docs/v12/NATIVE-GPU-RENDERER.md, stage 1 — Stuart: "metal first purely
    *  because we can see if it makes a difference"). iOS / iPad / Mac only; default Classic. Goes when the GPU path is the
    *  only one. Switching remounts the waterfall (its engine is made for one or the other). */
-  const [gpuRenderer, setGpuRenderer] = useState(false);
+  const [gpuRenderer, setGpuRenderer] = useTrackedState(false);
   const onGpuRenderer = useCallback((v: boolean) => {
     setGpuRenderer(v);
     AsyncStorage.setItem('lsv_gpu_renderer', v ? '1' : '0').catch(() => {});
@@ -12245,7 +12247,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, []);
 
   // ── Drum sensitivity (NORMAL / PRECISE) ──────────────────────────────────
-  const [drumMode, setDrumMode] = useState<'normal'|'precise'>('normal');
+  const [drumMode, setDrumMode] = useTrackedState<'normal'|'precise'>('normal');
   const drumModeRef = useRef<'normal'|'precise'>('normal');
   useEffect(() => {
     AsyncStorage.getItem('lsv_drum_sens').then((v: string | null) => {
@@ -12260,7 +12262,7 @@ export default function SDRScreen({ route, navigation }: Props) {
 
   // ✦ HAPTICS toggle — was UI-only (props never passed from here, and the
   // drums ticked unconditionally). Module-level switch in DrumWheel.
-  const [hapticsEnabled, setHapticsEnabled] = useState(true);
+  const [hapticsEnabled, setHapticsEnabled] = useTrackedState(true);
   useEffect(() => {
     AsyncStorage.getItem('lsv_haptics').then((v: string | null) => {
       if (v === '0') { setHapticsEnabled(false); setDrumHaptics(false); }
@@ -12275,7 +12277,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   // Whether this device has a haptic motor at all — hide the HAPTICS toggle if
   // not (it's a dead button otherwise). iPads have no Taptic Engine; on Android
   // we ask the native Vibrator (some tablets genuinely have no motor).
-  const [hapticsHardware, setHapticsHardware] = useState(true);
+  const [hapticsHardware, setHapticsHardware] = useTrackedState(true);
   useEffect(() => {
     if (Platform.OS === 'ios') {
       setHapticsHardware(!isTablet);   // no iPad has a Taptic Engine
@@ -12652,8 +12654,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   // Per-control drum-or-keys. TWO independent settings, not one global switch —
   // "VFO keys + zoom drum" is a real combination somebody will want, and the
   // drums stay the default.
-  const [vfoKeys, setVfoKeys]   = useState(false);
-  const [zoomKeys, setZoomKeys] = useState(false);
+  const [vfoKeys, setVfoKeys]   = useTrackedState(false);
+  const [zoomKeys, setZoomKeys] = useTrackedState(false);
   useEffect(() => {
     AsyncStorage.getItem('lsv_vfo_keys').then((v: string | null) => {
       if (v === '1') setVfoKeys(true);
@@ -12687,7 +12689,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [zoomAnchorHz, markMove]);
 
   // Toggle: SET DEFAULT when this instance isn't the default, CLEAR when it is
-  const [isDefault, setIsDefault] = useState(false);
+  const [isDefault, setIsDefault] = useTrackedState(false);
   useEffect(() => {
     getDefaultInstance()
       .then((d) => setIsDefault(!!d && d.url === baseUrl))
@@ -12716,7 +12718,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   // mid-session lands in the picker's favourites without hunting for it again.
   // Network receivers only (local USB / RTL-TCP / SpyServer wrap localhost and
   // favourite via the picker, so isLocal instances don't get the button).
-  const [isFavourite, setIsFavourite] = useState(false);
+  const [isFavourite, setIsFavourite] = useTrackedState(false);
   useEffect(() => {
     getFavourites()
       .then((favs) => setIsFavourite(favs.some((f) => f.url === baseUrl)))
@@ -13412,7 +13414,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  radio is tuned to the band the user STOPPED on, once, after dabStepper's settle — a run of presses had been a tune
    *  (and a restart of every mode's decoder on the band) per press. ★ WRAPS, as DAB does in the app (it was clamped,
    *  with "the lowest band" said at an end; the web and the server keep the clamp). */
-  const [spotsHopIdx, setSpotsHopIdx] = useState(-1);
+  const [spotsHopIdx, setSpotsHopIdx] = useTrackedState(-1);
   const spotsHopIdxRef = useRef(-1);
   const spotsStepper = useRef<{ n: number; s: DabBlockStepper } | null>(null);
   const spotsStepperFor = (n: number): DabBlockStepper => {
@@ -13951,7 +13953,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   // own longitude only: from the directory (serverLongitude) or the server's
   // status page (recvLon via onReceiverLon — OWRX/UberSDR /status.json,
   // KiwiSDR /status). NOT the device location.
-  const [recvLon, setRecvLon] = useState<number | null>(null);
+  const [recvLon, setRecvLon] = useTrackedState<number | null>(null);
   // (serverPos — a VibeServer's own /location — is declared beside recvLoc: the place effect there reads it.)
   /* ★★ V12 AIS / APRS: what the map is handed — remade only when a report or the position changes (each push is an
    *  injection into the page). The receiver is the server's own /location (the ADS-B map's rule). */
@@ -13984,7 +13986,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [dvMapOpen ? dvState : null, trkRx?.lat, trkRx?.lon]);   // eslint-disable-line react-hooks/exhaustive-deps
   /* ★★ beta96 ONE km ↔ miles (Stuart 11-26): the ISM list's KM/H ↔ MPH key — read from its stored choices at start, and
    *  followed while the app runs (IsmPanel sets it) — drives every mesh map's distances. */
-  const [ismMiles, setIsmMiles] = useState(ismMilesGet());
+  const [ismMiles, setIsmMiles] = useTrackedState(ismMilesGet());
   useEffect(() => {
     const off = ismMilesOn(setIsmMiles);
     AsyncStorage.getItem(ISM_PREF_KEY).then((v) => { if (v) ismMilesSet(parseIsmPrefs(v).units.mph); }).catch(() => {});
@@ -14082,7 +14084,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  this radio's live aircraft AND every other source on the server (GET /vibeserver/aircraft.json — ADS-B, another radio's
    *  ACARS / VDL2, HFDL, ADS-C), each aircraft once with the sources that heard it; layers with no aircraft are absent;
    *  AIRPORTS on by default (the basemap's 'aero' profile). Polled every 3 s while the map is open. */
-  const [avLayers, setAvLayers] = useState<AvLayers>(avLayersOf(null));
+  const [avLayers, setAvLayers] = useTrackedState<AvLayers>(avLayersOf(null));
   useEffect(() => { AsyncStorage.getItem('lsv_av_map_layers').then((v) => setAvLayers(avLayersOf(v))).catch(() => {}); }, []);
   /** ★★ beta96 the table as DELTAS over HTTP (aircraft.json?d=<cursor>, gzip on the wire — aircraftDelta.ts): measured at 150
    *  aircraft, the whole table every 3 s 9.8 KB/s → 1.4 KB/s (test-server-aircraft-delta). */
@@ -14118,15 +14120,15 @@ export default function SDRScreen({ route, navigation }: Props) {
   /* ★★★ V12 beta90 THE DIGI MODES MAP (services/digiStations.ts, docs/v12/DIGI-MODES-MAP.md): on a VibeServer the spots map
    *  also shows every station the server KEPT — background decoding and every listener — over the window its age filter
    *  picks (stations.json, polled every 15 s while it is open, only what changed since), and the APRS box's stations. */
-  const [digiWin, setDigiWin] = useState('24h');
-  const [digiStore, setDigiStore] = useState<Map<string, StoredStation>>(() => new Map());
+  const [digiWin, setDigiWin] = useTrackedState('24h');
+  const [digiStore, setDigiStore] = useTrackedState<Map<string, StoredStation>>(() => new Map());
   /** ★★ beta92 the store's counts for the map's TOTALS (digiStations.ts digiTotalsOf — the web map window's). */
-  const [digiTotals, setDigiTotals] = useState<DigiTotals | null>(null);
+  const [digiTotals, setDigiTotals] = useTrackedState<DigiTotals | null>(null);
   /** ★★ beta92 the radio filter's choices on the DIGI MODES MAP (logRadio.ts — 2+ radios hold stations, else null). */
-  const [digiRadios, setDigiRadios] = useState<LogRadio[] | null>(null);
-  const [digiAprsOn, setDigiAprsOn] = useState(false);
-  const [digiOpenedOn, setDigiOpenedOn] = useState<AmLayer>('spots');
-  const [digiOverlay, setDigiOverlay] = useState<DigiMapOverlay | null>(null);
+  const [digiRadios, setDigiRadios] = useTrackedState<LogRadio[] | null>(null);
+  const [digiAprsOn, setDigiAprsOn] = useTrackedState(false);
+  const [digiOpenedOn, setDigiOpenedOn] = useTrackedState<AmLayer>('spots');
+  const [digiOverlay, setDigiOverlay] = useTrackedState<DigiMapOverlay | null>(null);
   /* ★★★ THE ONE OPENER (services/digiModesMap.ts — the satellite client and anything else call it): the layer, a station
    *  to centre on, a caller's overlay (an ISS pass's track and footprint). */
   useEffect(() => {
@@ -14176,7 +14178,7 @@ export default function SDRScreen({ route, navigation }: Props) {
                                  return body ? aprsCardParse(body, it) : null; },
     merge: aprsStoredMerge, slot: APRS_CARD_SLOT, cards: APRS_CARDS_MAX,   // ★ every station kept: the map's ceiling is digiAprsPoints'
   }) : null), [satGalleryGet]);
-  const [amAprsStored, setAmAprsStored] = useState<AprsStoredStation[] | null>(null);
+  const [amAprsStored, setAmAprsStored] = useTrackedState<AprsStoredStation[] | null>(null);
   useEffect(() => {
     if (!digiStorePolling || !amAprsLoad) { setAmAprsStored(null); return; }
     let live = true;
@@ -14204,7 +14206,7 @@ export default function SDRScreen({ route, navigation }: Props) {
                             return body ? ismNodesParse(body, t, Math.floor(Date.now() / 1000)).nodes : null; },
     merge: ismGalMerge,
   }) : null), [satGalleryGet]);
-  const [amMeshStored, setAmMeshStored] = useState<IsmGalNode[] | null>(null);
+  const [amMeshStored, setAmMeshStored] = useTrackedState<IsmGalNode[] | null>(null);
   useEffect(() => {
     if (!digiStorePolling || !amMeshLoad) { setAmMeshStored(null); return; }
     let live = true;
@@ -14439,14 +14441,14 @@ export default function SDRScreen({ route, navigation }: Props) {
   const airSeaUp = airSeaShown;
   /** ★★★ beta96 stage 6: ADS-B mode's screen is the AIR & SEA map with ADS-B live (the web's stage 4) */
   const adsbLiveHere = adsbOn && adsbViewOpen && !IS_APPLE_TV;
-  const [asPicked, setAsPicked] = useState<LiveTab | null>(null);
+  const [asPicked, setAsPicked] = useTrackedState<LiveTab | null>(null);
   /** ★ the AIR & SEA map's item asked for by a DATALINK / SONDES box row ('a:…' / 'sd:…') — MapOverlay's trk.focus; '' = none */
-  const [asFocus, setAsFocus] = useState('');
-  const [ndbChip, setNdbChip] = useState(true);   // ★ beta96 stage 8 the AIR & SEA map's NDB chip (this session)
-  const [sdTracksChip, setSdTracksChip] = useState(true);   // ★★ b101 the AIR & SEA map's TRACKS chip beside SONDES (the web's sondetracks)
-  const [asOpened, setAsOpened] = useState<LiveTab | null>(null);
-  const [asSort, setAsSort] = useState<AircraftSort>('nearest');
-  const [asMsgKey, setAsMsgKey] = useState('');
+  const [asFocus, setAsFocus] = useTrackedState('');
+  const [ndbChip, setNdbChip] = useTrackedState(true);   // ★ beta96 stage 8 the AIR & SEA map's NDB chip (this session)
+  const [sdTracksChip, setSdTracksChip] = useTrackedState(true);   // ★★ b101 the AIR & SEA map's TRACKS chip beside SONDES (the web's sondetracks)
+  const [asOpened, setAsOpened] = useTrackedState<LiveTab | null>(null);
+  const [asSort, setAsSort] = useTrackedState<AircraftSort>('nearest');
+  const [asMsgKey, setAsMsgKey] = useTrackedState('');
   useEffect(() => { AsyncStorage.getItem('lsv_airsea_sort').then((v) => { if (v === 'latest' || v === 'nearest') setAsSort(v); }).catch(() => {}); }, []);
   // ★ the tab each opener came from (the newest one wins); a fresh opening forgets the viewer's last pick
   useEffect(() => { if (aisViewOpen) { setAsOpened('ships'); setAsPicked(null); } }, [aisViewOpen]);
@@ -14468,7 +14470,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  list, and a tapped aircraft's OWN list over the whole window (key=). The ceiling is this device's map ceiling
    *  (clientMapRows). One call at a time, never faster than AV_MSGS_POLL_MS (avLogKick waits for the floor). */
   const avLogS = useRef<AvLog>(avLogNew()), avKeyS = useRef<AvLog | null>(null);
-  const [avLogV, setAvLogV] = useState(0);   // ★ bumped when either list changes (the map's rows recompute)
+  const [avLogV, setAvLogV] = useTrackedState(0);   // ★ bumped when either list changes (the map's rows recompute)
   const avLogWant = useRef(3600), avLogAt = useRef(0), avLogOlder = useRef(false), avLogKickRef = useRef<() => void>(() => {});
   const msgAllN = useRef(0);   // ★ the MESSAGES held (★★★ 11-30 every one reachable: the LIST pages them, 100 a page)
   const avLogCeil = useMemo(() => avMsgCeiling(), []);
@@ -14985,8 +14987,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   useEffect(() => { watchProvider.setItuRegion(ituRegion); }, [ituRegion]);
   ituRegionRef.current = ituRegion;   // ★ for onEntryTune, declared above this
   const vtsBookmarks = useRef<ServerBookmark[]>([]);
-  const [searchBookmarks, setSearchBookmarks] = useState<ServerBookmark[]>([]);
-  const [searchBands,     setSearchBands]     = useState<ServerBand[]>([]);
+  const [searchBookmarks, setSearchBookmarks] = useTrackedState<ServerBookmark[]>([]);
+  const [searchBands,     setSearchBands]     = useTrackedState<ServerBand[]>([]);
   const searchBandsRef = useRef<ServerBand[]>([]);
   useEffect(() => { searchBandsRef.current = searchBands; }, [searchBands]);
   // Cold-launch Siri ("open VibeSDR and tune to …"): once connected + bookmarks
@@ -15010,8 +15012,8 @@ export default function SDRScreen({ route, navigation }: Props) {
       }, 1500);
     }).catch(() => {});
   }, [connected]);
-  const [vtsNotif,        setVtsNotif]        = useState<VtsNotifData | null>(null);
-  const [vtsBarH,         setVtsBarH]         = useState(0);   // measured VTS height → lift the decoder box above it
+  const [vtsNotif,        setVtsNotif]        = useTrackedState<VtsNotifData | null>(null);
+  const [vtsBarH,         setVtsBarH]         = useTrackedState(0);   // measured VTS height → lift the decoder box above it
   // ★ The bar is unmounted while Advanced RDS is open, and an unmounted child never reports a
   //   height — so the LAST one would stand for ever and everything above it would keep a gap for
   //   a bar that is not on screen. Clear it here rather than relying on the child to say goodbye.
@@ -15022,7 +15024,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  (the DAB list, the decoder's own text), and on a 568 pt screen the strip cost it a whole row.
    *  ★ By the WINDOW, not the device: any portrait window under 700 pt tall — the SE at both zooms; a minimised
    *    box gives the strip back. vtsBarH goes to 0 alongside, as for Advanced RDS. */
-  const [decoderShown, setDecoderShown] = useState(false);
+  const [decoderShown, setDecoderShown] = useTrackedState(false);
   const boxHidesVts = !isLandscape && screenH < 700 && (dabBoxOpen || decoderShown);
   /* ★★ …AND THE RIGHT-HAND CARDS STEP ASIDE TOO (Stuart chose it, 2026-10-03). With only the strip gone the box
    *  still met the SERVER HEALTH and TIME cards: on the SE in Display Zoom that left a header and two rows, and
@@ -15072,7 +15074,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  with the home-indicator margin. Only if it would reach the fold is it scaled down — still the portrait deck, laid
    *  out for a portrait window of the same width and a shorter height (useUiScale sizes a tablet by its long side), so
    *  its top keeps 8 pt below the division rect. With a box open: the deck in the right half, as before. */
-  const [halfDeckK, setHalfDeckK] = useState(1);
+  const [halfDeckK, setHalfDeckK] = useTrackedState(1);
   useEffect(() => { setHalfDeckK(1); }, [tabletop, screenW, screenH, halfTop]);
   const halfDeckWin = useMemo(() => (!tabletop ? null
     : halfSide || anyBoxOpen ? { W: halfDeckW + 16, H: Math.max(200, screenH - halfTop) }   // a box: as before
@@ -15089,7 +15091,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const healthHot = !!hs && hs.worst >= 3;
   const timeStage = useCountdownStage(sessionEndsAt != null && !adminOk ? sessionEndsAt : null, limitSoft || borrowed);
   type ChipPref = 'auto' | 'shown' | 'tucked';
-  const [chipPref, setChipPref] = useState<{ health: ChipPref; time: ChipPref }>({ health: 'auto', time: 'auto' });
+  const [chipPref, setChipPref] = useTrackedState<{ health: ChipPref; time: ChipPref }>({ health: 'auto', time: 'auto' });
   const prevHot = useRef({ health: false, time: 0 });
   useEffect(() => {
     const up = { health: healthHot && !prevHot.current.health, time: timeStage > prevHot.current.time };
@@ -15156,7 +15158,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  whether it is showing or still waiting. */
   type QueuedNotice = { key: number; msg: string; ms: number };
   const vtsNoticeEndTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [vtsNoticeEnded, setVtsNoticeEnded] = useState(0);
+  const [vtsNoticeEnded, setVtsNoticeEnded] = useTrackedState(0);
   const vtsNoticeOps = useRef<{
     show: (msg: string, ms: number) => number;
     withdraw: (key: number) => void;
@@ -15353,24 +15355,24 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  "DCS 023N (= 047I)" — shown as the VTS line's QUIET SUFFIX: in the message slot after a bookmark's name
    *  ("GB3NB: CTCSS 82.5 Hz", the text colour, not the name's), or on its own when nothing else names the channel. Held
    *  while the tone is locked; the server unlocks it ≈ 2.5 s after the carrier drops, and clears it on a retune. */
-  const [toneLabel, setToneLabel] = useState('');
+  const [toneLabel, setToneLabel] = useTrackedState('');
   const toneLabelRef      = useRef('');
   const toneNotifKey      = useRef(0);
   const vtsBandKey        = useRef<string | null>(null);
   const vtsBandInit       = useRef(false);
   const vtsArrowJumpUntil = useRef(0);
   const vtsDeferredBand   = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [vtsMenuName, setVtsMenuName] = useState('');
-  const [vtsMenuFreq, setVtsMenuFreq] = useState<number | undefined>(undefined);
+  const [vtsMenuName, setVtsMenuName] = useTrackedState('');
+  const [vtsMenuFreq, setVtsMenuFreq] = useTrackedState<number | undefined>(undefined);
 
-  const [serverBookmarks, setServerBookmarks] = useState<ServerBookmark[]>([]);
-  const [userBookmarks,   setUserBookmarks]   = useState<UserBookmark[]>([]);
+  const [serverBookmarks, setServerBookmarks] = useTrackedState<ServerBookmark[]>([]);
+  const [userBookmarks,   setUserBookmarks]   = useTrackedState<UserBookmark[]>([]);
   // EiBi shortwave schedule — the on-device fallback bookmark set. Toggleable
   // (some people find it too busy); used only when the backend has no server
   // bookmarks of its own. Persisted in lsv_eibi_enabled.
-  const [eibiEnabled,   setEibiEnabled]   = useState(true);
+  const [eibiEnabled,   setEibiEnabled]   = useTrackedState(true);
   eibiOnRef.current = eibiEnabled;
-  const [eibiBookmarks, setEibiBookmarks] = useState<ServerBookmark[]>([]);
+  const [eibiBookmarks, setEibiBookmarks] = useTrackedState<ServerBookmark[]>([]);
   useEffect(() => {
     AsyncStorage.getItem('lsv_eibi_enabled').then((v) => { if (v === '0') setEibiEnabled(false); }).catch(() => {});
   }, []);
@@ -15524,7 +15526,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   //    use, the VTS shows the bookmarks"): the curated table plus EiBi's utility entries ON AIR NOW — the app's own
   //    schedule (already filtered to now) and a server's schedule rows (their comment carries the time) — and the bookmark labels below.
   //    Re-read every ten minutes while on, as the schedule rolls; null while off — WaterfallView then does nothing.
-  const [knownClock, setKnownClock] = useState(0);
+  const [knownClock, setKnownClock] = useTrackedState(0);
   useEffect(() => {
     if (!knownLabels) return;
     const iv = setInterval(() => setKnownClock((n) => n + 1), 10 * 60_000);
@@ -15541,10 +15543,10 @@ export default function SDRScreen({ route, navigation }: Props) {
    *     every ten minutes (the scanner sweeps only while nobody listens). ★★ NEVER A LEAK: the DX LOG overlay's own request
    *     and read auth, so its gate — the PIN and the owner's "admin lock on viewing" (a 403 → no labels). The "2 h ago" is
    *     re-worked each minute while any are held. */
-  const [dxDial, setDxDial] = useState<{ entries: DxDialEntry[]; now: number; at: number } | null>(null);
+  const [dxDial, setDxDial] = useTrackedState<{ entries: DxDialEntry[]; now: number; at: number } | null>(null);
   /* ★★ V12 SIGNAL TAGS (vibe_varatag.h — the VARA HF tag, identify only): the last `sigtags` message's tags, dropped
    *  SIGTAG_STALE_MS after the last message (the server repeats them every 10 s while any are up). */
-  const [sigTags, setSigTags] = useState<SigTagEntry[]>([]);
+  const [sigTags, setSigTags] = useTrackedState<SigTagEntry[]>([]);
   const sigTagsAtRef = useRef(0);
   useEffect(() => {
     if (!sigTags.length) return;
@@ -15556,14 +15558,14 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  while one is up — dropped SATLABEL_STALE_MS after the last message. Drawn with the other labels (SIGNAL LABELS).
    *  ★★ 2026-11-24 ORBCOMM's band birds are merged into one label; the label only tunes — ORBCOMM is DECODED from a SATELLITE
    *  pick (housekeeping; subscriber messages raw only, never decoded). */
-  const [satLabels, setSatLabels] = useState<SatLabelEntry[]>([]);
+  const [satLabels, setSatLabels] = useTrackedState<SatLabelEntry[]>([]);
   const satLabelsAtRef = useRef(0);
   useEffect(() => {
     if (!satLabels.length) return;
     const t = setInterval(() => { if (Date.now() - satLabelsAtRef.current > SATLABEL_STALE_MS) setSatLabels([]); }, 5000);
     return () => clearInterval(t);
   }, [satLabels]);
-  const [dxDialClock, setDxDialClock] = useState(0);
+  const [dxDialClock, setDxDialClock] = useTrackedState(0);
   useEffect(() => {
     setDxDial(null);
     if (!knownLabels || !dxLogOk) return;
@@ -15869,11 +15871,11 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [scanPol.offered, dismissDecoderPanel]);
 
   /* Presets: saved (global, AsyncStorage) + the bundled starters. */
-  const [scanPresets, setScanPresets] = useState<ScanPreset[]>([]);
+  const [scanPresets, setScanPresets] = useTrackedState<ScanPreset[]>([]);
   useEffect(() => { loadScanPresets().then(setScanPresets).catch(() => {}); }, []);
   const persistScanPresets = useCallback((next: ScanPreset[]) => { setScanPresets(next); void saveScanPresets(next); }, []);
   /* Bookmark scan: the groups of THIS receiver's bookmarks (bookmarksForInstance scope rules). */
-  const [scanGroup, setScanGroup] = useState<string>('');
+  const [scanGroup, setScanGroup] = useTrackedState<string>('');
   const scanGroups = useMemo(() => {
     const g = new Set<string>();
     for (const b of visibleBookmarks) g.add(b.group ?? '');
@@ -15953,7 +15955,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   // Hide the cloud button entirely where iCloud cannot work (Android, or a
   // device signed out of iCloud). A control that silently does nothing reads as
   // "sync is broken", which is worse than not offering it.
-  const [icloudOn, setIcloudOn] = useState(false);
+  const [icloudOn, setIcloudOn] = useTrackedState(false);
   useEffect(() => { kvsAvailable().then(setIcloudOn).catch(() => {}); }, []);
 
   // ★ The per-bookmark iCloud opt-in. Deliberately explicit: everything the
@@ -16315,7 +16317,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  Flex FM"). From the VTS's own merged list (vtsBookmarks — yours, the server's, EiBi on air now), once the dial has
    *  RESTED (TUNED_SETTLE_MS — a sweep never flickers a name per channel), the VTS has let the name go, and there is no
    *  live RDS / DAB / DRM name. `restHz` is 0 while the dial moves; setting 0 again is a no-op render. */
-  const [restHz, setRestHz] = useState(0);
+  const [restHz, setRestHz] = useTrackedState(0);
   useEffect(() => {
     const hz = status.frequency;
     setRestHz(0);
@@ -16773,8 +16775,8 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  draft. Closing the card without a pick brings the drawer back too — the user was mid-sentence.
    *  The draft's title may be the user's own label: it stays on this screen; `out` is built by
    *  chatShare, which never reads a label, so the room hears the name THE RECEIVER knows. */
-  const [sharePicking, setSharePicking] = useState(false);
-  const [shareDraft, setShareDraft] = useState<ShareItem | null>(null);
+  const [sharePicking, setSharePicking] = useTrackedState(false);
+  const [shareDraft, setShareDraft] = useTrackedState<ShareItem | null>(null);
   const onPickShare = useCallback(() => {
     setChatOpen(false);
     setSharePicking(true);
@@ -16964,7 +16966,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  cursor after it (FreqModal `typed`). Digits arriving before the field has the cursor (a fast typist, the card
    *  still opening) join the text; one after a pause starts again. Only a digit starts it — the full stop is tune up,
    *  so MW in MHz is 0 .648. */
-  const [freqTyped, setFreqTyped] = useState<{ text: string; seq: number } | null>(null);
+  const [freqTyped, setFreqTyped] = useTrackedState<{ text: string; seq: number } | null>(null);
   const freqTypedAt = useRef(0);
   useEffect(() => {
     const sub = addDigitListener((d) => {
@@ -16988,7 +16990,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   // then falls to whatever orthogonal axis the hardware happens to have
   // (horizontal wheel, tilt wheel, trackpad left/right). A basic wheel-only mouse
   // answers one question and never sees an inapplicable option.
-  const [wheelAction, setWheelAction] = useState<'zoom' | 'tune'>('zoom');
+  const [wheelAction, setWheelAction] = useTrackedState<'zoom' | 'tune'>('zoom');
   const wheelActionRef = useRef<'zoom' | 'tune'>('zoom');
   useEffect(() => { wheelActionRef.current = wheelAction; }, [wheelAction]);
   useEffect(() => {
@@ -17005,8 +17007,8 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  waterfall shows what a click there would tune to, and the bookmark under it. Default ON, remembered on this device
    *  like the wheel. The switch is offered beside WHEEL only once a mouse has been seen (or on a Mac) — on a touch-only
    *  device it would do nothing (AGENTS.md: no dead controls). Layout follows the window: nothing here asks the device. */
-  const [ptrFreqOn, setPtrFreqOn] = useState(true);
-  const [mouseSeen, setMouseSeen] = useState(() => isMacHost());
+  const [ptrFreqOn, setPtrFreqOn] = useTrackedState(true);
+  const [mouseSeen, setMouseSeen] = useTrackedState(() => isMacHost());
   useEffect(() => {
     AsyncStorage.getItem('lsv_' + PTR_FREQ_PREF).then((v: string | null) => { if (v === '0') setPtrFreqOn(false); }).catch(() => {});
   }, []);
@@ -17027,7 +17029,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  always been; OFF = a tap on the waterfall tunes to exactly where it lands (a listener on a 5 kHz step kept landing
    *  beside the signal). Remembered on this device, like the wheel. Only the TAP is affected: the arrows, the drum and
    *  the wheel still move by the step. */
-  const [snapTap, setSnapTap] = useState(true);
+  const [snapTap, setSnapTap] = useTrackedState(true);
   const snapTapRef = useRef(true);
   useEffect(() => { snapTapRef.current = snapTap; }, [snapTap]);
   useEffect(() => {
@@ -17048,16 +17050,16 @@ export default function SDRScreen({ route, navigation }: Props) {
   // applies. Rects are reported by ControlsBar in WINDOW coordinates, matching what
   // the native scroll event carries.
   // Bumped to ask ServersChip to open — see its openToken prop.
-  const [serversToken, setServersToken] = useState(0);
+  const [serversToken, setServersToken] = useTrackedState(0);
 
   const ctrlRects = useRef<{ vfo?: { x: number; y: number; w: number; h: number };
                              zoom?: { x: number; y: number; w: number; h: number } }>({});
   /** ★ Landscape: the window x of the VFO drum's + and the zoom drum's − — the station strip's text anchors. */
-  const [drumAnchors, setDrumAnchors] = useState<{ left: number; right: number } | null>(null);
+  const [drumAnchors, setDrumAnchors] = useTrackedState<{ left: number; right: number } | null>(null);
   /* ★★ THE OPAQUE DECK, for the waterfall to skip (WaterfallView deckOcclusion). Kept with the window size it was
    *  measured at: on the render that carries a rotation it no longer matches, so the waterfall draws everywhere
    *  until the deck has landed and measured again — never a stale hole over a bare patch of screen. */
-  const [deckFrame, setDeckFrame] = useState<{ x: number; y: number; w: number; h: number; r: number; W: number; H: number } | null>(null);
+  const [deckFrame, setDeckFrame] = useTrackedState<{ x: number; y: number; w: number; h: number; r: number; W: number; H: number } | null>(null);
   /* ★ While the deck is being pulled to or from REACH (DeckReach), it re-lays out every frame; re-measuring the waterfall's
    *  hole each time would re-render this screen per frame. The hole is dropped for the move (the waterfall draws
    *  everywhere, as it does through a rotation) and the last frame measured is taken when the deck lands. */
@@ -17114,8 +17116,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   // ★ The servers menu COUNTS as a panel. Without it, a second Esc bumped the open token
   // again instead of closing — the chip owns its own open state, so Esc could open it and
   // never shut it. It now reports up, and closeAll sends it a close token.
-  const [serversOpen, setServersOpen] = useState(false);
-  const [serversCloseToken, setServersCloseToken] = useState(0);
+  const [serversOpen, setServersOpen] = useTrackedState(false);
+  const [serversCloseToken, setServersCloseToken] = useTrackedState(0);
   // ★★ EVERY overlay, not just the ones with keyboard navigation. An audit found that Esc knew
   // about six of them and not the rest — so on the others it did not close what was open, it
   // OPENED THE SERVERS MENU ON TOP. A surface the keyboard can reach must be one the keyboard
@@ -17175,7 +17177,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const pickShowPin = !!door && !adminAuthQ && door.radios.some((r) => r.pinLocked === true && !unlockedRadios[r.id]);
   const pickOn = awaitingRadio && !!door;
   /** ★ The radio a Back from it returned to (doorReturn.ts): outlined for a few seconds once the list is up. */
-  const [doorJustLeft, setDoorJustLeft] = useState<string | null>(() => visit?.radioId ?? null);
+  const [doorJustLeft, setDoorJustLeft] = useTrackedState<string | null>(() => visit?.radioId ?? null);
   useEffect(() => {
     if (!pickOn || doorJustLeft === null) return;
     const t = setTimeout(() => setDoorJustLeft(null), 4000);
@@ -17185,7 +17187,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   /* ★★★ beta96 THE STANDALONE AIR & SEA MAP on the landing (AirSeaScreen — the web's #splashAirSea): this server's aircraft,
    *  ships, remembered sondes and VOR stations with NO radio taken. Shown only where there is something (airSeaOffer: any
    *  aircraft, ships, sondes / VOR, or an aircraft feed — AGENTS.md); asked once each time the landing opens, never polled. */
-  const [asOffer, setAsOffer] = useState<AirSeaOffer | null>(null);
+  const [asOffer, setAsOffer] = useTrackedState<AirSeaOffer | null>(null);
   useEffect(() => {
     if (!pickOn || IS_TV) { setAsOffer(null); return; }
     let live = true;
@@ -17205,8 +17207,8 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  gallery has something (galleryOffer: one small read when the chooser opens, never polled). With the server's PIN
    *  the reads carry the proof the picker asked for; without it they are refused and no key (or count) is drawn. In this
    *  viewer the MAP keys are not offered — each opens a live map behind a radio. */
-  const [galOffer, setGalOffer] = useState<GalleryOffer | null>(null);
-  const [galleryViewer, setGalleryViewer] = useState(false);
+  const [galOffer, setGalOffer] = useTrackedState<GalleryOffer | null>(null);
+  const [galleryViewer, setGalleryViewer] = useTrackedState(false);
   useEffect(() => {
     if (!pickOn) { setGalOffer(null); return; }
     let live = true;
@@ -17923,7 +17925,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [trackMapUp, avShared, adsbReport, adsbLiveHere, trkRx?.lat, trkRx?.lon]);   // eslint-disable-line react-hooks/exhaustive-deps
   /* ★★★ SERVERS: each other radio's listeners against its limit — asked of each radio (fetchOccupancy), at most every 10 s and
    *  only while the card is open (a floored poll: memory cloudflare_workers_limit_incident) */
-  const [radioLive, setRadioLive] = useState<Record<string, { listeners: number; max: number }>>({});
+  const [radioLive, setRadioLive] = useTrackedState<Record<string, { listeners: number; max: number }>>({});
   const radioLiveAt = useRef(0);
   const loadRadioLive = useCallback(() => {
     if (!door || Date.now() - radioLiveAt.current < 10_000) return;
