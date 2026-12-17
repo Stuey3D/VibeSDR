@@ -183,7 +183,7 @@ console.log('── ★★★ beta97 hotfix REAL FRAMES (Stuart, TestFlight 589:
   ok(same, 'the bins the app hands its waterfall sinks == the raw frame decoded by the binary8 rule (dBFS = u8 − 256, halves unwrapped)');
   ok(inRange, 'every value is a dBFS level (−160 … 0) — never raw bytes, never another message read as bins');
   const sdr = readFileSync(new URL('../src/screens/SDRScreen.tsx', import.meta.url), 'utf8');
-  ok(/wfFrameSink\.current\?\.\(newBins, s\);/.test(sdr) && /if \(mapWfSink\.current\) mapWfSink\.current\(\{ bins: newBins, centreHz: s\.trueCenterHz \?\? s\.centerHz, spanHz: s\.trueBwHz \?\? s\.bwHz \}\);/.test(sdr),
+  ok(/wfFrameSink\.current\?\.\(newBins, s\);/.test(sdr) && /if \((?:hasBins && )?mapWfSink\.current\) mapWfSink\.current\(\{ bins: newBins, centreHz: s\.trueCenterHz \?\? s\.centerHz, spanHz: s\.trueBwHz \?\? s\.bwHz \}\);/.test(sdr),
      'the drawer and the main waterfall get the SAME decoded array from the same onSpectrum call (one decode, never a second parser)');
   // ★ the drawer's own path on them: crop → level → paint, with the user's palette
   const st = mwfStoreNew(); st.cols = 240; st.rows = 400; st.ring = new Uint8Array(st.cols * st.rows);

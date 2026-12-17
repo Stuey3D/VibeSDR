@@ -215,7 +215,7 @@ mkdirSync(outDir, { recursive: true });
     'bt.setStereo(binauralStereoHint(bs.iq, on));',
     'const want = sqlBTrack.current.tick(chB, bKey, bEx, sqlAutoMarginRef.current, Date.now(), S_BAR_TOP_DB - vg);',
     "if (want !== null && want !== abNow.squelchB) {",
-    'if (on) sqlBTrack.current.reset();',
+    'if (on) { sqlBTrack.current.reset();',   // ★ 12-17 + the native tracker's reset beside it
   ]) if (!src.includes(line)) { console.log(`✗ SDRScreen no longer has: ${line}\n  — re-read the block and update this harness + the C++ port`); process.exit(1); }
 }
 
