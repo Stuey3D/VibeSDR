@@ -43,7 +43,7 @@ struct SockItem {
 
 class SpecSocketSink {
 public:
-    explicit SpecSocketSink(bool vibeServer) : vibe_(vibeServer) {}
+    explicit SpecSocketSink(bool vibeServer, int id = -1) : vibe_(vibeServer), id_(id) {}
 
     // ── Socket thread (JNI). Return TRUE when the queue went from empty to non-empty: tell JS. ──
     bool onText(const char* utf8, size_t len);
@@ -62,6 +62,10 @@ public:
      *  still gets every frame (its meters, squelch and link timing run per frame, unchanged) but without the bins unless
      *  something it runs reads them (auto squelch, scanner, watch, binaural, export…). Until told, YES — as before. */
     void setWantBins(bool w) { wantBins_.store(w, std::memory_order_relaxed); }
+    /** ★★★ 12-17 NATIVE METER (meter_core.h): every `sig` is parsed HERE and every spectrum frame steps the meter HERE, on
+     *  this thread, as it arrives. Until the JS meter is retired the `sig` text is ALSO queued for JS (true); integration
+     *  turns it off (__vibeSpecSockForwardSig) and the JS never wakes for a `sig` again. */
+    void setForwardSig(bool f) { forwardSig_.store(f, std::memory_order_relaxed); }
     /** ★★★ 12-17 NO GARBAGE PER FRAME: the last drained batch's bins, by `seq` (the drain hands JS the seq, not a fresh
      *  Float32Array); binsInto copies one into the JS's OWN reused array. JS thread only. */
     std::vector<std::vector<float>> stash;
@@ -72,6 +76,8 @@ private:
     void feedEngine(const std::vector<float>& bins, double frequency);
 
     const bool vibe_;
+    const int id_;                           // VibeSpecSocket's id (the meter's sinkId)
+    std::atomic<bool> forwardSig_{true};
     std::mutex mx_;
     std::deque<SockItem> q_;
     SpecDecoder dec_;

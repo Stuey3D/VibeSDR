@@ -1887,6 +1887,10 @@ if npx tsx scripts/test_gpu_pace.ts "$OUT/gpu_pace.log" && g++ -std=c++17 -O2 "$
 echo "── b101 Android SpectrumProcessor ↔ signalProcessor.ts vectors (few-giants waterfall top) ──"
 if nice -n 10 bash "$VDSP/test/run_spectrum_vectors.sh"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if g++ -std=c++17 -O2 "$SPX/test_spec_decoder.cpp" "$SPX/spec_decoder.cpp" -o "$OUT/test_spec_decoder" && "$OUT/test_spec_decoder"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ 12-17 THE NATIVE SIGNAL METER (meter_core.cpp) = the JS meter, field for field: the REAL TS modules through SDRScreen's
+#    meter block over ~14k frames (VibeServer / UberSDR / Kiwi / OWRX / Icom; squelch, drags, A/B, overload, NR swings),
+#    replayed through the C++ — every number and every string equal (Stuart 12-17: "preserve the feel").
+if node --no-warnings scripts/parity_meter_dump.ts "$OUT/meter_parity.ndjson" && g++ -std=c++17 -O2 "$SPX/test_meter_core.cpp" "$SPX/meter_core.cpp" -o "$OUT/test_meter_core" && "$OUT/test_meter_core" "$OUT/meter_parity.ndjson"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ The web waterfall's GLIDE (web/client/src/wfGlide.ts): a fast tune draws one continuous trail, the noise floor unsmeared.
 if node --no-warnings scripts/test_wf_glide.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ THE ROW TARGET FOLLOWS THE FEED (src/assets/wfRowTarget.ts, Stuart 10-20): Default min(20, 3x), Smooth min(60, 6x),

@@ -1,6 +1,7 @@
 // VibeSDR — SpecSocketSink. See spec_socket.h.
 #include "spec_socket.h"
 #include "spectrum_engine.h"
+#include "meter_core.h"
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -98,6 +99,18 @@ void SpecSocketSink::readConfig(const std::string& json) {
 }
 
 bool SpecSocketSink::onText(const char* utf8, size_t len) {
+    // ★★★ 12-17 the meter's `sig`, parsed on this thread (VibeServerWsClient._handleSpectrumMessage's twin, meter_core)
+    if (vibe_) {
+        SigMsg m;
+        if (parseSigJson(utf8, len, m)) {
+            {
+                MeterHub& h = meterHub();
+                std::lock_guard<std::mutex> lk(h.mx);
+                if (h.core.cfg.sinkId == -1 || h.core.cfg.sinkId == id_) h.core.onSig(m, meterNowMs());
+            }
+            if (!forwardSig_.load(std::memory_order_relaxed)) return false;
+        }
+    }
     SockItem it;
     it.kind = SockItem::kText;
     it.text.assign(utf8, len);
@@ -138,11 +151,11 @@ bool SpecSocketSink::onBinary(const uint8_t* p, size_t len) {
     return push(std::move(it));
 }
 
-// The engine gets the frame NOW, with the geometry _emitSpectrum would give it (spec §4, steps 4-7).
+// The engine gets the frame NOW, with the geometry _emitSpectrum would give it (spec §4, steps 4-7) — and ★★★ 12-17 the
+// signal meter steps on it (meter_core), with the same geometry onSpectrum's `s` carries, once per frame as it arrives.
 void SpecSocketSink::feedEngine(const std::vector<float>& bins, double freq) {
     std::shared_ptr<SpectrumEngine> e;
     { std::lock_guard<std::mutex> lk(gEngMx); e = gEngine.lock(); }
-    if (!e) return;
     bool inFlight, shared; double vC, vBB;
     { std::lock_guard<std::mutex> lk(mx_); inFlight = inFlight_; shared = sharedDial_; vC = viewCenter_; vBB = viewBinBw_; }
     const int n = (int)bins.size();
@@ -161,7 +174,13 @@ void SpecSocketSink::feedEngine(const std::vector<float>& bins, double freq) {
     std::memcpy(display_.data() + half, bins.data(), sizeof(float) * half);
     // ★ the bins' real span — the frame's own stamp when it carries one (V12 beta83), else the last config's
     const double trueBw = dec_.binHz() > 0 ? dec_.binHz() * bc : (statusBinBw_ > 0 ? statusBinBw_ * bc : NAN);
-    e->pushFrameNative(display_.data(), n, centerHz, bwHz, freq, trueBw);
+    if (e) e->pushFrameNative(display_.data(), n, centerHz, bwHz, freq, trueBw);
+    // the meter: onSpectrum(newBins = the display-order bins, s = {centerHz, bwHz, binCount, trueCenterHz, trueBwHz})
+    MeterFrameIn mf;
+    mf.bins = display_.data(); mf.n = n; mf.binCount = n;
+    mf.centerHz = centerHz; mf.bwHz = bwHz; mf.trueCenterHz = freq; mf.trueBwHz = trueBw;
+    mf.nowMs = meterNowMs();
+    meterHub().stepFrame(id_, mf);
 }
 
 }  // namespace vibespec
