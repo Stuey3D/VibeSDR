@@ -177,12 +177,12 @@ public:
         });
         // ★ 12-17 true = the engine reads the audio delay itself (av_playout_hook.h): WaterfallView skips its 250 ms poll.
         if (name == "nativePlayout") return fn(0, [](jsi::Runtime&, SpectrumEngine&, const jsi::Value*, size_t) -> jsi::Value {
-            return jsi::Value(playoutProvided());
+            return jsi::Value(vibespec::playoutProvided());
         });
         // ★ 12-17 true = the engine NOTIFIES when texReady / stamps / the dB window change (event "vibeSpecSocket" type
         //   "engineUi") — WaterfallView then polls on that instead of every 200/250 ms.
         if (name == "uiNotify") return fn(0, [](jsi::Runtime&, SpectrumEngine&, const jsi::Value*, size_t) -> jsi::Value {
-            return jsi::Value(uiNotifierSet());
+            return jsi::Value(vibespec::uiNotifierSet());
         });
         if (name == "setAudioDelay") return fn(1, [](jsi::Runtime&, SpectrumEngine& en, const jsi::Value* a, size_t c) -> jsi::Value {
             en.setAudioDelay(c >= 1 && a[0].isNumber() ? a[0].asNumber() : -1);
