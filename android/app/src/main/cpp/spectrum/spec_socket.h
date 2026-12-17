@@ -38,6 +38,7 @@ struct SockItem {
     double binHz = 0;                // kSpec: ★ V12 beta83 the frame's own Hz per bin (version 2), 0 = not stamped
     size_t wireBytes = 0;            // kSpec: the frame's size on the wire (specBytes)
     double atMs = 0;                 // kSpec: when it ARRIVED (epoch ms, Date.now()'s clock) — see takeCounts
+    int binCount = 0;                // kSpec: ★ 12-17 the frame's bin count — `bins` is EMPTY when the JS did not ask for them
 };
 
 class SpecSocketSink {
@@ -57,6 +58,10 @@ public:
      *  froze it for 1-2 s on the XCover 4s, the 1 s tick saw a "starved" second, the controller stepped a rung down
      *  and the bars fell to 2 of 3 with the network perfectly healthy (Stuart, 2026-10-12). */
     void takeCounts(uint32_t& frames, uint64_t& bytes, double& ms);
+    /** ★★★ 12-17 POTATO: does the JS want each frame's BINS? The engine is fed here, natively, whatever this says; the JS
+     *  still gets every frame (its meters, squelch and link timing run per frame, unchanged) but without the bins unless
+     *  something it runs reads them (auto squelch, scanner, watch, binaural, export…). Until told, YES — as before. */
+    void setWantBins(bool w) { wantBins_.store(w, std::memory_order_relaxed); }
 
 private:
     bool push(SockItem&& it);
@@ -72,6 +77,7 @@ private:
     double viewCenter_ = 0, viewBinBw_ = 0;
     std::vector<float> display_;             // half-swapped scratch for the engine
     std::atomic<uint32_t> nFrames_{0};
+    std::atomic<bool> wantBins_{true};
     std::atomic<uint64_t> nBytes_{0};
     std::chrono::steady_clock::time_point countFrom_ = std::chrono::steady_clock::now();   // JS thread only
 };

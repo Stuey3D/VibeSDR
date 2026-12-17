@@ -6227,6 +6227,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     alert: (title: string, text: string) => appAlert(title, text),
   });
   const exportRowRef = useRef(analysisExport.onRow); exportRowRef.current = analysisExport.onRow;
+  const exportWantsRef = useRef(analysisExport.wantsRows); exportWantsRef.current = analysisExport.wantsRows;
   const exportCleanRef = useRef(analysisExport.onCleanRec); exportCleanRef.current = analysisExport.onCleanRec;
   // ★ What the server sends, and what each track holds — whenever A/B, a recording or the buffer changes
   useEffect(() => {
@@ -10710,13 +10711,31 @@ export default function SDRScreen({ route, navigation }: Props) {
       },
       onSpectrum:   (newBins, s) => {
         if (destroyed.current) return;
+        /* ★★★ 12-17 POTATO — THE BINS CROSS INTO JS ONLY WHILE SOMETHING HERE READS THEM (Stuart: "why do we still need
+         *  javascript for this?"). The native engine draws every frame on its own; a VibeServer's meter, SNR and squelch
+         *  gate read the server's `sig`, not the bins. So the bins are asked for only while one of their readers runs —
+         *  auto squelch (A or B), the scanner, a watch, binaural, the map drawer, an export — or the server sends no
+         *  `sig` (the frame-peak fallback). This frame still runs in full, on time; a frame that arrives light while a
+         *  reader has just switched on is skipped by that reader (one frame, ~100 ms), never fed zeros. */
+        let sigOk = false;
+        {
+          const ad = client.current as { channelLevelDb?: () => number; channelSnrDb?: () => number; setWantBins?: (w: boolean) => void } | null;
+          if (ad?.setWantBins) {
+            sigOk = isLocal && Number.isFinite(ad.channelLevelDb?.() ?? NaN) && Number.isFinite(ad.channelSnrDb?.() ?? NaN);
+            const want = !sigOk || sqlAutoRef.current || (sqlBAutoRef.current && !!abInfoRef.current?.on)
+              || !!scannerFeedRef.current || activeDecRef.current === 'scanner'
+              || watchProvider.isActive || !!mapWfSink.current || binauralRef.current || exportWantsRef.current();
+            ad.setWantBins(want);
+          }
+        }
+        const hasBins = newBins.length > 0;
         // Waterfall/spectrum render imperatively — no React state per frame.
         wfFrameSink.current?.(newBins, s);
-        exportRowRef.current(newBins, s.trueCenterHz ?? s.centerHz, s.trueBwHz ?? s.bwHz);   // ★★ V12 EXPORT FOR ANALYSIS (one ref read while idle)
+        if (hasBins) exportRowRef.current(newBins, s.trueCenterHz ?? s.centerHz, s.trueBwHz ?? s.bwHz);   // ★★ V12 EXPORT FOR ANALYSIS (one ref read while idle)
         // ★★★ beta97 the map drawer's live waterfall (only while it is on screen — one ref read otherwise)
-        if (mapWfSink.current) mapWfSink.current({ bins: newBins, centreHz: s.trueCenterHz ?? s.centerHz, spanHz: s.trueBwHz ?? s.bwHz });
+        if (hasBins && mapWfSink.current) mapWfSink.current({ bins: newBins, centreHz: s.trueCenterHz ?? s.centerHz, spanHz: s.trueBwHz ?? s.bwHz });
         // ★ V12 binaural tuning: the AM/CW/FM offset from this frame (and the dial/source); off = one ref read.
-        if (binauralRef.current && binauralTracker.current) {
+        if (hasBins && binauralRef.current && binauralTracker.current) {
           const bt = binauralTracker.current;
           const r = bt.onFrame(newBins, {
             centerHz: s.trueCenterHz ?? s.centerHz, bwHz: s.trueBwHz ?? s.bwHz, tuneHz: s.frequency,
@@ -10764,7 +10783,8 @@ export default function SDRScreen({ route, navigation }: Props) {
         // Full data rate (~10Hz) — updates only re-render the two meter leaf
         // widgets via the bus, so there's no need to throttle anymore.
         // Find peak bin power in the current bandwidth window
-        if (newBins.length > 0) {
+        // ★ 12-17 a light frame (no bins — the server's `sig` drives the meter then) runs this whole block as before
+        if (hasBins || (sigOk && s.binCount > 0)) {   // (no `sig` → the meter needs this frame's peak: wait for the bins)
           const len = newBins.length;
           // Peak in the audio passband window — feeds the dBFS / S-meter modes.
           const bwFrac = Math.min(1, (s.bandwidthHigh - s.bandwidthLow) / Math.max(1, s.bwHz));

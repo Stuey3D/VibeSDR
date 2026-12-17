@@ -213,6 +213,8 @@ export function useAnalysisExport(deps: AnalysisExportDeps) {
 
   return {
     phase, start, cancel, onRow, onCleanRec,
+    /** ★ 12-17 frames must carry their bins while this records rows (SDRScreen onSpectrum → setWantBins). */
+    wantsRows: useCallback(() => rowsRef.current != null, []),
     recordAsIs: useCallback(() => begin(false), [begin]),
     close: useCallback(() => setPhase({ k: 'idle' }), []),
   };

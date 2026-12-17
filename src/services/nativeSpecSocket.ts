@@ -20,7 +20,7 @@ import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
 type Drained =
   | { k: 0; text: string }
   | { k: 1; data: ArrayBuffer }
-  | { k: 2; bins: Float32Array; freq: number; bytes: number; at: number; binHz?: number };   // ★ binHz: V12 beta83 the span stamp (0 = none)
+  | { k: 2; bins?: Float32Array; n?: number; freq: number; bytes: number; at: number; binHz?: number };   // ★ 12-17 bins absent unless wanted   // ★ binHz: V12 beta83 the span stamp (0 = none)
 
 type Mod = {
   connect(id: number, url: string, headers: Record<string, string> | null, vibeServer: boolean): void;
@@ -32,6 +32,7 @@ type Mod = {
 const mod = NativeModules.VibeSpecSocket as Mod | undefined;
 const g = globalThis as unknown as {
   __vibeSpecSockDrain?: (id: number) => Drained[];
+  __vibeSpecSockWantBins?: (id: number, want: boolean) => void;
   __vibeSpecSockMirror?: (id: number, inFlight: boolean, centerHz: number, binBw: number, shared: boolean) => void;
   __vibeSpecSockCounts?: (id: number) => { frames: number; bytes: number; ms: number } | undefined;
   __vibeSpectrumCreate?: unknown;
@@ -70,7 +71,9 @@ export class NativeSpecSocket {
   onclose: Handler<{ code: number; reason: string }> = null;
   onerror: Handler<{ message: string }> = null;
   /** A decoded spectrum frame (bins in SERVER order, frequency Hz, its size on the wire, when it ARRIVED — epoch ms). */
-  onspec: ((bins: Float32Array, freq: number, wireBytes: number, arrivedAt: number, binHz: number) => void) | null = null;
+  /** ★ 12-17 `bins` is NULL when the client said it does not want them (setWantBins) — the frame still arrives, on time,
+   *  with its bin count `n`; the engine had the bins natively. */
+  onspec: ((bins: Float32Array | null, freq: number, wireBytes: number, arrivedAt: number, binHz: number, n: number) => void) | null = null;
   /** After each drained batch — the client re-mirrors its view state then. */
   ondrained: (() => void) | null = null;
 
@@ -111,11 +114,20 @@ export class NativeSpecSocket {
     const items = g.__vibeSpecSockDrain?.(this.id) ?? [];
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
-      if (it.k === 2) this.onspec?.(it.bins, it.freq, it.bytes, it.at, it.binHz ?? 0);
+      if (it.k === 2) this.onspec?.(it.bins ?? null, it.freq, it.bytes, it.at, it.binHz ?? 0, it.n ?? it.bins?.length ?? 0);
       else if (it.k === 1) this.onmessage?.({ data: it.data });
       else this.onmessage?.({ data: it.text });
     }
     if (items.length) this.ondrained?.();
+  }
+
+  /** ★★★ 12-17 POTATO: whether frames carry their bins (spec_socket.h setWantBins). Native is asked only on a change;
+   *  an older binary without the call keeps sending them, as before. */
+  private wantBins = true;
+  setWantBins(want: boolean) {
+    if (this.done || want === this.wantBins) return;
+    this.wantBins = want;
+    g.__vibeSpecSockWantBins?.(this.id, want);
   }
 
   /** The client's view state, for the native side's frame geometry (see _emitSpectrum). */

@@ -358,10 +358,13 @@ void vibeSpectrumInstall(jsi::Runtime& rt) {
                 } else if (it.kind == vibespec::SockItem::kBinary) {
                     o.setProperty(r, "data", jsi::ArrayBuffer(r, std::make_shared<VecBuffer>(std::move(it.bytes))));
                 } else {
-                    std::vector<uint8_t> raw(it.bins.size() * sizeof(float));
-                    std::memcpy(raw.data(), it.bins.data(), raw.size());
-                    jsi::ArrayBuffer ab(r, std::make_shared<VecBuffer>(std::move(raw)));
-                    o.setProperty(r, "bins", f32.callAsConstructor(r, ab));
+                    o.setProperty(r, "n", it.binCount);   // ★ 12-17 always — `bins` is absent when the JS did not ask (setWantBins)
+                    if (!it.bins.empty()) {
+                        std::vector<uint8_t> raw(it.bins.size() * sizeof(float));
+                        std::memcpy(raw.data(), it.bins.data(), raw.size());
+                        jsi::ArrayBuffer ab(r, std::make_shared<VecBuffer>(std::move(raw)));
+                        o.setProperty(r, "bins", f32.callAsConstructor(r, ab));
+                    }
                     o.setProperty(r, "freq", it.frequency);
                     o.setProperty(r, "binHz", it.binHz);   // ★ V12 beta83 the span stamp (0 = none)
                     o.setProperty(r, "bytes", (double)it.wireBytes);
@@ -370,6 +373,14 @@ void vibeSpectrumInstall(jsi::Runtime& rt) {
                 out.setValueAtIndex(r, i++, o);
             }
             return out;
+        }));
+    // __vibeSpecSockWantBins(id, want) — ★ 12-17 whether drained frames carry their bins (SpecSocketSink::setWantBins)
+    rt.global().setProperty(rt, "__vibeSpecSockWantBins", jsi::Function::createFromHostFunction(
+        rt, jsi::PropNameID::forAscii(rt, "__vibeSpecSockWantBins"), 2,
+        [](jsi::Runtime&, const jsi::Value&, const jsi::Value* a, size_t c) -> jsi::Value {
+            if (c < 2 || !a[0].isNumber()) return jsi::Value::undefined();
+            if (auto sink = sinkFor((int)a[0].asNumber())) sink->setWantBins(a[1].isBool() && a[1].getBool());
+            return jsi::Value::undefined();
         }));
     // __vibeSpecSockMirror(id, inFlight, viewCenterHz, viewBinBw, sharedDial) — the client's view state
     rt.global().setProperty(rt, "__vibeSpecSockMirror", jsi::Function::createFromHostFunction(

@@ -125,7 +125,9 @@ bool SpecSocketSink::onBinary(const uint8_t* p, size_t len) {
     if (r == SpecDecoder::kSpectrum) {
         feedEngine(dec_.bins(), freq);
         nFrames_.fetch_add(1, std::memory_order_relaxed);
-        SockItem it; it.kind = SockItem::kSpec; it.bins = dec_.bins(); it.frequency = freq; it.wireBytes = len;
+        SockItem it; it.kind = SockItem::kSpec; it.frequency = freq; it.wireBytes = len;
+        it.binCount = (int)dec_.bins().size();
+        if (wantBins_.load(std::memory_order_relaxed)) it.bins = dec_.bins();   // ★ 12-17 only when the JS reads them
         it.binHz = dec_.binHz();
         it.atMs = (double)std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();

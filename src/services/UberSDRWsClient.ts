@@ -146,6 +146,9 @@ const REOPENS_BEFORE_RECHECK = 2;
 
 // ── Client class ──────────────────────────────────────────────────────────────
 
+/** ★ 12-17 the bins of a frame that came without them (_applyNativeLight) — one shared empty array, never written. */
+const EMPTY_BINS: Float32Array = new Float32Array(0);
+
 export abstract class UberSDRWsClient {
   /** The last eye grids — kept between the rdsx messages that omit them (eyeEvery). */
   private lastEye = { P: '', S: '', R: '' };
@@ -865,6 +868,23 @@ export abstract class UberSDRWsClient {
     this._emitSpectrum(frequency);
   }
 
+  /** ★★★ 12-17 POTATO: a frame WITHOUT its bins (setWantBins(false)) — everything per frame runs as before (link timing,
+   *  settle, the meters and squelch in onSpectrum), only the bins are not copied, half-swapped or handed on: the native
+   *  engine already drew them. onSpectrum gets an EMPTY array; its readers that need bins ask for them first. */
+  private _applyNativeLight(n: number, frequency: number) {
+    if (n > 0 && this.bins.length !== n) {
+      this.bins = new Float32Array(n);   // keeps this.bins.length = the frame's (trueBwHz, the view maths), allocated once
+      this.status.binCount = n;
+    }
+    this._emitSpectrum(frequency, true);
+  }
+
+  /** ★★★ 12-17 whether frames should carry their bins (native socket only — the JS socket always has them). */
+  setWantBins(want: boolean) {
+    const ws = this.spectrumWs as unknown as { setWantBins?: (w: boolean) => void } | null;
+    ws?.setWantBins?.(want);
+  }
+
   private _armSettle() {
     if (this.settleTimer) clearTimeout(this.settleTimer);
     this.settleTimer = setTimeout(() => {
@@ -1316,11 +1336,11 @@ export abstract class UberSDRWsClient {
       const nws = ws as unknown as NativeSpecSocket;
       // A spectrum frame, decoded natively (the waterfall already has it). Counted and applied exactly as
       // _parseBinaryFrame → _apply* would have, then the unchanged _emitSpectrum: meters, squelch, link, settle.
-      nws.onspec = (bins, freq, wireBytes, arrivedAt) => {
+      nws.onspec = (bins, freq, wireBytes, arrivedAt, _binHz, n) => {
         specMsgCount++;
         this.specBytes += wireBytes;
         this.nativeFrameAt = arrivedAt;   // the gap history times ARRIVALS, not when JS got round to it
-        guard('uber-spec', 'binary', () => this._applyNativeSpec(bins, freq), `len=${wireBytes}`);
+        guard('uber-spec', 'binary', () => (bins ? this._applyNativeSpec(bins, freq) : this._applyNativeLight(n, freq)), `len=${wireBytes}`);
         this.nativeFrameAt = 0;
       };
       nws.ondrained = () => this._mirrorView();
@@ -1915,7 +1935,7 @@ export abstract class UberSDRWsClient {
     return new Promise((r) => setTimeout(r, ms));
   }
 
-  private _emitSpectrum(frequency: number) {
+  private _emitSpectrum(frequency: number, light = false) {
     // Frame inter-arrival tracking for link quality — on the native socket, by ARRIVAL time (see nativeFrameAt)
     const fNow = this.nativeFrameAt > 0 ? this.nativeFrameAt : Date.now();
     if (this.lastFrameAt > 0) {
@@ -1938,11 +1958,14 @@ export abstract class UberSDRWsClient {
     // drawn half the span away from its true frequency. this.bins stays in
     // WRAPPED order because delta-frame indices refer to wrapped positions.
     const n = this.bins.length;
-    const half = n >> 1;
-    if (this.unwrapped.length !== n) this.unwrapped = new Float32Array(n);
-    const out = this.unwrapped;
-    out.set(this.bins.subarray(half, half * 2), 0);
-    out.set(this.bins.subarray(0, half), half);
+    let out = EMPTY_BINS;
+    if (!light) {
+      const half = n >> 1;
+      if (this.unwrapped.length !== n) this.unwrapped = new Float32Array(n);
+      out = this.unwrapped;
+      out.set(this.bins.subarray(half, half * 2), 0);
+      out.set(this.bins.subarray(0, half), half);
+    }
 
     // While zoom/pan is in flight, render frames under the PREDICTED geometry:
     // the view goes where the finger says instantly and stays put; data from
