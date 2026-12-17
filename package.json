@@ -42,7 +42,7 @@
     "@types/react": "~19.2.2",
     "babel-preset-expo": "~57.0.0",
     "esbuild": "^0.28.2",
-    "jsdom": "^31.0.1",
+    "jsdom": "^31.3.0",
     "patch-package": "^8.0.1",
     "polygon-clipping": "0.15.7",
     "typescript": "~6.0.3"
