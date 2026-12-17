@@ -440,13 +440,19 @@ function useClock(srvOffsetMin?: number | null, srvAbbr?: string, srvTzId?: stri
     /* ★★ AND ONLY WHEN THE MINUTE TURNS. Both clocks draw HH:MM, but a fresh Date every second
      *  re-rendered the whole controls bar sixty times a minute to draw the same pixels — plus two
      *  Intl formatting calls a second for the phone-clock fallback (power audit, 2026-10-01).
-     *  Still ticked every second so the minute lands within a second of turning. */
-    const id = setInterval(() => {
-      if (AppState.currentState !== 'active') return;
+     *  ★ 12-17 native-everything: no 1 s tick — ONE timer aimed just past the next minute boundary (every zone's clock
+     *    turns on a whole UTC minute, the half-hour ones too), so the minute lands within ~50 ms of turning (it was within
+     *    a second) and JS wakes once a minute, not sixty times. Coming back to the foreground checks at once. */
+    let id: ReturnType<typeof setTimeout> | null = null;
+    const check = () => {
       const t = Date.now();
-      setNow((prev) => (minuteKey(prev.getTime()) === minuteKey(t) ? prev : new Date(t)));
-    }, 1000);
-    return () => clearInterval(id);
+      if (AppState.currentState === 'active') setNow((prev) => (minuteKey(prev.getTime()) === minuteKey(t) ? prev : new Date(t)));
+      if (id) clearTimeout(id);
+      id = setTimeout(check, 60_000 - (t % 60_000) + 50);
+    };
+    id = setTimeout(check, 60_000 - (Date.now() % 60_000) + 50);
+    const app = AppState.addEventListener('change', (st) => { if (st === 'active') check(); });
+    return () => { if (id) clearTimeout(id); app.remove(); };
   }, []);
   const utc = now.toUTCString().slice(17, 22);
   if (srvOffsetMin === null || srvOffsetMin === undefined) {
