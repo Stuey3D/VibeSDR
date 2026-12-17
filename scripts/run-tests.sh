@@ -1878,6 +1878,14 @@ if node --no-warnings scripts/test_wide_caps.ts; then pass=$((pass+1)); else fai
 SPX=android/app/src/main/cpp/spectrum
 if g++ -std=c++17 -O2 "$SPX/test_wf_motion.cpp" -o "$OUT/test_wf_motion" && "$OUT/test_wf_motion"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if g++ -std=c++17 -O2 -I "$VDSP" "$SPX/test_spectrum_engine.cpp" "$SPX/spectrum_engine.cpp" "$VDSP/spectrum_processor.cpp" -o "$OUT/test_spectrum_engine" && "$OUT/test_spectrum_engine"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ 12-17 NATIVE AUTO SQUELCH + BINAURAL TUNING (auto_squelch.*, binaural_tracker.*): the REAL TS (SDRScreen's block, binauralOffset.ts,
+#    binauralModes.ts) over ~80k generated frames → the native ports must make the same sink calls / gate decisions, bit for bit
+#    (Stuart 12-17: squelch and binaural tuning are "the main things to keep an eye on"). ~10 s; ~350 MB of dump in $OUT.
+if node --no-warnings scripts/parity_trackers_dump.ts "$OUT/trk" \
+   && g++ -std=c++17 -O2 "$SPX/test_auto_squelch.cpp" "$SPX/auto_squelch.cpp" -o "$OUT/test_auto_squelch" && "$OUT/test_auto_squelch" "$OUT/trk/squelch.bin" \
+   && g++ -std=c++17 -O2 -include "$SPX/test_fdlibm_pow.h" -DVIBE_JS_POW=vibe_fdlibm_pow "$SPX/test_binaural_tracker.cpp" "$SPX/binaural_tracker.cpp" -o "$OUT/test_binaural_tracker" && "$OUT/test_binaural_tracker" "$OUT/trk/binaural.bin"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+rm -rf "$OUT/trk"
+if g++ -std=c++17 -O2 -I "$VDSP" "$SPX/test_binaural_sink.cpp" "$SPX/binaural_sink.cpp" -o "$OUT/test_binaural_sink" && "$OUT/test_binaural_sink"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ 12-17 a connection whose PEER went first kept its fd for ever (the Air hit 256 fds and stopped taking listeners)
 if g++ -std=c++17 -O2 android/app/src/main/cpp/test_net_shim_close.cpp android/app/src/main/cpp/net_shim.cpp -o "$OUT/test_net_shim_close" && "$OUT/test_net_shim_close"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ 12-17 the native GPU renderer's pacer (gpu_pace.h) gives the TS pacer's rows frame for frame (docs/v12/NATIVE-GPU-RENDERER.md)
