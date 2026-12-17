@@ -12,7 +12,7 @@
  */
 
 import { useEffect, useRef } from 'react';
-import { Linking, NativeModules, ToastAndroid, Platform } from 'react-native';
+import { Linking, NativeModules, ToastAndroid, Platform, Settings } from 'react-native';
 import { CommonActions } from '@react-navigation/native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { renderTraceRun } from '../utils/renderTrace';
@@ -181,6 +181,20 @@ export function useDeepLinks(ready: boolean) {
     // ★ 12-17 TEST HOOK (runJsProfile): profile the JS now, no navigation, no prompt.
     const jp = /^vibesdr:\/\/dev\/jsprofile(?:\?s=(\d+))?$/i.exec(url);
     if (jp) { runJsProfile(0, Number(jp[1]) || 20); return; }
+    /* ★★★ 12-17 FALLBACK SWITCHES for the native-everything build (iOS / Mac, the app's own NSUserDefaults, read at the next
+     *  launch): vibesdr://dev/nativemeters?on=0 — the meters, auto squelch and binaural back on the JS path (on=1 = native);
+     *  vibesdr://dev/nativemeters?timers=0 — JS timers no longer let the display link sleep (VibeLocalSDR.mm, VibeTimerSleepOff). */
+    const nm = /^vibesdr:\/\/dev\/nativemeters\?(.*)$/i.exec(url);
+    if (nm) {
+      if (Platform.OS !== 'ios') return;
+      for (const kv of nm[1].split('&')) {
+        const [k, v] = kv.split('=');
+        if (k === 'on') Settings.set({ VibeNativeMetersOff: v === '0' ? 1 : 0 });
+        if (k === 'timers') Settings.set({ VibeTimerSleepOff: v === '0' ? 1 : 0 });
+      }
+      toast('Saved — quit and reopen VibeSDR to apply');
+      return;
+    }
     // ★ 12-17 TEST HOOK (S-core experiment): vibesdr://dev/qos?js=ut&eng=ut — the QoS class of the JS thread and of the
     //   spectrum engine's (ui / in / ut / def). spectrum_jsi.cpp __vibeQos; Apple only, a no-op elsewhere.
     // ★ 12-17 TEST HOOK (utils/renderTrace): which state re-renders SDRScreen — Documents/renders.json after s seconds.
