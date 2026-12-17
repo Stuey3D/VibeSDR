@@ -16,6 +16,11 @@ import {
   segmentTarget, sqlClosedOf, vuPos, VU_SEGMENTS, type MeterUnit, type PeakNeedle,
 } from '../src/constants/meters.ts';
 import { appBarStops, sigBarAdcOvlStops, SIG_BAR_COLOURS, type SigBarMap } from '../src/constants/sigBar.ts';
+import { segReadingCells } from '../src/constants/segField.ts';
+import { dotReadingCells } from '../src/constants/dotField.ts';
+import { segReadingGeometry } from '../src/constants/modeBox.ts';
+import { nrGlassTag } from '../src/constants/nrBadge.ts';
+import { formatReading } from '../src/constants/meters.ts';
 
 // ── drift guard: the Reanimated lines transcribed below ──────────────────────────────────────────────────────────────
 const RE = 'node_modules/react-native-reanimated/src';
@@ -225,6 +230,20 @@ for (let g = -10; g < 2200; g += 7.3) {
   const s = needleSettleS(g), a = needleSpring(false, s), b = needleSpring(true, s);
   out.push(`N ${f(g)} ${f(s)} ${f(a.stiffness)} ${f(a.damping)} ${f(b.stiffness)} ${f(b.damping)}`);
 }
+
+
+// ── 4. The mode box's reading as cells (segField / dotField), its geometry, the NR glass tag ─────────────────────────
+const texts = new Set<string>(['', 'S', 'S1', 'S9', 's7', 'S9+', 'S9+1', 'S9+10', 'S9+99', 'S9+150', 'S10', '-73dB', '-120dB', '-5dB',
+  '0dB', '24db', '7db', '120 dBf', '28 dBf', '28 dbf', '28 DBF', '-1000dB', '12345', 'Weak', 'OVER', ' 24db ', '-', '9 dB', '-07']);
+for (let v = -140; v <= 130; v += 1.7) for (const u of ['snr', 'smeter', 'dbfs', 'dbf'] as MeterUnit[]) texts.add(formatReading(u, v));
+const esc = (t: string) => (t === '' ? '<>' : t.replace(/ /g, '_'));
+for (const t of texts) for (const u of ['snr', 'smeter', 'dbfs', 'dbf'] as const) {
+  const sr = segReadingCells(t, u), dr = dotReadingCells(t, u);
+  out.push(`TS ${['snr', 'smeter', 'dbfs', 'dbf'].indexOf(u)} ${esc(t)} ${sr.cells.join('|')} ${sr.dB ? 1 : 0}${sr.F ? 1 : 0}${sr.S ? 1 : 0}`);
+  out.push(`TD ${['snr', 'smeter', 'dbfs', 'dbf'].indexOf(u)} ${esc(t)} ${dr.cells.join('|')}`);
+}
+for (const rf of [7, 9, 11, 12.5, 15, 16]) { const g = segReadingGeometry(rf); out.push(`G ${f(rf)} ${[g.fs, g.cellsW, g.lh, g.dB.x, g.dB.w, g.F.x, g.S.x, g.width].map(f).join(' ')}`); }
+for (const t of ['', 'NR', 'NR5', 'NR72', 'NR100', 'NR1000', 'S:NR', 'NRx']) out.push(`NRG ${esc(t)} ${nrGlassTag(t).replace(/ /g, '_')}`);
 
 writeFileSync(process.argv[2] ?? '/dev/stdout', out.join('\n') + '\n');
 console.log(`meter ballistics (TS): ${out.length} lines → ${process.argv[2]}`);

@@ -3,6 +3,7 @@
 // must equal the TS's (src/constants/meters.ts, sigBar.ts, LedVu / EdgeMeter's callbacks, Reanimated's spring) to 1e-9.
 // Plus self-checks of what has no TS twin here (RN's breathing easing, the reading's 10 Hz throttle).
 #include "meter_ballistics.h"
+#include "meter_text.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -30,7 +31,7 @@ int main(int argc, char** argv) {
     if (!in) { std::printf("cannot open %s\n", argv[1]); return 2; }
     std::string ln; int lineNo = 0;
     VuModel vu; EdgeModel ed;
-    int vuFrames = 0, edFrames = 0, stopsN = 0, posN = 0, springN = 0;
+    int vuFrames = 0, edFrames = 0, stopsN = 0, posN = 0, springN = 0, textN = 0;
     while (std::getline(in, ln)) {
         lineNo++;
         std::istringstream ss(ln); std::string tag; ss >> tag;
@@ -79,6 +80,32 @@ int main(int argc, char** argv) {
             const SpringParams p = needleSpring(false, s), q = needleSpring(true, s);
             expect(near(s, num(a[1])) && near(p.stiffness, num(a[2])) && near(p.damping, num(a[3]))
                    && near(q.stiffness, num(a[4])) && near(q.damping, num(a[5])), "needle spring", lineNo);
+        } else if (tag == "TS" || tag == "TD") {
+            textN++;
+            std::string t = a[1] == "<>" ? "" : a[1]; for (char& ch : t) if (ch == '_') ch = ' ';
+            const int unit = std::atoi(a[0].c_str());
+            std::vector<std::string> want; { std::string cur; for (char ch : a[2]) { if (ch == '|') { want.push_back(cur); cur.clear(); } else cur += ch; } want.push_back(cur); }
+            std::string got;
+            if (tag == "TS") {
+                const SegReading r = segReadingCells(t.c_str(), unit);
+                for (int i = 0; i < SEG_READ_CELLS; i++) got += std::string(i ? "|" : "") + r.cells[i].s;
+                const std::string fl = std::string(r.dB ? "1" : "0") + (r.F ? "1" : "0") + (r.S ? "1" : "0");
+                expect(fl == a[3], "seg legends", lineNo);
+            } else {
+                const DotReading r = dotReadingCells(t.c_str(), unit);
+                for (int i = 0; i < DOT_READ_CELLS; i++) got += std::string(i ? "|" : "") + (r.cells[i] ? std::string(1, r.cells[i]) : std::string());
+            }
+            if (got != a[2] && bad < 12) std::printf("  line %d cells for '%s': C++ %s TS %s\n", lineNo, t.c_str(), got.c_str(), a[2].c_str());
+            expect(got == a[2], "reading cells", lineNo);
+        } else if (tag == "G") {
+            const SegGeom g = segReadingGeometry(num(a[0]));
+            const double w[8] = { g.fs, g.cellsW, g.lh, g.dBx, g.dBw, g.Fx, g.Sx, g.width };
+            for (int i = 0; i < 8; i++) expect(near(w[i], num(a[1 + i])), "seg geometry", lineNo, w[i], num(a[1 + i]));
+        } else if (tag == "NRG") {
+            std::string t = a[0] == "<>" ? "" : a[0];
+            char o[6]; nrGlassTag(t.c_str(), o); std::string got = o; for (char& ch : got) if (ch == ' ') ch = '_';
+            expect(got == a[1], "nr glass tag", lineNo);
+            if (got != a[1] && bad < 12) std::printf("  nr '%s': C++ %s TS %s\n", t.c_str(), got.c_str(), a[1].c_str());
         }
     }
     // ── self-checks ──
@@ -99,7 +126,7 @@ int main(int argc, char** argv) {
     double t = 1000; int fr = 0; while (sp.running && fr < 400) { t += 16.67; sp.frame(t); fr++; }
     expect(!sp.running && sp.value == 5 && fr > 10 && fr < 60, "needle lands in ~300 ms", 0, fr, 18);
 
-    std::printf("meter ballistics: %d LED frames, %d needle frames, %d gradients, %d scale points, %d springs — %d checks, %d differ from the TS — %s\n",
-                vuFrames, edFrames, stopsN, posN, springN, checks, bad, bad || vuFrames < 20000 || edFrames < 20000 ? "FAIL" : "PASS");
+    std::printf("meter ballistics: %d LED frames, %d needle frames, %d gradients, %d scale points, %d springs, %d reading texts — %d checks, %d differ from the TS — %s\n",
+                vuFrames, edFrames, stopsN, posN, springN, textN, checks, bad, bad || vuFrames < 20000 || edFrames < 20000 ? "FAIL" : "PASS");
     return bad || vuFrames < 20000 || edFrames < 20000 ? 1 : 0;
 }
