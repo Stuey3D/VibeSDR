@@ -14,6 +14,9 @@
  *   └── AudioPlayer           (renderless; plays Opus stream)
  */
 
+import { NATIVE_METERS } from '../components/nativeMetersOn';
+import { useFaceplateSettings } from '../contexts/FaceplateContext';
+import { meterConfig, meterReset, meterExternal, meterRead, meterStep, type MeterCfg } from '../services/nativeMeter';
 import { constellationBus } from '../services/constellation';   // ★★ beta98 the constellation card's frames
 import { satOnlyDecoder } from '../services/satDecoders';   // ★★★ beta98 SATELLITES is the one-stop shop
 import { TEXT_FAMILIES, isTextFamily, textModeStatusText, type TextFamily, type TextMode } from '../services/textModes';   // ★ V12 MFSK / OLIVIA / THOR
@@ -1457,6 +1460,9 @@ export default function SDRScreen({ route, navigation }: Props) {
 
   // ── V4 local hardware controls (RTL-SDR) ──────────────────────────────────
   const isLocal = !!route.params.isLocal;
+  /** ★★★ 12-17 NATIVE METERS — pushes what the native meter needs to know (only what changed); set further down, once every
+   *  value it reads is declared. `reset` = a new connection. */
+  const pushMeterCfgRef = useRef<(reset?: boolean) => void>(() => {});
   /** ★★★ A VibeServer IS NOT "LOCAL HARDWARE", however it is wired. connectVibeServer navigates
    *  with isLocal:true because it REUSES the local protocol path — its own comment says "the radio
    *  lives on the serving phone" — so one flag came to mean both "uses the local wiring" and "the
@@ -6399,7 +6405,16 @@ export default function SDRScreen({ route, navigation }: Props) {
   const sqlThrOf = (b: MeterBackend): number =>
     b === 'vibe' ? hwSquelchRef.current : b === 'kiwi' ? kiwiSqDbmRef.current
     : b === 'owrx' ? owrxSquelchRef.current : b === 'ubersdr' ? snrSquelchRef.current : NaN;
-  const frameNow = (): MeterFrame => ({ map: meterMapRef.current, vg: visualGainRef.current + meterCalRef.current, floor: floorEmaRef.current });
+  /** ★★★ 12-17 NATIVE METERS: the bar's map, the calibration, the floor and the squelch line live in meter_core.cpp — copied
+   *  into the refs the drags and the controllers read, at the moment they read them (never per frame). */
+  const syncMeterRefs = () => {
+    if (!NATIVE_METERS) return;
+    const m = meterRead();
+    if (!m) return;
+    meterMapRef.current = m.barMap as typeof meterMapRef.current; meterCalRef.current = m.cal;
+    floorEmaRef.current = m.floorEma; sqlNormRef.current = m.sqlN;
+  };
+  const frameNow = (): MeterFrame => { syncMeterRefs(); return { map: meterMapRef.current, vg: visualGainRef.current + meterCalRef.current, floor: floorEmaRef.current }; };
   useEffect(() => {
     /* ★★★ THE MARKER LIVES ON THE TRIMMED SCALE (DL8LDN, 2026-09-14: the S-meter moved with the trim, the squelch did
      *  not) — sqlPos adds the frame's `vg` exactly as the emit adds it to the level. Re-drawn per frame in the emit; this
@@ -6947,6 +6962,38 @@ export default function SDRScreen({ route, navigation }: Props) {
     return r ? mergeIcomStatus(r, icomLive) : null;
   }, [radioCaps, icomLive]);
   const icomRef = useRef(icom); icomRef.current = icom;
+  const { settings: fpSettings } = useFaceplateSettings();
+  const meterNoBar = fpSettings.meter === 'vu' || fpSettings.meter === 'edge';
+  /* ★★★ 12-17 NATIVE METERS (native-everything): every value the JS meter block read per frame, pushed to meter_core.cpp
+   *  when it CHANGES — after each render (state) and from the few handlers that move a ref without one (a squelch drag,
+   *  the app going inactive). nativeMeter.ts sends only the keys that differ, so an unchanged render costs one object. */
+  pushMeterCfgRef.current = (reset?: boolean) => {
+    if (!NATIVE_METERS) return;
+    const ab = isLocal ? abInfoRef.current : null;
+    const other = ab?.other ?? null;
+    const rc = hwClient() as { nrLive?: () => number } | null;
+    const cfg: MeterCfg = {
+      isLocal, isKiwi, isOwrx, icom: !!icomRef.current, signalMode: signalModeRef.current,
+      visualGain: visualGainRef.current, hwSquelch: hwSquelchRef.current, kiwiSq: kiwiSqDbmRef.current,
+      owrxSq: owrxSquelchRef.current, snrSq: snrSquelchRef.current,
+      sqlDragging: sqlDraggingRef.current, sqlAuto: sqlAutoRef.current, sqlBAuto: sqlBAutoRef.current,
+      autoMargin: sqlAutoMarginRef.current,
+      abOn: !!ab?.on, abActiveB: abActiveRef.current === 'B', squelchB: ab?.squelchB ?? NaN, abOtherValid: !!other,
+      abOtherFreq: other?.frequency ?? 0, abOtherMode: other?.mode ?? '', abOtherLo: other?.bandwidthLow ?? 0, abOtherHi: other?.bandwidthHigh ?? 0,
+      appActive: appActiveRef.current, hwNrLevel, hwNrAuto, serverNrOn, hwClientNr: !!rc?.nrLive,
+      nrRouteClient: (client.current as { nrRouteNow?: () => string } | null)?.nrRouteNow?.() === 'client',
+      noBar: meterNoBar,
+      chanFreq: status.frequency, chanMode: status.mode, chanLo: status.bandwidthLow, chanHi: status.bandwidthHigh,
+    };
+    if (reset) meterReset(cfg); else meterConfig(cfg);
+  };
+  useEffect(() => { pushMeterCfgRef.current(); });
+  useEffect(() => {
+    if (!NATIVE_METERS) return;
+    // ★ the screen's own AppState handler sets appActiveRef first (registered earlier); read it after this tick
+    const sub = AppState.addEventListener('change', () => { setTimeout(() => pushMeterCfgRef.current(), 0); });
+    return () => sub.remove();
+  }, []);
   /** The listener note under the owner lock, once dismissed — for this screen's life (one connection). */
   const [icomNoteSeen, setIcomNoteSeen] = useTrackedState(false);
   // ★ Admin lock, mirrored from the server. `set` comes with hwinfo, `ok` changes when we
@@ -9834,7 +9881,11 @@ export default function SDRScreen({ route, navigation }: Props) {
          *  measures, so this went on re-rendering every meter on the bus once a second in a pocket —
          *  the same per-frame-commits-while-backgrounded rule onSpectrum already keeps. The first
          *  tick after coming forward puts the readout right. */
-        if (appActiveRef.current) b.emit({ ...b.value, fps, kbps: kbps + audioKb, link: effLink() });
+        if (appActiveRef.current) {
+          const lk = effLink();
+          b.emit({ ...b.value, fps, kbps: kbps + audioKb, link: lk });
+          if (NATIVE_METERS) { meterExternal('rate', kbps + audioKb, fps); meterExternal('link', lk); }   // ★ 12-17 the GPU status cells
+        }
       },
       onHwLockedRate: (r: number) => { if (!destroyed.current) setHwLockedRate(r); },
       onHwAgcLocked: (v: boolean) => { if (!destroyed.current) setHwAgcLocked(v); },
@@ -10118,6 +10169,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       onIcomStatus: (st) => {
         if (destroyed.current) return;
         icomDbmRef.current = st.sDbOverS9 == null ? null : -73 + st.sDbOverS9;
+        if (NATIVE_METERS) meterExternal('icom', icomDbmRef.current ?? NaN);   // ★ 12-17 the native meter
         // ★ Screen state only when something BUT the meter moved (see icomLive).
         const key = `${st.freq}|${st.mode}|${st.fil}|${st.tx}|${st.link}|${st.span}|${st.scopeMode}|${Math.round(st.fps)}`;
         if (key !== icomLiveKey.current) { icomLiveKey.current = key; setIcomLive(st); }
@@ -10165,7 +10217,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         }
       },
       onStatus:     (s) => { if (!destroyed.current) setStatus(s); },
-      onSMeter:     (dbm) => { if (!destroyed.current) { owrxSmeterRef.current = dbm; if (isKiwi) evalKiwiSquelch(dbm); } },
+      onSMeter:     (dbm) => { if (!destroyed.current) { owrxSmeterRef.current = dbm; if (NATIVE_METERS) meterExternal('smeter', dbm); if (isKiwi) evalKiwiSquelch(dbm); } },
       onProfiles:   (list) => { if (!destroyed.current) setProfiles(list); },
       onSdrUsage:   (m) => { if (!destroyed.current) setSdrUsage(m); },
       onClients:    (n) => { if (!destroyed.current) setClientCount(n); },
@@ -10393,7 +10445,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           if (b && (b.value.rspText || b.value.rspWarn)) b.emit({ ...b.value, rspText: '', rspWarn: false });
         }
         // ★ A radio that is not an Icom has no Icom status: drop a stale one (a server whose radio changed).
-        if (!isIcom(caps)) { icomDbmRef.current = null; icomLiveKey.current = ''; setIcomLive(null); }
+        if (!isIcom(caps)) { icomDbmRef.current = null; icomLiveKey.current = ''; setIcomLive(null); if (NATIVE_METERS) meterExternal('icom', NaN); }
         else {
           // ★ An Icom: no IF filter / gain / VibeAGC of ours to report — clear anything an earlier hwinfo painted.
           const b = meterBus.current;
@@ -10725,9 +10777,11 @@ export default function SDRScreen({ route, navigation }: Props) {
           const ad = client.current as { channelLevelDb?: () => number; channelSnrDb?: () => number; setWantBins?: (w: boolean) => void } | null;
           if (ad?.setWantBins) {
             sigOk = isLocal && Number.isFinite(ad.channelLevelDb?.() ?? NaN) && Number.isFinite(ad.channelSnrDb?.() ?? NaN);
-            const want = !sigOk || sqlAutoRef.current || (sqlBAutoRef.current && !!abInfoRef.current?.on)
+            // ★★★ 12-17 NATIVE METERS: the meter (frame-peak fallback included), auto squelch and binaural read the bins
+            //     natively on the socket thread — none of them needs the bins here
+            const want = (!NATIVE_METERS && (!sigOk || sqlAutoRef.current || (sqlBAutoRef.current && !!abInfoRef.current?.on) || binauralRef.current))
               || !!scannerFeedRef.current || activeDecRef.current === 'scanner'
-              || watchProvider.isActive || !!mapWfSink.current || binauralRef.current || exportWantsRef.current();
+              || watchProvider.isActive || !!mapWfSink.current || exportWantsRef.current();
             ad.setWantBins(want);
           }
         }
@@ -10738,7 +10792,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         // ★★★ beta97 the map drawer's live waterfall (only while it is on screen — one ref read otherwise)
         if (hasBins && mapWfSink.current) mapWfSink.current({ bins: newBins, centreHz: s.trueCenterHz ?? s.centerHz, spanHz: s.trueBwHz ?? s.bwHz });
         // ★ V12 binaural tuning: the AM/CW/FM offset from this frame (and the dial/source); off = one ref read.
-        if (hasBins && binauralRef.current && binauralTracker.current) {
+        if (!NATIVE_METERS && hasBins && binauralRef.current && binauralTracker.current) {   // ★ 12-17 native: binaural_tracker.cpp
           const bt = binauralTracker.current;
           const r = bt.onFrame(newBins, {
             centerHz: s.trueCenterHz ?? s.centerHz, bwHz: s.trueBwHz ?? s.bwHz, tuneHz: s.frequency,
@@ -10787,7 +10841,41 @@ export default function SDRScreen({ route, navigation }: Props) {
         // widgets via the bus, so there's no need to throttle anymore.
         // Find peak bin power in the current bandwidth window
         // ★ 12-17 a light frame (no bins — the server's `sig` drives the meter then) runs this whole block as before
-        if (hasBins || (sigOk && s.binCount > 0)) {   // (no `sig` → the meter needs this frame's peak: wait for the bins)
+        if (NATIVE_METERS) {
+          /* ★★★ 12-17 NATIVE METERS (native-everything): the meter, its squelch line and gate, the auto squelch (A and B) and
+           *  the NR badge step in meter_core.cpp — on the socket thread for a VibeServer / UberSDR, from here for the
+           *  backends whose spectrum arrives in JS (Kiwi, OpenWebRX). They are drawn on the GPU (VibeGpuMeters.mm). Only the
+           *  readers still in JS take the numbers back: the scanner and the watch, while they run. */
+          if (isKiwi || isOwrx) meterStep(hasBins ? newBins : null, s.centerHz, s.bwHz, s.binCount, s.trueCenterHz, s.trueBwHz);
+          const scanning = !!scannerFeedRef.current && !!scannerCtlRef.current?.running();
+          const tagging = !scanning && activeDecRef.current === 'scanner';
+          if (scanning || tagging || watchProvider.isActive) {
+            const m = meterRead();
+            if (m) {
+              const owrxDbm = owrxSmeterRef.current ?? (icomRef.current ? icomDbmRef.current : null);
+              const levelDbm = m.levelDbm ?? NaN, snrDb = m.snrDb ?? 0, vg = m.vg;
+              if ((scanning || tagging) && hasBins) {
+                const cHz = s.trueCenterHz ?? s.centerHz;
+                const ex = channelExcessDb(newBins, cHz, s.trueBwHz ?? s.bwHz, s.frequency, s.bandwidthLow, s.bandwidthHigh);
+                const floorLvl = Number.isFinite(ex) ? levelDbm - ex
+                  : (owrxDbm == null && !isKiwi && !isLocal && m.floorEma > -900) ? m.floorEma + vg : NaN;
+                scanFloorRef.current = floorLvl;
+                if (scanning) scannerFeedRef.current!({
+                  snr: owrxDbm != null ? NaN : snrDb, level: levelDbm, floor: floorLvl,
+                  impulse: scanImpulse.current.feed(newBins, `${Math.round(cHz)}|${Math.round(s.bwHz)}|${newBins.length}`, Date.now()),
+                  tunedHz: s.frequency,
+                });
+              }
+              if (watchProvider.isActive) {
+                const icomNow = icomRef.current;
+                const icomMeter = icomNow
+                  ? (icomNow.tx ? 'TX' : (icomDbmRef.current == null ? '' : (sMeter(icomDbmRef.current + 73)?.text ?? '')))
+                  : null;
+                watchProvider.setSignal(m.snrShowDb ?? snrDb, m.level, icomMeter ?? (m.text ?? ''), icomNow ? -1 : m.sqlN);
+              }
+            }
+          }
+        } else if (hasBins || (sigOk && s.binCount > 0)) {   // (no `sig` → the meter needs this frame's peak: wait for the bins)
           const len = newBins.length;
           // Peak in the audio passband window — feeds the dBFS / S-meter modes.
           const bwFrac = Math.min(1, (s.bandwidthHigh - s.bandwidthLow) / Math.max(1, s.bwHz));
@@ -11278,6 +11366,9 @@ export default function SDRScreen({ route, navigation }: Props) {
     noteBackend(dualIdRef.current, inner);
     const c = wrapWithConverter(inner, () => converterRef.current);
     client.current = c;
+    // ★★★ 12-17 NATIVE METERS: a new connection starts the native meter from its mount state; the spectrum socket then
+    //     forwards a frame to JS only when a reader here wants its bins (spec_socket.cpp gate)
+    if (NATIVE_METERS) { pushMeterCfgRef.current(true); (c as { setFrameGate?: (on: boolean) => void }).setFrameGate?.(true); }
     c.initDrmPsRaw?.(drmPsRawRef.current);   // ★★ V12 DRM: the listener's RAW / BLENDED choice, said on the first report that needs it
     // ★★ V12 VFO A/B: a NEW client knows no VFO B until the server says so (it adopts one the session still holds —
     //    vfoAB.ts PER SESSION), so the screen starts from the new client's word, not the old one's.
@@ -13186,7 +13277,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   // True for the length of a squelch drag — freezes the noise-floor EMA so the needle can't wander
   // under a stationary finger. See the emit for why that matters.
   const sqlDraggingRef = useRef(false);
-  const onSquelchDragEnd = useCallback(() => { sqlDraggingRef.current = false; }, []);
+  const onSquelchDragEnd = useCallback(() => { sqlDraggingRef.current = false; pushMeterCfgRef.current(); }, []);
   /* ★★★ b101 THE ONE SENDER: a threshold in the backend gate's OWN units (sigMeterModel.ts), or null = OFF. Every manual
    *  drag, the watch, the controllers and the auto tracker end here, so nothing else needs to know a backend's units:
    *    VibeServer (+ own radio / rtl_tcp / SpyServer) → raw dBFS to setSquelchVfo('A') via onLocalSquelch
@@ -13215,7 +13306,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  the other quantity than the bar (UberSDR's SNR gate on the level bar; a VibeServer's dBFS gate on the SNR bar) needs a
    *  settled floor; until then there is no honest answer, so the gate is left alone rather than jumping somewhere. */
   const onSquelchDrag = useCallback((x: number) => {
-    sqlDraggingRef.current = true;
+    sqlDraggingRef.current = true; pushMeterCfgRef.current();
     if (sqlAutoRef.current) setSquelchAuto(false);
     const b = meterBackendNow();
     if (x < 0) { applySqlThr(b, null); return; }
@@ -13227,16 +13318,16 @@ export default function SDRScreen({ route, navigation }: Props) {
   sqlDragRef.current = onSquelchDrag;
   /** ★★ V12 VFO A/B round 3 — the A and B rows: LEVEL bars (the S scale) whatever the main readout, so each row's drag
    *  inverts the row's own map, trim + cal taken back off — raw dBFS to setSquelchVfo. A drag means "I want manual". */
-  const rowSqlThr = (x: number) => sqlFromPos('level', { map: 'level', vg: visualGainRef.current + meterCalRef.current, floor: NaN },
-                                              Math.max(0, Math.min(1, x)));
+  const rowSqlThr = (x: number) => (syncMeterRefs(), sqlFromPos('level', { map: 'level', vg: visualGainRef.current + meterCalRef.current, floor: NaN },
+                                              Math.max(0, Math.min(1, x))));
   const onSquelchDragA = useCallback((x: number) => {
-    sqlDraggingRef.current = true;
+    sqlDraggingRef.current = true; pushMeterCfgRef.current();
     if (sqlAutoRef.current) setSquelchAuto(false);
     onLocalSquelch(x < 0 ? VS_SQL_OFF : (rowSqlThr(x) ?? VS_SQL_OFF));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onLocalSquelch, setSquelchAuto]);
   const onSquelchDragB = useCallback((x: number) => {
-    sqlDraggingRef.current = true;
+    sqlDraggingRef.current = true; pushMeterCfgRef.current();
     if (sqlBAutoRef.current) setSquelchAutoB(false);
     onSquelchB(x < 0 ? VS_SQL_OFF : (rowSqlThr(x) ?? VS_SQL_OFF));
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -17386,7 +17477,7 @@ export default function SDRScreen({ route, navigation }: Props) {
                      // ★★ 12-12 a MIDI FINE button: on / off (toggle), or on at the press, off at the release (held)
                      setFine: (on) => { if (fineOfferedRef.current || !on) fineRun((l) => l.latch(on)); },
                      status: () => ({ frequency: status.frequency, mode: String(status.mode), bwLo: status.bandwidthLow, bwHi: status.bandwidthHigh }),
-                     sqlNorm: () => sqlNormRef.current, onSquelch: (v) => { onSquelchDrag(v); onSquelchDragEnd(); },
+                     sqlNorm: () => { syncMeterRefs(); return sqlNormRef.current; }, onSquelch: (v) => { onSquelchDrag(v); onSquelchDragEnd(); },
                      nrMode: () => nrMode, onNrMode, nb: () => nb, onNb,
                      onFilter: onFilterBoth, gains: () => hwGains, gain: hwGainGet, onGain: onHwGain,
                      recording: () => isRecording, onRecord: toggleRecording,

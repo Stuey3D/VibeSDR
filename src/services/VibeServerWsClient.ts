@@ -72,7 +72,7 @@ export const LADDERS_FOR = LADDERS;
 import { USER_AGENT, APP_PROTO } from '../constants/version';
 import { NativeSpecSocket, nativeSpecSocketAvailable } from './nativeSpecSocket';
 import type { NativeLinkStats } from './nativeSpecSocket';
-import { meterExternal } from './nativeMeter';
+import { meterConfig, meterExternal } from './nativeMeter';
 // ★★★ `&bid=` — the web's per-browser id, the app's per-install one (listenerIdCore.ts): the server's radios-per-listener
 //     rule then judges the app exactly as it judges a browser (Stuart 2026-10-27, two radios on one server).
 import { loadListenerId, listenerIdQuery } from './listenerId';
@@ -1067,6 +1067,7 @@ export abstract class VibeServerWsClient {
   /** The offer (hwinfo) or the values' freshness changed: re-say NR / notch where they now run. */
   private _clientNrRouteChanged(why: string) {
     const route = this.nrRouteNow();
+    meterConfig({ nrRouteClient: route === 'client' });   // ★ 12-17 the native meter's NR badge reads the same route
     if (route === this.lastNrRoute) return;
     const was = this.lastNrRoute;
     this.lastNrRoute = route;
