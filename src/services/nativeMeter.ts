@@ -74,3 +74,9 @@ export function meterRead(): MeterReadout | undefined { return g.__vibeMeterRead
 export function meterStep(bins: Float32Array | null, centerHz: number, bwHz: number, binCount: number, trueCenterHz?: number, trueBwHz?: number): boolean {
   return g.__vibeMeterStep?.(bins, centerHz, bwHz, binCount, trueCenterHz, trueBwHz) ?? false;
 }
+
+/** The published meter as MeterValues (ControlsBar's shape) — `null` while dark; `lastSeq` back = unchanged. */
+export function meterBoard(lastSeq?: number): (Record<string, unknown> & { seq: number }) | number | null | undefined {
+  return (g as unknown as { __vibeMeterBoard?: (s?: number) => (Record<string, unknown> & { seq: number }) | number | null })
+    .__vibeMeterBoard?.(lastSeq);
+}

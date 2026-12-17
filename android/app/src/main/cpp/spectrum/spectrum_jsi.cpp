@@ -9,6 +9,7 @@
 #include "spectrum_engine.h"
 #include "spec_socket.h"
 #include "meter_core.h"
+#include "meter_state.h"
 #include "label_layout.h"
 #include <deque>
 #include <map>
@@ -568,6 +569,39 @@ void vibeSpectrumInstall(jsi::Runtime& rt) {
             o.setProperty(r, "peak", m.peak); o.setProperty(r, "snrDb", m.snrDb); o.setProperty(r, "snrShowDb", m.snrShowDb);
             o.setProperty(r, "levelDbm", m.levelDbm); o.setProperty(r, "active", m.active);
             o.setProperty(r, "text", jsi::String::createFromUtf8(r, m.text));
+            return o;
+        }));
+    // __vibeMeterBoard(lastSeq?) — the published MeterState as a MeterValues-shaped object (ControlsBar MeterValues), for
+    //   the few JS readers that are open only briefly (AudioSheet's squelch rows while the sheet is up, the watch).
+    //   Returns null while the meter is dark, or `lastSeq` when nothing changed since that seq (no object made).
+    rt.global().setProperty(rt, "__vibeMeterBoard", jsi::Function::createFromHostFunction(
+        rt, jsi::PropNameID::forAscii(rt, "__vibeMeterBoard"), 1,
+        [](jsi::Runtime& r, const jsi::Value&, const jsi::Value* a, size_t c) -> jsi::Value {
+            vibespec::MeterState st;
+            if (!vibespec::meterBoard().read(st)) return jsi::Value::undefined();
+            if (c >= 1 && a[0].isNumber() && (uint32_t)a[0].asNumber() == st.seq) return jsi::Value((double)st.seq);
+            if (!st.on) return jsi::Value::null();
+            static const char* kMaps[] = {"level", "snr", "snrpk", "dbf"};
+            jsi::Object o(r);
+            o.setProperty(r, "seq", (double)st.seq);
+            o.setProperty(r, "level", st.level); o.setProperty(r, "raw", st.raw); o.setProperty(r, "peak", st.peak);
+            o.setProperty(r, "snr", st.snr); o.setProperty(r, "dbfs", st.dbfs); o.setProperty(r, "active", st.active);
+            o.setProperty(r, "link", (double)st.link); o.setProperty(r, "sql", st.sql);
+            if (std::isfinite(st.sqlVal)) o.setProperty(r, "sqlVal", st.sqlVal);
+            if (st.gate >= 0) o.setProperty(r, "gate", st.gate == 1);
+            o.setProperty(r, "barMap", jsi::String::createFromAscii(r, kMaps[st.barMap & 3]));
+            if (std::isfinite(st.ovlEdge)) o.setProperty(r, "ovlEdge", st.ovlEdge);
+            o.setProperty(r, "adcOvl", st.adcOvl);
+            if (st.abOn) {
+                jsi::Object ab(r);
+                ab.setProperty(r, "aLevel", st.a.level); ab.setProperty(r, "aRaw", st.a.raw);
+                ab.setProperty(r, "aSql", st.a.sql); ab.setProperty(r, "aGate", st.a.gate);
+                ab.setProperty(r, "bLevel", st.b.level); ab.setProperty(r, "bRaw", st.b.raw);
+                ab.setProperty(r, "bSql", st.b.sql); ab.setProperty(r, "bGate", st.b.gate);
+                o.setProperty(r, "ab", ab);
+            }
+            o.setProperty(r, "reading", jsi::String::createFromUtf8(r, st.reading));
+            o.setProperty(r, "kbps", st.kbps); o.setProperty(r, "fps", st.fps);
             return o;
         }));
 #ifdef VIBE_JS_PROFILE

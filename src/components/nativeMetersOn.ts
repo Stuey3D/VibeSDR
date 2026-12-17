@@ -1,0 +1,10 @@
+/**
+ * ★★★ 12-17 ONE SWITCH FOR THE NATIVE METERS (native-everything): the native meter core is installed AND this binary has
+ * the GPU meter views — iOS / iPadOS / the Mac app. Then the meter, auto squelch and binaural step natively per spectrum
+ * frame and draw on the GPU; JS only pushes settings. Elsewhere (Android until its GPU renderer, an older binary) the JS
+ * path runs exactly as before. Read once at start — it cannot change while the app runs.
+ */
+import { GPU_METERS_OK } from './native/GpuMeters';
+import { nativeMeterAvailable } from '../services/nativeMeter';
+
+export const NATIVE_METERS: boolean = GPU_METERS_OK && nativeMeterAvailable();

@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { NATIVE_METERS } from './nativeMetersOn';
+import { useNativeMeterValues } from '../hooks/useNativeMeterValues';
 import { RECORD_BUFFER_CHOICES, type RecordBufferSeconds } from '../services/recordBuffer';
 import {
   Modal, PanResponder, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions, Animated,
@@ -863,7 +865,10 @@ export default function AudioSheet({
   // squelch control (set the gate just above where speech sits / just below where noise shows).
   // ★ Only while the sheet is OPEN (the diet, G35): the sheet stays mounted, and subscribed it re-rendered all of
   //   itself on every meter sample (~40 a second) behind a closed Modal.
-  const liveM = useMeters(visible ? meterBus : undefined);
+  // ★ 12-17 with the native meter, the bus carries no per-frame readings — read the native board while the sheet is up
+  const jsM = useMeters(visible && !NATIVE_METERS ? meterBus : undefined);
+  const natM = useNativeMeterValues(visible && NATIVE_METERS);
+  const liveM = NATIVE_METERS ? natM : jsM;
   const liveSig = liveM ? meterText(signalMode, liveM) : '';
 
   // Squelch readout in the DISPLAYED meter unit (S-units when the meter shows S-meter), while the
