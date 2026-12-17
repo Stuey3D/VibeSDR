@@ -204,3 +204,13 @@ export class NativeSpecSocket {
     mod!.destroy(this.id);
   }
 }
+
+/** ★ 12-17 the native auto squelch queued a send (auto_squelch_hook.h) — drain it with __vibeSqlSendsDrain. iOS only. */
+export function onSqlSend(cb: () => void): () => void {
+  if (Platform.OS !== 'ios' || !mod) return () => {};
+  if (!emitter) emitter = new NativeEventEmitter(NativeModules.VibeSpecSocket);
+  const sub = emitter.addListener('vibeSpecSocket', (ev: { id: number; type: string }) => {
+    if (ev.id === -1 && ev.type === 'sqlSend') cb();
+  });
+  return () => sub.remove();
+}

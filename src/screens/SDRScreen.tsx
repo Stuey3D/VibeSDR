@@ -16,7 +16,8 @@
 
 import { NATIVE_METERS } from '../components/nativeMetersOn';
 import { useFaceplateSettings } from '../contexts/FaceplateContext';
-import { meterConfig, meterReset, meterExternal, meterRead, meterStep, type MeterCfg } from '../services/nativeMeter';
+import { meterConfig, meterReset, meterExternal, meterRead, meterStep, type MeterCfg, drainSqlSends, autoSqlReset, binauralConfig, binauralStereo } from '../services/nativeMeter';
+import { onSqlSend } from '../services/nativeSpecSocket';
 import { constellationBus } from '../services/constellation';   // ★★ beta98 the constellation card's frames
 import { satOnlyDecoder } from '../services/satDecoders';   // ★★★ beta98 SATELLITES is the one-stop shop
 import { TEXT_FAMILIES, isTextFamily, textModeStatusText, type TextFamily, type TextMode } from '../services/textModes';   // ★ V12 MFSK / OLIVIA / THOR
@@ -4747,7 +4748,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const setSquelchAutoB = useCallback((on: boolean) => {
     const was = sqlBAutoRef.current;
     sqlBAutoRef.current = on; setSqlBAutoState(on);
-    if (on) sqlBTrack.current.reset();
+    if (on) { sqlBTrack.current.reset(); if (NATIVE_METERS) autoSqlReset('B'); }
     else if (was) onSquelchB(VS_SQL_OFF);   // ★ B has no remembered manual value (per session): auto off = off, as it began
   }, [onSquelchB]);
   const onAbMute = useCallback((v: VfoId, on: boolean) => { abClient()?.abSetMute?.(v, on); }, [abClient]);
@@ -4878,10 +4879,15 @@ export default function SDRScreen({ route, navigation }: Props) {
   const binGate = useRef(new OnSignalGate());
   useEffect(() => {
     binauralRef.current = binauralLive;
-    binGate.current.reset();
-    binauralTracker.current?.reset();   // the next spectrum frame states source, dial and offset afresh
     const vp = VibePowerModule as BinauralSink & { setBinaural?: (on: boolean) => void } | undefined;
-    if (!binauralLive) { vp?.setBinauralSource?.(0, 15, 300); vp?.setBinauralSpread?.(0, 50, 2700); }
+    if (NATIVE_METERS) {
+      // ★★★ 12-17 binaural_live.cpp: a change of `live` resets the tracker + gate, and off sends the centred position
+      binauralConfig({ live: binauralLive });
+    } else {
+      binGate.current.reset();
+      binauralTracker.current?.reset();   // the next spectrum frame states source, dial and offset afresh
+      if (!binauralLive) { vp?.setBinauralSource?.(0, 15, 300); vp?.setBinauralSpread?.(0, 50, 2700); }
+    }
     vp?.setBinaural?.(binauralLive);
   }, [binauralLive]);
   // ★ Leaving the screen leaves nothing behind: a stale offset must not lean the next connection's audio.
@@ -4897,11 +4903,12 @@ export default function SDRScreen({ route, navigation }: Props) {
     binServerRef.current = { live: binServer, iq: binServerIq };
     if (!binauralLive) return;
     // ★★★ b101 the server's binaural pair: as the frame handler's gate says (folded while tuning, the pair on the signal)
-    if (binServer) { binauralTracker.current?.setStereo(binauralStereoHint(binServerIq, binGate.current.on)); return; }
+    if (NATIVE_METERS) binauralConfig({ serverLive: binServer, serverIq: binServerIq });   // ★ 12-17 the native gate's hint
+    if (binServer) { if (!NATIVE_METERS) binauralTracker.current?.setStereo(binauralStereoHint(binServerIq, binGate.current.on)); return; }
     const hint = status.mode !== 'wfm' || !hwStereo ? BIN_STEREO_MONO
       : fmStereoSeenRef.current ? (fmStereo ? BIN_STEREO_LOCKED : BIN_STEREO_MONO)
       : BIN_STEREO_UNKNOWN;
-    binauralTracker.current?.setStereo(hint);
+    if (NATIVE_METERS) binauralStereo(hint); else binauralTracker.current?.setStereo(hint);
   }, [binauralLive, status.mode, fmStereo, hwStereo, binServer, binServerIq]);
   // Hot-path frame sink — WaterfallView registers its imperative frame handler
   // here; spectrum frames bypass React state entirely (CPU audit 2026-06-11:
@@ -6986,6 +6993,9 @@ export default function SDRScreen({ route, navigation }: Props) {
       chanFreq: status.frequency, chanMode: status.mode, chanLo: status.bandwidthLow, chanHi: status.bandwidthHigh,
     };
     if (reset) meterReset(cfg); else meterConfig(cfg);
+    // ★ binaural's per-frame inputs (onSpectrum's s.mode / s.frequency / the filter; DAB = its own family)
+    binauralConfig({ serverLive: binServer, serverIq: binServerIq, dabOn: dabOnRef.current, mode: status.mode,
+                     dialHz: status.frequency, lo: status.bandwidthLow, hi: status.bandwidthHigh });
   };
   useEffect(() => { pushMeterCfgRef.current(); });
   useEffect(() => {
@@ -13234,6 +13244,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       //   blank key makes the next frame reseed whatever we are actually tuned to.
       const t = sqlAutoTrk.current;
       t.base = NaN; t.key = ''; t.openAt = 0; t.shown = NaN; t.sentOpen = false; t.sentDb = NaN; t.near = NaN; t.everShut = false;
+      if (NATIVE_METERS) autoSqlReset('A');   // ★ 12-17 the native tracker (auto_squelch_hook.cpp) seeds the same way
     } else {
       const m = sqlManualRef.current;
       // ★ The per-backend "off" sentinels, for a session where nothing manual was ever set.
@@ -13296,6 +13307,17 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  that are built ONCE per connection. */
   const sqlApplyRef = useRef(applySqlThr);
   sqlApplyRef.current = applySqlThr;
+  /* ★★★ 12-17 NATIVE AUTO SQUELCH: the trackers run in meter_core's step (auto_squelch_hook.cpp); the SENDS are the server
+   *  senders' here — the hook queues them and says so (a rare event: a threshold move, never per frame). */
+  useEffect(() => {
+    if (!NATIVE_METERS) return;
+    return onSqlSend(() => {
+      for (const e of drainSqlSends()) {
+        if (e.vfo === 'A') sqlApplyRef.current?.(e.backend as MeterBackend, e.open ? null : e.db);
+        else (client.current as { setSquelchVfo?: (v: 'A' | 'B', db: number) => void } | null)?.setSquelchVfo?.('B', e.db);
+      }
+    });
+  }, []);
   /* ★★★ A DRAG MEANS "I WANT MANUAL". Chosen over ignoring the touch: the bar still LOOKS draggable under auto (it is
    *  faded, not gone), and a control that visibly moves nowhere reads as broken rather than as disabled — the same trap as
    *  a dead control in FmdxSettings. Taken over BEFORE the mapping below, so the tracker's next tick cannot fight the finger.

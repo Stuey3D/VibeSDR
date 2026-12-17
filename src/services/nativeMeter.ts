@@ -80,3 +80,36 @@ export function meterBoard(lastSeq?: number): (Record<string, unknown> & { seq: 
   return (g as unknown as { __vibeMeterBoard?: (s?: number) => (Record<string, unknown> & { seq: number }) | number | null })
     .__vibeMeterBoard?.(lastSeq);
 }
+
+// ── ★★★ 12-17 AUTO SQUELCH + BINAURAL natively (auto_squelch_hook.h, binaural_live.h) ─────────────────────────────────
+export type SqlSend = { vfo: 'A' | 'B'; backend: 'vibe' | 'kiwi' | 'owrx' | 'icom' | 'ubersdr'; open: boolean; db: number };
+const gx = g as unknown as {
+  __vibeSqlSendsDrain?: () => SqlSend[];
+  __vibeAutoSqlReset?: (v: 'A' | 'B') => void;
+  __vibeBinauralConfig?: (o: Record<string, unknown>) => void;
+  __vibeBinauralReset?: () => void;
+  __vibeBinauralStereo?: (hint: number) => void;
+};
+/** The trackers' queued sends, oldest first (A: open → sqlApply(backend, null), else sqlApply(backend, db); B: setSquelchVfo). */
+export function drainSqlSends(): SqlSend[] { return gx.__vibeSqlSendsDrain?.() ?? []; }
+/** Auto switched ON: the tracker starts from the next sample, as SqlAutoTrack.reset / the A seed did. */
+export function autoSqlReset(v: 'A' | 'B'): void { gx.__vibeAutoSqlReset?.(v); }
+
+export type BinauralCfg = Partial<{ live: boolean; serverLive: boolean; serverIq: boolean; dabOn: boolean; mode: string;
+  statusMode: string; dialHz: number; lo: number; hi: number }>;
+let lastBin: Record<string, unknown> = {};
+/** Binaural's per-frame inputs — only what changed. `live` false sends the centred, narrow position natively. */
+export function binauralConfig(c: BinauralCfg): void {
+  const f = gx.__vibeBinauralConfig;
+  if (!f) return;
+  const out: Record<string, unknown> = {};
+  let any = false;
+  for (const k of Object.keys(c) as (keyof BinauralCfg)[]) {
+    const v = c[k];
+    if (v === undefined || Object.is(lastBin[k], v)) continue;
+    out[k] = v; lastBin[k] = v; any = true;
+  }
+  if (any) f(out);
+}
+export function binauralStereo(hint: number): void { gx.__vibeBinauralStereo?.(hint); }
+export function binauralReset(): void { gx.__vibeBinauralReset?.(); }
