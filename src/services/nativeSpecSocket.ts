@@ -42,6 +42,17 @@ const g = globalThis as unknown as {
 let emitter: NativeEventEmitter | null = null;
 let nextId = 1;
 
+/** ★ 12-17 native-everything: the engine's "look again" (bits: 1 texReady, 2 stamps, 4 dB window — av_playout_hook.h),
+ *  iOS only (VibeSpecSocket.mm). Returns an unsubscribe. Subscribing also keeps the module's events flowing. */
+export function onEngineUi(cb: (bits: number) => void): () => void {
+  if (Platform.OS !== 'ios' || !mod) return () => {};
+  if (!emitter) emitter = new NativeEventEmitter(NativeModules.VibeSpecSocket);
+  const sub = emitter.addListener('vibeSpecSocket', (ev: { id: number; type: string; bits?: number }) => {
+    if (ev.id === -1 && ev.type === 'engineUi') cb(ev.bits ?? 7);
+  });
+  return () => sub.remove();
+}
+
 /** True when the native socket can be used: Android, the module present, the engine library installed (its kill
  *  switch, debug.vibesdr.spectrumengine=0, leaves these globals absent → the JS WebSocket, as before). */
 export function nativeSpecSocketAvailable(): boolean {

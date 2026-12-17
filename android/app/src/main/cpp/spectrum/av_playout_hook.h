@@ -11,6 +11,11 @@ extern "C" {
 typedef double (*vibe_playout_fn)(void* ctx);
 /** Register (fn non-null) or clear (fn null). The audio module calls it once when it starts, and with null on teardown. */
 void vibe_spectrum_set_playout_provider(vibe_playout_fn fn, void* ctx);
+/** ★ 12-17 native-everything: "the UI should look again" — bits: 1 = the waterfall texture is ready, 2 = the scale stamps
+ *  changed, 4 = the dB window for the axis labels moved (2 dB hysteresis). WaterfallView polled for these 9×/s; with a
+ *  notifier registered (iOS VibeSpecSocket.mm) it polls only when told. At most one call per 200 ms (bits gather). */
+typedef void (*vibe_ui_notify_fn)(int bits);
+void vibe_spectrum_set_ui_notifier(vibe_ui_notify_fn fn);
 #ifdef __cplusplus
 }
 #endif

@@ -34,6 +34,8 @@ namespace vibespec {
 
 /** ★ 12-17 the audio module registered its playout getter (av_playout_hook.h) — JS then stops polling it. */
 bool playoutProvided();
+/** ★ 12-17 a UI notifier is registered (av_playout_hook.h) — WaterfallView then polls only when told. */
+bool uiNotifierSet();
 
 
 /** Layout and behaviour from React props (WaterfallView's frameCfg + the view). */
@@ -179,6 +181,7 @@ public:
 
     /** Host tests: run `ms` of engine time synchronously instead of on the thread. */
     void testStep(double nowMs);
+    void notifyUi(double now);   // ★ 12-17 see av_playout_hook.h vibe_spectrum_set_ui_notifier
     static SpectrumEngine* makeForTest(MakeImage, MakePath, Release, Release, Clock);
     /** Host tests: the layer ring (null until the first SPWB) and the full-capture state's floor offset. */
     const vibewf::LayerRing* layerForTest() const { return fan_.layer.get(); }
@@ -322,6 +325,7 @@ private:
     uint32_t uiSpec_ = 0;
     // liveRange (under mx_)
     int liveMin_ = -120, liveMax_ = -20; bool liveChanged_ = false;
+    int uiBits_ = 0; double uiNotifiedAt_ = -1e18;   // ★ 12-17 (mx_) what changed for the UI since the last notify
 };
 
 }  // namespace vibespec

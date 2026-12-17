@@ -31,6 +31,7 @@ extern "C" void vibeSpecSinkDestroy(int id);
 extern "C" bool vibeSpecSinkText(int id, const char *utf8, size_t n);
 extern "C" bool vibeSpecSinkBinary(int id, const uint8_t *data, size_t n);
 extern "C" bool vibeSpectrumInstallRuntime(void *runtimePtr);
+#include "av_playout_hook.h"   // ★ 12-17 vibe_spectrum_set_ui_notifier
 
 /// ★ RCTBridgeProxy (bridgeless) and RCTCxxBridge both answer -runtime; neither declares it publicly.
 @protocol VibeHasRuntime
@@ -38,7 +39,16 @@ extern "C" bool vibeSpectrumInstallRuntime(void *runtimePtr);
 @end
 
 @interface VibeSpecSocket : RCTEventEmitter <RCTBridgeModule, SRWebSocketDelegate>
+- (void)emitUi:(int)bits;
 @end
+
+/// ★ 12-17 native-everything: the engine says "look again" (texReady / stamps / dB window) — one event, at most 5 a second,
+///   instead of WaterfallView's 200 + 250 ms polls. Weak, so a reloaded module is never messaged after it has gone.
+static __weak id gVibeSpecSocketUi;
+static void vibeSpecSocketUiNotify(int bits) {
+  id m = gVibeSpecSocketUi;
+  if (m) [m emitUi:bits];
+}
 
 @implementation VibeSpecSocket {
   NSMutableDictionary<NSNumber *, SRWebSocket *> *_sockets;   // guarded by @synchronized(self)
@@ -54,6 +64,8 @@ RCT_EXPORT_MODULE(VibeSpecSocket);
   if ((self = [super init])) {
     _sockets = [NSMutableDictionary new];
     // ★ USER_INTERACTIVE, as the frames feed what is on screen — below audio (its own realtime thread), above decoders.
+    gVibeSpecSocketUi = self;   // ★ 12-17 the engine's "look again" (WaterfallView listens on this module's event)
+    vibe_spectrum_set_ui_notifier(vibeSpecSocketUiNotify);
     _queue = dispatch_queue_create("net.vibesdr.specsocket",
                                    dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
   }
@@ -62,6 +74,7 @@ RCT_EXPORT_MODULE(VibeSpecSocket);
 
 - (NSArray<NSString *> *)supportedEvents { return @[ @"vibeSpecSocket" ]; }
 - (void)startObserving { _listening = YES; }
+- (void)emitUi:(int)bits { [self emit:-1 type:@"engineUi" extra:@{ @"bits" : @(bits) }]; }
 - (void)stopObserving { _listening = NO; }
 
 - (void)emit:(NSInteger)sid type:(NSString *)type extra:(NSDictionary *)extra {

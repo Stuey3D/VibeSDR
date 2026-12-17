@@ -27,6 +27,8 @@ std::atomic<int> gEngineQosWant{0};
 static std::mutex gPlayoutMx;
 static vibe_playout_fn gPlayoutFn = nullptr;
 static void* gPlayoutCtx = nullptr;
+static std::atomic<vibe_ui_notify_fn> gUiNotify{nullptr};
+bool uiNotifierSet() { return gUiNotify.load(std::memory_order_acquire) != nullptr; }
 bool playoutProvided() { std::lock_guard<std::mutex> lk(gPlayoutMx); return gPlayoutFn != nullptr; }
 static bool playoutRead(double& ms) {
     std::lock_guard<std::mutex> lk(gPlayoutMx);
@@ -218,11 +220,20 @@ void SpectrumEngine::loop() {
         }
         lk.unlock();
         runDue(now());
+        notifyUi(now());   // ★ 12-17 tell JS to look again only when something it draws changed (av_playout_hook.h)
         lk.lock();
     }
 }
 
 void SpectrumEngine::testStep(double nowMs) { runDue(nowMs); }
+
+void SpectrumEngine::notifyUi(double now) {
+    int bits;
+    {   std::lock_guard<std::mutex> lk(mx_);
+        if (!uiBits_ || now - uiNotifiedAt_ < 200) return;   // gathered; JS's old poll was every 200/250 ms
+        bits = uiBits_; uiBits_ = 0; uiNotifiedAt_ = now; }
+    if (const vibe_ui_notify_fn f = gUiNotify.load(std::memory_order_acquire)) f(bits);
+}
 
 void SpectrumEngine::runDue(double now) {
     std::deque<Frame> arrived;
@@ -381,6 +392,7 @@ void SpectrumEngine::handleFrame(const Frame& f, double now) {
         std::lock_guard<std::mutex> lk(mx_);
         if (!(std::abs(liveMin_ - rMin) < 2 && std::abs(liveMax_ - rMax) < 2)) {
             liveMin_ = rMin; liveMax_ = rMax; liveChanged_ = true;
+            uiBits_ |= 4;
         }
     }
     const bool boost = interacting;
@@ -582,6 +594,7 @@ void SpectrumEngine::pushRow(const uint8_t* src, int srcN, double rowCenterHz, d
             stampSeen_ = stamps_.gen;
             std::lock_guard<std::mutex> lk(mx_);
             outStamps_ = stamps_.stamps; stampGen_++; outVer_++;
+            uiBits_ |= 2;
         }
     }
     // ★★ V12 THE FULL-CAPTURE LAYER: this row's layer row at the same slot, in capture space (wf_wide.h) — only once a
@@ -656,6 +669,7 @@ void SpectrumEngine::gpuPublishRing() {
         o.ring = true; o.w = RING_W; o.rows = rows; o.motionRows = mr;
         o.head = frameCount_; o.moLo = motion_.lo; o.moHi = motion_.hi;
         o.fanC += o.fanK * c; o.fanK *= k;                     // composed until taken, as storeRingImageLocked
+        if (!texReady_) uiBits_ |= 1;
         outHead_ = frameCount_; outRingRows_ = rows; texReady_ = true;
         gpuVer_++; outVer_++;
     }
@@ -710,6 +724,7 @@ void SpectrumEngine::storeRingImageLocked(void* img) {
     imgK_ = 1; imgC_ = 0;
     outMoLo_ = imgMoLo_; outMoHi_ = imgMoHi_;
     outRingRows_ = imgRows_;
+    if (!texReady_) uiBits_ |= 1;
     texReady_ = true;
 }
 
@@ -852,6 +867,8 @@ void SpectrumEngine::traceDrop() {
 }
 
 }  // namespace vibespec
+
+extern "C" void vibe_spectrum_set_ui_notifier(vibe_ui_notify_fn fn) { vibespec::gUiNotify.store(fn, std::memory_order_release); }
 
 extern "C" void vibe_spectrum_set_playout_provider(vibe_playout_fn fn, void* ctx) {
     std::lock_guard<std::mutex> lk(vibespec::gPlayoutMx);

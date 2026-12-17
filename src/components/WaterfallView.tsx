@@ -47,7 +47,7 @@ import { boostActive, boostNote, boostRowRate, boostTaper, BOOST_TAIL_MS, clockA
 import { avHold, avNoteAudio, clockOwnMs, newAvSync } from '../assets/wfAvSync';
 import { audioPlayoutMs } from '../utils/audioPlayout';
 import { noteFault } from '../services/faultLog';
-import { installSpectrumEngine } from '../services/nativeSpecSocket';
+import { installSpectrumEngine, onEngineUi } from '../services/nativeSpecSocket';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, AppState, Easing, Image as RNImage, NativeModules, PixelRatio, Platform, StyleSheet, Text, UIManager, View, requireNativeComponent, type PointerEvent as RNPointerEvent } from 'react-native';
 import {
@@ -2174,7 +2174,7 @@ function WaterfallView({
     if (!gpuOn || !engine) return;
     let ready = false, since = 0;
     let last: WfStamp[] | null = null;
-    const id = setInterval(() => {
+    const tick = () => {
       try {
         const p = engine.poll();
         if (ready) since++;
@@ -2184,7 +2184,21 @@ function WaterfallView({
         //   again for the first 2 s (idempotent: each keeps the moment it was first seen).
         else if (ready && since <= 8 && last) applyEngineStamps(last);
       } catch { /* the engine is going */ }
-    }, 250);
+    };
+    /* ★ 12-17 native-everything: with the engine's notifier (iOS) JS looks only when told — texReady or new stamps — and
+     *  for the 2 s after texReady (the re-hand above, 8 × 250 ms, one-off). Otherwise the 250 ms poll, as before. */
+    if ((engine as { uiNotify?: () => boolean }).uiNotify?.()) {
+      const extra: ReturnType<typeof setTimeout>[] = [];
+      let wasReady = false;
+      const off = onEngineUi((bits) => {
+        if (!(bits & 3)) return;
+        tick();
+        if (ready && !wasReady) { wasReady = true; for (let i = 1; i <= 8; i++) extra.push(setTimeout(tick, 250 * i)); }
+      });
+      tick();
+      return () => { off(); extra.forEach(clearTimeout); };
+    }
+    const id = setInterval(tick, 250);
     return () => clearInterval(id);
   }, [gpuOn, engine, applyEngineStamps]);
   // The stamps sit on the rows the RENDERER shows: while any exists (a few seconds after a zoom), copy its position in.
@@ -2895,7 +2909,14 @@ function WaterfallView({
   useEffect(() => {
     if (!engine) return;
     // The dB axis labels: liveRange() answers only when the 2 dB-hysteresis window moved.
-    const t = setInterval(() => { const r = engine.liveRange(); if (r) setLiveRange({ dbMin: r[0], dbMax: r[1] }); }, 200);
+    const look = () => { const r = engine.liveRange(); if (r) setLiveRange({ dbMin: r[0], dbMax: r[1] }); };
+    // ★ 12-17 native-everything: told when the window moves (iOS notifier) instead of asking 5× a second.
+    if ((engine as { uiNotify?: () => boolean }).uiNotify?.()) {
+      const off = onEngineUi((bits) => { if (bits & 4) look(); });
+      look();
+      return () => { off(); engine.setBackground(true); };   // unmount: the engine stops; GC frees it
+    }
+    const t = setInterval(look, 200);
     return () => { clearInterval(t); engine.setBackground(true); };   // unmount: the engine stops; GC frees it
   }, [engine]);
   /* ★★ V12 2026-10-30 THE WATERFALL WAITS FOR THE SOUND (src/assets/wfAvSync.ts): the audio's playout delay, 4 times a
