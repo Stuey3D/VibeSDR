@@ -334,7 +334,13 @@ endif()
 if (NOT VIBE_LITE_APP)
 find_package(ReactAndroid REQUIRED CONFIG)
 find_package(shopify_react-native-skia REQUIRED CONFIG)
-add_library(vibespectrum SHARED spectrum/spectrum_jsi.cpp spectrum/spectrum_engine.cpp spectrum/spec_decoder.cpp spectrum/spec_socket.cpp)
+add_library(vibespectrum SHARED spectrum/spectrum_jsi.cpp spectrum/spectrum_engine.cpp spectrum/spec_decoder.cpp spectrum/spec_socket.cpp
+    # ★★★ 12-17 the per-frame AUTO SQUELCH + BINAURAL TUNING trackers, native (parity-tested against the TS bit for bit:
+    #     scripts/parity_trackers_dump.ts) + the sink that hands binaural's calls to the audio engine's BinauralTuning.
+    spectrum/auto_squelch.cpp spectrum/binaural_tracker.cpp spectrum/binaural_sink.cpp)
+# ★★★ NEVER -ffp-contract=fast on the trackers (it overrides their `#pragma clang fp contract(off)`): fused multiply-adds
+#     change the last bit and the parity with the JS goes (measured 12-17: ~15-19k of ~500k values differ with it).
+set_source_files_properties(spectrum/auto_squelch.cpp spectrum/binaural_tracker.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 target_include_directories(vibespectrum PRIVATE vibedsp spectrum)
 set_target_properties(vibespectrum PROPERTIES CXX_STANDARD 20)
 target_link_libraries(vibespectrum PRIVATE vibedsp ReactAndroid::jsi shopify_react-native-skia::rnskia z log)
