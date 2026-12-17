@@ -380,8 +380,6 @@ export interface MenuSheetProps {
   wfBoost?:           boolean;
   onWfBoost?:         (v: boolean) => void;
   /** ★★★ 12-17 TEMPORARY: the native GPU renderer A/B (iOS / iPad / Mac) — absent = not offered. */
-  gpuRenderer?:       boolean;
-  onGpuRenderer?:     (v: boolean) => void;
   /** ★★ V12 2026-10-30 THE DATA CONTROL (LOW · AUTO · FULL — the link mode; wfSpeedCap.ts). Absent = not drawn (an Icom,
    *  OpenWebRX: no rate lever). */
   linkMode?:          'full' | 'adaptive' | 'lowData';
@@ -1297,7 +1295,7 @@ function MenuSheetBody({
   specPeakScale = 10, onSpecPeakScale, specFillPct = 85, onSpecFillPct,
   peakHold = false, onPeakHold,
   knownLabels = true, onKnownLabels,
-  frameRate = '20fps', onFrameRate, wfScroll = 'sharp', onWfScroll, wfBoost = true, onWfBoost, gpuRenderer = false, onGpuRenderer, wfSpeedNums = null, linkMode = 'adaptive', onLinkMode,
+  frameRate = '20fps', onFrameRate, wfScroll = 'sharp', onWfScroll, wfBoost = true, onWfBoost, wfSpeedNums = null, linkMode = 'adaptive', onLinkMode,
   smoothTune = true, onSmoothTune,
   onSpecRatio,
 }: MenuSheetProps) {
@@ -2044,15 +2042,6 @@ function MenuSheetBody({
                   <Btn label="OFF" active={!wfBoost} onPress={() => onWfBoost(false)} />
                 </BtnRow>
                 <Text style={styles.wfNote}>Speeds up the waterfall when tuning or zooming to make it feel more responsive. Turn off for signal accuracy, at the cost of it feeling slower.</Text>
-                </>)}
-                {/* ★★★ 12-17 TEMPORARY A/B — the native GPU renderer (stage 1). Goes when GPU is the only renderer. */}
-                {!!onGpuRenderer && (<>
-                <SubLabel label="Renderer (Test)" />
-                <BtnRow>
-                  <Btn label="CLASSIC" active={!gpuRenderer} onPress={() => onGpuRenderer(false)} />
-                  <Btn label="GPU"     active={gpuRenderer}  onPress={() => onGpuRenderer(true)} />
-                </BtnRow>
-                <Text style={styles.wfNote}>A test of the new waterfall renderer, which draws the waterfall and spectrum directly on the graphics chip to save power. Classic is the current one. Switching restarts the waterfall.</Text>
                 </>)}
                   </>);
                 })()}

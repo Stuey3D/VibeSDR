@@ -93,6 +93,8 @@ const JB_MAX_QUEUE_SLOTS = 5;
 import { SignalProcessor, type SignalProcessorSettings } from '../assets/signalProcessor';
 import { useScreenCovered } from '../hooks/useScreenCovered';
 import { cadenceGap, uiDisplayMaxHz, uiFrameCapHz, uiPanelMaxHz } from '../services/uiCadence';
+import { useFaceplateSettings } from '../contexts/FaceplateContext';
+import { frameRateCapHz } from '../constants/faceplate';
 import { watchProvider } from '../services/watchProvider';
 import { BAND_PLAN_DRAW_ORDER, BAND_HEX, type Band } from '../constants/bandPlan';
 import { orbOverlayLayout, ORB_OVERLAY_COLOUR, ORB_GUESS_COLOUR, ORB_SLICE_LABEL, type OrbOverlay } from '../utils/orbcommView';   // ★★ 2026-11-24
@@ -579,7 +581,7 @@ const GPU_VIEW_OK = (() => {
 type GpuViewProps = {
   part: 'wf' | 'spec'; style?: object; pointerEvents?: 'none';
   lut?: number[]; visibleRows?: number; rowPx?: number; colPx?: number; sharp?: number; contrast?: number; drawH?: number;
-  specTop?: number; wfTop?: number; fillOpacity?: number; stops?: number[]; peakColor?: number[]; specShow?: boolean; peakHold?: boolean;
+  specTop?: number; wfTop?: number; fillOpacity?: number; stops?: number[]; peakColor?: number[]; specShow?: boolean; peakHold?: boolean; capHz?: number;
 };
 const VibeGpuWaterfall = GPU_VIEW_OK ? requireNativeComponent<GpuViewProps>('VibeGpuWaterfall') : null;
 /** '#rrggbb' (or '#rgb') → [r, g, b, a] 0..1 for the native view. */
@@ -974,6 +976,12 @@ function WaterfallView({
     } catch { return null; }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  /* ★★★ 12-17 THE FRAME RATE CAP REACHES THE RENDERER'S OWN LINK. The app's pacing (uiCadence) holds only the Reanimated
+   *  callbacks; iOS's native cap is asked for 60 under a 30 pick so menus keep moving (FaceplateContext) — the renderer
+   *  ran at 60 there. Now it holds itself to the pick: the drawing at 30, the menus at the panel's rate (Stuart 12-17:
+   *  a 30 lock halved the app's power on the M5 even before this). */
+  const { settings: fpSettings, frameRateAutoHz } = useFaceplateSettings();
+  const gpuCapHz = frameRateCapHz(fpSettings, frameRateAutoHz);
   /** ★★★ 12-17 the native GPU renderer draws the waterfall and the trace (see gpuRenderer). */
   const gpuOn = useMemo(() => { try { return !!engine?.isGpu?.(); } catch { return false; } }, [engine]);
   useEffect(() => {
@@ -3639,6 +3647,7 @@ function WaterfallView({
             background so the render/present loop fully stops (see `active`). */}
         {active && gpuOn && VibeGpuWaterfall && (
           <VibeGpuWaterfall part="wf" pointerEvents="none" style={{ position: 'absolute', left: 0, top: wfTop, width, height: wfH }}
+                            capHz={gpuCapHz}
                             lut={gpuLut} visibleRows={shaderRows} rowPx={uRowPxV} colPx={uColPxV} drawH={wfRenderH}
                             sharp={Math.min(2.0, (wfSharpness / 10) * 1.5 * ((wfScroll === 'smooth' ? 3 : wfScroll === 'default' ? 2 : wfScroll === 'eco' ? 1.75 : 1.5) / 1.5))}
                             contrast={Math.max(-1, Math.min(1, wfContrast / 10))} />   /* ★ uSharpSv / uContrastSv's own formulas */

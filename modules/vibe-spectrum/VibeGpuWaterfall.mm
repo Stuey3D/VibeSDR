@@ -204,6 +204,7 @@ struct LineIn { simd_float2 p; float d; float pad; };
 @property (nonatomic, copy) NSArray<NSNumber *> *stops;  // 9 × RGBA 0..1, top → bottom
 @property (nonatomic, copy) NSArray<NSNumber *> *peakColor;  // RGBA 0..1
 @property (nonatomic) BOOL specShow, peakHold;
+@property (nonatomic) double capHz;          // ★ 12-17 the FRAME RATE cap for OUR drawing (0 = none) — the wf view carries it
 @property (nonatomic) BOOL lutDirty;
 @end
 
@@ -262,6 +263,7 @@ VG_PROP(BOOL, specShow, SpecShow) VG_PROP(BOOL, peakHold, PeakHold)
   bool _needsDraw, _specDirty, _specHidden, _fullAsked;
   int _idleFrames;
   bool _wasBusy;
+  CAFrameRateRange _asked; BOOL _askedSet;   // the range last asked of _link (paceLink)
   dispatch_semaphore_t _inflight;
   WfU _lastU;
 }
@@ -310,6 +312,7 @@ VG_PROP(BOOL, specShow, SpecShow) VG_PROP(BOOL, peakHold, PeakHold)
   _needsDraw = _specDirty = true;
   if (!_link) {
     _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
+    _askedSet = NO;
     [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     [self paceLink:true];
   }
@@ -333,7 +336,13 @@ VG_PROP(BOOL, specShow, SpecShow) VG_PROP(BOOL, peakHold, PeakHold)
     //   reported 60 here on a 120 Hz panel.
     CAFrameRateRange r = busy ? CAFrameRateRangeMake(80, 120, 120)
                               : _idleFrames > 60 ? CAFrameRateRangeMake(10, 30, 15) : CAFrameRateRangeMake(30, 60, 60);
-    if (!CAFrameRateRangeIsEqualToRange(r, _link.preferredFrameRateRange)) _link.preferredFrameRateRange = r;
+    // ★★ 12-17 THE FRAME RATE CAP, on this link only: the drawing at the pick, menus and sheets at the panel's rate.
+    const double cap = [self viewFor:@"wf"].capHz;
+    if (cap > 0) { const float c = (float)cap; r = CAFrameRateRangeMake(MIN(r.minimum, c), MIN(r.maximum, c), MIN(r.preferred, c)); }
+    // ★ 12-17 compared with what WE last asked, not the link's own: under the FRAME RATE cap (VibeLocalSDR.mm swizzles the
+    //   setter) the link holds the CLAMPED range, never equal to ours — so this re-asked every frame, a lock, an
+    //   associated object and an NSValue on the main thread 60–120 times a second.
+    if (!_askedSet || !CAFrameRateRangeIsEqualToRange(r, _asked)) { _asked = r; _askedSet = YES; _link.preferredFrameRateRange = r; }
   }
 }
 
@@ -577,4 +586,5 @@ RCT_EXPORT_VIEW_PROPERTY(stops, NSArray)
 RCT_EXPORT_VIEW_PROPERTY(peakColor, NSArray)
 RCT_EXPORT_VIEW_PROPERTY(specShow, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(peakHold, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(capHz, double)
 @end
