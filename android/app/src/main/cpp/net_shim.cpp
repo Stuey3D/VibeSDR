@@ -24,8 +24,18 @@ namespace net {
 // ── Socket ──────────────────────────────────────────────────────────────────
 Socket::~Socket() { close(); }
 
+/* ★★★ open_ IS "STILL USABLE", NOT "STILL HOLDS AN fd" (12-17, the Air stopped taking listeners).
+ *  recvRaw/sendRaw set open_=false when the PEER goes first — EOF, a failed send, POLLHUP — and leave
+ *  the descriptor for the owner to close. close(), closeAfterFlush() and so ~Socket() all returned on
+ *  !open_, so that descriptor was NEVER closed: 162 of them reached the 256-fd limit in 3½ h of tunnel
+ *  traffic, and the radio could then neither adopt the front door's connections nor reach the directory.
+ *  Both now close whatever fd is still held; only the shutdown / flush is skipped for a dead connection.
+ *  test_net_shim_close.cpp. */
 void Socket::closeAfterFlush() {
-    if (!open_) return;
+    if (!open_) {                        // the peer went first: nothing to flush, but the fd is still ours
+        if (fd_ >= 0) { vibesock::close(fd_); fd_ = -1; }
+        return;
+    }
     open_ = false;
     if (fd_ < 0) return;
     ::shutdown(fd_, SHUT_WR);            // flush what is queued, then FIN — not an abort
@@ -53,9 +63,9 @@ void Socket::shutdownBoth() {
 }
 
 void Socket::close() {
-    if (!open_) return;
+    const bool wasOpen = open_;
     open_ = false;
-    if (fd_ >= 0) { ::shutdown(fd_, SHUT_RDWR); vibesock::close(fd_); fd_ = -1; }
+    if (fd_ >= 0) { if (wasOpen) ::shutdown(fd_, SHUT_RDWR); vibesock::close(fd_); fd_ = -1; }
 }
 
 std::string Socket::peerAddress() {
