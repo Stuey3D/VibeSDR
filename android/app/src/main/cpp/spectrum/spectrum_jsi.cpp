@@ -467,6 +467,18 @@ void vibeSpectrumInstall(jsi::Runtime& rt) {
             o.setProperty(r, "med", s.medGap); o.setProperty(r, "stalls", s.stalls); o.setProperty(r, "n", s.n);
             return o;
         }));
+    // __vibeSpecGateStats(reset?) — why spectrum frames crossed into JS since the last reset (spec_socket.cpp gateCount):
+    //   {want, inFlight, changed, startup, heartbeat, held}. vibesdr://dev/gate?s=N writes them to Documents/gate.json.
+    rt.global().setProperty(rt, "__vibeSpecGateStats", jsi::Function::createFromHostFunction(
+        rt, jsi::PropNameID::forAscii(rt, "__vibeSpecGateStats"), 1,
+        [](jsi::Runtime& r, const jsi::Value&, const jsi::Value* a, size_t c) -> jsi::Value {
+            uint32_t v[6];
+            vibespec::gateStats(v, c >= 1 && a[0].isBool() && a[0].getBool());
+            static const char* kN[] = {"want", "inFlight", "changed", "startup", "heartbeat", "held"};
+            jsi::Object o(r);
+            for (int i = 0; i < 6; i++) o.setProperty(r, kN[i], (double)v[i]);
+            return o;
+        }));
     // ── ★★★ 12-17 THE NATIVE SIGNAL METER (meter_core.h) — JS pushes settings when the USER changes something, never per frame ──
     // __vibeSpecSockForwardSig(id, forward) — whether `sig` text is still queued for JS (true until the JS meter is retired)
     rt.global().setProperty(rt, "__vibeSpecSockForwardSig", jsi::Function::createFromHostFunction(

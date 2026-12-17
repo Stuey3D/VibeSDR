@@ -93,6 +93,7 @@ private:
     std::atomic<bool> gate_{false};
     // ★ 12-17 link stats (mx_): arrival gaps, last arrival, frames on this socket, last frame handed to JS
     double gaps_[40] = {0}; int gapN_ = 0, gapAt_ = 0; double lastArr_ = 0, lastFwd_ = 0; uint32_t sockFrames_ = 0;
+    double lastFwdFreq_ = -1e18, lastFwdStamp_ = 0;   // ★ 12-17 the geometry of the last frame JS was given (the gate)
     std::mutex mx_;
     std::deque<SockItem> q_;
     SpecDecoder dec_;
@@ -111,5 +112,9 @@ void setCurrentEngine(const std::shared_ptr<SpectrumEngine>& e);
 void clearCurrentEngine(const SpectrumEngine* e);
 /** ★★★ 12-17 the native GPU renderer finds its engine here (null = none). */
 std::shared_ptr<SpectrumEngine> currentEngine();
+
+/** ★ 12-17 the frame gate's reasons (spec_socket.cpp): 0 want · 1 in flight · 2 changed · 3 startup · 4 heartbeat · 5 held. */
+void gateCount(int why);
+void gateStats(uint32_t out[6], bool reset);
 
 }  // namespace vibespec

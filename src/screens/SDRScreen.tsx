@@ -230,7 +230,7 @@ import { hzReachable, reachesFmBand } from '../utils/tuneWindow';
 import DrmPanel from '../components/DrmPanel';
 import { drmOffered, type DrmIq, type DrmState } from '../services/drm';
 import { DrmQualityMeter } from '../utils/drmQuality';
-import { amSyncOffered, amSyncReadout, AM_SYNC_LABEL, AM_SYNC_NAME, isAmFamily, type AmSyncId, type AmSyncState } from '../services/amSync';   // ★ V12
+import { amSyncOffered, amSyncReadout, amSyncSameShown, AM_SYNC_LABEL, AM_SYNC_NAME, isAmFamily, type AmSyncId, type AmSyncState } from '../services/amSync';   // ★ V12
 import { freedvOffered, freedvVts, FREEDV_LABEL, FREEDV_NAME, type FreeDvChoice, type FreeDvSideband, type FreeDvState, type FreeDvSub } from '../services/freedv';   // ★ V12 FreeDV
 import { m17Offered, m17Line, M17_LABEL, M17_NAME, type M17State } from '../services/m17';   // ★ V12 M17
 import { dvsigOffered, dvsigLine, dvsigMapItems, dvsigMapRows, DV_MAP_EMPTY, DVSIG_LABEL, DVSIG_NAME, type DvState } from '../services/dvsig';   // ★ V12 DV ID
@@ -9602,7 +9602,11 @@ export default function SDRScreen({ route, navigation }: Props) {
         setToneLabel(m === 'nfm' || m === 'fm' ? l : '');
       },
       // ★ V12 the AM family's lock / applied width / pilot — a report after leaving AM is a ghost (as onDrm)
-      onAmSync: (a) => { if (!destroyed.current) setAmSyncState(isAmFamily(client.current?.getStatus().mode) ? a : null); },
+      onAmSync: (a) => {
+        if (destroyed.current) return;
+        const next = isAmFamily(client.current?.getStatus().mode) ? a : null;
+        setAmSyncState((cur) => (amSyncSameShown(cur, next) ? cur : next));   // ★ 12-17 no screen re-render when nothing shown moved
+      },
       // ★ V12 FreeDV — a report after leaving FreeDV is a ghost (as onDrm)
       onFreeDv: (f) => { if (!destroyed.current && client.current?.getStatus().mode === 'freedv') setFreedvState(f); },
       // ★ V12 M17 — likewise a ghost after leaving

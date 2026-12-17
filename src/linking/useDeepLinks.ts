@@ -198,6 +198,17 @@ export function useDeepLinks(ready: boolean) {
     // ★ 12-17 TEST HOOK (S-core experiment): vibesdr://dev/qos?js=ut&eng=ut — the QoS class of the JS thread and of the
     //   spectrum engine's (ui / in / ut / def). spectrum_jsi.cpp __vibeQos; Apple only, a no-op elsewhere.
     // ★ 12-17 TEST HOOK (utils/renderTrace): which state re-renders SDRScreen — Documents/renders.json after s seconds.
+    // ★ 12-17 TEST HOOK (frame gate): why spectrum frames crossed into JS over s seconds — Documents/gate.json
+    const gm = /^vibesdr:\/\/dev\/gate(?:\?s=(\d+))?$/i.exec(url);
+    if (gm) {
+      const G = (globalThis as unknown as { __vibeSpecGateStats?: (reset?: boolean) => Record<string, number> }).__vibeSpecGateStats;
+      const dir = FileSystem.documentDirectory ?? '';
+      if (!G || !dir) return;
+      const secs = Math.max(1, Math.min(120, Number(gm[1]) || 20));
+      G(true);
+      setTimeout(() => { void FileSystem.writeAsStringAsync(dir + 'gate.json', JSON.stringify({ seconds: secs, ...G(true) })).catch(() => {}); }, secs * 1000);
+      return;
+    }
     const rm = /^vibesdr:\/\/dev\/renders(?:\?s=(\d+))?$/i.exec(url);
     if (rm) {
       const dir = FileSystem.documentDirectory ?? '';

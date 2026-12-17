@@ -147,13 +147,21 @@ bool SpecSocketSink::onBinary(const uint8_t* p, size_t len) {
             std::lock_guard<std::mutex> lk(mx_);
             if (lastArr_ > 0) { gaps_[gapAt_] = arr - lastArr_; gapAt_ = (gapAt_ + 1) % 40; if (gapN_ < 40) gapN_++; }
             lastArr_ = arr; sockFrames_++;
+            const double stamp = dec_.binHz();
             if (gate_.load(std::memory_order_relaxed)) {
-                const double stamp = dec_.binHz();
-                const bool stampOff = stamp > 0 && statusBinBw_ > 0 && std::fabs(stamp - statusBinBw_) > stamp * 1e-4;
-                forward = wantBins_.load(std::memory_order_relaxed) || deviant || stampOff
-                       || sockFrames_ <= 3 || arr - lastFwd_ >= 1000;
+                /* ★★★ 12-17 (b700: frames still reached JS 10 a second) — a frame goes to JS when its geometry differs from
+                 *  the LAST ONE JS WAS GIVEN, not from the view or the status message: those can differ for as long as the
+                 *  listener stays put (a display zoomed inside a wider frame, a status bin width a hair off the frame's), and
+                 *  then every frame looked new. JS's own tolerance: centre within 2 Hz (SDRScreen setStatus's epsilon —
+                 *  radiod's stamps jitter ±1 Hz), bin width within 1e-4. Tuning / zooming still pass at once. */
+                const bool changed = std::fabs(freq - lastFwdFreq_) > 2.0
+                                  || (stamp > 0 && std::fabs(stamp - lastFwdStamp_) > stamp * 1e-4);
+                const bool want = wantBins_.load(std::memory_order_relaxed);
+                const bool startup = sockFrames_ <= 3, beat = arr - lastFwd_ >= 1000;
+                forward = want || deviant || changed || startup || beat;
+                gateCount(want ? 0 : deviant ? 1 : changed ? 2 : startup ? 3 : beat ? 4 : 5);
             }
-            if (forward) lastFwd_ = arr;
+            if (forward) { lastFwd_ = arr; lastFwdFreq_ = freq; lastFwdStamp_ = stamp; }
         }
         if (!forward) return false;   // the engine and the meter have it; JS sleeps
         SockItem it; it.kind = SockItem::kSpec; it.frequency = freq; it.wireBytes = len;
@@ -204,7 +212,17 @@ bool SpecSocketSink::feedEngine(const std::vector<float>& bins, double freq) {
         if (meterSink == -1 || meterSink == id_)
             binauralLiveFrame(display_.data(), (size_t)n, freq, std::isfinite(trueBw) ? trueBw : bwHz, mf.nowMs);
     }
-    return inFlight || (vBB > 0 && deviates);   // ★ 12-17 the JS has view work to do with this frame (frame gating)
+    (void)deviates;
+    return inFlight;   // ★ 12-17 a view change in flight: the JS settles it with this frame (frame gating — geometry changes are
+                       //   caught by the gate's own last-forwarded comparison, onBinary)
+}
+
+// ★ 12-17 why frames crossed into JS (process-wide, every gated socket): 0 want bins · 1 view in flight · 2 geometry changed
+//   · 3 first frames · 4 the 1 s heartbeat · 5 held back (did NOT cross). vibesdr://dev/gate reads them (__vibeSpecGateStats).
+static std::atomic<uint32_t> gGateWhy[6];
+void gateCount(int why) { gGateWhy[why].fetch_add(1, std::memory_order_relaxed); }
+void gateStats(uint32_t out[6], bool reset) {
+    for (int i = 0; i < 6; i++) out[i] = reset ? gGateWhy[i].exchange(0, std::memory_order_relaxed) : gGateWhy[i].load(std::memory_order_relaxed);
 }
 
 SpecSocketSink::LinkStats SpecSocketSink::linkStats() {

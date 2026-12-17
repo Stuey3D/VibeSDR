@@ -103,7 +103,7 @@ const ok = (c: boolean, what: string) => { c ? pass++ : fail++; console.log(`   
      && askHoldsFrame({ type: 'nbx', on: true }, undefined), 'the blanker passes only where the server runs it per listener (sharedExtras)');
   ok(askHoldsFrame({ type: 'gain', v: 30 }, true) && askHoldsFrame({ type: 'agc', on: true }, true) && askHoldsFrame({ type: 'deemph', us: 50 }, true) && !askHoldsFrame({ type: 'zoom' }, true), 'everything else as before');
   ok(/if \(askOwnFrame\(sock, type, msg\)\) return false;/.test(read('android/app/src/main/cpp/local_sdr_shim.cpp'))
-     && /bool askOwnFrame\([\s\S]{0,200}if \(!sharedFxPerListener\(\)\) return false;\n\s*if \(\(type == "nr" \|\| type == "notch"\) && msg\.find\("\\"at\\""\) != std::string::npos\) return true;\n\s*if \(\(type == "nb" \|\| type == "nbx"\) && g_vsSharedExtras/.test(read('android/app/src/main/cpp/local_sdr_shim.cpp')),
+     && /bool askOwnFrame\([\s\S]{0,320}if \(!sharedFxPerListener\(\)\) return false;\n\s*if \(\(type == "nr" \|\| type == "notch"\) && msg\.find\("\\"at\\""\) != std::string::npos\) return true;\n\s*if \(\(type == "nb" \|\| type == "nbx"\) && g_vsSharedExtras/.test(read('android/app/src/main/cpp/local_sdr_shim.cpp')),
      'the server\'s gate lets the same frames through (askOwnFrame — one rule, three readers)');
 }
 

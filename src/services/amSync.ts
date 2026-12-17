@@ -81,6 +81,16 @@ export interface AmSyncState {
   pilot: boolean;     // AM stereo pilot
   notchHz: number;    // heterodyne notch (audio Hz; negative = lower sideband), 0 = none
 }
+/** ★ 12-17 (potato) the same AS SHOWN — every field the app draws (the lock words, the offset to its 0.1 Hz, the edges, the
+ *  notch, the pilot); `q` is drawn nowhere. The server reports once a second, and a fresh object re-rendered the whole SDR
+ *  screen each time: keep the old one when nothing on screen would change. */
+export function amSyncSameShown(a: AmSyncState | null, b: AmSyncState | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const off = (s: AmSyncState) => { const x = Math.abs(s.offHz); return (s.offHz < 0 ? '-' : '+') + x.toFixed(x < 99.95 ? 1 : 0) + '|' + s.offHz.toFixed(1); };
+  return a.lock === b.lock && off(a) === off(b) && a.loHz === b.loHz && a.hiHz === b.hiHz && a.auto === b.auto
+    && a.cut === b.cut && a.pilot === b.pilot && a.notchHz === b.notchHz;
+}
 export function parseAmSync(m: unknown): AmSyncState | null {
   const o = m as Record<string, unknown> | null;
   if (!o || o.type !== 'amsync') return null;

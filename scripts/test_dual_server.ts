@@ -408,7 +408,7 @@ console.log('source checks');
   ok(/claimNative\(sessionId\)/.test(lap), '…and claims it on every start');
   ok(/if \(!dualHolds\(dualId\)\) auxClose\(dualId\)/.test(lap), 'the second voice is closed only when not held');
   const sdr = readFileSync('src/screens/SDRScreen.tsx', 'utf8');
-  ok(/useState<string \| null>\(\(\) => roleOnMount\(/.test(sdr), 'the role is decided in a useState initialiser (first render)');
+  ok(/use(?:Tracked)?State<string \| null>\(\(\) => roleOnMount\(/.test(sdr), 'the role is decided in a useState initialiser (first render)');
   const swift = readFileSync('ios/VibeSDR/VibePowerModule.swift', 'utf8');
   const iRec = swift.indexOf('if recArmed { writeRecording(buf) }');
   const iPan = swift.indexOf('VibeDualAudio.primary.process(buf)');
@@ -540,7 +540,7 @@ console.log('a swap is not an arrival (Stuart\'s recording 2026-10-28: the tap l
      'a side coming back adopts its return address as the radio BEFORE any front door is fetched');
   ok(/if \(dualBack && !dualBack\.pinned\) \{\s*setRadioBase\(baseUrl\);\s*setDoorPending\(false\);\s*return;/.test(sdr),
      '…no door, no landing card, no wait for a tap');
-  ok(/useState\(\(\) => returningSide\(dualSideId, route\.params as never\)\)/.test(sdr), '…decided once, on mount, from the pairing');
+  ok(/use(?:Tracked)?State\(\(\) => returningSide\(dualSideId, route\.params as never\)\)/.test(sdr), '…decided once, on mount, from the pairing');
   ok(/params\.dualSide !== myId/.test(ds) && /x\.id === myId && !x\.ended/.test(ds),
      'only a screen whose route names its OWN live side counts as coming back');
   ok(/pinned: !!radioAuthSuffix/.test(sdr), 'a radio unlocked with its own PIN still goes through the door (the proof cannot ride along)');

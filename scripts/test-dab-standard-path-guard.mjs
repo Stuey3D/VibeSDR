@@ -138,8 +138,16 @@ ok(pushAdds.length <= 1 && pushAdds.every((l) => /if \(mscTap_\)/.test(l)), `Dab
  *    c9686c9a2             slideshow logging + cached .EHB/.EGB schedules typed as schedules (Stuart OK'd, 12-12)
  *    e693fb25d             the air logo: largest SQUARE logo first (12-13) — the logo pick loop
  *    5763ce09e             the MP2 squeal guard's reference relearns (vibe_dab_level_guard.h, "approved", 12-13)
+ *    c743b5f2c             the carousel cache keeps logos named in a folder ("logos/c0a7_32x32.png", Stuart ✓ 12-16) —
+ *                          safeName and the cache's read / write loops: where decoded logo files are SAVED, nothing else
  *  Allowed only as these exact lines: any OTHER rewritten line still fails here and needs its own review. */
 const svcReviewed = new Set([
+  'static bool safeName(const std::string& n) { if (n.empty() || n.size() > 120) return false; for (char c : n) if (!(isalnum((unsigned char)c) || c == \'.\' || c == \'_\' || c == \'-\')) return false; return n[0] != \'.\'; }',
+  'const std::string n = en->d_name;',
+  'if (!safeName(n)) continue;',
+  'const std::string path = dir + "/" + n;',
+  'const std::string tmp = dir + "/" + n + ".tmp";',
+  'if (FILE* f = fopen(tmp.c_str(), "wb")) { fwrite(o->body.data(), 1, o->body.size(), f); fclose(f); rename(tmp.c_str(), (dir + "/" + n).c_str()); }',
   '+ "\\",\\"desc\\":\\"" + esc(p->description) + tb;',
   'if (ext == "png" || ext == "PNG") { ct = 2; st = 3; } else if (ext == "jpg" || ext == "jpeg" || ext == "JPG") { ct = 2; st = 1; } else { ct = 7; st = 0; }',
   'if (dropped) fprintf(stderr, "[DAB] %zu cached carousel files refused and removed\\n", dropped);',
