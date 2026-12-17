@@ -36,8 +36,14 @@ const g = globalThis as unknown as {
   __vibeSpecSockBinsInto?: (id: number, seq: number, into: Float32Array) => boolean;
   __vibeSpecSockMirror?: (id: number, inFlight: boolean, centerHz: number, binBw: number, shared: boolean) => void;
   __vibeSpecSockCounts?: (id: number) => { frames: number; bytes: number; ms: number } | undefined;
+  __vibeSpecSockGate?: (id: number, on: boolean) => void;
+  __vibeSpecSockForwardSig?: (id: number, forward: boolean) => void;
+  __vibeSpecSockLink?: (id: number, clear?: boolean) => NativeLinkStats | undefined;
   __vibeSpectrumCreate?: unknown;
 };
+
+/** ★ 12-17 the link's gap statistics, kept natively by ARRIVAL (spec_socket.h linkStats). */
+export type NativeLinkStats = { lastAt: number; frames: number; med: number; stalls: number; n: number };
 
 let emitter: NativeEventEmitter | null = null;
 let nextId = 1;
@@ -151,6 +157,22 @@ export class NativeSpecSocket {
     this.wantBins = want;
     g.__vibeSpecSockWantBins?.(this.id, want);
   }
+
+  /** ★★★ 12-17 FRAME GATING (spec_socket.h setGate): frames reach JS only when it has work with them; `sig` text stops
+   *  reaching JS too (the meter reads it natively). Native is asked only on a change. False until told — as before. */
+  private gated = false;
+  setGate(on: boolean) {
+    if (this.done || on === this.gated) return;
+    if (!g.__vibeSpecSockGate || !g.__vibeSpecSockLink) return;   // an older binary: every frame, as before
+    this.gated = on;
+    g.__vibeSpecSockGate(this.id, on);
+    g.__vibeSpecSockForwardSig?.(this.id, !on);
+  }
+  get isGated(): boolean { return this.gated && !this.done; }
+  /** The link's gap statistics by arrival (undefined once closed / on an older binary). */
+  linkStats(): NativeLinkStats | undefined { return this.done ? undefined : g.__vibeSpecSockLink?.(this.id); }
+  /** Forget the gap history (a legit rate change / reconnect is not a stall). */
+  clearGaps() { if (!this.done) g.__vibeSpecSockLink?.(this.id, true); }
 
   /** The client's view state, for the native side's frame geometry (see _emitSpectrum). */
   mirror(inFlight: boolean, centerHz: number, binBw: number, shared: boolean) {

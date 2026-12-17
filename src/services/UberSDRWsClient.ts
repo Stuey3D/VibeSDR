@@ -58,6 +58,7 @@ import { uberDivisorFor, lowDataRungFor } from '../assets/wfSpeedCap';
 export const LADDERS_FOR = LADDERS;
 import { USER_AGENT, APP_PROTO } from '../constants/version';
 import { NativeSpecSocket, nativeSpecSocketAvailable } from './nativeSpecSocket';
+import type { NativeLinkStats } from './nativeSpecSocket';
 
 /**
  * ★★★ NAME OURSELVES IN THE QUERY, because the header is not ours to set. React Native's WebSocket
@@ -919,7 +920,7 @@ export abstract class UberSDRWsClient {
 
   setRate(divisor: number) {
     this.rateDivisor = Math.max(1, Math.min(8, Math.round(divisor)));
-    this.gapHist.length = 0; // legit frame-rate change — don't read as stalls
+    this._clearGaps(); // legit frame-rate change — don't read as stalls
     if (this.spectrumWs?.readyState !== WebSocket.OPEN) return;
 
     // ★★ ONE LEVER PER SERVER, NEVER TWO. The shim honours BOTH `set_rate`
@@ -1266,6 +1267,7 @@ export abstract class UberSDRWsClient {
         })(url, undefined, { headers: { 'User-Agent': USER_AGENT } });
     ws.binaryType = 'arraybuffer';
     this.spectrumWs = ws;
+    if (this.frameGate) (ws as unknown as { setGate?: (g: boolean) => void }).setGate?.(true);   // ★ 12-17 every socket
 
     // Per-socket, NOT per-client: lastFrameAt carries across reopens, so it can't
     // answer "has THIS socket ever delivered anything?" — which is the question
@@ -1406,7 +1408,7 @@ export abstract class UberSDRWsClient {
         return;
       }
       this.lastReconnectAt = Date.now();
-      this.gapHist.length = 0;
+      this._clearGaps();
       this.rttHist.length = 0;   // ★ a new socket, a new path — old pings describe the last one
       this._evalLink(); // → 0 (down) immediately
       if (!this.destroyed && !this.pausedByApp) {
@@ -1696,6 +1698,37 @@ export abstract class UberSDRWsClient {
 
   /** Score the link like a phone signal indicator. Stalls are judged against
    *  the MEDIAN gap, so legit rate changes (idle divisor) don't read as loss. */
+  /** ★★★ 12-17 FRAME GATING (native-everything): frames reach JS only when it has work with them (spec_socket.h setGate);
+   *  applied to every socket this client opens. The link's frame bookkeeping (gap history, last arrival, frames on this
+   *  socket) is then read from native, where every frame still arrives. Off = every frame through JS, as before. */
+  private frameGate = false;
+  private nativeLinkMed = NaN;
+  private nativeLinkStalls = 0;
+  setFrameGate(on: boolean) {
+    this.frameGate = on;
+    (this.spectrumWs as unknown as { setGate?: (g: boolean) => void } | null)?.setGate?.(on);
+  }
+  private _gatedWs(): { linkStats(): NativeLinkStats | undefined; clearGaps(): void } | null {
+    const w = this.spectrumWs as unknown as { isGated?: boolean; linkStats?: () => NativeLinkStats | undefined; clearGaps?: () => void } | null;
+    return w?.isGated && w.linkStats && w.clearGaps ? (w as { linkStats(): NativeLinkStats | undefined; clearGaps(): void }) : null;
+  }
+  /** Gated: take the frame bookkeeping _emitSpectrum would have kept, from native. */
+  private _syncNativeLink(): boolean {
+    const gw = this._gatedWs();
+    const st = gw?.linkStats();
+    if (!st) { this.nativeLinkMed = NaN; return false; }
+    if (st.frames > 0 && this.framesThisSocket === 0) { this.deadReopens = 0; this._setReconnecting(false); }
+    if (st.frames > this.framesThisSocket) this.framesThisSocket = st.frames;
+    if (st.lastAt > this.lastFrameAt) this.lastFrameAt = st.lastAt;
+    this.nativeLinkMed = st.n >= 5 ? st.med : 120;
+    this.nativeLinkStalls = st.stalls;
+    return true;
+  }
+  private _clearGaps() {
+    this.gapHist.length = 0;
+    this._gatedWs()?.clearGaps();
+  }
+
   private _evalLink() {
     let q: 0 | 1 | 2 | 3;
     if (!this.spectrumWs || this.spectrumWs.readyState !== WebSocket.OPEN) {
@@ -1704,12 +1737,15 @@ export abstract class UberSDRWsClient {
       const now = Date.now();
       const h = this.gapHist;
       let med = 120;
-      if (h.length >= 5) {
-        const s = [...h].sort((a, b) => a - b);
-        med = s[s.length >> 1];
-      }
       let stalls = 0;
-      for (let i = 0; i < h.length; i++) if (h[i] > med * 2.5 + 50) stalls++;
+      if (this._syncNativeLink()) { med = this.nativeLinkMed; stalls = this.nativeLinkStalls; }   // ★ 12-17 gated
+      else {
+        if (h.length >= 5) {
+          const s = [...h].sort((a, b) => a - b);
+          med = s[s.length >> 1];
+        }
+        for (let i = 0; i < h.length; i++) if (h[i] > med * 2.5 + 50) stalls++;
+      }
       const starving = this.lastFrameAt > 0 &&
         now - this.lastFrameAt > Math.max(2000, med * 4);
       /* ★★★ THE ROUND TRIP DEMOTES ONLY WHERE A PERSON WOULD NOTICE. `rttJit > 80` and
@@ -1801,6 +1837,7 @@ export abstract class UberSDRWsClient {
     const ws = this.spectrumWs;
     // Not OPEN = onclose already owns the recovery. Don't double-drive it.
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    this._syncNativeLink();   // ★ 12-17 gated: frames on this socket / last arrival come from native
 
     const now = Date.now();
 

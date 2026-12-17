@@ -66,6 +66,18 @@ public:
      *  this thread, as it arrives. Until the JS meter is retired the `sig` text is ALSO queued for JS (true); integration
      *  turns it off (__vibeSpecSockForwardSig) and the JS never wakes for a `sig` again. */
     void setForwardSig(bool f) { forwardSig_.store(f, std::memory_order_relaxed); }
+    /** ★★★ 12-17 FRAME GATING (native-everything): with the meter, squelch, binaural and waterfall all native, a spectrum
+     *  frame is queued for JS only when JS has something to do with it — bins wanted (scanner/watch/export/map drawer),
+     *  a zoom/pan in flight, the frame's centre/span deviating from the view (settle / shared-dial adoption), the span
+     *  stamp disagreeing with the config (_stampHeal), the socket's first frames, or a 1 s heartbeat. Off = every frame,
+     *  as before. The link's gap history is kept HERE for both modes (linkStats) — the JS's frame-gap meter reads it. */
+    void setGate(bool g) { gate_.store(g, std::memory_order_relaxed); }
+    struct LinkStats { double lastAtMs = 0; uint32_t frames = 0; double medGap = 120; int stalls = 0; int n = 0; };
+    /** The JS _evalLink's numbers, from ARRIVALS: median of the last 40 gaps (120 with fewer than 5), stalls = gaps above
+     *  med·2.5+50, the last arrival (epoch ms), frames on this socket. Any thread. */
+    LinkStats linkStats();
+    /** Forget the gap history (the JS's `gapHist.length = 0`: a legit rate change / reconnect is not a stall). */
+    void clearGaps() { std::lock_guard<std::mutex> lk(mx_); gapN_ = 0; gapAt_ = 0; lastArr_ = 0; }
     /** ★★★ 12-17 NO GARBAGE PER FRAME: the last drained batch's bins, by `seq` (the drain hands JS the seq, not a fresh
      *  Float32Array); binsInto copies one into the JS's OWN reused array. JS thread only. */
     std::vector<std::vector<float>> stash;
@@ -73,11 +85,14 @@ public:
 private:
     bool push(SockItem&& it);
     void readConfig(const std::string& json);   // binCount / binBandwidth, in sequence with the frames
-    void feedEngine(const std::vector<float>& bins, double frequency);
+    bool feedEngine(const std::vector<float>& bins, double frequency);   // ★ 12-17 returns: the frame deviates / in flight
 
     const bool vibe_;
     const int id_;                           // VibeSpecSocket's id (the meter's sinkId)
     std::atomic<bool> forwardSig_{true};
+    std::atomic<bool> gate_{false};
+    // ★ 12-17 link stats (mx_): arrival gaps, last arrival, frames on this socket, last frame handed to JS
+    double gaps_[40] = {0}; int gapN_ = 0, gapAt_ = 0; double lastArr_ = 0, lastFwd_ = 0; uint32_t sockFrames_ = 0;
     std::mutex mx_;
     std::deque<SockItem> q_;
     SpecDecoder dec_;

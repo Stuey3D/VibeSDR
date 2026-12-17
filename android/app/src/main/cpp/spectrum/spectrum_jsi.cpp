@@ -443,6 +443,27 @@ void vibeSpectrumInstall(jsi::Runtime& rt) {
             o.setProperty(r, "ms", ms);
             return o;
         }));
+    // ★★★ 12-17 __vibeSpecSockGate(id, on): frames reach JS only when it has work with them (SpecSocketSink::setGate)
+    rt.global().setProperty(rt, "__vibeSpecSockGate", jsi::Function::createFromHostFunction(
+        rt, jsi::PropNameID::forAscii(rt, "__vibeSpecSockGate"), 2,
+        [](jsi::Runtime&, const jsi::Value&, const jsi::Value* a, size_t c) -> jsi::Value {
+            if (c < 2 || !a[0].isNumber()) return jsi::Value::undefined();
+            if (auto sink = sinkFor((int)a[0].asNumber())) sink->setGate(a[1].isBool() && a[1].getBool());
+            return jsi::Value::undefined();
+        }));
+    // __vibeSpecSockLink(id) → {lastAt, frames, med, stalls, n}: the link meter's gap statistics, by arrival
+    rt.global().setProperty(rt, "__vibeSpecSockLink", jsi::Function::createFromHostFunction(
+        rt, jsi::PropNameID::forAscii(rt, "__vibeSpecSockLink"), 1,
+        [](jsi::Runtime& r, const jsi::Value&, const jsi::Value* a, size_t c) -> jsi::Value {
+            auto sink = c >= 1 && a[0].isNumber() ? sinkFor((int)a[0].asNumber()) : nullptr;
+            if (!sink) return jsi::Value::undefined();
+            if (c >= 2 && a[1].isBool() && a[1].getBool()) { sink->clearGaps(); return jsi::Value::undefined(); }   // (id, true) = clear
+            const auto s = sink->linkStats();
+            jsi::Object o(r);
+            o.setProperty(r, "lastAt", s.lastAtMs); o.setProperty(r, "frames", (double)s.frames);
+            o.setProperty(r, "med", s.medGap); o.setProperty(r, "stalls", s.stalls); o.setProperty(r, "n", s.n);
+            return o;
+        }));
     // ── ★★★ 12-17 THE NATIVE SIGNAL METER (meter_core.h) — JS pushes settings when the USER changes something, never per frame ──
     // __vibeSpecSockForwardSig(id, forward) — whether `sig` text is still queued for JS (true until the JS meter is retired)
     rt.global().setProperty(rt, "__vibeSpecSockForwardSig", jsi::Function::createFromHostFunction(

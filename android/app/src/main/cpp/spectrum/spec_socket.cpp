@@ -1,5 +1,6 @@
 // VibeSDR — SpecSocketSink. See spec_socket.h.
 #include "spec_socket.h"
+#include <algorithm>
 #include "spectrum_engine.h"
 #include "meter_core.h"
 #include <cmath>
@@ -136,14 +137,29 @@ bool SpecSocketSink::onBinary(const uint8_t* p, size_t len) {
         return false;
     }
     if (r == SpecDecoder::kSpectrum) {
-        feedEngine(dec_.bins(), freq);
+        const bool deviant = feedEngine(dec_.bins(), freq);
         nFrames_.fetch_add(1, std::memory_order_relaxed);
+        const double arr = (double)std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        bool forward = true;
+        {   // ★ 12-17 the link's gap history, by ARRIVAL (as _emitSpectrum's gapHist with nativeFrameAt), and the gate
+            std::lock_guard<std::mutex> lk(mx_);
+            if (lastArr_ > 0) { gaps_[gapAt_] = arr - lastArr_; gapAt_ = (gapAt_ + 1) % 40; if (gapN_ < 40) gapN_++; }
+            lastArr_ = arr; sockFrames_++;
+            if (gate_.load(std::memory_order_relaxed)) {
+                const double stamp = dec_.binHz();
+                const bool stampOff = stamp > 0 && statusBinBw_ > 0 && std::fabs(stamp - statusBinBw_) > stamp * 1e-4;
+                forward = wantBins_.load(std::memory_order_relaxed) || deviant || stampOff
+                       || sockFrames_ <= 3 || arr - lastFwd_ >= 1000;
+            }
+            if (forward) lastFwd_ = arr;
+        }
+        if (!forward) return false;   // the engine and the meter have it; JS sleeps
         SockItem it; it.kind = SockItem::kSpec; it.frequency = freq; it.wireBytes = len;
         it.binCount = (int)dec_.bins().size();
         if (wantBins_.load(std::memory_order_relaxed)) it.bins = dec_.bins();   // ★ 12-17 only when the JS reads them
         it.binHz = dec_.binHz();
-        it.atMs = (double)std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::system_clock::now().time_since_epoch()).count();
+        it.atMs = arr;
         return push(std::move(it));
     }
     // A fault or an ignored frame: give the JS the raw bytes so it counts (or ignores) it exactly as before.
@@ -153,13 +169,13 @@ bool SpecSocketSink::onBinary(const uint8_t* p, size_t len) {
 
 // The engine gets the frame NOW, with the geometry _emitSpectrum would give it (spec §4, steps 4-7) — and ★★★ 12-17 the
 // signal meter steps on it (meter_core), with the same geometry onSpectrum's `s` carries, once per frame as it arrives.
-void SpecSocketSink::feedEngine(const std::vector<float>& bins, double freq) {
+bool SpecSocketSink::feedEngine(const std::vector<float>& bins, double freq) {
     std::shared_ptr<SpectrumEngine> e;
     { std::lock_guard<std::mutex> lk(gEngMx); e = gEngine.lock(); }
     bool inFlight, shared; double vC, vBB;
     { std::lock_guard<std::mutex> lk(mx_); inFlight = inFlight_; shared = sharedDial_; vC = viewCenter_; vBB = viewBinBw_; }
     const int n = (int)bins.size();
-    if (n == 0) return;
+    if (n == 0) return true;
     const double bc = n;
     double centerHz = freq;
     double bwHz = statusBinBw_ * bc;
@@ -181,6 +197,19 @@ void SpecSocketSink::feedEngine(const std::vector<float>& bins, double freq) {
     mf.centerHz = centerHz; mf.bwHz = bwHz; mf.trueCenterHz = freq; mf.trueBwHz = trueBw;
     mf.nowMs = meterNowMs();
     meterHub().stepFrame(id_, mf);
+    return inFlight || (vBB > 0 && deviates);   // ★ 12-17 the JS has view work to do with this frame (frame gating)
+}
+
+SpecSocketSink::LinkStats SpecSocketSink::linkStats() {
+    LinkStats s;
+    double h[40]; int n;
+    {   std::lock_guard<std::mutex> lk(mx_);
+        n = gapN_; for (int i = 0; i < n; i++) h[i] = gaps_[i];
+        s.lastAtMs = lastArr_; s.frames = sockFrames_; }
+    s.n = n;
+    if (n >= 5) { double t[40]; std::copy(h, h + n, t); std::sort(t, t + n); s.medGap = t[n >> 1]; }
+    for (int i = 0; i < n; i++) if (h[i] > s.medGap * 2.5 + 50) s.stalls++;
+    return s;
 }
 
 }  // namespace vibespec
