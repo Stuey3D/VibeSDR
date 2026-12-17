@@ -36,6 +36,7 @@ namespace vibespec {
 bool playoutProvided();
 /** ★ 12-17 a UI notifier is registered (av_playout_hook.h) — WaterfallView then polls only when told. */
 bool uiNotifierSet();
+void notifyUiNow(int bits);   // ★ 12-17 bit 8 = the native NR badge level moved (meter_core.cpp)
 
 
 /** Layout and behaviour from React props (WaterfallView's frameCfg + the view). */

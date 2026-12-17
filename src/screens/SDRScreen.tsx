@@ -17,7 +17,7 @@
 import { NATIVE_METERS } from '../components/nativeMetersOn';
 import { useFaceplateSettings } from '../contexts/FaceplateContext';
 import { meterConfig, meterReset, meterExternal, meterRead, meterStep, type MeterCfg, drainSqlSends, autoSqlReset, binauralConfig, binauralStereo } from '../services/nativeMeter';
-import { onSqlSend } from '../services/nativeSpecSocket';
+import { onSqlSend, onEngineUi } from '../services/nativeSpecSocket';
 import { constellationBus } from '../services/constellation';   // ★★ beta98 the constellation card's frames
 import { satOnlyDecoder } from '../services/satDecoders';   // ★★★ beta98 SATELLITES is the one-stop shop
 import { TEXT_FAMILIES, isTextFamily, textModeStatusText, type TextFamily, type TextMode } from '../services/textModes';   // ★ V12 MFSK / OLIVIA / THOR
@@ -2660,6 +2660,13 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  number moves on a change of 5 points or more, or once a smaller change has held for a second. */
   useEffect(() => {
     if (!hwNrAuto || hwNrLevel <= 0) { setHwNrLive(-1); return; }
+    /* ★★★ 12-17 NATIVE METERS: meter_core.cpp runs this very hysteresis per frame (proven in test_meter_core) and says when
+     *  the shown level moves (engine notifier bit 8) — no 250 ms timer keeping JS awake while Adaptive NR is on. */
+    if (NATIVE_METERS) {
+      const read = () => { const m = meterRead(); setHwNrLive(m && typeof m.nrLive === 'number' ? m.nrLive : -1); };
+      read();
+      return onEngineUi((bits) => { if (bits & 8) read(); });
+    }
     let shown = -1, pend = -1, pendAt = 0;
     const t = setInterval(() => {
       const live = (hwClient()?.nrLive?.() ?? NaN);

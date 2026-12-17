@@ -553,12 +553,18 @@ bool parseSigJson(const char* s, size_t n, SigMsg& o) {
     return true;
 }
 
+/** The engine's direct "look again" (spectrum_engine.cpp) — weak here so the meter's own tests link without the engine. */
+__attribute__((weak)) void notifyUiNow(int) {}
+
 // ── the hub ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 void MeterHub::stepFrame(int sinkId, const MeterFrameIn& f) {
     std::lock_guard<std::mutex> lk(mx);
     if (sinkId != -2 && core.cfg.sinkId != -1 && sinkId != core.cfg.sinkId) return;
     MeterOut o;
-    if (core.step(f, o)) {
+    const bool emitted = core.step(f, o);
+    // ★ 12-17 the Adaptive NR badge's level moved — JS shows it (it no longer polls every 250 ms); a post, nothing more
+    if (core.last().nrLive != lastNrLive_) { lastNrLive_ = core.last().nrLive; notifyUiNow(8); }
+    if (emitted) {
         MeterState st;
         meterBoard().read(st);   // keep what other writers set (link, kbps, fps — set under this same mutex)
         MeterCore::fill(o, st);

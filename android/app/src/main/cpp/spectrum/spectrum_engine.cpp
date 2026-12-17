@@ -29,6 +29,8 @@ static vibe_playout_fn gPlayoutFn = nullptr;
 static void* gPlayoutCtx = nullptr;
 static std::atomic<vibe_ui_notify_fn> gUiNotify{nullptr};
 bool uiNotifierSet() { return gUiNotify.load(std::memory_order_acquire) != nullptr; }
+/** ★ 12-17 a direct "look again" from outside the engine (the meter core: bit 8 = the NR badge's level moved). */
+void notifyUiNow(int bits) { if (const vibe_ui_notify_fn f = gUiNotify.load(std::memory_order_acquire)) f(bits); }
 bool playoutProvided() { std::lock_guard<std::mutex> lk(gPlayoutMx); return gPlayoutFn != nullptr; }
 static bool playoutRead(double& ms) {
     std::lock_guard<std::mutex> lk(gPlayoutMx);

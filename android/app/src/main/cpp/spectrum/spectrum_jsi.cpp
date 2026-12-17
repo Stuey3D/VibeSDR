@@ -635,6 +635,7 @@ void vibeSpectrumInstall(jsi::Runtime& rt) {
             // ★ 12-17 the watch's and the scanner's numbers (they run on frames JS still gets while they are on)
             o.setProperty(r, "peak", m.peak); o.setProperty(r, "snrDb", m.snrDb); o.setProperty(r, "snrShowDb", m.snrShowDb);
             o.setProperty(r, "levelDbm", m.levelDbm); o.setProperty(r, "active", m.active);
+            o.setProperty(r, "nrLive", m.nrLive);
             o.setProperty(r, "text", jsi::String::createFromUtf8(r, m.text));
             return o;
         }));

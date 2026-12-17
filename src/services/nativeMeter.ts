@@ -26,7 +26,7 @@ export type MeterReadout = {
   barMap: 'level' | 'snr' | 'snrpk' | 'dbf'; cal: number; vg: number; floorEma: number; sqlN: number; sqlAutoOk: boolean;
   sqlVal: number; level: number;
   // ★ 12-17 for the watch and the scanner (frames reach JS while they run)
-  peak?: number; snrDb?: number; snrShowDb?: number; levelDbm?: number; text?: string; active?: boolean;
+  peak?: number; nrLive?: number; snrDb?: number; snrShowDb?: number; levelDbm?: number; text?: string; active?: boolean;
 };
 
 const g = globalThis as unknown as {

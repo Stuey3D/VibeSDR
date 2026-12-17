@@ -231,6 +231,8 @@ public:
     void setConfig(const MeterConfig& c);
     /** __vibeMeterExternal(kind, a, b) — see meter_core.cpp for the kinds. */
     void external(const std::string& kind, double a, double b, double nowMs);
+private:
+    int lastNrLive_ = -1;
 };
 MeterHub& meterHub();
 double meterNowMs();   // Date.now()'s clock (epoch ms)
