@@ -316,7 +316,13 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
    *  ★ The DSP is the shared C++ (the same object Android's AudioTrack writers call), not Swift: one
    *    implementation, one test (vibeserver/test-binaural.cpp). Its setters only store atomics, so the RN
    *    methods below call them straight from the bridge thread; only process runs on audioQ. */
-  private let binauralH: UnsafeMutableRawPointer? = vibe_binaural_create()
+  private let binauralH: UnsafeMutableRawPointer? = {
+    let h = vibe_binaural_create()
+    // ★★★ 12-17 native-everything: the spectrum engine's binaural tracker (binaural_live / CBinauralSink) drives THIS object
+    //     per frame — no JS per frame. One registration; the setters below stay for the JS's own (user-action) calls.
+    vibe_binaural_register_tracker_handle(h)
+    return h
+  }()
   // Client-side audio squelch gate (network backends, e.g. Kiwi). JS drives it
   // from the S-meter dBm vs the threshold; when closed we output silence (engine
   // keeps running — distinct from pause/isMuted). Defaults open.

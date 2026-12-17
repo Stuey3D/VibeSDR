@@ -3,6 +3,7 @@
 #include <algorithm>
 #include "spectrum_engine.h"
 #include "meter_core.h"
+#include "binaural_live.h"
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -197,6 +198,12 @@ bool SpecSocketSink::feedEngine(const std::vector<float>& bins, double freq) {
     mf.centerHz = centerHz; mf.bwHz = bwHz; mf.trueCenterHz = freq; mf.trueBwHz = trueBw;
     mf.nowMs = meterNowMs();
     meterHub().stepFrame(id_, mf);
+    // ★★★ 12-17 BINAURAL TUNING per frame (SDRScreen L10741–10754), natively — for the sink the meter follows, while live
+    {   int meterSink;
+        { MeterHub& h = meterHub(); std::lock_guard<std::mutex> lk(h.mx); meterSink = h.core.cfg.sinkId; }
+        if (meterSink == -1 || meterSink == id_)
+            binauralLiveFrame(display_.data(), (size_t)n, freq, std::isfinite(trueBw) ? trueBw : bwHz, mf.nowMs);
+    }
     return inFlight || (vBB > 0 && deviates);   // ★ 12-17 the JS has view work to do with this frame (frame gating)
 }
 

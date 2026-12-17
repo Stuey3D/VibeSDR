@@ -32,6 +32,7 @@ extern "C" bool vibeSpecSinkText(int id, const char *utf8, size_t n);
 extern "C" bool vibeSpecSinkBinary(int id, const uint8_t *data, size_t n);
 extern "C" bool vibeSpectrumInstallRuntime(void *runtimePtr);
 #include "av_playout_hook.h"   // ★ 12-17 vibe_spectrum_set_ui_notifier
+extern "C" void vibe_autosql_set_notifier(void (*fn)(void));   // ★ 12-17 auto_squelch_hook.h: auto squelch's sends are waiting
 
 /// ★ RCTBridgeProxy (bridgeless) and RCTCxxBridge both answer -runtime; neither declares it publicly.
 @protocol VibeHasRuntime
@@ -40,6 +41,7 @@ extern "C" bool vibeSpectrumInstallRuntime(void *runtimePtr);
 
 @interface VibeSpecSocket : RCTEventEmitter <RCTBridgeModule, SRWebSocketDelegate>
 - (void)emitUi:(int)bits;
+- (void)emitSqlSend;
 @end
 
 /// ★ 12-17 native-everything: the engine says "look again" (texReady / stamps / dB window) — one event, at most 5 a second,
@@ -48,6 +50,13 @@ static __weak id gVibeSpecSocketUi;
 static void vibeSpecSocketUiNotify(int bits) {
   id m = gVibeSpecSocketUi;
   if (m) [m emitUi:bits];
+}
+
+/// ★ 12-17 native auto squelch: its sends (A's threshold / open, B's watch squelch) queue natively; JS drains them with
+///   __vibeSqlSendsDrain() on this event. Called with the meter's lock held: it only posts the event.
+static void vibeSpecSocketSqlNotify(void) {
+  id m = gVibeSpecSocketUi;
+  if (m) [m emitSqlSend];
 }
 
 @implementation VibeSpecSocket {
@@ -66,6 +75,7 @@ RCT_EXPORT_MODULE(VibeSpecSocket);
     // ★ USER_INTERACTIVE, as the frames feed what is on screen — below audio (its own realtime thread), above decoders.
     gVibeSpecSocketUi = self;   // ★ 12-17 the engine's "look again" (WaterfallView listens on this module's event)
     vibe_spectrum_set_ui_notifier(vibeSpecSocketUiNotify);
+    vibe_autosql_set_notifier(vibeSpecSocketSqlNotify);
     _queue = dispatch_queue_create("net.vibesdr.specsocket",
                                    dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
   }
@@ -75,6 +85,7 @@ RCT_EXPORT_MODULE(VibeSpecSocket);
 - (NSArray<NSString *> *)supportedEvents { return @[ @"vibeSpecSocket" ]; }
 - (void)startObserving { _listening = YES; }
 - (void)emitUi:(int)bits { [self emit:-1 type:@"engineUi" extra:@{ @"bits" : @(bits) }]; }
+- (void)emitSqlSend { [self emit:-1 type:@"sqlSend" extra:nil]; }
 - (void)stopObserving { _listening = NO; }
 
 - (void)emit:(NSInteger)sid type:(NSString *)type extra:(NSDictionary *)extra {

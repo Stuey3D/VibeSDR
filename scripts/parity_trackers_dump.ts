@@ -29,7 +29,7 @@ import { OnSignalGate, sigFamily } from '../src/services/binauralModes.ts';
 import { channelExcessDb, SQL_NEAR_CEIL_DB, SQL_NEAR_FLOOR_DB, SQL_NEAR_SMOOTH, SQL_AUTO_SEED_RISE } from '../src/services/squelchNeighbours.ts';
 import {
   SQL_AUTO_SNR_OPEN, SQL_AUTO_SNR_SIGNAL,
-  SQL_AUTO_HYST_DB, SQL_AUTO_HANG_MS, SQL_AUTO_FALL, SQL_AUTO_RISE, SQL_AUTO_MARGIN_DEFAULT,
+  SQL_AUTO_HYST_DB, SQL_AUTO_HANG_MS, SQL_AUTO_FALL, SQL_AUTO_RISE, SQL_AUTO_MARGIN_DEFAULT, SqlAutoTrack,
 } from '../src/utils/sqlAutoTrack.ts';
 
 // ── ONE Math.pow for both halves ──────────────────────────────────────────────────────────────────────────────────────
@@ -213,6 +213,9 @@ mkdirSync(outDir, { recursive: true });
     "t.base = NaN; t.key = ''; t.openAt = 0; t.shown = NaN; t.sentOpen = false; t.sentDb = NaN; t.near = NaN; t.everShut = false;",
     'const r = bt.onFrame(newBins, {',
     'bt.setStereo(binauralStereoHint(bs.iq, on));',
+    'const want = sqlBTrack.current.tick(chB, bKey, bEx, sqlAutoMarginRef.current, Date.now(), S_BAR_TOP_DB - vg);',
+    "if (want !== null && want !== abNow.squelchB) {",
+    'if (on) sqlBTrack.current.reset();',
   ]) if (!src.includes(line)) { console.log(`✗ SDRScreen no longer has: ${line}\n  — re-read the block and update this harness + the C++ port`); process.exit(1); }
 }
 
@@ -487,7 +490,7 @@ BW.close();
 // ═════════════════════════════════════════ AUTO SQUELCH ═════════════════════════════════════════
 type Slot = { frequency: number; mode: string; bandwidthLow: number; bandwidthHigh: number };
 const SW = new Writer(join(outDir, 'squelch.bin'));
-let sFrames = 0, sSends = 0, sOpenSends = 0, sRan = 0, sGateFlips = 0;
+let sFrames = 0, sSends = 0, sOpenSends = 0, sRan = 0, sGateFlips = 0, bTicks = 0, bWants = 0, bSends = 0, bOff = 0;
 
 // SDRScreen's tracker ref (L5405) — and its reset (setSquelchAuto(true), L13144)
 const sqlAutoTrk = { current: { base: NaN, key: '', openAt: 0, shown: NaN, sentOpen: false, sentDb: NaN, near: NaN, everShut: false } };
@@ -571,13 +574,19 @@ function runSquelch(sc: SqScenario) {
   let now = 1.7e12 + Math.floor(rnd() * 1e6);
   setSquelchAutoOn(); SW.u8(0x52);
   let wasOpen = false;
+  // ★ VFO B (VibeServer only): SDRScreen L4735 sqlBTrack, L4744 reset on B-auto-on, L11119–11125 the tick and send rule.
+  const hasB = sc.backend === 'vibe';
+  const sqlBTrack = { current: new SqlAutoTrack() };
+  let bAuto = hasB, squelchB = NaN, echo = NaN;   // abNow.squelchB (NaN = undefined until the server says), the server's echo
+  if (hasB) { sqlBTrack.current.reset(); SW.u8(0x62 /* b */); }
   for (let f = 0; f < sc.frames; f++) {
     const prevEnabled = st.enabled;
     sc.step(f, st);
     if (st.enabled && !prevEnabled) { setSquelchAutoOn(); SW.u8(0x52); }   // auto switched back on: reseed
     now += sc.dt + Math.floor((rnd() - 0.5) * 40);
     const trueC = st.trueCentre ?? st.centre;
-    const bins = frame(st.n, trueC, st.span, st.floor + st.agc, st.sigs.map((s) => ({ ...s, db: s.db + st.agc })) as Sig[]);
+    const bSig: Sig = { k: 'ssb', c: st.bDial + 20, lsb: false, db: -84, on: talk(f + 2, 11, 4) && (f % 200) < 120 && (f % 40) < 26 };
+    const bins = frame(st.n, trueC, st.span, st.floor + st.agc, [...st.sigs, ...(hasB ? [bSig] : [])].map((s) => ({ ...s, db: s.db + st.agc })) as Sig[]);
     // The backends' figures, from the frame (the A channel — VFO A's slot when B is active)
     const aF = sc.ab ? st.dial : st.dial, aLo = st.lo, aHi = st.hi;
     const lvl = passLevel(bins, trueC, st.span, aF, aLo, aHi) - 6 + 0.5 * gauss();
@@ -606,6 +615,34 @@ function runSquelch(sc: SqScenario) {
     // and the excess on both geometries, stateless
     SW.f64(channelExcessDb(bins, s.frequency, s.bwHz, s.frequency, s.bandwidthLow, s.bandwidthHigh));
     SW.f64(channelExcessDb(bins, s.trueCenterHz ?? s.centerHz, s.trueBwHz ?? s.bwHz, sA.frequency, sA.bandwidthLow, sA.bandwidthHigh));
+    // ── VFO B: `if (sqlBAutoRef.current && Number.isFinite(chB) && bSl)` — bSl = s when B is active, else abNow.other ──
+    if (hasB) {
+      const wasB = bAuto;
+      bAuto = !(f >= 350 && f < 380);
+      if (bAuto && !wasB) { sqlBTrack.current.reset(); SW.u8(0x62); }                 // B's auto on again (L4744)
+      if (Number.isFinite(echo)) { squelchB = echo; echo = NaN; }                      // the server's watch echo, a frame later
+      if (f % 150 === 75) squelchB = -60 - Math.floor(rnd() * 10);                     // a hand on B's slider meanwhile
+      if (f % 50 === 20 && Number.isFinite(sqlBTrack.current.shown)) squelchB = Math.round(sqlBTrack.current.shown);   // …already where auto would put it
+      const chB = f % 97 === 13 ? NaN : passLevel(bins, trueC, st.span, sB.frequency, sB.bandwidthLow, sB.bandwidthHigh) - 6 + 0.5 * gauss();
+      if (bAuto && Number.isFinite(chB)) {
+        const bSl = sB;
+        const topRaw = (f % 300) < 40 ? -100 - st.agc : -27 - (f % 5);                 // S_BAR_TOP_DB − vg (low: the clamp)
+        const binsC = s.trueCenterHz ?? s.centerHz, binsBw = s.trueBwHz ?? s.bwHz;
+        // ── SDRScreen L11120–11124 ──
+        const bKey = `${Math.round(bSl.frequency)}|${bSl.mode}|${bSl.bandwidthLow}|${bSl.bandwidthHigh}`;
+        const bEx = channelExcessDb(bins, binsC, binsBw, bSl.frequency, bSl.bandwidthLow, bSl.bandwidthHigh);
+        const want = sqlBTrack.current.tick(chB, bKey, bEx, st.margin, now, topRaw);
+        let sent = false;
+        if (want !== null && want !== squelchB) { sent = true; echo = want; }            // client.setSquelchVfo('B', want)
+        const T = sqlBTrack.current;
+        SW.u8(0x42 /* B */);
+        SW.f64(chB); SW.f64(bSl.frequency); SW.str(bSl.mode); SW.f64(bSl.bandwidthLow); SW.f64(bSl.bandwidthHigh);
+        SW.f64(binsC); SW.f64(binsBw); SW.f64(st.margin); SW.f64(now); SW.f64(topRaw); SW.f64(squelchB);
+        SW.b(want !== null); SW.f64(want ?? NaN); SW.b(sent); SW.f64(T.shown);
+        SW.f64(T.base); SW.f64(T.near); SW.f64(T.openAt); SW.b(T.everShut); SW.b(T.sent !== null); SW.f64(T.sent ?? NaN);
+        bTicks++; if (want !== null) bWants++; if (sent) bSends++; if (want === -999) bOff++;
+      }
+    }
     sFrames++; if (o.ran) sRan++;
     if (o.send) { sSends++; if (o.send === 1) sOpenSends++; }
     if (o.ran && o.gateOpen !== wasOpen) { sGateFlips++; wasOpen = o.gateOpen; }
@@ -665,4 +702,4 @@ for (const sc of sq) runSquelch(sc);
 SW.close();
 
 console.log(`binaural: ${scen.length} scenarios, ${bFrames} frames, ${bCalls} sink calls (source ${callCount[0]}, offset ${callCount[1]}, stereo ${callCount[2]}, dial ${callCount[3]}, ssbHint ${callCount[4]}, ssbHint2 ${callCount[5]}, spread ${callCount[6]}); frames with a reading ${bOk}, an SSB first voice ${bFirst}, a second ${bSecond}, the gate on ${bGateOn}`);
-console.log(`squelch : ${sq.length} scenarios, ${sFrames} frames (${sRan} ran), ${sSends} sends (${sOpenSends} open), ${sGateFlips} gate changes`);
+console.log(`squelch : ${sq.length} scenarios, ${sFrames} frames (${sRan} ran), ${sSends} sends (${sOpenSends} open), ${sGateFlips} gate changes; VFO B ${bTicks} ticks, ${bWants} wants (${bOff} held open), ${bSends} sends`);

@@ -9,6 +9,8 @@
 #include "spectrum_engine.h"
 #include "spec_socket.h"
 #include "meter_core.h"
+#include "auto_squelch_hook.h"
+#include "binaural_live.h"
 #include "label_layout.h"
 #include <deque>
 #include <map>
@@ -547,8 +549,73 @@ void vibeSpectrumInstall(jsi::Runtime& rt) {
             f.nowMs = vibespec::meterNowMs();
             vibespec::MeterHub& h = vibespec::meterHub();
             h.stepFrame(-2, f);
+            // ★ 12-17 binaural on the same frame (Kiwi / OpenWebRX frames arrive in JS): SDRScreen L10741–10754
+            if (f.bins && f.n > 0)
+                vibespec::binauralLiveFrame(f.bins, (size_t)f.n, std::isfinite(f.trueCenterHz) ? f.trueCenterHz : f.centerHz,
+                                            std::isfinite(f.trueBwHz) ? f.trueBwHz : f.bwHz, f.nowMs);
             std::lock_guard<std::mutex> lk(h.mx);
             return jsi::Value(h.core.last().emitted);
+        }));
+    // ★★★ 12-17 AUTO SQUELCH natively (auto_squelch_hook.h): the meter core runs A's and B's trackers; their SENDS queue
+    //   here for the JS's senders. __vibeSqlSendsDrain() → [{vfo: 'A'|'B', backend: 'vibe'|'kiwi'|'owrx'|'icom'|'ubersdr',
+    //   open: bool, db: number}] oldest first — A: open → sqlApplyRef(backend, null), else sqlApplyRef(backend, db);
+    //   B: client.setSquelchVfo('B', db). Called when "vibeSpecSocket" {id: -1, type: 'sqlSend'} arrives.
+    vibespec::installAutoSqlHook();
+    rt.global().setProperty(rt, "__vibeSqlSendsDrain", jsi::Function::createFromHostFunction(
+        rt, jsi::PropNameID::forAscii(rt, "__vibeSqlSendsDrain"), 0,
+        [](jsi::Runtime& r, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
+            std::vector<vibespec::SqlSendEvent> ev;
+            vibespec::sqlSendsDrain(ev);
+            jsi::Array arr(r, ev.size());
+            for (size_t i = 0; i < ev.size(); i++) {
+                jsi::Object o(r);
+                o.setProperty(r, "vfo", jsi::String::createFromAscii(r, ev[i].vfo == 'B' ? "B" : "A"));
+                o.setProperty(r, "backend", jsi::String::createFromAscii(r, vibespec::backendName(ev[i].backend)));
+                o.setProperty(r, "open", ev[i].open);
+                o.setProperty(r, "db", ev[i].db);
+                arr.setValueAtIndex(r, i, o);
+            }
+            return arr;
+        }));
+    // __vibeAutoSqlReset('A' | 'B') — auto switched ON: A = setSquelchAuto(true) (SDRScreen L13144), B = setSquelchAutoB(true) (L4744)
+    rt.global().setProperty(rt, "__vibeAutoSqlReset", jsi::Function::createFromHostFunction(
+        rt, jsi::PropNameID::forAscii(rt, "__vibeAutoSqlReset"), 1,
+        [](jsi::Runtime& r, const jsi::Value&, const jsi::Value* a, size_t c) -> jsi::Value {
+            const bool b = c >= 1 && a[0].isString() && a[0].getString(r).utf8(r) == "B";
+            vibespec::autoSqlReset(b ? 'B' : 'A');
+            return jsi::Value::undefined();
+        }));
+    // ★★★ 12-17 BINAURAL TUNING per frame natively (binaural_live.h). __vibeBinauralConfig({live, serverLive, serverIq, dabOn,
+    //   mode, statusMode, dialHz, lo, hi}) — any subset (absent = unchanged), pushed on change. live true→false states the
+    //   off position (source 0/15/300, spread 0/50/2700); any live change resets the tracker and gate.
+    rt.global().setProperty(rt, "__vibeBinauralConfig", jsi::Function::createFromHostFunction(
+        rt, jsi::PropNameID::forAscii(rt, "__vibeBinauralConfig"), 1,
+        [](jsi::Runtime& r, const jsi::Value&, const jsi::Value* a, size_t c) -> jsi::Value {
+            if (c < 1 || !a[0].isObject()) return jsi::Value::undefined();
+            const jsi::Object o = a[0].getObject(r);
+            vibespec::BinauralLiveConfig k = vibespec::binauralLiveConfigNow();
+            k.live = flag(r, o, "live", k.live); k.serverLive = flag(r, o, "serverLive", k.serverLive);
+            k.serverIq = flag(r, o, "serverIq", k.serverIq); k.dabOn = flag(r, o, "dabOn", k.dabOn);
+            k.dialHz = num(r, o, "dialHz", k.dialHz); k.lo = num(r, o, "lo", k.lo); k.hi = num(r, o, "hi", k.hi);
+            const jsi::Value m = o.getProperty(r, "mode");
+            if (m.isString()) k.mode = m.getString(r).utf8(r);
+            const jsi::Value sm = o.getProperty(r, "statusMode");
+            if (sm.isString()) k.statusMode = sm.getString(r).utf8(r); else if (m.isString()) k.statusMode = k.mode;
+            vibespec::binauralLiveConfig(k);
+            return jsi::Value::undefined();
+        }));
+    // __vibeBinauralReset() — SDRScreen L4875–4876 (gate + tracker); __vibeBinauralStereo(hint) — tracker.setStereo(hint)
+    rt.global().setProperty(rt, "__vibeBinauralReset", jsi::Function::createFromHostFunction(
+        rt, jsi::PropNameID::forAscii(rt, "__vibeBinauralReset"), 0,
+        [](jsi::Runtime&, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
+            vibespec::binauralLiveReset();
+            return jsi::Value::undefined();
+        }));
+    rt.global().setProperty(rt, "__vibeBinauralStereo", jsi::Function::createFromHostFunction(
+        rt, jsi::PropNameID::forAscii(rt, "__vibeBinauralStereo"), 1,
+        [](jsi::Runtime&, const jsi::Value&, const jsi::Value* a, size_t c) -> jsi::Value {
+            if (c >= 1 && a[0].isNumber()) vibespec::binauralLiveStereo((int)a[0].asNumber());
+            return jsi::Value::undefined();
         }));
     // __vibeMeterRead() → { barMap, cal, vg, floorEma, sqlN, sqlAutoOk, sqlVal, level } — what a DRAG reads back (the JS's
     //   meterMapRef / meterCalRef / floorEmaRef / sqlNormRef): on a user action only, never per frame.

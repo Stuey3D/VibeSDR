@@ -337,7 +337,9 @@ find_package(shopify_react-native-skia REQUIRED CONFIG)
 add_library(vibespectrum SHARED spectrum/spectrum_jsi.cpp spectrum/spectrum_engine.cpp spectrum/spec_decoder.cpp spectrum/spec_socket.cpp spectrum/meter_core.cpp
     # ★★★ 12-17 the per-frame AUTO SQUELCH + BINAURAL TUNING trackers, native (parity-tested against the TS bit for bit:
     #     scripts/parity_trackers_dump.ts) + the sink that hands binaural's calls to the audio engine's BinauralTuning.
-    spectrum/auto_squelch.cpp spectrum/binaural_tracker.cpp spectrum/binaural_sink.cpp)
+    spectrum/auto_squelch.cpp spectrum/binaural_tracker.cpp spectrum/binaural_sink.cpp
+    # …the meter core's auto-squelch hook (A + B, sends queued for JS) and binaural per socket frame
+    spectrum/auto_squelch_hook.cpp spectrum/binaural_live.cpp)
 # ★★★ NEVER -ffp-contract=fast on the meter or the trackers (it overrides their `#pragma clang fp contract(off)`): fused
 #     multiply-adds change the last bit and the parity with the JS goes (measured 12-17: ~15-19k of ~500k values differ).
 set_source_files_properties(spectrum/auto_squelch.cpp spectrum/binaural_tracker.cpp spectrum/meter_core.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")

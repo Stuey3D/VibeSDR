@@ -1882,8 +1882,9 @@ if g++ -std=c++17 -O2 -I "$VDSP" "$SPX/test_spectrum_engine.cpp" "$SPX/spectrum_
 #    binauralModes.ts) over ~80k generated frames → the native ports must make the same sink calls / gate decisions, bit for bit
 #    (Stuart 12-17: squelch and binaural tuning are "the main things to keep an eye on"). ~10 s; ~350 MB of dump in $OUT.
 if node --no-warnings scripts/parity_trackers_dump.ts "$OUT/trk" \
-   && g++ -std=c++17 -O2 "$SPX/test_auto_squelch.cpp" "$SPX/auto_squelch.cpp" -o "$OUT/test_auto_squelch" && "$OUT/test_auto_squelch" "$OUT/trk/squelch.bin" \
-   && g++ -std=c++17 -O2 -include "$SPX/test_fdlibm_pow.h" -DVIBE_JS_POW=vibe_fdlibm_pow "$SPX/test_binaural_tracker.cpp" "$SPX/binaural_tracker.cpp" -o "$OUT/test_binaural_tracker" && "$OUT/test_binaural_tracker" "$OUT/trk/binaural.bin"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+   && g++ -std=c++17 -O2 "$SPX/test_auto_squelch.cpp" "$SPX/auto_squelch.cpp" "$SPX/auto_squelch_hook.cpp" "$SPX/meter_core.cpp" -o "$OUT/test_auto_squelch" && "$OUT/test_auto_squelch" "$OUT/trk/squelch.bin" \
+   && g++ -std=c++17 -O2 -include "$SPX/test_fdlibm_pow.h" -DVIBE_JS_POW=vibe_fdlibm_pow "$SPX/test_binaural_tracker.cpp" "$SPX/binaural_tracker.cpp" -o "$OUT/test_binaural_tracker" && "$OUT/test_binaural_tracker" "$OUT/trk/binaural.bin" \
+   && g++ -std=c++17 -O2 -I "$VDSP" -include "$SPX/test_fdlibm_pow.h" -DVIBE_JS_POW=vibe_fdlibm_pow "$SPX/test_binaural_live.cpp" "$SPX/binaural_live.cpp" "$SPX/binaural_tracker.cpp" "$SPX/binaural_sink.cpp" -o "$OUT/test_binaural_live" && "$OUT/test_binaural_live" "$OUT/trk/binaural.bin"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 rm -rf "$OUT/trk"
 if g++ -std=c++17 -O2 -I "$VDSP" "$SPX/test_binaural_sink.cpp" "$SPX/binaural_sink.cpp" -o "$OUT/test_binaural_sink" && "$OUT/test_binaural_sink"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ 12-17 a connection whose PEER went first kept its fd for ever (the Air hit 256 fds and stopped taking listeners)
