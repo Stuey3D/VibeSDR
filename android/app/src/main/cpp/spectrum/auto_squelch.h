@@ -100,7 +100,37 @@ public:
     void reset();
     /** One spectrum frame (the JS block, in order). */
     AutoSquelchOut step(const AutoSquelchFrame& f);
+    /** The same, with the channel and its excess geometry already chosen (the meter core does: A's slot while B is
+     *  active → the bins' true centre/span; else the VFO's own frequency and s.bwHz). `enabled` is implied. */
+    AutoSquelchOut stepResolved(double autoChan, const SqlChannel& ch, const float* bins, size_t nBins,
+                                double excessCenterHz, double excessSpanHz, double sqlSnr, double margin, double nowMs);
 
+private:
+    bool hasKey_ = false;
+    double keyFreq_ = 0, keyLo_ = 0, keyHi_ = 0;
+    std::string keyMode_;
+};
+
+/**
+ * src/utils/sqlAutoTrack.ts SqlAutoTrack — VFO B's AUTO SQUELCH (A's algorithm on B's own level; SDRScreen L4735 the ref,
+ * L4744 reset() when B's auto goes on, L11119–11125 the per-frame tick and send). Step for step the TS class; the
+ * differences from A's block are the TS's own: openAt starts at −∞, the threshold to SEND is computed here (VS_SQL_OFF
+ * during the hang, else round(min(maxDb, decide))), and only a CHANGE is returned.
+ */
+constexpr double kVsSqlOff = -999;   // vibeSquelch.ts VS_SQL_OFF
+
+class SqlAutoTrack {
+public:
+    double base, near, openAt, shown;
+    bool hasSent; double sent;   // `sent` (null = !hasSent)
+    bool everShut;
+    SqlAutoTrack() { reset(); }
+    /** reset(key = '') */
+    void reset();
+    /** tick(chan, key, nearExcess, margin, nowMs, maxDb, snr): true + `want` = the threshold to send (VS_SQL_OFF = held
+     *  open by the hang); false = null (no change, or no reading). `key` = the channel (its `${round(f)}|${mode}|${lo}|${hi}`). */
+    bool tick(double chan, const SqlChannel& key, double nearExcess, double margin, double nowMs, double maxDb, double snr,
+              double& want);
 private:
     bool hasKey_ = false;
     double keyFreq_ = 0, keyLo_ = 0, keyHi_ = 0;

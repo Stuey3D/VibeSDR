@@ -10,3 +10,4 @@ void vibeMeterUberSignal(double snr, double dbfs);
 #ifdef __cplusplus
 }
 #endif
+#include "../../android/app/src/main/cpp/spectrum/binaural_register.h"   // ★ 12-17 vibe_binaural_register_tracker_handle

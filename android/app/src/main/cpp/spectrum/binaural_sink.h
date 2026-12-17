@@ -21,24 +21,7 @@
 
 #include "binaural_tracker.h"
 
-extern "C" {
-/** The seven setters the tracker drives, as vibedsp/binaural.h declares them. */
-typedef struct VibeBinauralApi {
-    void (*set_source)(void* h, int source, float deadHz, float fullHz);
-    void (*set_offset)(void* h, float hz, int valid);
-    void (*set_stereo)(void* h, int hint);
-    void (*set_dial)(void* h, double hz);
-    void (*set_ssb_hint)(void* h, double carrierHz, int valid);
-    void (*set_ssb_hint2)(void* h, double carrierHz, int valid);
-    void (*set_spread)(void* h, int kind, float edgeLoHz, float edgeHiHz);
-} VibeBinauralApi;
-/** Register the BinauralTuning handle the native tracker drives (nullptr = none); `api` nullptr = this image's C API. */
-void vibe_binaural_register_tracker(void* h, const VibeBinauralApi* api);
-/** = vibe_binaural_register_tracker(h, nullptr) — the iOS call (one image). */
-void vibe_binaural_register_tracker_handle(void* h);
-/** This image's own table (vibe_binaural_set_*) — for a library that owns the handle to pass to another. */
-const VibeBinauralApi* vibe_binaural_api(void);
-}
+#include "binaural_register.h"   // the C API: vibe_binaural_register_tracker[_handle], vibe_binaural_api
 
 namespace vibespec {
 
