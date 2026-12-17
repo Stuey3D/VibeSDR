@@ -564,6 +564,10 @@ void vibeSpectrumInstall(jsi::Runtime& rt) {
             o.setProperty(r, "cal", m.cal); o.setProperty(r, "vg", m.vg); o.setProperty(r, "floorEma", m.floorEma);
             o.setProperty(r, "sqlN", m.sqlN); o.setProperty(r, "sqlAutoOk", m.sqlAutoOk);
             o.setProperty(r, "sqlVal", m.sqlVal); o.setProperty(r, "level", m.level);
+            // ★ 12-17 the watch's and the scanner's numbers (they run on frames JS still gets while they are on)
+            o.setProperty(r, "peak", m.peak); o.setProperty(r, "snrDb", m.snrDb); o.setProperty(r, "snrShowDb", m.snrShowDb);
+            o.setProperty(r, "levelDbm", m.levelDbm); o.setProperty(r, "active", m.active);
+            o.setProperty(r, "text", jsi::String::createFromUtf8(r, m.text));
             return o;
         }));
 #ifdef VIBE_JS_PROFILE

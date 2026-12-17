@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
 import { setClientNrState } from '../services/clientNrMode';
+import { meterExternal } from '../services/nativeMeter';
 import { decodeVibeAdpcmFrame } from '../services/imaAdpcm';
 import { noteAudioEvent } from '../services/audioPathLog';
 import { guard, noteFault } from '../services/faultLog';
@@ -413,14 +414,16 @@ export default function LocalAudioPlayer(
          *  this listener's session, so a second server's client is not moved by it (clientNrMode.ts). */
         if (clientNr && sessionId) nrSub = em.addListener('VibeClientNrState', (e: { fresh?: boolean; live?: number; why?: string }) => {
           if (typeof e?.why === 'string') { noteAudioEvent(`client NR on this phone: ${e.why}`); return; }   // ★★★ 12-09 diagnostics — a reason only, never a state
-          setClientNrState(sessionId, { fresh: e?.fresh === true, live: typeof e?.live === 'number' && e.live >= 0 ? e.live : NaN });
+          const live = typeof e?.live === 'number' && e.live >= 0 ? e.live : NaN;
+          setClientNrState(sessionId, { fresh: e?.fresh === true, live });
+          meterExternal('clientNr', live);   // ★ 12-17 the native meter's NR badge (meter_core feeds)
         });
       } catch { sub = null; }
       return () => {
         try { sub?.remove(); } catch {}
         try { stateSub?.remove(); } catch {}
         try { nrSub?.remove(); } catch {}
-        if (clientNr && sessionId) setClientNrState(sessionId, { fresh: false, live: NaN });   // ★ no pump, no values
+        if (clientNr && sessionId) { setClientNrState(sessionId, { fresh: false, live: NaN }); meterExternal('clientNr', NaN); }   // ★ no pump, no values
         /* ★★ V12 TWO SERVERS: stop only what is still OURS and not wanted by the pairing. dualHolds — this server is
          *  going to the background and keeps playing. releaseNative — another screen's server has the pump now (a swap,
          *  or the survivor moved across), and an unconditional stop would silence it. Outside a pairing both answers

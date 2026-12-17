@@ -1,3 +1,12 @@
 // VibeSDR — C entry points of the native spectrum engine (pod VibeSpectrum) that the app's Swift calls. 12-17 native-everything.
 #pragma once
 #include "../../android/app/src/main/cpp/spectrum/av_playout_hook.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+/** ★ 12-17 UberSDR's radiod channel SNR (raw bb − N0) + baseband power, per throttled packet → the native meter (meter_core.cpp). */
+void vibeMeterUberSignal(double snr, double dbfs);
+#ifdef __cplusplus
+}
+#endif

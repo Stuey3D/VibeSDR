@@ -3944,6 +3944,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       let now = ProcessInfo.processInfo.systemUptime
       if now - lastSignalEmit > 0.2 {
         lastSignalEmit = now
+        vibeMeterUberSignal(Double(bb - nd), Double(bb))   // ★ 12-17 the native meter takes it directly (meter_core.h), same throttle
         sendEvent(withName: "VibeSignal", body: ["snr": Double(bb - nd), "dbfs": Double(bb)])
       }
     }

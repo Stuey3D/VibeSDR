@@ -72,6 +72,7 @@ export const LADDERS_FOR = LADDERS;
 import { USER_AGENT, APP_PROTO } from '../constants/version';
 import { NativeSpecSocket, nativeSpecSocketAvailable } from './nativeSpecSocket';
 import type { NativeLinkStats } from './nativeSpecSocket';
+import { meterExternal } from './nativeMeter';
 // ★★★ `&bid=` — the web's per-browser id, the app's per-install one (listenerIdCore.ts): the server's radios-per-listener
 //     rule then judges the app exactly as it judges a browser (Stuart 2026-10-27, two radios on one server).
 import { loadListenerId, listenerIdQuery } from './listenerId';
@@ -1137,7 +1138,7 @@ export abstract class VibeServerWsClient {
     if (!this.ab.select(v)) return;
     // ★ The meter follows the selected VFO: B's level from `watch` (twice a second), A's from `sig`.
     const b = vfoB(this.ab.state);
-    if (v === 'B' && b) { this.sigChanDb = b.lvl; this.sigAt = Date.now(); }
+    if (v === 'B' && b) { this.sigChanDb = b.lvl; this.sigAt = Date.now(); meterExternal('meterDb', b.lvl); }   // ★ 12-17 the native meter too
     // ★★★ …and, zoomed in, the view moves to the VFO just selected (Stuart, 2026-11-02: "switching between the VFO's
     //   moves the window back and forth between the 2 if zoomed in") — held inside the radio's window, so neither
     //   VFO's switch ever moves the radio.
@@ -1178,7 +1179,8 @@ export abstract class VibeServerWsClient {
     { const m = watchMaxOf(msg); if (m !== null) this._abOffer(m); }
     const o = this.ab.onWatch(msg);
     for (const n of o.notes) this.callbacks.onRefused?.(n);   // ★ the server's own sentence, the notice path
-    if (o.meterDb !== undefined) { this.sigChanDb = o.meterDb; this.sigAt = Date.now(); }
+    if (o.meterDb !== undefined) { this.sigChanDb = o.meterDb; this.sigAt = Date.now(); meterExternal('meterDb', o.meterDb); }
+    meterExternal('vfoBLvl', vfoB(this.ab.state)?.lvl ?? NaN);   // ★ 12-17 the native meter's B row (meter_core feeds)
     if (o.statusChanged) this.callbacks.onStatus({ ...this.status });
     this._abNotify();
   }
