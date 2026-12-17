@@ -864,6 +864,55 @@ int main() {
         CHECK(seen >= n * 0.98, "every thinned frame's carrier is combined into a row, not dropped (%d of %d)", seen, n);
         delete e;
     }
+    // ── 12-17 ★★★ GPU ROWS (the native GPU renderer, docs/v12/NATIVE-GPU-RENDERER.md): a renderer that keeps ONE texture
+    //        and applies only what pollGpu hands it must hold EXACTLY the image makeImage would have been given — after
+    //        every step, through zooms (re-fans and eases), small and whole-view tunes, the ring growing mid-ease, rows
+    //        piling up between pick-ups, and the clocked rates. Also: how much it uploads (one row a frame at rest). ──
+    for (int clocked = 0; clocked < 2; clocked++) {
+        auto* e = SpectrumEngine::makeForTest(SpectrumEngine::gpuMakeImage, SpectrumEngine::gpuMakePath,
+                                              SpectrumEngine::gpuReleaseImage, SpectrumEngine::gpuReleasePath, clockFn);
+        e->setGpu(true);
+        EngineConfig c; c.width = 400; c.wfTop = 120; c.specH = 78; c.targetRows = clocked ? 20 : 0; c.peakHold = true;
+        e->setConfig(c);
+        std::vector<uint8_t> tex; int rows = 0, mr = 0, bad = 0, polls = 0, fulls = 0, specs = 0, peaks = 0;
+        size_t restRows = 0, restPolls = 0; double head = 0;
+        GpuUpdate g;
+        for (int f = 0; f < 3000; f++) {
+            double bw = f < 900 ? 2.048e6 : f < 1400 ? 1.024e6 : f < 1405 ? 1.024e6 / (1 + (f - 1400) * 0.3) : 0.5e6;
+            double cf = 100e6 + (f >= 300 && f < 400 ? (f - 300) * 900.0 : 0) + (f >= 2000 ? 3e6 : 0) + (f >= 2500 ? 40e3 : 0);
+            if (f == 1600) { EngineConfig c2 = c; c2.ringRows = 2048; e->setConfig(c2); }
+            if (f >= 300 && f < 400) e->setLastInteractAt(gClock);
+            e->setView(cf, bw);
+            auto b = frame(1024, 200 + (f * 7) % 600);
+            e->pushFrame(b.data(), 1024, cf, bw, cf);
+            for (int k = 0; k < 50; k++) { gClock += 1; e->testStep(gClock); }
+            if (f % 3 == 2) continue;                                     // the renderer misses some frames: rows pile up
+            if (!e->pollGpu(g)) continue;
+            polls++;
+            if (g.specNew && !g.spec.empty()) specs++;
+            if (g.peakNew && !g.peakXY.empty()) peaks++;
+            if (!g.ring) continue;
+            const size_t W = g.w;
+            if (g.full) { fulls++; rows = g.rows; mr = g.motionRows; tex = g.bytes; }
+            else {
+                CHECK(g.rows == rows && !tex.empty(), "GPU rows: a delta for a %d-row texture, have %d", g.rows, rows);
+                for (size_t i = 0; i < g.slots.size(); i++) std::memcpy(tex.data() + (size_t)g.slots[i] * W, g.bytes.data() + i * W, W);
+                std::memcpy(tex.data() + (size_t)rows * W, g.motion.data(), (size_t)mr * W);
+                if (f > 2100 && f < 2490) { restRows += g.slots.size(); restPolls++; }
+            }
+            head = g.head;
+            const uint8_t* want = e->imageBytesForTest();
+            const size_t len = (size_t)1024 * (e->ringRowsForTest() + mr);
+            if (tex.size() != len || std::memcmp(tex.data(), want, len) != 0) bad++;
+        }
+        std::printf("  GPU rows (%s): %d pick-ups, %d whole images, %d mismatches; at rest %.2f rows a pick-up; head %g; %d traces %d peaks\n",
+                    clocked ? "clocked 20" : "native", polls, fulls, bad, restPolls ? (double)restRows / restPolls : 0.0, head, specs, peaks);
+        CHECK(bad == 0, "GPU rows: the texture differs from the image %d times", bad);
+        CHECK(fulls >= 3 && fulls < 60, "GPU rows: %d whole uploads (want a few: start, zooms, growth)", fulls);
+        CHECK(restPolls > 0 && (double)restRows / restPolls < 2.6, "GPU rows: %.2f rows a pick-up at rest", restPolls ? (double)restRows / restPolls : 0.0);
+        CHECK(specs > 100 && peaks > 100, "GPU rows: traces %d peaks %d", specs, peaks);
+        delete e;
+    }
     std::printf("images made %d freed %d · paths made %d freed %d\n", gImagesMade, gImagesFreed, gPathsMade, gPathsFreed);
     CHECK(gImagesMade == gImagesFreed, "image leak: %d made, %d freed", gImagesMade, gImagesFreed);
     CHECK(gPathsMade == gPathsFreed, "path leak: %d made, %d freed", gPathsMade, gPathsFreed);

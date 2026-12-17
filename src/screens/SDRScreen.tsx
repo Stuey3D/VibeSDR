@@ -12227,6 +12227,17 @@ export default function SDRScreen({ route, navigation }: Props) {
   useEffect(() => {
     AsyncStorage.getItem('lsv_wf_boost').then((v: string | null) => { if (v === '0') setWfBoost(false); }).catch(() => {});
   }, []);
+  /* ★★★ 12-17 TEMPORARY A/B: THE NATIVE GPU RENDERER (docs/v12/NATIVE-GPU-RENDERER.md, stage 1 — Stuart: "metal first purely
+   *  because we can see if it makes a difference"). iOS / iPad / Mac only; default Classic. Goes when the GPU path is the
+   *  only one. Switching remounts the waterfall (its engine is made for one or the other). */
+  const [gpuRenderer, setGpuRenderer] = useState(false);
+  const onGpuRenderer = useCallback((v: boolean) => {
+    setGpuRenderer(v);
+    AsyncStorage.setItem('lsv_gpu_renderer', v ? '1' : '0').catch(() => {});
+  }, []);
+  useEffect(() => {
+    AsyncStorage.getItem('lsv_gpu_renderer').then((v: string | null) => { if (v === '1') setGpuRenderer(true); }).catch(() => {});
+  }, []);
   const onFrameRate = useCallback((v: '10fps'|'20fps'|'30fps') => {
     setFrameRate(v);
     AsyncStorage.setItem('lsv_frame_rate', v).catch(() => {});
@@ -18524,6 +18535,8 @@ export default function SDRScreen({ route, navigation }: Props) {
       <View style={{ marginTop: wfInsetTop }}>
       <PanelBoundary name="Spectrum" autoRetry>
       <WaterfallView
+        key={gpuRenderer ? 'wf-gpu' : 'wf-classic'}   /* ★★★ 12-17 the renderer is chosen at mount */
+        gpuRenderer={gpuRenderer}
         frameSink={wfFrameSink}
         binCount={status.binCount}
         centerHz={status.centerHz}
@@ -20080,6 +20093,7 @@ export default function SDRScreen({ route, navigation }: Props) {
            everywhere: its point is the slow scroll (#57), which thinning gives on any feed. */
         wfScroll={wfShown}  onWfScroll={icom ? undefined : onWfScroll}
         wfBoost={wfBoost}  onWfBoost={icom ? undefined : onWfBoost}
+        gpuRenderer={gpuRenderer}  onGpuRenderer={Platform.OS === 'ios' ? onGpuRenderer : undefined}   /* ★★★ 12-17 A/B */
         linkMode={linkMode}  onLinkMode={icom || !dataOk ? undefined : onLinkMode}   /* ★ DATA · LOW · AUTO · FULL */
         wfSpeedNums={speedNumbers(linkMode === 'lowData' && dataOk ? Math.min(DATA_FLOOR_FPS, wfNativeFps) : wfNativeFps)}
         smoothTune={smoothTune}         onSmoothTune={onSmoothTune}

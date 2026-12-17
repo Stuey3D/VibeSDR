@@ -56,6 +56,7 @@ bool isConfig(const std::string& s) {
 }  // namespace
 
 void setCurrentEngine(const std::shared_ptr<SpectrumEngine>& e) { std::lock_guard<std::mutex> lk(gEngMx); gEngine = e; }
+std::shared_ptr<SpectrumEngine> currentEngine() { std::lock_guard<std::mutex> lk(gEngMx); return gEngine.lock(); }
 void clearCurrentEngine(const SpectrumEngine* e) {
     std::lock_guard<std::mutex> lk(gEngMx);
     if (gEngine.lock().get() == e) gEngine.reset();

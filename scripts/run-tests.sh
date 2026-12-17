@@ -1878,6 +1878,8 @@ if node --no-warnings scripts/test_wide_caps.ts; then pass=$((pass+1)); else fai
 SPX=android/app/src/main/cpp/spectrum
 if g++ -std=c++17 -O2 "$SPX/test_wf_motion.cpp" -o "$OUT/test_wf_motion" && "$OUT/test_wf_motion"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if g++ -std=c++17 -O2 -I "$VDSP" "$SPX/test_spectrum_engine.cpp" "$SPX/spectrum_engine.cpp" "$VDSP/spectrum_processor.cpp" -o "$OUT/test_spectrum_engine" && "$OUT/test_spectrum_engine"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ 12-17 the native GPU renderer's pacer (gpu_pace.h) gives the TS pacer's rows frame for frame (docs/v12/NATIVE-GPU-RENDERER.md)
+if npx tsx scripts/test_gpu_pace.ts "$OUT/gpu_pace.log" && g++ -std=c++17 -O2 "$SPX/test_gpu_pace.cpp" -o "$OUT/test_gpu_pace" && "$OUT/test_gpu_pace" "$OUT/gpu_pace.log"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ b101 The native SpectrumProcessor vs the REAL signalProcessor.ts (rows, dB window, the few-giants waterfall top EXACT),
 #    with HF scenarios that engage the rule and ones that must not — and those byte-identical to the pre-rule TS. ~5 s.
 echo "── b101 Android SpectrumProcessor ↔ signalProcessor.ts vectors (few-giants waterfall top) ──"

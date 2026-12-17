@@ -61,6 +61,10 @@ struct FanState {
     std::vector<double> span;
     double jumpHz = 0;     // ★ the Hz the LAST row's jump moved the history by (0 = not a jump) — the scale stamps follow (wf_stamps.h)
     double rowRate = 30;   // ★ rows/s the waterfall runs at — the ease is by TIME (zoomEaseRows / tuneEaseRows); the engine keeps it current
+    // ★★★ 12-17 THE GPU RENDERER'S DIRTY ROWS (docs/v12/NATIVE-GPU-RENDERER.md): every write here is either the newly placed
+    //     slot (fanRow / fanAfterRow) or EVERY row (fanRegen) — or the display switches between the ring and `disp`. These
+    //     count the last two, so the engine uploads one row a frame and the whole image only when one of them moved.
+    int regenGen = 0, dispGen = 0;
     explicit FanState(int rows = 0) : xfA(rows, 1.0), xfB(rows, 0.0), span(rows, 0.0) {}
 };
 
@@ -137,6 +141,7 @@ inline void fanTable(double a, double b, int n, int32_t* lo, int32_t* hi) {
 
 /** Regenerate the displayed rows of the newest `count` frames from the stored ring through their maps. */
 inline void fanRegen(FanState& st, const uint8_t* ring, int n, int rows, double frames, int count) {
+    st.regenGen++;
     uint8_t* disp = st.disp.data();
     if ((int)st.lo.size() < n) { st.lo.resize(n); st.hi.resize(n); }
     int32_t* lo = st.lo.data(); int32_t* hi = st.hi.data();
@@ -232,10 +237,10 @@ inline bool fanNoteRow(FanState& st, const uint8_t* ring, size_t ringLen, int n,
             st.xfB[r] = nb;
         }
         if (zoomed) {
-            if (st.disp.empty()) st.disp.assign(ringLen, 0);
+            if (st.disp.empty()) { st.disp.assign(ringLen, 0); st.dispGen++; }
             fanRegen(st, ring, n, rows, frames, visible);
             st.sinceZoom = 0;
-        } else { st.disp.clear(); st.disp.shrink_to_fit(); }
+        } else { st.disp.clear(); st.disp.shrink_to_fit(); st.dispGen++; }
         fanned = true;
     }
     st.lastLo = lo; st.lastSpan = span;
@@ -257,7 +262,7 @@ inline void fanAfterRow(FanState& st, const uint8_t* ring, int slot, int n, int 
         st.dLo = nl; st.dSpan = ns;
         if (st.easeLeft > 0) {
             st.xfA[slot] = ns / ts; st.xfB[slot] = (nl - tl) / ts;
-            if (st.disp.empty()) st.disp.assign(ring, ring + (size_t)(rows + motionImageRows(rows, n)) * n);
+            if (st.disp.empty()) { st.disp.assign(ring, ring + (size_t)(rows + motionImageRows(rows, n)) * n); st.dispGen++; }
             fanRow(st, ring, n, slot, rows);
             st.sinceZoom = 0;
             return;
@@ -267,7 +272,7 @@ inline void fanAfterRow(FanState& st, const uint8_t* ring, int slot, int n, int 
     if (st.disp.empty()) return;
     const size_t at = (size_t)slot * n;
     std::memcpy(st.disp.data() + at, ring + at, n);
-    if (++st.sinceZoom >= rows) { st.disp.clear(); st.disp.shrink_to_fit(); }
+    if (++st.sinceZoom >= rows) { st.disp.clear(); st.disp.shrink_to_fit(); st.dispGen++; }
 }
 
 /** The screen move the fans made since the last call (x_old = c + k·x_new), reset to none. */

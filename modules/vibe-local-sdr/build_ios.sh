@@ -15,7 +15,10 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CPP="$HERE/../../android/app/src/main/cpp"          # shared native sources
-OUT="$HERE/libs/libvibelocalsdr_ios.a"
+# ★ SIM=1 (12-17, the native GPU renderer's dev loop): an Apple-Silicon SIMULATOR copy in libs/sim/ for local simulator
+#   builds only (scripts/build-ios-sim.sh). The device lib above is untouched and is still what every real build links.
+PLAT=iphoneos; [ "${SIM:-0}" = 1 ] && PLAT=iphonesimulator
+OUT="$HERE/libs/libvibelocalsdr_ios.a"; [ "$PLAT" = iphonesimulator ] && OUT="$HERE/libs/sim/libvibelocalsdr_ios.a" && mkdir -p "$HERE/libs/sim"
 WORK="$(mktemp -d)"
 MIN_IOS=16.4
 
@@ -25,13 +28,14 @@ if ! xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1; then
     [ -d "$X" ] && export DEVELOPER_DIR="$X/Contents/Developer" && break
   done
 fi
-SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
-CLANG="$(xcrun --sdk iphoneos --find clang)"
-CLANGXX="$(xcrun --sdk iphoneos --find clang++)"
-LIBTOOL="$(xcrun --sdk iphoneos --find libtool)"
-echo "iphoneos SDK: $SDK"
+SDK="$(xcrun --sdk $PLAT --show-sdk-path)"
+CLANG="$(xcrun --sdk $PLAT --find clang)"
+CLANGXX="$(xcrun --sdk $PLAT --find clang++)"
+LIBTOOL="$(xcrun --sdk $PLAT --find libtool)"
+echo "$PLAT SDK: $SDK"
 
 ARCH="-arch arm64 -isysroot $SDK -mios-version-min=$MIN_IOS"
+[ "$PLAT" = iphonesimulator ] && ARCH="-target arm64-apple-ios$MIN_IOS-simulator -isysroot $SDK"
 INC="-I$CPP -I$CPP/vibedsp -I$CPP/ft8_lib -I$CPP/spyserver"
 CXXFLAGS="-std=c++17 -O3 -ffp-contract=fast -fvisibility=hidden -DVIBE_DAB_PFFFT=1"   # ★ DAB OFDM via PFFFT (pffft.c is compiled below)
 CFLAGS="-O3 -ffp-contract=fast"

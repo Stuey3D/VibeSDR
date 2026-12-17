@@ -157,3 +157,6 @@ dist-ios-tmp/
 .claude/settings.local.json
 .claude/*.local.json
 CLAUDE.local.md
+# ★ 12-17 simulator-only copies of device-only prebuilt libs (scripts/build-ios-sim.sh)
+modules/vibe-local-sdr/libs/sim/
+ios/VibeSDR/opus/sim/

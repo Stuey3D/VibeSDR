@@ -79,5 +79,7 @@ private:
 /** The engine the native socket feeds: the SDR screen's current WaterfallView (set by its host object). */
 void setCurrentEngine(const std::shared_ptr<SpectrumEngine>& e);
 void clearCurrentEngine(const SpectrumEngine* e);
+/** ★★★ 12-17 the native GPU renderer finds its engine here (null = none). */
+std::shared_ptr<SpectrumEngine> currentEngine();
 
 }  // namespace vibespec

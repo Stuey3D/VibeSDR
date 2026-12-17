@@ -49,7 +49,7 @@ import { audioPlayoutMs } from '../utils/audioPlayout';
 import { noteFault } from '../services/faultLog';
 import { installSpectrumEngine } from '../services/nativeSpecSocket';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, AppState, Easing, Image as RNImage, NativeModules, PixelRatio, Platform, StyleSheet, Text, View, type PointerEvent as RNPointerEvent } from 'react-native';
+import { Animated, AppState, Easing, Image as RNImage, NativeModules, PixelRatio, Platform, StyleSheet, Text, UIManager, View, requireNativeComponent, type PointerEvent as RNPointerEvent } from 'react-native';
 import {
   Canvas,
   Fill,
@@ -338,6 +338,10 @@ export interface WaterfallViewProps {
   /** ★★ V12 2026-10-30 "SPEED UP WHILE TUNING" (default on): false = the interaction boost never raises the row rate
    *  (wfClock.ts boostRowRate `enabled`; the Android engine's EngineConfig.boost). */
   wfBoost?:        boolean;
+  /** ★★★ 12-17 THE NATIVE GPU RENDERER (docs/v12/NATIVE-GPU-RENDERER.md; iOS / iPad / Mac — stage 1, behind the temporary
+   *  "Renderer" switch): Metal draws the waterfall and the trace straight from the engine. Read at MOUNT (the engine is made
+   *  for it) — the screen remounts this view when it changes. */
+  gpuRenderer?:    boolean;
   lastInteractAt?: React.MutableRefObject<number>;
 
   // VFO-lock panning (BRIEF-vfo-lock-and-panning §5.6). All default off so
@@ -564,6 +568,28 @@ half4 main(float2 xy) {
 }`;
 const WF_EFFECT = Skia.RuntimeEffect.Make(WF_SKSL);
 
+/** ★★★ 12-17 THE NATIVE GPU RENDERER's view (modules/vibe-spectrum/VibeGpuWaterfall.mm): part "wf" draws WF_SKSL ported to
+ *  Metal where Canvas A's shader was, part "spec" the trace fill + peak where the trace canvas's paths were. Absent from a
+ *  binary built before it — then the Skia path runs, whatever the switch says. */
+const GPU_VIEW_OK = (() => {
+  if (Platform.OS !== 'ios') return false;
+  try { return !!(UIManager as unknown as { hasViewManagerConfig?: (n: string) => boolean }).hasViewManagerConfig?.('VibeGpuWaterfall'); }
+  catch { return false; }
+})();
+type GpuViewProps = {
+  part: 'wf' | 'spec'; style?: object; pointerEvents?: 'none';
+  lut?: number[]; visibleRows?: number; rowPx?: number; colPx?: number; sharp?: number; contrast?: number; drawH?: number;
+  specTop?: number; wfTop?: number; fillOpacity?: number; stops?: number[]; peakColor?: number[]; specShow?: boolean; peakHold?: boolean;
+};
+const VibeGpuWaterfall = GPU_VIEW_OK ? requireNativeComponent<GpuViewProps>('VibeGpuWaterfall') : null;
+/** '#rrggbb' (or '#rgb') → [r, g, b, a] 0..1 for the native view. */
+function hexToRgbaF(hex: string, a: number): number[] {
+  let h = (hex || '#ffffff').replace('#', '');
+  if (h.length === 3) h = h.split('').map(c => c + c).join('');
+  const n = parseInt(h.slice(0, 6), 16);
+  return Number.isFinite(n) ? [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255, a] : [1, 1, 1, a];
+}
+
 /** The native spectrum engine's host object (cpp/spectrum/spectrum_jsi.cpp). JS calls the setters and push; the UI
  *  thread calls poll. */
 interface SpectrumEngineHost {
@@ -588,6 +614,9 @@ interface SpectrumEngineHost {
   /** ★★ the scale row `frame` is displayed at, [lo Hz, span Hz], or null (not in the ring) — a tap on an old row tunes by
    *  it (#57). Optional: an older binary has none, and then the live scale is used. */
   rowGeom?(frame: number): [number, number] | null;
+  /** ★★★ 12-17 GPU mode (made with {gpu: true}): the native renderer draws; [uHead, uFrac, uQuant] it is SHOWING. */
+  isGpu?(): boolean;
+  gpuShown?(): [number, number, number];
   liveRange(): [number, number] | null;
   poll(): {
     image?: SkImage; head: number; texReady: boolean; quant: number; avgMs: number;
@@ -724,7 +753,7 @@ function WaterfallView({
   needleHidden = false, wideVfo = false, needleLabel, tunedStation = null, secondVfo = null, activeVfo = null,
   bgImageUrl = null, bgOpacity = 0, stationId = null, onStationIdHeight, stationIdRight = 6, stationIdLeft,
   stationIdFadeMs, stationIdWake, stationIdMinTop,
-  smoothTune = true, wfBoost: wfBoostOn = true, lastInteractAt,
+  smoothTune = true, wfBoost: wfBoostOn = true, gpuRenderer = false, lastInteractAt,
   panLoHz, panHiHz, showWalls = false,
   centerMarkerHz, showCenterMarker = false, showNeedleReadout, centerMarkerColor = '#36c5f0', dcSpikeHz = 0, knownSignals = null, orbOverlay = null,
   onKnownTap, deckOcclusion = null, dabBlocks = null, onDabBlockTap,
@@ -927,11 +956,16 @@ function WaterfallView({
   const engine = useMemo<SpectrumEngineHost | null>(() => {
     if (Platform.OS !== 'android' && Platform.OS !== 'ios') return null;   // ★★★ iOS too since 12-13 (VibeSpectrum pod)
     try {
-      const g = globalThis as unknown as { __vibeSpectrumCreate?: () => SpectrumEngineHost };
+      const g = globalThis as unknown as { __vibeSpectrumCreate?: (o?: { gpu?: boolean }) => SpectrumEngineHost };
       if (!g.__vibeSpectrumCreate) installSpectrumEngine();
-      return g.__vibeSpectrumCreate ? g.__vibeSpectrumCreate() : null;
+      // ★★★ 12-17 the native GPU renderer — only where its view exists (an older binary: the Skia path, as before)
+      const gpu = gpuRenderer && Platform.OS === 'ios' && GPU_VIEW_OK;
+      return g.__vibeSpectrumCreate ? g.__vibeSpectrumCreate({ gpu }) : null;
     } catch { return null; }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  /** ★★★ 12-17 the native GPU renderer draws the waterfall and the trace (see gpuRenderer). */
+  const gpuOn = useMemo(() => { try { return !!engine?.isGpu?.(); } catch { return false; } }, [engine]);
   useEffect(() => {
     // v1 webgl parity: interpolation blur grows with the display rate, so the
     // unsharp base scales with the selected fps and the slider is a multiplier
@@ -2101,7 +2135,39 @@ function WaterfallView({
       }
     }
     if (engSpecOn.value && specTweenTick(gap, fi.timestamp)) engSpecOn.value = false;
-  }, engine != null);
+  }, engine != null && !gpuOn);
+
+  /* ★★★ 12-17 GPU MODE: no UI-thread callback per display frame and no JS per spectrum frame — the native renderer takes
+   *  the rows, the trace and the peak itself (VibeGpuWaterfall.mm). JS asks four times a second only for what it still
+   *  draws: the first rows (the splash goes), the scale stamps. */
+  const [gpuStamps, setGpuStamps] = useState(false);
+  useEffect(() => {
+    if (!gpuOn || !engine) return;
+    let ready = false, since = 0;
+    let last: WfStamp[] | null = null;
+    const id = setInterval(() => {
+      try {
+        const p = engine.poll();
+        if (ready) since++;
+        if (p?.texReady && !ready) { ready = true; setTexReady(true); }
+        if (p && p.stampGen != null && p.stamps) { last = p.stamps; applyEngineStamps(p.stamps); setGpuStamps(p.stamps.length > 0); }
+        // ★ The stamp layer mounts WITH texReady — a list handed over in the same tick had nowhere to go. Hand the latest
+        //   again for the first 2 s (idempotent: each keeps the moment it was first seen).
+        else if (ready && since <= 8 && last) applyEngineStamps(last);
+      } catch { /* the engine is going */ }
+    }, 250);
+    return () => clearInterval(id);
+  }, [gpuOn, engine, applyEngineStamps]);
+  // The stamps sit on the rows the RENDERER shows: while any exists (a few seconds after a zoom), copy its position in.
+  useFrameCallback(() => {
+    'worklet';
+    if (specDead.value || !engine) return;
+    const g = engine.gpuShown?.();
+    if (!g) return;
+    if (uHead.value !== g[0]) uHead.value = g[0];
+    if (scrollFrac.value !== g[1]) scrollFrac.value = g[1];
+    if (uQuantDrawSv.value !== g[2]) uQuantDrawSv.value = g[2];
+  }, gpuOn && gpuStamps);
 
   // ── Covered by an opaque full-screen overlay (useScreenCovered) ─────────────────────────────
   // ★ Cover: stop every display-rate driver (they restart on the first data frame after uncover).
@@ -3075,6 +3141,17 @@ function WaterfallView({
   }, [deckOcclusion, rootWin, width, wfH, wfTop]);
 
   // ── Skia paints ─────────────────────────────────────────────────────────────
+  // ★★★ 12-17 the native GPU renderer's inputs (the same values the Skia shader and paths take)
+  const gpuLut = useMemo(() => Array.from(lut), [lut]);
+  const gpuStops = useMemo(() => {
+    const out: number[] = [];
+    for (let gi = 8; gi >= 0; gi--) {   // top → bottom, as specGradColors (reversed: hot at the top)
+      const idx = Math.max(0, Math.min(255, Math.round(90 + (gi / 8) * 145)));
+      out.push(lut[idx * 4] / 255, lut[idx * 4 + 1] / 255, lut[idx * 4 + 2] / 255, 1);
+    }
+    return out;
+  }, [lut]);
+  const gpuPeakColor = useMemo(() => hexToRgbaF(needleColor, 0.85), [needleColor]);
   const peakPaint = useMemo(() => {
     const p = Skia.Paint();
     p.setColor(Skia.Color(hexRgba(needleColor, 0.85)));
@@ -3202,7 +3279,9 @@ function WaterfallView({
   const hzAtXY = useCallback((x: number, y: number): number => {
     let geo: [number, number] | null = null;
     if (y >= wfTop && stampRowPt > 0) {
-      const f = rowAtLine(uHead.value, (y - wfTop) / stampRowPt, scrollFrac.value, uNSv.value, uQuantDrawSv.value > 0.5);
+      const gs = gpuOn ? engine?.gpuShown?.() : null;   // ★★★ 12-17 the GPU renderer's rows, not the (idle) worklet's
+      const f = gs ? rowAtLine(gs[0], (y - wfTop) / stampRowPt, gs[1], 1, gs[2] > 0.5)
+                   : rowAtLine(uHead.value, (y - wfTop) / stampRowPt, scrollFrac.value, uNSv.value, uQuantDrawSv.value > 0.5);
       if (engine) geo = engine.rowGeom?.(f) ?? null;
       else if (f >= 0 && f < frameCount.current && f >= frameCount.current - ringRows.current) {
         const m = displayMap(motionSt.current!, fanSt.current!.xfA, fanSt.current!.xfB, f % ringRows.current, RING_W);
@@ -3543,12 +3622,18 @@ function WaterfallView({
 
         {/* Skia canvases render ONLY while foreground — unmounted in the
             background so the render/present loop fully stops (see `active`). */}
+        {active && gpuOn && VibeGpuWaterfall && (
+          <VibeGpuWaterfall part="wf" pointerEvents="none" style={{ position: 'absolute', left: 0, top: wfTop, width, height: wfH }}
+                            lut={gpuLut} visibleRows={shaderRows} rowPx={uRowPxV} colPx={uColPxV} drawH={wfRenderH}
+                            sharp={Math.min(2.0, (wfSharpness / 10) * 1.5 * ((wfScroll === 'smooth' ? 3 : wfScroll === 'default' ? 2 : wfScroll === 'eco' ? 1.75 : 1.5) / 1.5))}
+                            contrast={Math.max(-1, Math.min(1, wfContrast / 10))} />   /* ★ uSharpSv / uContrastSv's own formulas */
+        )}
         {active && (
         <Canvas style={{ position: 'absolute', left: 0, top: wfTop, width, height: wfH }}>
           {/* GPU waterfall: intensity ring + LUT sampled by the runtime
               shader; scroll/slide/sharpness/contrast are uniforms (UI-thread,
               zero React). Child order maps to `uniform shader wf, lut`. */}
-          {texReady && lutImage && WF_EFFECT && (wfTiles ? (
+          {!gpuOn && texReady && lutImage && WF_EFFECT && (wfTiles ? (
             /* ★★ Only where the waterfall can be seen — see deckOcclusion. One paint (the shader), up to four rects.
                ★ antiAlias OFF: the tiles share edges, and an anti-aliased edge on a fractional device pixel would
                  leave a faint seam where two of them meet. Off, the fill rule gives each pixel to exactly one. */
@@ -3597,7 +3682,12 @@ function WaterfallView({
         {/* Canvas: LIVE spectrum trace — isolated so the ~30Hz tween repaints
             ONLY these two paths, not the band plan/ticks/needle/acrylics
             (sharing one canvas redrew the whole overlay per tween tick). */}
-        {active && (
+        {active && gpuOn && VibeGpuWaterfall && (
+          <VibeGpuWaterfall part="spec" pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, width, height: wfTop + 1 }}
+                            specTop={specTop} wfTop={wfTop} fillOpacity={specFillPct / 100} stops={gpuStops}
+                            peakColor={gpuPeakColor} specShow={specShow} peakHold={peakHold} />
+        )}
+        {active && !gpuOn && (
         <Canvas style={{ position: 'absolute', left: 0, top: 0, width, height: wfTop + 1 }}>
           {Platform.OS === 'android' && staticOverlayEls}
           {specShow && (

@@ -14,6 +14,7 @@
 import { useEffect, useRef } from 'react';
 import { Linking, NativeModules, ToastAndroid, Platform } from 'react-native';
 import { CommonActions } from '@react-navigation/native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { navigationRef } from '../../App';
 import { getViewMode } from '../services/viewMode';
@@ -22,6 +23,9 @@ import { parseSdrUrl } from './SdrLinkHandler';
 import { markDeepLinkActive, markInitialLinkChecked } from './deepLinkState';
 import { parseUrlStrict, SERVER_SCHEMES } from '../utils/safeUrl';
 import { appAlert } from '../components/AppAlert';
+
+/** ★ 12-17 the one-shot test link taken from lsv_dev_open_url this launch (null = none) — see the cold-start probe. */
+let devUrl: string | null = null;
 
 function toast(msg: string) {
   if (Platform.OS === 'android') ToastAndroid.show(msg, ToastAndroid.LONG);
@@ -122,6 +126,10 @@ export function useDeepLinks(ready: boolean) {
      *  uuid form, which can only name a server already in the directory, still connects straight away.
      *  The HOST is shown, not the link's own name for itself, as the sdr:// path already does. */
     const onSDR = navigationRef.getCurrentRoute?.()?.name === 'SDR';
+    // ★ 12-17 the test hook's own link (see lsv_dev_open_url below): it came from this app's storage, not from anyone else.
+    const devLink = devUrl !== null && url === devUrl;
+    if (devLink) devUrl = null;
+    if (req.url && devLink && !onSDR) { void goToTarget(res.target); return; }
     if (req.url) {
       const host = parseUrlStrict(res.target.baseUrl, SERVER_SCHEMES)?.host || res.target.baseUrl;
       appAlert(
@@ -172,6 +180,15 @@ export function useDeepLinks(ready: boolean) {
         ? await ((NativeModules.VibePowerModule as { takeHoldNoticeLink?: () => Promise<string | null> } | undefined)
             ?.takeHoldNoticeLink?.() ?? Promise.resolve(null)).catch(() => null)
         : null))
+      /* ★ 12-17 TEST HOOK (scripts/build-ios-sim.sh — the simulator here has no window to tap a link's "Open" prompt):
+       *  a one-shot link left in this app's own storage under lsv_dev_open_url is opened as if launched by it, then
+       *  removed. Nothing in the app writes the key, so a user never has one. */
+      .then(async (u) => {
+        if (u) return u;
+        const dev = await AsyncStorage.getItem('lsv_dev_open_url').catch(() => null);
+        if (dev) { await AsyncStorage.removeItem('lsv_dev_open_url').catch(() => {}); devUrl = dev; }
+        return dev;
+      })
       .then(handle)
       .catch(() => {})
       .finally(markInitialLinkChecked);

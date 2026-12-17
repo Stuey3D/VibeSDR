@@ -575,6 +575,7 @@ void SpectrumEngine::publishRing() {
 }
 void* SpectrumEngine::makeRingImage() {
     if (ring_.empty()) return nullptr;
+    if (gpu_) { gpuPublishRing(); return nullptr; }
     ringDirty_ = false;
     vibewf::takeFanStep(fan_, imgK_, imgC_);
     imgMoLo_ = motion_.lo; imgMoHi_ = motion_.hi;
@@ -582,6 +583,66 @@ void* SpectrumEngine::makeRingImage() {
     return makeImage_(vibewf::wfImageBytes(fan_, motion_, ring_.data(), RING_W, ringRows_), RING_W,
                       ringRows_ + vibewf::motionImageRows(ringRows_, RING_W), RING_W);
 }
+// ★★★ 12-17 GPU MODE: hand the renderer the rows that changed since its last pick-up — one a frame; the whole image when
+//     the display was re-fanned (fanRegen), switched between the ring and `disp`, grown, or more than a quarter changed.
+//     An update the renderer has not taken yet is PATCHED (rows overwrite their slot), never queued: what it takes is
+//     always exactly the image makeImage would have been given (test_spectrum_engine.cpp "GPU rows").
+void SpectrumEngine::gpuPublishRing() {
+    ringDirty_ = false;
+    double k = 1, c = 0;
+    vibewf::takeFanStep(fan_, k, c);
+    const uint8_t* src = vibewf::wfImageBytes(fan_, motion_, ring_.data(), RING_W, ringRows_);
+    const int rows = ringRows_, mr = vibewf::motionImageRows(rows, RING_W);
+    const size_t W = RING_W;
+    const bool fromDisp = !fan_.disp.empty();
+    const bool full = gpuNeedFull_ || gpuWantFull_.exchange(false) || fromDisp != gpuFromDisp_ || rows != gpuRows_ || fan_.regenGen != gpuRegen_ ||
+                      fan_.dispGen != gpuDispGen_ || frameCount_ < gpuFrame_ || frameCount_ - gpuFrame_ > rows / 4;
+    {
+        std::lock_guard<std::mutex> lk(mx_);
+        GpuUpdate& o = gpuOut_;
+        auto whole = [&] { o.full = true; o.bytes.assign(src, src + W * (rows + mr)); o.slots.clear(); o.motion.clear(); };
+        if (full || (o.ring && !o.full && o.rows != rows)) whole();
+        else if (o.ring && o.full) {
+            for (double f = gpuFrame_; f < frameCount_; f++) {
+                const size_t sl = (size_t)std::fmod(f, (double)rows);
+                std::memcpy(o.bytes.data() + sl * W, src + sl * W, W);
+            }
+            std::memcpy(o.bytes.data() + (size_t)rows * W, src + (size_t)rows * W, W * mr);
+        } else {
+            if (!o.ring) { o.slots.clear(); o.bytes.clear(); }
+            for (double f = gpuFrame_; f < frameCount_; f++) {
+                const int sl = (int)std::fmod(f, (double)rows);
+                size_t at = o.slots.size();
+                for (size_t i = 0; i < o.slots.size(); i++) if (o.slots[i] == sl) { at = i; break; }
+                if (at == o.slots.size()) { o.slots.push_back(sl); o.bytes.resize(o.slots.size() * W); }
+                std::memcpy(o.bytes.data() + at * W, src + (size_t)sl * W, W);
+            }
+            if ((int)o.slots.size() > rows / 4) whole();
+            else o.motion.assign(src + (size_t)rows * W, src + (size_t)(rows + mr) * W);
+        }
+        o.ring = true; o.w = RING_W; o.rows = rows; o.motionRows = mr;
+        o.head = frameCount_; o.moLo = motion_.lo; o.moHi = motion_.hi;
+        o.fanC += o.fanK * c; o.fanK *= k;                     // composed until taken, as storeRingImageLocked
+        outHead_ = frameCount_; outRingRows_ = rows; texReady_ = true;
+        gpuVer_++; outVer_++;
+    }
+    gpuFrame_ = frameCount_; gpuRows_ = rows; gpuRegen_ = fan_.regenGen; gpuDispGen_ = fan_.dispGen;
+    gpuFromDisp_ = fromDisp; gpuNeedFull_ = false;
+}
+bool SpectrumEngine::pollGpu(GpuUpdate& out) {
+    std::lock_guard<std::mutex> lk(mx_);
+    out.clearDelta();
+    out.quant = outQuant_; out.avgFrameMs = outAvgMs_; out.rowRate = outRowRate_;
+    out.interactAt = lastInteractAt_; out.smoothTune = cfg_.smoothTune;
+    if (gpuVer_ == gpuSeen_) return false;
+    gpuSeen_ = gpuVer_;
+    std::swap(out, gpuOut_);          // the renderer gets the pending update; its emptied buffers come back for reuse
+    gpuOut_.clearDelta();
+    gpuOut_.quant = out.quant; gpuOut_.avgFrameMs = out.avgFrameMs; gpuOut_.rowRate = out.rowRate;
+    gpuOut_.interactAt = out.interactAt; gpuOut_.smoothTune = out.smoothTune;
+    return true;
+}
+
 // ★★★ GROW THE RING (wf_ring_grow.h; the JS path's twin is WaterfallView's growth effect + utils/wfRingGrow.ts): every row
 //     and its per-row state copied into the deeper ring, the tap lookup (rowGeo_) too; then one image at the new depth.
 void SpectrumEngine::growRingTo(int rows) {
@@ -659,6 +720,13 @@ void SpectrumEngine::buildSpectrum(const vibedsp::SpectrumFrameOut& fr, bool boo
     if (!(cfg.specShow && cfg.specH > 4)) {
         traceDrop();
         std::lock_guard<std::mutex> lk(mx_);
+        if (gpu_) {
+            if (!gpuHidden_) {
+                gpuHidden_ = true;
+                gpuOut_.specHidden = true; gpuOut_.specNew = true; gpuOut_.spec.clear(); gpuOut_.peakXY.clear(); gpuOut_.peakNew = true; gpuVer_++;
+            }
+            return;
+        }
         specHidden_ = true; specGen_++;
         if (outPeak_) { releasePath_(outPeak_); outPeak_ = nullptr; }
         peakGen_++; outVer_++;
@@ -709,6 +777,16 @@ void SpectrumEngine::buildSpectrum(const vibedsp::SpectrumFrameOut& fr, bool boo
 }
 void SpectrumEngine::publishTrace(const std::vector<float>& spec, void* peak) {
     std::lock_guard<std::mutex> lk(mx_);
+    if (gpu_) {   // ★★★ 12-17 the renderer draws the trace and the peak; JS hears nothing per frame
+        gpuHidden_ = false;
+        gpuOut_.spec = spec; gpuOut_.specNew = true; gpuOut_.specHidden = false;
+        auto* xy = static_cast<std::vector<float>*>(peak);
+        gpuOut_.peakXY.clear();
+        if (xy) { gpuOut_.peakXY.swap(*xy); releasePath_(peak); }
+        gpuOut_.peakNew = true;
+        gpuVer_++;
+        return;
+    }
     outSpec_ = spec;
     specGen_++; specHidden_ = false;
     if (outPeak_) releasePath_(outPeak_);

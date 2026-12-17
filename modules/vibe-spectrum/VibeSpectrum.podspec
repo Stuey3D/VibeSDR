@@ -15,7 +15,7 @@ Pod::Spec.new do |s|
   s.source_files = '*.{mm,cpp,h}', 'include/**/*.h'
   s.public_header_files = []
   s.libraries    = 'c++', 'z'
-  s.frameworks   = 'Foundation'
+  s.frameworks   = 'Foundation', 'Metal', 'QuartzCore', 'UIKit'   # ★★★ 12-17 + the native GPU renderer (VibeGpuWaterfall.mm)
 
   s.dependency 'React-Core'
   s.dependency 'React-jsi'

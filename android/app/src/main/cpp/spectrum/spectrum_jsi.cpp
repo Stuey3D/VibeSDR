@@ -61,7 +61,12 @@ private:
 
 class SpectrumHost : public jsi::HostObject {
 public:
-    SpectrumHost() : engine_(std::make_shared<SpectrumEngine>(mkImage, mkPath, rlImage, rlPath)) {
+    // ★★★ 12-17 gpu = the native GPU renderer draws (docs/v12/NATIVE-GPU-RENDERER.md): no Skia image or path is made.
+    explicit SpectrumHost(bool gpu = false)
+        : engine_(gpu ? std::make_shared<SpectrumEngine>(SpectrumEngine::gpuMakeImage, SpectrumEngine::gpuMakePath,
+                                                         SpectrumEngine::gpuReleaseImage, SpectrumEngine::gpuReleasePath)
+                      : std::make_shared<SpectrumEngine>(mkImage, mkPath, rlImage, rlPath)) {
+        if (gpu) engine_->setGpu(true);
         vibespec::setCurrentEngine(engine_);   // the native spectrum socket feeds the SDR screen's engine
     }
     ~SpectrumHost() override { vibespec::clearCurrentEngine(engine_.get()); }
@@ -170,6 +175,15 @@ public:
             return out;
         });
         // ── UI thread ──
+        if (name == "gpuShown") return fn(0, [](jsi::Runtime& r, SpectrumEngine& en, const jsi::Value*, size_t) -> jsi::Value {
+            double v[3]; en.gpuShown(v);
+            jsi::Array a(r, 3);
+            for (size_t i = 0; i < 3; i++) a.setValueAtIndex(r, i, v[i]);
+            return a;
+        });
+        if (name == "isGpu") return fn(0, [](jsi::Runtime&, SpectrumEngine& en, const jsi::Value*, size_t) -> jsi::Value {
+            return jsi::Value(en.gpu());
+        });
         if (name == "poll") return fn(0, [](jsi::Runtime& r, SpectrumEngine& en, const jsi::Value*, size_t) -> jsi::Value {
             vibespec::UiUpdate u;
             if (!en.pollUi(u)) return jsi::Value::null();
@@ -369,9 +383,11 @@ void vibeSpectrumInstall(jsi::Runtime& rt) {
             return o;
         }));
     rt.global().setProperty(rt, "__vibeSpectrumCreate", jsi::Function::createFromHostFunction(
-        rt, jsi::PropNameID::forAscii(rt, "__vibeSpectrumCreate"), 0,
-        [](jsi::Runtime& r, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
-            return jsi::Object::createFromHostObject(r, std::make_shared<SpectrumHost>());
+        rt, jsi::PropNameID::forAscii(rt, "__vibeSpectrumCreate"), 1,
+        [](jsi::Runtime& r, const jsi::Value&, const jsi::Value* a, size_t c) -> jsi::Value {
+            bool gpu = false;
+            if (c > 0 && a[0].isObject()) gpu = flag(r, a[0].getObject(r), "gpu", false);
+            return jsi::Object::createFromHostObject(r, std::make_shared<SpectrumHost>(gpu));
         }));
 }
 

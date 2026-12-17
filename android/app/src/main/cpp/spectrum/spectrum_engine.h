@@ -81,6 +81,29 @@ struct UiUpdate {
     void*    peakPath = nullptr;
 };
 
+/** ★★★ 12-17 THE NATIVE GPU RENDERER's pick-up (docs/v12/NATIVE-GPU-RENDERER.md) — instead of a whole new image per row,
+ *  the ROWS that changed (one a frame; the whole image only on a zoom's re-fan, a ring switch or growth), plus what the
+ *  renderer draws with. Taken on the render thread by pollGpu; the vectors are swapped, so steady state allocates nothing. */
+struct GpuUpdate {
+    bool     ring = false;          // ring data below is new
+    bool     full = false;          //   true: `bytes` is the whole image, w × (rows + motionRows)
+    int      w = 1024, rows = 1024, motionRows = 4;
+    std::vector<uint8_t> bytes;     //   full: the image; else slots.size() rows of w bytes, in `slots` order
+    std::vector<int>     slots;
+    std::vector<uint8_t> motion;    //   not full: the motion planes, motionRows × w (always the latest)
+    double   head = 0, moLo = 1, moHi = 0, fanK = 1, fanC = 0;
+    int      quant = 1;
+    double   avgFrameMs = 150, rowRate = 0;
+    double   interactAt = 0;        // the last tune/zoom input (wall ms) — with smoothTune, the driver's interaction flag
+    bool     smoothTune = true;
+    bool     specNew = false, specHidden = false;
+    std::vector<float> spec;        // the decimated trace target (one value per 2 pt), 0..1
+    bool     peakNew = false;
+    std::vector<float> peakXY;      // the peak polyline (x, y pairs in pt); empty = none
+    void clearDelta() { ring = full = false; bytes.clear(); slots.clear(); motion.clear(); fanK = 1; fanC = 0;
+                        specNew = peakNew = false; }
+};
+
 class SpectrumEngine {
 public:
     using MakeImage = void* (*)(const uint8_t* px, int w, int h, size_t rowBytes);
@@ -130,6 +153,21 @@ public:
     // ── From the UI thread ──
     /** Fill `out` with everything new since the last poll. Cheap when nothing is (returns false). */
     bool pollUi(UiUpdate& out);
+    /** ★★★ 12-17 GPU MODE: set once, before the first frame. Rows go to pollGpu (no image is made), the trace and peak
+     *  too (the peak's MakePath must then hand back a std::vector<float>* — gpuMakePath). JS's pollUi keeps the rest. */
+    void setGpu(bool on) { gpu_ = on; }
+    bool gpu() const { return gpu_; }
+    /** The render thread: everything new for the GPU since the last call (false = nothing). */
+    bool pollGpu(GpuUpdate& out);
+    /** The renderer lost its texture (a new view): the next rows come with the whole image. Any thread. */
+    void gpuRequestFull() { gpuWantFull_ = true; }
+    /** What the renderer is SHOWING (uHead, uFrac, uQuant) — a tap on an old row and the scale stamps read it. */
+    void setGpuShown(double head, double frac, double quant) { std::lock_guard<std::mutex> lk(mx_); gpuShown_[0] = head; gpuShown_[1] = frac; gpuShown_[2] = quant; }
+    void gpuShown(double out[3]) { std::lock_guard<std::mutex> lk(mx_); out[0] = gpuShown_[0]; out[1] = gpuShown_[1]; out[2] = gpuShown_[2]; }
+    static void* gpuMakePath(const float* xy, int n, bool) { return new std::vector<float>(xy, xy + 2 * (size_t)n); }
+    static void  gpuReleasePath(void* p) { delete static_cast<std::vector<float>*>(p); }
+    static void* gpuMakeImage(const uint8_t*, int, int, size_t) { return nullptr; }
+    static void  gpuReleaseImage(void*) {}
 
     /** Host tests: run `ms` of engine time synchronously instead of on the thread. */
     void testStep(double nowMs);
@@ -231,6 +269,16 @@ private:
     long clockSeq_ = 0;
     // ★★★ V12 2026-10-29 (v12-wf-no-jb) THE TRACE GOES WITH ITS ROW (WaterfallView traceShow): clocked frames skip the
     //     jitter buffer, and the spectrum target waits here until its frame's row is on screen (presentation + traceLagMs).
+    // ★★★ 12-17 GPU mode (setGpu / pollGpu)
+    bool gpu_ = false;
+    GpuUpdate gpuOut_;              // under mx_
+    uint64_t gpuVer_ = 0, gpuSeen_ = 0;
+    double gpuFrame_ = 0;           // frames already handed over
+    int gpuRows_ = 0, gpuRegen_ = -1, gpuDispGen_ = -1;
+    bool gpuFromDisp_ = false, gpuNeedFull_ = true, gpuHidden_ = false;
+    double gpuShown_[3] = { 0, 1, 1 };
+    std::atomic<bool> gpuWantFull_{false};
+    void gpuPublishRing();
     struct TraceItem { double at = 0; std::vector<float> spec; void* peak = nullptr; };
     std::deque<TraceItem> traceQ_;
     void runClock(double now);
