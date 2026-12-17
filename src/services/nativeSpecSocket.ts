@@ -20,7 +20,7 @@ import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
 type Drained =
   | { k: 0; text: string }
   | { k: 1; data: ArrayBuffer }
-  | { k: 2; bins?: Float32Array; n?: number; freq: number; bytes: number; at: number; binHz?: number };   // ★ 12-17 bins absent unless wanted   // ★ binHz: V12 beta83 the span stamp (0 = none)
+  | { k: 2; bins?: Float32Array; seq?: number; n?: number; freq: number; bytes: number; at: number; binHz?: number };   // ★ 12-17 seq = stashed bins (binsInto)   // ★ 12-17 bins absent unless wanted   // ★ binHz: V12 beta83 the span stamp (0 = none)
 
 type Mod = {
   connect(id: number, url: string, headers: Record<string, string> | null, vibeServer: boolean): void;
@@ -33,6 +33,7 @@ const mod = NativeModules.VibeSpecSocket as Mod | undefined;
 const g = globalThis as unknown as {
   __vibeSpecSockDrain?: (id: number) => Drained[];
   __vibeSpecSockWantBins?: (id: number, want: boolean) => void;
+  __vibeSpecSockBinsInto?: (id: number, seq: number, into: Float32Array) => boolean;
   __vibeSpecSockMirror?: (id: number, inFlight: boolean, centerHz: number, binBw: number, shared: boolean) => void;
   __vibeSpecSockCounts?: (id: number) => { frames: number; bytes: number; ms: number } | undefined;
   __vibeSpectrumCreate?: unknown;
@@ -114,7 +115,16 @@ export class NativeSpecSocket {
     const items = g.__vibeSpecSockDrain?.(this.id) ?? [];
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
-      if (it.k === 2) this.onspec?.(it.bins ?? null, it.freq, it.bytes, it.at, it.binHz ?? 0, it.n ?? it.bins?.length ?? 0);
+      if (it.k === 2) {
+        let bins = it.bins ?? null;
+        if (!bins && it.seq !== undefined && (it.n ?? 0) > 0) {
+          // ★★★ 12-17 ONE array, reused — native copies the frame into it (a new one per frame was the GC's diet). The
+          //   clients copy it straight into their own (this.bins.set), as they did the fresh one.
+          if (this.binsBuf.length !== it.n) this.binsBuf = new Float32Array(it.n!);
+          bins = g.__vibeSpecSockBinsInto?.(this.id, it.seq, this.binsBuf) ? this.binsBuf : null;
+        }
+        this.onspec?.(bins, it.freq, it.bytes, it.at, it.binHz ?? 0, it.n ?? bins?.length ?? 0);
+      }
       else if (it.k === 1) this.onmessage?.({ data: it.data });
       else this.onmessage?.({ data: it.text });
     }
@@ -124,6 +134,7 @@ export class NativeSpecSocket {
   /** ★★★ 12-17 POTATO: whether frames carry their bins (spec_socket.h setWantBins). Native is asked only on a change;
    *  an older binary without the call keeps sending them, as before. */
   private wantBins = true;
+  private binsBuf: Float32Array = new Float32Array(0);
   setWantBins(want: boolean) {
     if (this.done || want === this.wantBins) return;
     this.wantBins = want;

@@ -189,6 +189,19 @@ export interface OffsetReading { ok: boolean; hz: number }
 
 const lin = (db: number) => Math.pow(10, db / 10);
 
+/** ★★ 12-17 POTATO — ONE SCRATCH ARRAY for the per-frame sorts below (median, quartile, the coarse floor), grown on demand,
+ *  never shrunk: a fresh JS array per frame was garbage the GC cleared on the performance cores ten times a second.
+ *  Each use fills its head and sorts it before the next use, so sharing one is safe (single-threaded, not re-entrant). */
+let scratchBuf = new Float64Array(1024);
+function scratch(n: number): Float64Array {
+  if (scratchBuf.length < n) scratchBuf = new Float64Array(Math.max(n, scratchBuf.length * 2));
+  return scratchBuf;
+}
+/** The first `m` values of `buf`, sorted ascending (a typed array's own sort is numeric — finite values here, as before). */
+function sortedHead(buf: Float64Array, m: number): Float64Array {
+  return buf.subarray(0, m).sort();
+}
+
 /**
  * One spectrum frame → the offset (Hz, signal minus where it should be). ok=false when nothing in the passband
  * stands clear of the noise — that is "no lean", never a guess.
@@ -210,10 +223,10 @@ export function spectrumOffset(bins: ArrayLike<number>, g: SpecGeom, kind: Binau
     // noise and speech sidebands do not.
     let pk = a;
     for (let k = a; k <= b; k++) if (bins[k] > bins[pk]) pk = k;
-    const vals: number[] = [];
-    for (let k = a; k <= b; k++) vals.push(bins[k]);
-    vals.sort((x, y) => x - y);
-    const med = vals[vals.length >> 1];
+    let m = 0;
+    const vals = scratch(b - a + 1);   // ★ 12-17 reused, no garbage per frame (same values, same order → same median)
+    for (let k = a; k <= b; k++) vals[m++] = bins[k];
+    const med = sortedHead(vals, m)[m >> 1];
     if (!(bins[pk] - med >= 10)) return { ok: false, hz: 0 };
     // Parabolic refinement on the dB values: a fraction of a bin, so a peak between two bins reads between them.
     const y0 = bins[pk - 1], y1 = bins[pk], y2 = bins[pk + 1];
@@ -227,9 +240,14 @@ export function spectrumOffset(bins: ArrayLike<number>, g: SpecGeom, kind: Binau
 
   // Centroid: the floor is the WHOLE frame's lower quartile (the passband may be full of signal); weights are
   // the power above twice that floor (3 dB), so the noise inside the passband does not drag it to the centre.
-  const all = Array.from(bins as ArrayLike<number>).filter(Number.isFinite).sort((x, y) => x - y);
-  if (all.length < 8) return { ok: false, hz: 0 };
-  const floorLin = lin(all[Math.floor(all.length / 4)]);
+  // ★★ 12-17 was Array.from(bins).filter().sort() — a copy of the WHOLE span, boxed, filtered, sorted, every frame: the
+  //   biggest garbage source in the app while binaural ran. Now the finite values into one reused scratch array and a
+  //   numeric sort of that: the same values in the same order, so the same quartile.
+  const allBuf = scratch(n);
+  let nf = 0;
+  for (let k = 0; k < n; k++) { const v = bins[k]; if (Number.isFinite(v)) allBuf[nf++] = v; }
+  if (nf < 8) return { ok: false, hz: 0 };
+  const floorLin = lin(sortedHead(allBuf, nf)[Math.floor(nf / 4)]);
   let w = 0, wf = 0, pkDb = -Infinity;
   for (let k = a; k <= b; k++) {
     const v = bins[k];
@@ -392,11 +410,11 @@ export class SsbCoarse {
     }
     for (let i = 0; i < cells; i++) this.hold[i] = Math.max(this.pow[i], this.hold[i] * COARSE_HOLD_DECAY);
     // The floor: the lower fifth of the matured cells.
-    const ripe: number[] = [];
-    for (let i = 0; i < cells; i++) if (this.cnt[i] >= COARSE_MIN_FRAMES) ripe.push(this.pow[i]);
-    if (ripe.length < cells / 2) return none;
-    ripe.sort((a, b) => a - b);
-    const floor = ripe[Math.floor(ripe.length / 10)];
+    const ripeBuf = scratch(cells);   // ★ 12-17 reused, no garbage per frame (same values → same tenth)
+    let nr = 0;
+    for (let i = 0; i < cells; i++) if (this.cnt[i] >= COARSE_MIN_FRAMES) ripeBuf[nr++] = this.pow[i];
+    if (nr < cells / 2) return none;
+    const floor = sortedHead(ripeBuf, nr)[Math.floor(nr / 10)];
     if (!(floor > 0)) return none;
     this.floorNow = floor; this.lastG = g;
     /* ★★★ FIND THE CARRIER-SIDE EDGE ITSELF, not runs over a threshold (2026-10-18, the sweep test on real voices).

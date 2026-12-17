@@ -348,6 +348,11 @@ void vibeSpectrumInstall(jsi::Runtime& rt) {
             if (!sink) return jsi::Array(r, 0);
             auto items = sink->drain();
             jsi::Array out(r, items.size());
+            // ★★★ 12-17 a frame's bins are STASHED, not handed over as a new Float32Array: the JS fetches each into one
+            //   array it keeps (__vibeSpecSockBinsInto) — a new 4–16 KB buffer per frame was the GC's steady diet.
+            //   (Optional 2nd arg false = the old shape, for a caller that wants arrays.)
+            const bool stashMode = !(c >= 2 && a[1].isBool() && !a[1].getBool());
+            sink->stash.clear();
             jsi::Function f32 = r.global().getPropertyAsFunction(r, "Float32Array");
             size_t i = 0;
             for (auto& it : items) {
@@ -359,7 +364,10 @@ void vibeSpectrumInstall(jsi::Runtime& rt) {
                     o.setProperty(r, "data", jsi::ArrayBuffer(r, std::make_shared<VecBuffer>(std::move(it.bytes))));
                 } else {
                     o.setProperty(r, "n", it.binCount);   // ★ 12-17 always — `bins` is absent when the JS did not ask (setWantBins)
-                    if (!it.bins.empty()) {
+                    if (!it.bins.empty() && stashMode) {
+                        o.setProperty(r, "seq", (int)sink->stash.size());
+                        sink->stash.push_back(std::move(it.bins));
+                    } else if (!it.bins.empty()) {
                         std::vector<uint8_t> raw(it.bins.size() * sizeof(float));
                         std::memcpy(raw.data(), it.bins.data(), raw.size());
                         jsi::ArrayBuffer ab(r, std::make_shared<VecBuffer>(std::move(raw)));
@@ -373,6 +381,23 @@ void vibeSpectrumInstall(jsi::Runtime& rt) {
                 out.setValueAtIndex(r, i++, o);
             }
             return out;
+        }));
+    // __vibeSpecSockBinsInto(id, seq, f32) → bool — ★ 12-17 copy a stashed frame's bins into the JS's own Float32Array
+    rt.global().setProperty(rt, "__vibeSpecSockBinsInto", jsi::Function::createFromHostFunction(
+        rt, jsi::PropNameID::forAscii(rt, "__vibeSpecSockBinsInto"), 3,
+        [](jsi::Runtime& r, const jsi::Value&, const jsi::Value* a, size_t c) -> jsi::Value {
+            if (c < 3 || !a[0].isNumber() || !a[1].isNumber() || !a[2].isObject()) return false;
+            auto sink = sinkFor((int)a[0].asNumber());
+            const int seq = (int)a[1].asNumber();
+            if (!sink || seq < 0 || seq >= (int)sink->stash.size()) return false;
+            const auto& src = sink->stash[(size_t)seq];
+            const jsi::Object arr = a[2].asObject(r);
+            const jsi::ArrayBuffer buf = arr.getProperty(r, "buffer").asObject(r).getArrayBuffer(r);
+            const size_t off = (size_t)arr.getProperty(r, "byteOffset").asNumber();
+            const size_t len = (size_t)arr.getProperty(r, "length").asNumber();
+            if (len != src.size() || off + len * sizeof(float) > buf.size(r)) return false;
+            std::memcpy(buf.data(r) + off, src.data(), len * sizeof(float));
+            return true;
         }));
     // __vibeSpecSockWantBins(id, want) — ★ 12-17 whether drained frames carry their bins (SpecSocketSink::setWantBins)
     rt.global().setProperty(rt, "__vibeSpecSockWantBins", jsi::Function::createFromHostFunction(

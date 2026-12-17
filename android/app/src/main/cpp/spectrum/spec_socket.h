@@ -62,6 +62,9 @@ public:
      *  still gets every frame (its meters, squelch and link timing run per frame, unchanged) but without the bins unless
      *  something it runs reads them (auto squelch, scanner, watch, binaural, export…). Until told, YES — as before. */
     void setWantBins(bool w) { wantBins_.store(w, std::memory_order_relaxed); }
+    /** ★★★ 12-17 NO GARBAGE PER FRAME: the last drained batch's bins, by `seq` (the drain hands JS the seq, not a fresh
+     *  Float32Array); binsInto copies one into the JS's OWN reused array. JS thread only. */
+    std::vector<std::vector<float>> stash;
 
 private:
     bool push(SockItem&& it);
