@@ -3,7 +3,8 @@
 #include "spectrum_engine.h"
 #include "wf_row_target.h"
 #include "wf_ring_grow.h"   // ★★ the growing ring
-#include "vibe_signpost.h"  // ★ 12-17 Instruments marks (Apple; free unless traced)
+#include "vibe_signpost.h"
+#include "av_playout_hook.h"   // ★ 12-17 the audio delay, read natively  // ★ 12-17 Instruments marks (Apple; free unless traced)
 #include "../vibedsp/vibe_denormals.h"
 #include <algorithm>
 #include <chrono>
@@ -20,6 +21,19 @@
 namespace vibespec {
 
 std::atomic<int> gEngineQosWant{0};
+
+// ★ 12-17 native-everything: the audio module's playout-delay getter (av_playout_hook.h). One pair, swapped under a lock
+//   (registration is rare; the read takes the lock for a few ns 4× a second).
+static std::mutex gPlayoutMx;
+static vibe_playout_fn gPlayoutFn = nullptr;
+static void* gPlayoutCtx = nullptr;
+bool playoutProvided() { std::lock_guard<std::mutex> lk(gPlayoutMx); return gPlayoutFn != nullptr; }
+static bool playoutRead(double& ms) {
+    std::lock_guard<std::mutex> lk(gPlayoutMx);
+    if (!gPlayoutFn) return false;
+    ms = gPlayoutFn(gPlayoutCtx);
+    return true;
+}
 
 namespace {
 inline double jround(double x) { return std::floor(x + 0.5); }          // Math.round
@@ -226,6 +240,12 @@ void SpectrumEngine::runDue(double now) {
         if (settingsDirty_) { ps = pendingSettings_; settingsDirty_ = false; applySettings = true; }
     }
     if (applySettings) proc_.applySettings(ps);
+    // ★ 12-17 the audio's playout delay, polled HERE at the JS's old cadence (WaterfallView's 250 ms interval, which also
+    //   skipped while backgrounded) when the audio module registered its getter — no JS, no blocking bridge call.
+    if (!bgNow_ && now - playoutPolledAt_ >= 250) {
+        double ms;
+        if (playoutRead(ms)) { playoutPolledAt_ = now; vibewf::avNoteAudio(av_, std::isfinite(ms) ? ms : -1, now); }
+    }
     // ★ Background / cover STOP the repeat rows (the JS timer kept pushing up to 8 after either — and after unmount).
     if ((bgNow_ && !wasBg) || (covNow_ && !wasCov)) { extrasLeft_ = 0; extraDueAt_ = -1; clockOff(); traceDrop(); }
     if (bgNow_ && !wasBg) {                                     // drainFrame's background branch, at once
@@ -832,3 +852,8 @@ void SpectrumEngine::traceDrop() {
 }
 
 }  // namespace vibespec
+
+extern "C" void vibe_spectrum_set_playout_provider(vibe_playout_fn fn, void* ctx) {
+    std::lock_guard<std::mutex> lk(vibespec::gPlayoutMx);
+    vibespec::gPlayoutFn = fn; vibespec::gPlayoutCtx = fn ? ctx : nullptr;
+}

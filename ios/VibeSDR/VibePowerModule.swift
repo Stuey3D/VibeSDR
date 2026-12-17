@@ -159,6 +159,12 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   override init() {
     super.init()
     VibePowerModule.shared = self
+    /* ★ 12-17 native-everything: the spectrum engine reads the playout delay ITSELF (av_playout_hook.h) at the same 250 ms
+     *  the waterfall's JS poll used — no JS timer, no blocking bridge call. Through the weak `shared`, so a reloaded
+     *  module is never called after it is gone (nil → −1, "nothing playing", the same as before audio starts). */
+    vibe_spectrum_set_playout_provider({ _ in
+      VibePowerModule.shared?.audioPlayoutMs().doubleValue ?? -1
+    }, nil)
     // ★ Game controllers: from here on a connected pad reports (nothing at all runs without one).
     DispatchQueue.main.async { VibeGamepad.shared.start() }
     startVoiceObserver()

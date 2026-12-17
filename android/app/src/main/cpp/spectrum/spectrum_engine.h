@@ -32,6 +32,10 @@
 
 namespace vibespec {
 
+/** ★ 12-17 the audio module registered its playout getter (av_playout_hook.h) — JS then stops polling it. */
+bool playoutProvided();
+
+
 /** Layout and behaviour from React props (WaterfallView's frameCfg + the view). */
 struct EngineConfig {
     double width = 0;          // canvas width (pt)
@@ -225,6 +229,7 @@ private:
     EngineConfig cfg_;
     double viewCenterHz_ = 0, viewBwHz_ = 0;
     double lastInteractAt_ = 0;
+    double playoutPolledAt_ = -1e18;   // ★ 12-17 engine thread: the native playout poll (av_playout_hook.h)
     double audioMs_ = -1; bool audioNew_ = false;   // ★ V12 the audio's playout delay, as JS last sent it
     bool bg_ = false, covered_ = false;
     bool settingsDirty_ = false;

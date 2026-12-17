@@ -172,6 +172,10 @@ public:
             jsi::Array arr(r, 2); arr.setValueAtIndex(r, 0, lo); arr.setValueAtIndex(r, 1, span);
             return arr;
         });
+        // ★ 12-17 true = the engine reads the audio delay itself (av_playout_hook.h): WaterfallView skips its 250 ms poll.
+        if (name == "nativePlayout") return fn(0, [](jsi::Runtime&, SpectrumEngine&, const jsi::Value*, size_t) -> jsi::Value {
+            return jsi::Value(playoutProvided());
+        });
         if (name == "setAudioDelay") return fn(1, [](jsi::Runtime&, SpectrumEngine& en, const jsi::Value* a, size_t c) -> jsi::Value {
             en.setAudioDelay(c >= 1 && a[0].isNumber() ? a[0].asNumber() : -1);
             return jsi::Value::undefined();

@@ -8,6 +8,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -324,6 +325,59 @@ __attribute__((constructor)) static void vibeFpsInstall(void) {
     gOrigSetRange = (void (*)(id, SEL, CAFrameRateRange))method_setImplementation(sr, (IMP)vibeFpsSetRange);
     gOrigSetFps   = (void (*)(id, SEL, NSInteger))method_setImplementation(sf, (IMP)vibeFpsSetFps);
     gOrigMake     = (id (*)(id, SEL, id, SEL))method_setImplementation(mk, (IMP)vibeFpsMake);
+  }
+}
+
+// ── JS TIMERS SLEEP BETWEEN FIRES (12-17, native-everything) ─────────────────────────────────────────────────────────
+// ★★★ WHY: React Native's RCTTiming (prebuilt core — React/CoreModules/RCTTiming.mm, kMinimumSleepInterval = 1 s) keeps
+//   the JS thread's display link ticking EVERY FRAME while any JS timer is due within one second — and a repeating
+//   1000 ms setInterval is always due within one second, so the JS thread woke 60–120 times a second for ever just to
+//   ask "is a timer due yet?" (Time Profiler, 699 on screen: display_timer_callback 246 samples vs 27 on 698; Stuart's
+//   S-cores busy with the window visible). Every timer the app has (clock, link rate, NR badge…) did it.
+// ★★ THE FIX CHANGES NO TIMING: after RCTTiming's own frame step, if nothing is due within ~1.5 frames, it sleeps on
+//   the NSTimer RCTTiming already uses for timers more than a second out (scheduleSleepTimer:) — which fires at the
+//   timer's own target and dispatches at once. Timers fire at the same moments (to the ms, not snapped to a frame);
+//   requestAnimationFrame and anything due within 25 ms stay on the frame clock, so animations are untouched.
+// ★ Kill switch: NSUserDefaults VibeTimerSleepOff = YES (then RN's behaviour exactly). Installs only if every ivar and
+//   selector it relies on exists, so an RN upgrade that changes RCTTiming leaves RN's own behaviour, never a crash.
+static void (*gOrigTimingUpdate)(id, SEL, id);
+static Ivar gTimingTimersIvar, gTimingPausedIvar, gTimingIdleIvar, gTimingBgIvar;
+static const NSTimeInterval kVibeTimerSleepMin = 0.025;
+
+static void vibeTimingDidUpdateFrame(id self, SEL cmd, id update) {
+  gOrigTimingUpdate(self, cmd, update);
+  BOOL *paused = (BOOL *)((uint8_t *)(__bridge void *)self + ivar_getOffset(gTimingPausedIvar));
+  if (*paused) return;                                                  // RN already sleeps (none / >1 s out)
+  if (*(BOOL *)((uint8_t *)(__bridge void *)self + ivar_getOffset(gTimingIdleIvar))) return;   // idle callbacks want frames
+  if (*(BOOL *)((uint8_t *)(__bridge void *)self + ivar_getOffset(gTimingBgIvar))) return;     // background: RN's own path
+  NSDictionary *timers = object_getIvar(self, gTimingTimersIvar);
+  NSDate *next = nil;
+  @synchronized (timers) {
+    for (id t in timers.allValues) {
+      NSDate *d = [t valueForKey:@"target"];
+      if (d && (!next || [d compare:next] == NSOrderedAscending)) next = d;
+    }
+  }
+  if (!next || [next timeIntervalSinceNow] <= kVibeTimerSleepMin) return;   // due within ~1.5 frames: stay on the frame clock
+  ((void (*)(id, SEL, NSDate *))objc_msgSend)(self, @selector(scheduleSleepTimer:), next);
+  *paused = YES;   // RCTDisplayLink reads `paused` right after this call (updateJSDisplayLinkState) and stops the link
+}
+
+__attribute__((constructor)) static void vibeTimingSleepInstall(void) {
+  @autoreleasepool {
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"VibeTimerSleepOff"]) return;
+    Class c = NSClassFromString(@"RCTTiming");
+    if (!c) return;
+    Method m = class_getInstanceMethod(c, @selector(didUpdateFrame:));
+    gTimingTimersIvar = class_getInstanceVariable(c, "_timers");
+    gTimingPausedIvar = class_getInstanceVariable(c, "_paused");
+    gTimingIdleIvar   = class_getInstanceVariable(c, "_sendIdleEvents");
+    gTimingBgIvar     = class_getInstanceVariable(c, "_inBackground");
+    if (!m || !gTimingTimersIvar || !gTimingPausedIvar || !gTimingIdleIvar || !gTimingBgIvar) return;
+    if (![c instancesRespondToSelector:@selector(scheduleSleepTimer:)]) return;
+    Class tc = NSClassFromString(@"_RCTTimer");
+    if (!tc || ![tc instancesRespondToSelector:@selector(target)]) return;
+    gOrigTimingUpdate = (void (*)(id, SEL, id))method_setImplementation(m, (IMP)vibeTimingDidUpdateFrame);
   }
 }
 

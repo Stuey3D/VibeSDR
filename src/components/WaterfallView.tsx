@@ -2902,6 +2902,9 @@ function WaterfallView({
    *  second (a synchronous native read — utils/audioPlayout.ts) — to the JS path's clock, or to the engine's. Smoothed
    *  there; −1 (nothing playing, an older native build) is no hold. Not while backgrounded (nothing is drawn). */
   useEffect(() => {
+    // ★ 12-17 native-everything: the engine reads the delay itself (av_playout_hook.h — the audio module registered its
+    //   getter), on its own thread at the same 250 ms — no JS timer, no blocking bridge call. Otherwise as before.
+    if (engine && (engine as { nativePlayout?: () => boolean }).nativePlayout?.()) return;
     const t = setInterval(() => {
       if (bgRef.current) return;
       const ms = audioPlayoutMs();
