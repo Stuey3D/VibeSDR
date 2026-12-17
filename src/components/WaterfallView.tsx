@@ -592,7 +592,17 @@ function hexToRgbaF(hex: string, a: number): number[] {
 
 /** The native spectrum engine's host object (cpp/spectrum/spectrum_jsi.cpp). JS calls the setters and push; the UI
  *  thread calls poll. */
+/** ★★★ 12-17 A MOVE REACHES THE ENGINE AS IT HAPPENS. Since the spectrum socket went native on iOS (12-13) no frame
+ *  passes through JS, so nothing carried lastInteractAt to the engine any more: its interaction flag never rose — the
+ *  GPU renderer stayed at 60 Hz through every pan (Stuart's 12-17 recording: the trace ~45 updates/s, uneven). SDRScreen's
+ *  markMove calls this on every tune / zoom / pan; it is one JSI call into the live engine. */
+let liveEngine: { setInteractAt?: (ms: number) => void } | null = null;
+export function noteWaterfallMove(ms: number): void {
+  try { liveEngine?.setInteractAt?.(ms); } catch { /* the engine is going */ }
+}
+
 interface SpectrumEngineHost {
+  setInteractAt?(ms: number): void;
   push(bins: Float32Array, centerHz: number, bwHz: number, trueCenterHz: number | undefined, lastInteractAt: number,
        trueBwHz?: number): void;   // ★ the bins' real span (an older binary ignores it)
   setView(centerHz: number, bwHz: number): void;
@@ -966,6 +976,11 @@ function WaterfallView({
   }, []);
   /** ★★★ 12-17 the native GPU renderer draws the waterfall and the trace (see gpuRenderer). */
   const gpuOn = useMemo(() => { try { return !!engine?.isGpu?.(); } catch { return false; } }, [engine]);
+  useEffect(() => {
+    if (!engine) return;
+    liveEngine = engine;
+    return () => { if (liveEngine === engine) liveEngine = null; };
+  }, [engine]);
   useEffect(() => {
     // v1 webgl parity: interpolation blur grows with the display rate, so the
     // unsharp base scales with the selected fps and the slider is a multiplier

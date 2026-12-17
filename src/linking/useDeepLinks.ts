@@ -14,6 +14,7 @@
 import { useEffect, useRef } from 'react';
 import { Linking, NativeModules, ToastAndroid, Platform } from 'react-native';
 import { CommonActions } from '@react-navigation/native';
+import * as FileSystem from 'expo-file-system/legacy';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { navigationRef } from '../../App';
@@ -185,6 +186,27 @@ export function useDeepLinks(ready: boolean) {
        *  removed. Nothing in the app writes the key, so a user never has one. */
       .then(async (u) => {
         if (u) return u;
+        // ★ 12-17 TEST HOOK, the same kind: "delay,seconds" under lsv_dev_jsprofile runs Hermes's sampling profiler for
+        //   `seconds` after `delay` and leaves the trace in Documents/jsprofile.cpuprofile (what JS still does per second
+        //   with the GPU renderer on). One-shot; nothing in the app writes the key.
+        const prof = await AsyncStorage.getItem('lsv_dev_jsprofile').catch(() => null);
+        if (prof) {
+          await AsyncStorage.removeItem('lsv_dev_jsprofile').catch(() => {});
+          const [d, n] = prof.split(',').map(Number);
+          // (a release Hermes keeps the profiler off HermesInternal; spectrum_jsi.cpp offers it as __vibeJsProfile)
+          //  (looked up when the timer fires: the spectrum module installs it with the first waterfall)
+          const dir = (FileSystem.documentDirectory ?? '').replace(/^file:\/\//, '');
+          if (dir) {
+            setTimeout(() => {
+              const P = (globalThis as unknown as { __vibeJsProfile?: (cmd: string, path?: string) => boolean }).__vibeJsProfile;
+              if (!P) return;
+              try { P('start'); } catch { return; }
+              setTimeout(() => {
+                try { P('dump', decodeURIComponent(dir) + 'jsprofile.cpuprofile'); } catch { /* */ }
+              }, (n || 20) * 1000);
+            }, (d || 30) * 1000);
+          }
+        }
         const dev = await AsyncStorage.getItem('lsv_dev_open_url').catch(() => null);
         if (dev) { await AsyncStorage.removeItem('lsv_dev_open_url').catch(() => {}); devUrl = dev; }
         return dev;

@@ -254,7 +254,7 @@ import { setDefaultInstance, getDefaultInstance,
 import { getFavourites, toggleFavourite }              from '../services/favourites';
 import { useTheme }                                     from '../contexts/ThemeContext';
 
-import WaterfallView   from '../components/WaterfallView';
+import WaterfallView, { noteWaterfallMove } from '../components/WaterfallView';
 import RotateFade from '../components/RotateFade';
 import ControlsBar, { createMeterBus, meterText, setNrBadgeText, setEnBadge, type MeterValues } from '../components/ControlsBar';
 import { setDrumHaptics, type DrumFinger } from '../components/DrumWheel';
@@ -12079,6 +12079,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const markMove = useCallback(() => {
     markInteract();
     lastMoveRef.current = Date.now();
+    noteWaterfallMove(lastMoveRef.current);   // ★ 12-17 the native engine hears it too (no frame passes through JS)
   }, [markInteract]);
 
   /* ★★★ b100 THE VIEW AND THE LINE AGREE IN A SATELLITE PASS (src/services/satTune.ts satViewMove — the web page's rule;

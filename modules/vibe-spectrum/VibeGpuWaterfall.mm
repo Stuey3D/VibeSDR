@@ -327,8 +327,9 @@ VG_PROP(BOOL, specShow, SpecShow) VG_PROP(BOOL, peakHold, PeakHold)
 - (void)paceLink:(bool)busy {
   if (!_link) return;
   if (@available(iOS 15.0, *)) {
-    const float top = (float)UIScreen.mainScreen.maximumFramesPerSecond;
-    CAFrameRateRange r = busy ? CAFrameRateRangeMake(30, top, top)
+    // ★ 120 asked for outright: the system clamps it to the panel (60 on most), and a Mac running the iPad app has
+    //   reported 60 here on a 120 Hz panel.
+    CAFrameRateRange r = busy ? CAFrameRateRangeMake(80, 120, 120)
                               : _idleFrames > 60 ? CAFrameRateRangeMake(10, 30, 15) : CAFrameRateRangeMake(30, 60, 60);
     if (!CAFrameRateRangeIsEqualToRange(r, _link.preferredFrameRateRange)) _link.preferredFrameRateRange = r;
   }
@@ -389,7 +390,11 @@ VG_PROP(BOOL, specShow, SpecShow) VG_PROP(BOOL, peakHold, PeakHold)
     [cb addCompletedHandler:^(id<MTLCommandBuffer>) { dispatch_semaphore_signal(sem); }];
     [cb commit];
   }
-  const bool busy = interacting || _pace.moving() || !_glide.settled;
+  // ★★ 12-17 THE DISPLAY RATE FOLLOWS ANY TUNE / ZOOM / PAN, whatever smoothTune says. smoothTune decides how the PACE
+  //    behaves while you move (as in Classic); it was never meant to keep a pan at 60 Hz. Classic ran its worklets at
+  //    the panel's top rate always, so a pan there was always 120 — this keeps that for the moving second only.
+  const bool moved = _upd.interactAt > 0 && wall - _upd.interactAt < 1000;
+  const bool busy = moved || interacting || _pace.moving() || !_glide.settled;
   _idleFrames = (rowsNew || busy) ? 0 : _idleFrames + 1;
   [self paceLink:busy];
 }

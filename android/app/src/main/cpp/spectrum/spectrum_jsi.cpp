@@ -17,6 +17,15 @@
 #include <cstring>
 #include <memory>
 #include <string>
+// ★ 12-17 TEST: Hermes's sampling profiler, which a release Hermes does not offer to JS (HermesInternal has no
+//   enableSamplingProfiler there) — reached through its root API. Apple only; used by the lsv_dev_jsprofile hook.
+#if defined(__APPLE__) && __has_include(<hermes/hermes.h>)
+#  include <hermes/hermes.h>
+#  define VIBE_JS_PROFILE 1
+#elif defined(__APPLE__) && __has_include(<hermes-engine/hermes/hermes.h>)
+#  include <hermes-engine/hermes/hermes.h>
+#  define VIBE_JS_PROFILE 1
+#endif
 #if defined(__ANDROID__)
 #include <jni.h>
 #endif
@@ -382,6 +391,24 @@ void vibeSpectrumInstall(jsi::Runtime& rt) {
             o.setProperty(r, "ms", ms);
             return o;
         }));
+#ifdef VIBE_JS_PROFILE
+    /* __vibeJsProfile("start") / __vibeJsProfile("dump", path): Hermes's sampling profiler (100 Hz). */
+    rt.global().setProperty(rt, "__vibeJsProfile", jsi::Function::createFromHostFunction(
+        rt, jsi::PropNameID::forAscii(rt, "__vibeJsProfile"), 2,
+        [](jsi::Runtime& r, const jsi::Value&, const jsi::Value* a, size_t c) -> jsi::Value {
+            auto* root = facebook::hermes::makeHermesRootAPI();
+            auto* api = root ? static_cast<facebook::hermes::IHermesRootAPI*>(root->castInterface(facebook::hermes::IHermesRootAPI::uuid)) : nullptr;
+            if (!api || c < 1 || !a[0].isString()) return jsi::Value(false);
+            const std::string cmd = a[0].asString(r).utf8(r);
+            if (cmd == "start") { api->enableSamplingProfiler(100); return jsi::Value(true); }
+            if (cmd == "dump" && c >= 2 && a[1].isString()) {
+                api->dumpSampledTraceToFile(a[1].asString(r).utf8(r));
+                api->disableSamplingProfiler();
+                return jsi::Value(true);
+            }
+            return jsi::Value(false);
+        }));
+#endif
     rt.global().setProperty(rt, "__vibeSpectrumCreate", jsi::Function::createFromHostFunction(
         rt, jsi::PropNameID::forAscii(rt, "__vibeSpectrumCreate"), 1,
         [](jsi::Runtime& r, const jsi::Value&, const jsi::Value* a, size_t c) -> jsi::Value {
