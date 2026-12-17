@@ -56,6 +56,8 @@ struct MeterState {
     bool readingSql = false;   // breathing "SQL"
     char nrBadge[12] = {0};    // "NR75" etc (constants/nrBadge, 5-point / 1 s hysteresis)
     float kbps = 0, fps = 0;   // connection meter (set ~1/s natively from the socket counters)
+    // ── ★ added by meter_core (12-17) ──
+    bool  sqlAutoOk = false;   // the backend has a channel figure auto squelch can steer from (SDRScreen sqlAutoOk)
 };
 
 // Single-writer seqlock. publish() from the core thread; read() from any thread.
