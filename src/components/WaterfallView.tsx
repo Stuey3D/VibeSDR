@@ -95,6 +95,8 @@ import { useScreenCovered } from '../hooks/useScreenCovered';
 import { cadenceGap, uiDisplayMaxHz, uiFrameCapHz, uiPanelMaxHz } from '../services/uiCadence';
 import { useFaceplateSettings } from '../contexts/FaceplateContext';
 import { frameRateCapHz } from '../constants/faceplate';
+import StormBadge, { type StormInfo } from './StormBadge';
+import { useLiveSelect, type LiveValue } from '../utils/liveValue';
 import { watchProvider } from '../services/watchProvider';
 import { BAND_PLAN_DRAW_ORDER, BAND_HEX, type Band } from '../constants/bandPlan';
 import { orbOverlayLayout, ORB_OVERLAY_COLOUR, ORB_GUESS_COLOUR, ORB_SLICE_LABEL, type OrbOverlay } from '../utils/orbcommView';   // ★★ 2026-11-24
@@ -328,6 +330,8 @@ export interface WaterfallViewProps {
   stationIdWake?: string;
   /** ★ The name's top may not be above this (window y) — below a system status band it would otherwise sit under. */
   stationIdMinTop?: number;
+  /** ★★★ 12-17 ⚡ STORMS under the name (components/StormBadge) — a holder, watched here only for whether it shows. */
+  storms?: LiveValue<StormInfo> | null;
   /** ★ How tall this overlay ended up, so the parent can put the session countdown UNDER it
    *  instead of on top of it. Measured rather than assumed: one line and two lines differ, and a
    *  constant here would have to be kept in step with a font size nobody would think to check. */
@@ -764,7 +768,7 @@ function WaterfallView({
   frameRate = '20fps', wfScroll = 'sharp', feedFloorFps = 3.3, needleColor = '#ff2020', needleIntensity = 5, needleFrost = 0,
   needleHidden = false, wideVfo = false, needleLabel, tunedStation = null, secondVfo = null, activeVfo = null,
   bgImageUrl = null, bgOpacity = 0, stationId = null, onStationIdHeight, stationIdRight = 6, stationIdLeft,
-  stationIdFadeMs, stationIdWake, stationIdMinTop,
+  stationIdFadeMs, stationIdWake, stationIdMinTop, storms = null,
   smoothTune = true, wfBoost: wfBoostOn = true, gpuRenderer = false, lastInteractAt,
   panLoHz, panHiHz, showWalls = false,
   centerMarkerHz, showCenterMarker = false, showNeedleReadout, centerMarkerColor = '#36c5f0', dcSpikeHz = 0, knownSignals = null, orbOverlay = null,
@@ -829,17 +833,19 @@ function WaterfallView({
     const yHit = top < idBox.y + idBox.h && top + 12 > idBox.y;
     return xHit && yHit ? Math.max(2, idBox.x - 134) : left;
   };
+  /** ★ Storms about: the name block holds (no fade) while the badge is in it — a warning that fades is no warning. */
+  const stormOn = useLiveSelect(storms, (v) => v != null);
   useEffect(() => {
     nameOpacity.stopAnimation();
     nameOpacity.setValue(1);
-    if (!stationIdFadeMs || !stationId) return;
+    if (!stationIdFadeMs || !stationId || stormOn) return;
     const t = setTimeout(() => {
       Animated.timing(nameOpacity, { toValue: 0, duration: 900, easing: Easing.out(Easing.cubic), useNativeDriver: true })
         .start();
     }, stationIdFadeMs);
     return () => clearTimeout(t);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nameKey, stationIdFadeMs]);
+  }, [nameKey, stationIdFadeMs, stormOn]);
   const natRowPx  = Math.max(1, Math.round(PixelRatio.get()));
   const ringRows  = useRef(RING_ROWS);   // the ring's live depth (pushRow, publishRing, the fan) — grows only
   const ringCap   = useMemo(() => ringCapFromDeviceClass(readNativeDeviceClass()), []);
@@ -4033,6 +4039,7 @@ function WaterfallView({
                 {stationId.line2}
               </Text>
             )}
+            {stormOn && <StormBadge live={storms} fontFamily={fontFamily} />}
           </Animated.View>
         )}
 

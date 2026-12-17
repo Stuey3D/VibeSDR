@@ -45,6 +45,8 @@ import React, {
   useCallback, useEffect, useMemo, useRef, useState,
 } from 'react';
 import { renderTraceBegin, useTrackedState } from '../utils/renderTrace';
+import { useGatedState } from '../utils/gatedState';
+import { makeLive } from '../utils/liveValue';
 import { setSessionTeardown } from '../services/crashGuard';
 import { guardJson } from '../services/faultLog';
 import { vagcIfOwner, RspAgcWatch, rspAgcSampleOf } from '../services/rspAgcReadout';
@@ -1590,7 +1592,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [hwOpen,        setHwOpen]        = useTrackedState(false);
   const [hwGains,       setHwGains]       = useTrackedState<number[]>([]);
   const [hwServerRates, setHwServerRates] = useTrackedState<number[] | null>(null);  // VibeServer-offered rates
-  const [hwGain,        setHwGain]        = useTrackedState(0);     // tenths of dB
+  const [hwGain,        setHwGain, hwGainGate, hwGainGet] = useGatedState(0);     // tenths of dB — ★ 12-17 renders only while shown (an AGC step re-set it every report)
   const [hwAutoGain,    setHwAutoGain]    = useTrackedState(true);
   const [hwPpm,         setHwPpm]         = useTrackedState(0);
   const [hwSampleRate,  setHwSampleRate]  = useTrackedState(2_400_000);
@@ -1599,7 +1601,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [hwDcHz,         setHwDcHz]         = useTrackedState(0);   // ★ V12 beta25: the DC spike (0 = none) — see dcSpikeShown
   const [hwLockedCentre, setHwLockedCentre] = useTrackedState(0);
   /** ★ Storms about (server-decided): flashes per minute and seconds since the last. */
-  const [storms, setStorms] = useTrackedState<{ rate: number; ago: number } | null>(null);
+  // ★★★ 12-17 POTATO: a holder, not state — only the badge watches it (utils/liveValue); a change no longer renders this screen
+  const storms = useMemo(() => makeLive<{ rate: number; ago: number } | null>(null, sameStorms), []);
   /** ★ RAW IQ OUT: the owner's policy from /vibeserver.json (null = not offered) and the server's
    *  answer to our last request. The audio sheet draws the row only when `onIqOut` is passed. */
   const [rawIqMode, setRawIqMode] = useTrackedState<'off' | 'local' | 'public' | null>(null);
@@ -1623,7 +1626,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** ★ VibeAGC is running on the radio right now (hwinfo `agc`). NOT the digital-AGC switch. */
   const [hwVibeAgc,     setHwVibeAgc]     = useTrackedState(false);
   /** ★ The gain the radio is at right now, tenths of dB; -1 = not reported. */
-  const [hwGainLive,    setHwGainLive]    = useTrackedState(-1);
+  const [hwGainLive,    setHwGainLive, hwGainLiveGate] = useGatedState(-1);   // ★ 12-17 renders only while shown (gatedState)
   /** ★ Direct sampling live on the hardware now (0 off / 2 on) — under AUTO it moves by itself. */
   const [hwDsLive,      setHwDsLive]      = useTrackedState(0);
   /** ★ The server stated its direct-sampling setting at all — AUTO is offered only then. */
@@ -3128,10 +3131,10 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** ★★★ b101 the RTL DAB AGC's last readout and when it came (the SIGNAL pane's AGC row; only where the server runs it). */
   const [dabAgc, setDabAgc] = useTrackedState<{ r: DabAgcReadout; at: number } | null>(null);
   /** ★★ b101 the RX888's AGC STATUS line (the web's SDR HARDWARE row — utils/rx888Status.ts), RX888 only. */
-  const [rx888Line, setRx888Line] = useTrackedState<{ text: string; amber: boolean } | null>(null);
+  const [rx888Line, setRx888Line, rx888LineGate] = useGatedState<{ text: string; amber: boolean } | null>(null);   // ★ 12-17 the panel's
   const rx888Mark = useRef<Rx888ClipMark>(null);
   /** ★★ 12-14 the RX888 loop's gain while VibeAGC runs (VGA − ATT, tenths of dB — the web's rx888LiveGain); -1 = none. */
-  const [rx888AgcTenth, setRx888AgcTenth] = useTrackedState(-1);
+  const [rx888AgcTenth, setRx888AgcTenth, rx888AgcGate] = useGatedState(-1);   // ★ 12-17 the panel's
   const rx888LineFrom = useCallback((rx: unknown) => {
     if (!rx || typeof rx !== 'object') { setRx888Line(null); setRx888AgcTenth(-1); return; }
     { const r = rx as { agc?: unknown; att?: unknown; vga?: unknown };
@@ -9309,7 +9312,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       onLightning: (rate, ago) => {
         if (destroyed.current) return;
         const next = rate > 0 ? { rate, ago } : null;
-        setStorms((cur) => (sameStorms(cur, next) ? cur : next));
+        storms.set(next);   // (sameStorms is the holder's own compare)
       },
       // ★★ V12 VFO A/B — the offer (hwinfo) and the state (VibeServerWsClient's slots). See onWatchInfo.
       onWatchOffered: (n: number) => {
@@ -17385,7 +17388,7 @@ export default function SDRScreen({ route, navigation }: Props) {
                      status: () => ({ frequency: status.frequency, mode: String(status.mode), bwLo: status.bandwidthLow, bwHi: status.bandwidthHigh }),
                      sqlNorm: () => sqlNormRef.current, onSquelch: (v) => { onSquelchDrag(v); onSquelchDragEnd(); },
                      nrMode: () => nrMode, onNrMode, nb: () => nb, onNb,
-                     onFilter: onFilterBoth, gains: () => hwGains, gain: () => hwGain, onGain: onHwGain,
+                     onFilter: onFilterBoth, gains: () => hwGains, gain: hwGainGet, onGain: onHwGain,
                      recording: () => isRecording, onRecord: toggleRecording,
                      bookmarks: () => visibleBookmarks,
                      tuneTo: (hz, mode, bw) => onSearchTuneRef.current?.(hz, mode ?? null, false, false, bw ?? null),
@@ -17914,6 +17917,11 @@ export default function SDRScreen({ route, navigation }: Props) {
   // ★ a LIVE map mode over this radio (not the history viewer, not a box's map over a running decoder)
   const mapLive = trackMapUp && !asViewer && (shownMap === 'airsea' ? airSeaMode !== '' : shownMap === 'ais' || shownMap === 'sondes' || shownMap === 'vormap');
   // ★ the map closed: the drawer's history, STATS and the ident stamps go with it
+  /* ★★★ 12-17 POTATO: the live gain / RX888 readouts re-render the screen only while something here SHOWS them — the
+   *  hardware panel, the map cards, the DAB window (utils/gatedState). Shut, they still keep the newest value. */
+  const liveHwShown = hwOpen || trackMapUp || dabBoxOpen;
+  useEffect(() => { hwGainLiveGate(liveHwShown); hwGainGate(liveHwShown); rx888LineGate(hwOpen); rx888AgcGate(hwOpen); },
+    [liveHwShown, hwOpen, hwGainLiveGate, hwGainGate, rx888LineGate, rx888AgcGate]);
   useEffect(() => { if (!trackMapUp) { mapWfStore.current = mwfStoreNew(); mapWfSeen.current = new Map(); mapStats.current = new Map(); mapStatsOpened.current = 0; setMapWfShown(false); } }, [trackMapUp]);
   /* ★★★ MAP-TEMPLATE rule 4, the app's half (mapChrome mapSpecWanted): the non-live viewer keeps the spectrum flowing (the
    *  waterfall's history keeps ingesting, as today); a LIVE map stops this listener's spectrum ({"type":"spec","on":0}) unless
@@ -18641,6 +18649,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         bgImageUrl={bgImageUrl}
         bgOpacity={bgOpacity / 10}
         stationId={stationId}
+        storms={storms}   /* ★★★ 12-17 ⚡ STORMS under the name, as the web (components/StormBadge) */
         onStationIdHeight={setStationIdH}
         // ★ Same edge as the session clock and the listener count below it — see rightInset.
         stationIdRight={stationIdRightClear}

@@ -138,6 +138,7 @@ function StatusText({ style, keepColor = false, children, ...rest }:
   );
 }
 
+
 /** The gain arrow, DRAWN (Doto has no arrow glyph) — Deck.mockup's 7 × 8 stroke. */
 function GainArrow({ dir, color, size }: { dir: 'up' | 'down'; color: string; size: number }) {
   const k = size / 12;
@@ -225,6 +226,7 @@ import { isRotation, notifyRevealed, rotSlide } from '../services/rotateReveal';
 import { IS_TV } from '../utils/tv';
 import { serverZoneAt } from '../utils/serverZone';   // ★ the receiver's clock from the phone's own tz rules (2026-11-12)
 import { minuteKey } from '../services/renderChurn';
+import { type LiveValue } from '../utils/liveValue';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -688,7 +690,8 @@ export interface ControlsBarProps {
   /** ★ STORMS — sferics about, decided by the SERVER on the wide FFT (rate per minute, seconds
    *  since the last flash). Answers "what are those lines across the waterfall?" before it is
    *  asked; the number rides in the accessibility label, as the web's tooltip. */
-  storms?: { rate: number; ago: number } | null;
+  /** ★★★ 12-17 a HOLDER (utils/liveValue) — only StormBadge watches it, so a change never re-renders the bar or the screen. */
+  storms?: LiveValue<{ rate: number; ago: number } | null> | null;
   /** ★ In DAB the pill says DAB — the server's demodulator is idle and its name is a lie there. */
   dabOn?: boolean;
   /** ★★★ The DAB reception verdict (utils/dabQuality.ts) — drawn in the signal bar's place while `dabOn`.
@@ -2510,14 +2513,7 @@ function PortraitBar({ freqStr, unit, chanTag, chanMain, modeLabel, snrText, con
         {sharedDial.tuning}
       </StatusText>
     )}
-    {!!storms && (
-      <StatusText style={{ color: ct.srvClock, fontFamily: t.font, fontSize: CLOCK_FONT, opacity: 0.9, letterSpacing: 1 }}
-            numberOfLines={1}
-            accessibilityLabel={`Lightning nearby — the broadband lines across the spectrum are sferics, not a fault (about ${Math.round(storms.rate)} a minute`
-              + (storms.ago >= 0 && storms.ago < 90 ? `, last ${Math.round(storms.ago)} seconds ago)` : ')')}>
-        ⚡ STORMS
-      </StatusText>
-    )}
+    {/* ★★★ 12-17 ⚡ STORMS moved under the receiver's name on the waterfall (components/StormBadge) — no room left here */}
   </>);
   /* ★★★ THE NARROW-ROW RULE (b101 12-02, "trim the fat"): row 4 never drops, it shrinks — and on the narrowest phones
    *  (a 320 pt SE on Nixie / Hyperlegible: 303 / 294 pt of content in 288) the first thing to give is the NR badge's
