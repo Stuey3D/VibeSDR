@@ -37,6 +37,7 @@ import { BASE_ICONS, useBasemapStyle } from './basemap';
 import { AutoFit } from './autoFit';
 import PopCardView, { type CardArea } from './PopCardView';
 import type { NativeTrackHandle } from './NativeTrackMap';
+import { GLOW_FADE, useGlowBreath } from './SnapMarks';
 
 export type NativeHfdlHandle = NativeTrackHandle;
 export interface NativeHfdlProps {
@@ -181,16 +182,11 @@ const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function Nat
     if (g) f.push({ type: 'Feature', properties: { c: `rgb(${GS_TONES[gsToneIx(g.sig)].rgb})`, gs: 1 }, geometry: { type: 'Point', coordinates: [g.lon, g.lat] } });
     return { type: 'FeatureCollection', features: f } as GeoJSON.FeatureCollection;
   }, [latest?.key, latest?.gsid, ac, gs]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const [breath, setBreath] = useState(0);
-  // ★★ 12-15 the glow's 10 Hz breath stops while the app is in the background (MapLibre draws nothing there)
+  // ★★ 12-15 the glow's breath stops while the app is in the background (MapLibre draws nothing there)
+  // ★★★ 12-17 the breath is MapLibre's own fade, flipped every 0.6 s (SnapMarks useGlowBreath) — no longer a 10 Hz JS clock
   const [awayV, setAwayV] = useState(0);
   const away = useMapAway(() => setAwayV((x) => x + 1));
-  useEffect(() => {
-    if (!p.tier.animate || !glowFc.features.length || away.current) { setBreath(0); return; }
-    const t0 = Date.now();
-    const iv = setInterval(() => setBreath(0.5 - 0.5 * Math.cos(((Date.now() - t0) / 1200) * 2 * Math.PI)), 100);
-    return () => clearInterval(iv);
-  }, [p.tier.animate, glowFc.features.length > 0, awayV]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const breath = useGlowBreath(p.tier.animate && glowFc.features.length > 0 && !away.current, undefined, 0);   // awayV re-renders on leave/return
   const [rings, setRings] = useState<{ fc: GeoJSON.FeatureCollection; ph: number } | null>(null);
   const ringIv = useRef<ReturnType<typeof setInterval> | null>(null);
   const startRings = (acKey: string, gsid: string | null) => {
@@ -367,7 +363,7 @@ const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function Nat
           <Lyr id="vs-night" type="fill" beforeId={firstSymbol} paint={{ 'fill-color': '#000', 'fill-opacity': 0.28, 'fill-antialias': false }} />
         </Src>
         <Src id="hf-glow" data={p.tier.animate ? glowFc : EMPTY_FC}>
-          <Lyr id="hf-glow" type="circle" paint={{ 'circle-radius': ['case', ['has', 'gs'], 30, 26] as any, 'circle-color': ['get', 'c'], 'circle-blur': 0.8, 'circle-opacity': 0.35 + 0.5 * breath, 'circle-translate': [0, 0] }} />
+          <Lyr id="hf-glow" type="circle" paint={{ 'circle-radius': ['case', ['has', 'gs'], 30, 26] as any, 'circle-color': ['get', 'c'], 'circle-blur': 0.8, 'circle-opacity': 0.35 + 0.5 * breath, 'circle-opacity-transition': GLOW_FADE, 'circle-translate': [0, 0] }} />
         </Src>
         {/* ★★ 12-16 the TARGET RING, on every tier (SnapMarks' — "very difficult to see what the zoom is trying to highlight") */}
         <Src id="hf-target" data={glowFc}>

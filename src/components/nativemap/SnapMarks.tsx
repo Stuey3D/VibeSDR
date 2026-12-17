@@ -3,7 +3,7 @@
  * UberSDR HFDL map's 1.2 s breath) with its ground station's, the RINGS on arrival (×3, 1.4 s — adsblayer's RING_MS × RING_REPEATS,
  * the same rings the HFDL map draws), and the latest PILL at the foot. src/mapkit/mapSnap.ts decides; this draws.
  *
- * ★★ OWN COMPONENTS, OWN CLOCKS: the breath (10 Hz) and the rings (15 Hz) re-render only these little sources — never the
+ * ★★ OWN COMPONENTS, OWN CLOCKS: the breath (a MapLibre fade flipped every 0.6 s) and the rings (15 Hz) re-render only these little sources — never the
  *    track map with its sources (which would hand MapLibre nothing new, but still re-render the whole tree each tick). The
  *    breath and the rings hold still while SNAP's camera flies (`flying()`): nothing changes on the map during a flight.
  */
@@ -23,17 +23,30 @@ function pointsOf(c: SnapCand | null, a: number): GeoJSON.FeatureCollection {
   return { type: 'FeatureCollection', features: f };
 }
 
+/** ★★★ 12-17 THE BREATH IS MAPLIBRE'S FADE, NOT A JS CLOCK. It was a 10 Hz setInterval → a new circle-opacity every 100 ms
+ *  through MapLibre RN (a React render + a style sent across the bridge each tick) — the prime suspect for the Mac app's
+ *  Air & Sea heap growth (~100 MB/min with SNAP on, 688's Hermes OOM). Now the opacity flips between its two ends every
+ *  600 ms and MapLibre's own paint transition draws the fade natively: the same 1.2 s pulse, ~1.7 updates/s instead of 10.
+ *  `hold` (SNAP's camera flight) freezes it where it is, as before. Off → 0.5, the old resting glow. */
+const GLOW_HALF_MS = 600;
+export const GLOW_FADE = { duration: GLOW_HALF_MS, delay: 0 };
+export function useGlowBreath(on: boolean, hold?: () => boolean, rest = 0.5): number {
+  const [b, setB] = useState(rest);
+  const holdRef = useRef(hold); holdRef.current = hold;
+  useEffect(() => {
+    if (!on) { setB(rest); return; }
+    let up = true;
+    setB(1);
+    const iv = setInterval(() => { if (holdRef.current?.()) return; up = !up; setB(up ? 1 : 0); }, GLOW_HALF_MS);
+    return () => clearInterval(iv);
+  }, [on, rest]);
+  return b;
+}
+
 /** Inside the map: the glow under the latest (and its station), the rings over them. `ring` changes = ring once more. */
 export function SnapGlow(p: { latest: SnapCand | null; ring: { seq: number; c: SnapCand } | null; animate: boolean; flying: () => boolean }) {
   const glowFc = useMemo(() => pointsOf(p.latest, 1), [p.latest?.key, p.latest?.lat, p.latest?.lon, p.latest?.gs?.lat, p.latest?.gs?.lon, p.latest?.rgb]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const [breath, setBreath] = useState(0.5);
-  const fly = useRef(p.flying); fly.current = p.flying;
-  useEffect(() => {
-    if (!p.animate || !glowFc.features.length) { setBreath(0.5); return; }
-    const t0 = Date.now();
-    const iv = setInterval(() => { if (!fly.current()) setBreath(0.5 - 0.5 * Math.cos(((Date.now() - t0) / 1200) * 2 * Math.PI)); }, 100);
-    return () => clearInterval(iv);
-  }, [p.animate, glowFc]);
+  const breath = useGlowBreath(p.animate && glowFc.features.length > 0, p.flying);
   const [ph, setPh] = useState<number | null>(null);
   const ringFc = useMemo(() => pointsOf(p.ring?.c ?? null, 0.85), [p.ring]);
   useEffect(() => {
@@ -56,7 +69,8 @@ export function SnapGlow(p: { latest: SnapCand | null; ring: { seq: number; c: S
            aircraft alike) that holds still, drawn on every tier. The same marks as the web (mapSnapWeb .snapGlow / .snapRing). */}
       <Src id="nm-snap-glow" data={p.animate ? glowFc : EMPTY}>
         <Lyr id="nm-snap-glow" type="circle" paint={{ 'circle-radius': ['case', ['has', 'gs'], 30, 26] as any, 'circle-color': ['get', 'c'], 'circle-blur': 0.8,   // eslint-disable-line @typescript-eslint/no-explicit-any
-                                                         'circle-opacity': 0.35 + 0.5 * breath }} />
+                                                         'circle-opacity': 0.35 + 0.5 * breath,
+                                                         'circle-opacity-transition': GLOW_FADE }} />
       </Src>
       <Src id="nm-snap-target" data={glowFc}>
         <Lyr id="nm-snap-target-edge" type="circle" paint={{ 'circle-radius': ['case', ['has', 'gs'], 25, 22] as any, 'circle-color': 'rgba(0,0,0,0)',   // eslint-disable-line @typescript-eslint/no-explicit-any
