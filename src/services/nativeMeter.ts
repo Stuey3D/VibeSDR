@@ -10,6 +10,7 @@
  *   scripts/parity_trackers_dump.ts). Android keeps the JS path until its GPU renderer lands.
  */
 import { Platform } from 'react-native';
+import { installSpectrumEngine } from './nativeSpecSocket';
 
 export type MeterCfg = Partial<{
   isLocal: boolean; isKiwi: boolean; isOwrx: boolean; icom: boolean; signalMode: 'snr' | 'smeter' | 'dbfs';
@@ -37,6 +38,9 @@ const g = globalThis as unknown as {
 
 /** The native meter is compiled in and installed (iOS; the engine's JSI install ran). */
 export function nativeMeterAvailable(): boolean {
+  // ★ the engine's JSI is installed lazily (first waterfall / socket) — install it now, or a switch read at module load
+  //   would see nothing for the whole run (blocking-synchronous install method, a no-op once done)
+  if (Platform.OS === 'ios' && typeof g.__vibeMeterConfig !== 'function') installSpectrumEngine();
   return Platform.OS === 'ios' && typeof g.__vibeMeterConfig === 'function' && typeof g.__vibeMeterRead === 'function';
 }
 

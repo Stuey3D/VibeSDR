@@ -19426,7 +19426,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         <PanelBoundary name="Controls" autoRetry noticeTop={0}>
         {/* ★ The recording timer ticks in RecElapsed (re-renders the bar, not this screen). */}
         <RecElapsed startedAt={recStartedAt} render={(recSeconds) => (
-        <ControlsBar
+        <ControlsBar gpuMeters={NATIVE_METERS}
           /* ★★★ REACH (iPhone Duo, folded front screen in portrait): the SHRINK / EXPAND key between the drums. */
           reachToggle={frontScreen ? reachToggle : undefined}
           /* ★ Half-open: the deck's place and size are in the key too, so the waterfall's hole follows it (a hole left
