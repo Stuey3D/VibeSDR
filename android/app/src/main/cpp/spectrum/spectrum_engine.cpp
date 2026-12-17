@@ -634,15 +634,21 @@ void SpectrumEngine::gpuPublishRing() {
 bool SpectrumEngine::pollGpu(GpuUpdate& out) {
     std::lock_guard<std::mutex> lk(mx_);
     out.clearDelta();
+    // ★★★ 12-17 THE LIVE FIELDS ARE WRITTEN AFTER THE SWAP. They were set first and the swap below then replaced them
+    //     with gpuOut_'s — the copy from the swap before — so on every update the renderer read a stale interaction
+    //     time, quant and row rate (hitch trace 12-17: the GPU view's 120 Hz switch never once saw a pan, "moved=0").
+    const bool fresh = gpuVer_ != gpuSeen_;
+    if (fresh) {
+        gpuSeen_ = gpuVer_;
+        std::swap(out, gpuOut_);      // the renderer gets the pending update; its emptied buffers come back for reuse
+        gpuOut_.clearDelta();
+    }
     out.quant = outQuant_; out.avgFrameMs = outAvgMs_; out.rowRate = outRowRate_;
     out.interactAt = lastInteractAt_; out.smoothTune = cfg_.smoothTune;
-    if (gpuVer_ == gpuSeen_) return false;
-    gpuSeen_ = gpuVer_;
-    std::swap(out, gpuOut_);          // the renderer gets the pending update; its emptied buffers come back for reuse
-    gpuOut_.clearDelta();
-    gpuOut_.quant = out.quant; gpuOut_.avgFrameMs = out.avgFrameMs; gpuOut_.rowRate = out.rowRate;
-    gpuOut_.interactAt = out.interactAt; gpuOut_.smoothTune = out.smoothTune;
-    return true;
+    //     (★ worse: the lines here then copied those stale values BACK into gpuOut_, so it never held a fresh one — every
+    //     update tick read the defaults, interactAt 0, quant 1, rowRate 0, while the ticks between read the real ones:
+    //     the pacer's continuous/whole-row and clocked modes flipped back and forth through every pan and zoom.)
+    return fresh;
 }
 
 // ★★★ GROW THE RING (wf_ring_grow.h; the JS path's twin is WaterfallView's growth effect + utils/wfRingGrow.ts): every row

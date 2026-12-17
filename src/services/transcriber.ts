@@ -157,7 +157,17 @@ export function pickLocale(caps: TranscribeCaps | null, code: string): string | 
  *  ★★ A ROW IS A LANGUAGE, NOT A VARIANT: `id` is the code ('fr') and that is what is chosen and stored. The variant
  *     (`locale`) is worked out when it is used — keying rows on the variant id lost the tick whenever the variant
  *     pickLocale preferred changed (after a download), which read as "the language will not select". */
-export function transcribeLanguageList(caps: TranscribeCaps | null): { code: string; id: string; locale: string; name: string; installed: boolean }[] {
+type LangRow = { code: string; id: string; locale: string; name: string; installed: boolean };
+/** ★ 12-17 made once per caps object (a JS profile of the Mac app at rest: 16 % of its JS was this, rebuilt on every
+ *  SDRScreen render — regex splits over every locale the device has). The same caps → the same array. */
+const langListMemo = new WeakMap<object, LangRow[]>();
+export function transcribeLanguageList(caps: TranscribeCaps | null): LangRow[] {
+  if (!caps) return buildLanguageList(null);
+  let l = langListMemo.get(caps);
+  if (!l) { l = buildLanguageList(caps); langListMemo.set(caps, l); }
+  return l;
+}
+function buildLanguageList(caps: TranscribeCaps | null): LangRow[] {
   const bases = new Map<string, string>();   // base code → native name (region stripped)
   for (const l of caps?.languages ?? []) {
     const base = baseOf(l.id);

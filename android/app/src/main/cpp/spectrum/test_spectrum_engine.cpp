@@ -875,7 +875,7 @@ int main() {
         EngineConfig c; c.width = 400; c.wfTop = 120; c.specH = 78; c.targetRows = clocked ? 20 : 0; c.peakHold = true;
         e->setConfig(c);
         std::vector<uint8_t> tex; int rows = 0, mr = 0, bad = 0, polls = 0, fulls = 0, specs = 0, peaks = 0;
-        size_t restRows = 0, restPolls = 0; double head = 0;
+        size_t restRows = 0, restPolls = 0; double head = 0; int staleLive = 0;
         GpuUpdate g;
         for (int f = 0; f < 3000; f++) {
             double bw = f < 900 ? 2.048e6 : f < 1400 ? 1.024e6 : f < 1405 ? 1.024e6 / (1 + (f - 1400) * 0.3) : 0.5e6;
@@ -887,7 +887,10 @@ int main() {
             e->pushFrame(b.data(), 1024, cf, bw, cf);
             for (int k = 0; k < 50; k++) { gClock += 1; e->testStep(gClock); }
             if (f % 3 == 2) continue;                                     // the renderer misses some frames: rows pile up
-            if (!e->pollGpu(g)) continue;
+            const bool got = e->pollGpu(g);
+            // ★★★ 12-17 the live fields are the engine's NOW on every pick-up, an update or not (the swap carried stale ones)
+            if (f >= 300 && f < 400 && g.interactAt != gClock - 50) staleLive++;
+            if (!got) continue;
             polls++;
             if (g.specNew && !g.spec.empty()) specs++;
             if (g.peakNew && !g.peakXY.empty()) peaks++;
@@ -908,6 +911,7 @@ int main() {
         std::printf("  GPU rows (%s): %d pick-ups, %d whole images, %d mismatches; at rest %.2f rows a pick-up; head %g; %d traces %d peaks\n",
                     clocked ? "clocked 20" : "native", polls, fulls, bad, restPolls ? (double)restRows / restPolls : 0.0, head, specs, peaks);
         CHECK(bad == 0, "GPU rows: the texture differs from the image %d times", bad);
+        CHECK(staleLive == 0, "GPU rows: %d pick-ups handed the renderer a stale interaction time", staleLive);
         CHECK(fulls >= 3 && fulls < 60, "GPU rows: %d whole uploads (want a few: start, zooms, growth)", fulls);
         CHECK(restPolls > 0 && (double)restRows / restPolls < 2.6, "GPU rows: %.2f rows a pick-up at rest", restPolls ? (double)restRows / restPolls : 0.0);
         CHECK(specs > 100 && peaks > 100, "GPU rows: traces %d peaks %d", specs, peaks);
