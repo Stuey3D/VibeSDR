@@ -8,12 +8,15 @@
 //   previous one itself).
 #include "spectrum_engine.h"
 #include "spec_socket.h"
+#include "meter_core.h"
 #include "label_layout.h"
 #include <deque>
 #include <map>
 #include <mutex>
 #include <jsi/jsi.h>
 #include <react-native-skia/VibeExport.h>
+#include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -431,6 +434,108 @@ void vibeSpectrumInstall(jsi::Runtime& rt) {
             o.setProperty(r, "ms", ms);
             return o;
         }));
+    // ── ★★★ 12-17 THE NATIVE SIGNAL METER (meter_core.h) — JS pushes settings when the USER changes something, never per frame ──
+    // __vibeSpecSockForwardSig(id, forward) — whether `sig` text is still queued for JS (true until the JS meter is retired)
+    rt.global().setProperty(rt, "__vibeSpecSockForwardSig", jsi::Function::createFromHostFunction(
+        rt, jsi::PropNameID::forAscii(rt, "__vibeSpecSockForwardSig"), 2,
+        [](jsi::Runtime&, const jsi::Value&, const jsi::Value* a, size_t c) -> jsi::Value {
+            if (c < 2 || !a[0].isNumber()) return jsi::Value::undefined();
+            if (auto sink = sinkFor((int)a[0].asNumber())) sink->setForwardSig(a[1].isBool() && a[1].getBool());
+            return jsi::Value::undefined();
+        }));
+    // __vibeMeterConfig({…}) — any subset of MeterConfig's keys (flat; absent = unchanged): isLocal isKiwi isOwrx icom,
+    //   signalMode ('snr'|'smeter'|'dbfs'), visualGain, hwSquelch kiwiSq owrxSq snrSq, sqlDragging sqlAuto sqlBAuto
+    //   autoMargin, abOn abActiveB squelchB abOtherValid abOtherFreq abOtherMode abOtherLo abOtherHi, appActive,
+    //   hwNrLevel hwNrAuto serverNrOn hwClientNr nrRouteClient, noBar, chanFreq chanMode chanLo chanHi, sinkId;
+    //   reset: true = a new connection (every smoothing state back to its mount value, the feeds cleared).
+    rt.global().setProperty(rt, "__vibeMeterConfig", jsi::Function::createFromHostFunction(
+        rt, jsi::PropNameID::forAscii(rt, "__vibeMeterConfig"), 1,
+        [](jsi::Runtime& r, const jsi::Value&, const jsi::Value* a, size_t c) -> jsi::Value {
+            if (c < 1 || !a[0].isObject()) return jsi::Value::undefined();
+            const jsi::Object o = a[0].getObject(r);
+            vibespec::MeterHub& h = vibespec::meterHub();
+            std::lock_guard<std::mutex> lk(h.mx);
+            if (flag(r, o, "reset", false)) h.core.reset();
+            vibespec::MeterConfig k = h.core.cfg;
+            auto b = [&](const char* n, bool& v) { v = flag(r, o, n, v); };
+            auto d = [&](const char* n, double& v) { v = num(r, o, n, v); };
+            auto s = [&](const char* n, char* dst, size_t cap) {
+                const jsi::Value v = o.getProperty(r, n);
+                if (v.isString()) std::snprintf(dst, cap, "%s", v.getString(r).utf8(r).c_str());
+            };
+            b("isLocal", k.isLocal); b("isKiwi", k.isKiwi); b("isOwrx", k.isOwrx); b("icom", k.icom);
+            { const jsi::Value m = o.getProperty(r, "signalMode");
+              if (m.isString()) { const std::string ms = m.getString(r).utf8(r);
+                k.signalMode = ms == "smeter" ? vibespec::kModeSmeter : ms == "dbfs" ? vibespec::kModeDbfs : vibespec::kModeSnr; } }
+            d("visualGain", k.visualGain); d("hwSquelch", k.hwSquelch); d("kiwiSq", k.kiwiSq); d("owrxSq", k.owrxSq); d("snrSq", k.snrSq);
+            b("sqlDragging", k.sqlDragging); b("sqlAuto", k.sqlAuto); b("sqlBAuto", k.sqlBAuto); d("autoMargin", k.autoMargin);
+            b("abOn", k.abOn); b("abActiveB", k.abActiveB); d("squelchB", k.squelchB); b("abOtherValid", k.abOtherValid);
+            d("abOtherFreq", k.abOther.frequency); d("abOtherLo", k.abOther.lo); d("abOtherHi", k.abOther.hi);
+            s("abOtherMode", k.abOther.mode, sizeof k.abOther.mode);
+            b("appActive", k.appActive); d("hwNrLevel", k.hwNrLevel); b("hwNrAuto", k.hwNrAuto); b("serverNrOn", k.serverNrOn);
+            b("hwClientNr", k.hwClientNr); b("nrRouteClient", k.nrRouteClient); b("noBar", k.noBar);
+            d("chanFreq", k.chan.frequency); d("chanLo", k.chan.lo); d("chanHi", k.chan.hi); s("chanMode", k.chan.mode, sizeof k.chan.mode);
+            { double sid = k.sinkId; d("sinkId", sid); k.sinkId = (int)sid; }
+            h.core.setConfig(k);
+            return jsi::Value::undefined();
+        }));
+    // __vibeMeterExternal(kind, a, b) — a level that arrives in JS (Kiwi / OWRX S-meter 'smeter', an Icom 'icom', the
+    //   `watch` meter 'meterDb' / B's 'vfoBLvl', the phone's NR 'clientNr', 'link' / 'rate' / 'busEmit', 'uber', 'reset').
+    //   meter_core.cpp MeterHub::external lists them.
+    rt.global().setProperty(rt, "__vibeMeterExternal", jsi::Function::createFromHostFunction(
+        rt, jsi::PropNameID::forAscii(rt, "__vibeMeterExternal"), 3,
+        [](jsi::Runtime& r, const jsi::Value&, const jsi::Value* a, size_t c) -> jsi::Value {
+            if (c < 1 || !a[0].isString()) return jsi::Value::undefined();
+            const double x = c >= 2 && a[1].isNumber() ? a[1].asNumber() : NAN;
+            const double y = c >= 3 && a[2].isNumber() ? a[2].asNumber() : NAN;
+            vibespec::meterHub().external(a[0].getString(r).utf8(r), x, y, vibespec::meterNowMs());
+            return jsi::Value::undefined();
+        }));
+    // __vibeMeterStep(bins: Float32Array | null, centerHz, bwHz, binCount, trueCenterHz?, trueBwHz?) — ONE frame for a
+    //   backend whose spectrum arrives in JS (Kiwi, OpenWebRX): onSpectrum's (newBins, s), bins in display order, read in
+    //   place (no copy, no allocation). Returns whether the meter emitted.
+    rt.global().setProperty(rt, "__vibeMeterStep", jsi::Function::createFromHostFunction(
+        rt, jsi::PropNameID::forAscii(rt, "__vibeMeterStep"), 6,
+        [](jsi::Runtime& r, const jsi::Value&, const jsi::Value* a, size_t c) -> jsi::Value {
+            vibespec::MeterFrameIn f;
+            if (c >= 1 && a[0].isObject()) {
+                const jsi::Object arr = a[0].getObject(r);
+                const jsi::Value bufV = arr.getProperty(r, "buffer");
+                if (bufV.isObject() && bufV.getObject(r).isArrayBuffer(r)) {
+                    jsi::ArrayBuffer buf = bufV.getObject(r).getArrayBuffer(r);
+                    const size_t off = (size_t)arr.getProperty(r, "byteOffset").asNumber();
+                    const size_t len = (size_t)arr.getProperty(r, "length").asNumber();
+                    if (off + len * sizeof(float) <= buf.size(r)) {
+                        f.bins = reinterpret_cast<const float*>(buf.data(r) + off);
+                        f.n = (int)len;
+                    }
+                }
+            }
+            auto n = [&](size_t i, double dflt) { return c > i && a[i].isNumber() ? a[i].asNumber() : dflt; };
+            f.centerHz = n(1, 0); f.bwHz = n(2, 0); f.binCount = (int)n(3, f.n);
+            f.trueCenterHz = n(4, NAN); f.trueBwHz = n(5, NAN);
+            f.nowMs = vibespec::meterNowMs();
+            vibespec::MeterHub& h = vibespec::meterHub();
+            h.stepFrame(-2, f);
+            std::lock_guard<std::mutex> lk(h.mx);
+            return jsi::Value(h.core.last().emitted);
+        }));
+    // __vibeMeterRead() → { barMap, cal, vg, floorEma, sqlN, sqlAutoOk, sqlVal, level } — what a DRAG reads back (the JS's
+    //   meterMapRef / meterCalRef / floorEmaRef / sqlNormRef): on a user action only, never per frame.
+    rt.global().setProperty(rt, "__vibeMeterRead", jsi::Function::createFromHostFunction(
+        rt, jsi::PropNameID::forAscii(rt, "__vibeMeterRead"), 0,
+        [](jsi::Runtime& r, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
+            vibespec::MeterHub& h = vibespec::meterHub();
+            std::lock_guard<std::mutex> lk(h.mx);
+            const vibespec::MeterOut& m = h.core.last();
+            static const char* kMaps[] = {"level", "snr", "snrpk", "dbf"};
+            jsi::Object o(r);
+            o.setProperty(r, "barMap", jsi::String::createFromAscii(r, kMaps[m.mapNow & 3]));
+            o.setProperty(r, "cal", m.cal); o.setProperty(r, "vg", m.vg); o.setProperty(r, "floorEma", m.floorEma);
+            o.setProperty(r, "sqlN", m.sqlN); o.setProperty(r, "sqlAutoOk", m.sqlAutoOk);
+            o.setProperty(r, "sqlVal", m.sqlVal); o.setProperty(r, "level", m.level);
+            return o;
+        }));
 #ifdef VIBE_JS_PROFILE
     /* __vibeJsProfile("start") / __vibeJsProfile("dump", path): Hermes's sampling profiler (100 Hz). */
     rt.global().setProperty(rt, "__vibeJsProfile", jsi::Function::createFromHostFunction(
@@ -480,7 +585,7 @@ void vibeSpectrumInstall(jsi::Runtime& rt) {
 extern "C" JNIEXPORT void JNICALL
 Java_com_vibesdr_app_VibeSpectrum_nativeSinkCreate(JNIEnv*, jclass, jint id, jboolean vibeServer) {
     std::lock_guard<std::mutex> lk(gSinkMx);
-    gSinks[id] = std::make_shared<vibespec::SpecSocketSink>(vibeServer == JNI_TRUE);
+    gSinks[id] = std::make_shared<vibespec::SpecSocketSink>(vibeServer == JNI_TRUE, (int)id);
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_vibesdr_app_VibeSpectrum_nativeSinkDestroy(JNIEnv*, jclass, jint id) {
@@ -510,6 +615,11 @@ Java_com_vibesdr_app_VibeSpectrum_nativeSinkBinary(JNIEnv* env, jclass, jint id,
     return notify ? JNI_TRUE : JNI_FALSE;
 }
 
+// ★★★ 12-17 UberSDR's radiod signal straight from the audio service (VibeStreamService) to the meter — no JS.
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeSpectrum_nativeMeterUberSignal(JNIEnv*, jclass, jdouble snr, jdouble dbfs) {
+    vibeMeterUberSignal(snr, dbfs);
+}
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_vibesdr_app_VibeSpectrum_nativeInstall(JNIEnv*, jclass, jlong runtimePtr) {
     auto* rt = reinterpret_cast<jsi::Runtime*>(runtimePtr);
@@ -525,7 +635,7 @@ Java_com_vibesdr_app_VibeSpectrum_nativeInstall(JNIEnv*, jclass, jlong runtimePt
 //     UTF-8 bytes (NSString's UTF8String), as Kotlin's toByteArray gives Android. ──
 extern "C" void vibeSpecSinkCreate(int id, bool vibeServer) {
     std::lock_guard<std::mutex> lk(gSinkMx);
-    gSinks[id] = std::make_shared<vibespec::SpecSocketSink>(vibeServer);
+    gSinks[id] = std::make_shared<vibespec::SpecSocketSink>(vibeServer, id);
 }
 extern "C" void vibeSpecSinkDestroy(int id) {
     std::lock_guard<std::mutex> lk(gSinkMx);

@@ -172,7 +172,7 @@ public:
     MeterFeeds feeds;
 
     void setConfig(const MeterConfig& c);
-    /** A new connection / screen: every smoothing state back to the screen's mount values. */
+    /** A new connection / screen: every feed and smoothing state back to the screen's mount values (settings + hook kept). */
     void reset();
     void setAutoSqlHook(AutoSqlHook* h) { hook_ = h; }
 

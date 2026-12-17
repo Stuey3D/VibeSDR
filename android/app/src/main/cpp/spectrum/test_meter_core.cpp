@@ -189,6 +189,25 @@ int main(int argc, char** argv) {
         const char* d = "{\"type\":\"sig\",\"chan\":-80.0,\"floor\":-100.0}";
         if (!parseSigJson(d, std::strlen(d), m) || m.snrNum || m.calNum || m.adcOvl || m.chanBNum) { fails++; std::printf("FAIL sig: minimal\n"); }
     }
+    // the hub end to end: settings, a `sig` text, a frame → the board the GPU reads
+    {
+        MeterHub& h = meterHub();
+        MeterConfig k; k.isLocal = true; k.signalMode = kModeSmeter; k.sinkId = 7;
+        h.setConfig(k);
+        const double t0 = meterNowMs();
+        const char* sg = "{\"type\":\"sig\",\"chan\":-63.0,\"floor\":-100.0,\"snr\":30.0,\"adcOvl\":1}";
+        h.onSigText(7, sg, std::strlen(sg), t0);
+        std::vector<float> fb(64, -110.f);
+        MeterFrameIn f; f.bins = fb.data(); f.n = 64; f.binCount = 64; f.centerHz = 7e6; f.bwHz = 48000; f.nowMs = t0 + 10;
+        h.stepFrame(3, f);   // another socket: ignored
+        MeterState st;
+        if (meterBoard().read(st) && st.on) { fails++; std::printf("FAIL hub: a frame from another sink stepped the meter\n"); }
+        h.stepFrame(7, f);
+        h.external("rate", 42.5, 19, t0 + 20);
+        if (!meterBoard().read(st) || !st.on || std::strcmp(st.reading, "S9+10") != 0 || !st.adcOvl || st.kbps != 42.5f || st.fps != 19.f)
+            { fails++; std::printf("FAIL hub: board on %d reading '%s' adcOvl %d kbps %g\n", st.on, st.reading, st.adcOvl, st.kbps); }
+        else std::printf("  hub → board: reading %s, adcOvl, kbps %g fps %g, seq %u\n", st.reading, st.kbps, st.fps, st.seq);
+    }
     std::printf("meter parity: %ld scenarios, %ld frames (%ld emitted), %ld sig messages (%ld unparsed)\n", scenarios, frames, emitted, sigs, sigBad);
     for (auto& [k, d] : diffs) std::printf("  %-12s %7ld compared  max|diff| %.3g%s\n", k.c_str(), d.n, d.max, d.bad ? "  ← MISMATCH" : "");
     std::printf("  strings      %7ld compared  %ld differ\n", strN, strBad);

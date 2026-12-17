@@ -187,10 +187,11 @@ std::string nrBadgeText(bool serverNr, double level, bool adaptive, int live) {
 }
 }  // namespace
 
-void MeterCore::reset() {
+void MeterCore::reset() {   // the settings and the auto-squelch hook stay; every feed and smoothing state starts again
     const MeterConfig c = cfg;
+    AutoSqlHook* h = hook_;
     *this = MeterCore();
-    cfg = c;
+    cfg = c; hook_ = h;
 }
 
 void MeterCore::setConfig(const MeterConfig& c) {
