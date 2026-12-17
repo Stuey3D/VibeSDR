@@ -17,6 +17,10 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#if defined(__APPLE__)
+#include <pthread.h>
+#include <pthread/qos.h>
+#endif
 // ★ 12-17 TEST: Hermes's sampling profiler, which a release Hermes does not offer to JS (HermesInternal has no
 //   enableSamplingProfiler there) — reached through its root API. Apple only; used by the lsv_dev_jsprofile hook.
 #if defined(__APPLE__) && __has_include(<hermes/hermes.h>)
@@ -407,6 +411,23 @@ void vibeSpectrumInstall(jsi::Runtime& rt) {
                 return jsi::Value(true);
             }
             return jsi::Value(false);
+        }));
+#endif
+#if defined(__APPLE__)
+    /* ★ 12-17 S-CORE EXPERIMENT: __vibeQos("js" | "eng", "ui" | "in" | "ut" | "def") — the QoS class of the JS thread
+     * (this one: it is the thread JS runs on) or of the spectrum engine's thread. macOS sends USER_INTERACTIVE work to
+     * the fastest cores (an M5's S-cores); UTILITY prefers the others. Returns the JS thread's class now in force. */
+    rt.global().setProperty(rt, "__vibeQos", jsi::Function::createFromHostFunction(
+        rt, jsi::PropNameID::forAscii(rt, "__vibeQos"), 2,
+        [](jsi::Runtime& r, const jsi::Value&, const jsi::Value* a, size_t c) -> jsi::Value {
+            if (c >= 2 && a[0].isString() && a[1].isString()) {
+                const std::string w = a[0].asString(r).utf8(r), k = a[1].asString(r).utf8(r);
+                const qos_class_t q = k == "ui" ? QOS_CLASS_USER_INTERACTIVE : k == "in" ? QOS_CLASS_USER_INITIATED
+                                    : k == "ut" ? QOS_CLASS_UTILITY : QOS_CLASS_UNSPECIFIED;
+                if (w == "js") pthread_set_qos_class_self_np(q == QOS_CLASS_UNSPECIFIED ? QOS_CLASS_USER_INTERACTIVE : q, 0);
+                else if (w == "eng") vibespec::gEngineQosWant.store((int)q);
+            }
+            return jsi::Value((double)qos_class_self());
         }));
 #endif
     rt.global().setProperty(rt, "__vibeSpectrumCreate", jsi::Function::createFromHostFunction(

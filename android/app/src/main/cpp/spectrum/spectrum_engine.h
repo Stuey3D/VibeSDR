@@ -104,6 +104,10 @@ struct GpuUpdate {
                         specNew = peakNew = false; }
 };
 
+/** ★ 12-17 S-CORE EXPERIMENT (Apple): the QoS class the engine thread should run at, 0 = its own default
+ *  (USER_INTERACTIVE −5). Set from JS by __vibeQos("eng", …); each engine thread applies it at its next loop. */
+extern std::atomic<int> gEngineQosWant;
+
 class SpectrumEngine {
 public:
     using MakeImage = void* (*)(const uint8_t* px, int w, int h, size_t rowBytes);

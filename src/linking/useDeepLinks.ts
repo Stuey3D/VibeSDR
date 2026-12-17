@@ -180,6 +180,17 @@ export function useDeepLinks(ready: boolean) {
     // ★ 12-17 TEST HOOK (runJsProfile): profile the JS now, no navigation, no prompt.
     const jp = /^vibesdr:\/\/dev\/jsprofile(?:\?s=(\d+))?$/i.exec(url);
     if (jp) { runJsProfile(0, Number(jp[1]) || 20); return; }
+    // ★ 12-17 TEST HOOK (S-core experiment): vibesdr://dev/qos?js=ut&eng=ut — the QoS class of the JS thread and of the
+    //   spectrum engine's (ui / in / ut / def). spectrum_jsi.cpp __vibeQos; Apple only, a no-op elsewhere.
+    const qm = /^vibesdr:\/\/dev\/qos\?(.*)$/i.exec(url);
+    if (qm) {
+      const Q = (globalThis as unknown as { __vibeQos?: (w: string, k: string) => number }).__vibeQos;
+      for (const kv of qm[1].split('&')) {
+        const [k, v] = kv.split('=');
+        if ((k === 'js' || k === 'eng') && v) { try { Q?.(k, v); } catch { /* */ } }
+      }
+      return;
+    }
     const now = Date.now();
     if (url === lastUrl.current && now - lastAt.current < 2000) return; // dedup
     lastUrl.current = url;

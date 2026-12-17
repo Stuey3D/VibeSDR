@@ -19,6 +19,8 @@
 
 namespace vibespec {
 
+std::atomic<int> gEngineQosWant{0};
+
 namespace {
 inline double jround(double x) { return std::floor(x + 0.5); }          // Math.round
 inline int32_t toInt32(double x) { return std::isfinite(x) ? (int32_t)std::trunc(x) : 0; }   // `| 0` (in-range values)
@@ -177,7 +179,16 @@ void SpectrumEngine::loop() {
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, -5);
 #endif
     std::unique_lock<std::mutex> lk(mx_);
+#if defined(__APPLE__)
+    int qosHave = 0;
+#endif
     while (!stop_) {
+#if defined(__APPLE__)
+        if (const int w = gEngineQosWant.load(std::memory_order_relaxed); w != qosHave) {   // ★ 12-17 S-core experiment
+            qosHave = w;
+            pthread_set_qos_class_self_np(w ? (qos_class_t)w : QOS_CLASS_USER_INTERACTIVE, w ? 0 : -5);
+        }
+#endif
         const double t = now();
         double next = -1;
         if (jbDueAt_ >= 0) next = jbDueAt_;
