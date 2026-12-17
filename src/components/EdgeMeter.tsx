@@ -50,6 +50,7 @@ import { glowPaint, makeSprite, spriteBuild, useSharedSprite } from './glowSprit
 import { useBoxSize } from './VfdParts';
 import { useMotionEffects } from '../contexts/FaceplateContext';
 import { useFrameSleep } from '../hooks/useFrameSleep';
+import { GpuMeter } from './native/GpuMeters';
 import type { MeterBus, MeterValues } from './ControlsBar';
 
 const CARD  = '#e9e2cf';
@@ -65,7 +66,7 @@ const PEAK_HAND = '#2a64c0';   // ★ blue: not the signal's brown, not the sque
  *  ★★★ The scale is the READOUT's (constants/meters.ts METER_SCALES): S1 … +60 in S-meter mode, dB in
  *  dBFS / SNR mode, dBf on FM-DX — the labels the needle is calibrated to (meterPos). The red zone is
  *  the §4.5 "+30 to +60" band, at the same place on every scale. */
-const Card = React.memo(function Card({ w, h, unit, printH = h, printTop = 0 }: {
+export const Card = React.memo(function Card({ w, h, unit, printH = h, printTop = 0 }: {
   w: number; h: number; unit: MeterUnit; printH?: number; printTop?: number;
 }) {
   const scale = METER_SCALES[unit];
@@ -315,3 +316,29 @@ function EdgeMeter({ bus, unit, height, printH, printTop, onFault }: {
 
 // ★ Memo (the diet, G35): a re-render re-records this Skia canvas from scratch; it moves on the bus, not on props.
 export default React.memo(EdgeMeter);
+
+/**
+ * ★★★ 12-17 THE EDGEWISE METER ON THE GPU (native-everything; Stuart: "GPU accelerate things like the analogue needle
+ * meter too"). The card stays this file's react-native-svg Card — static, drawn once per size and unit; the moving layer
+ * (the needle and its spring, the blue peak needle, the red squelch hand, the glass, the 50 % lamp dim) is
+ * modules/vibe-spectrum/VibeGpuMeters.mm over it, stepped natively from the meter core with EdgeMeter's own ballistics
+ * (meter_ballistics.h, proven against this file's Reanimated spring). Same window: height H, corner 3, clipped.
+ */
+export const GpuEdgeMeter = React.memo(function GpuEdgeMeter({ unit, height, printH, printTop, capHz }: {
+  unit?: MeterUnit; height: number; printH?: number; printTop?: number;
+  /** The FRAME RATE cap (Hz, 0 = none). */
+  capHz?: number;
+}) {
+  const [{ w }, onLayout] = useBoxSize();
+  const reduceMotion = !useMotionEffects();
+  const H = height;
+  return (
+    <View style={{ height: H, borderRadius: 3, overflow: 'hidden' }} onLayout={onLayout}>
+      {w > 0 && <Card w={w} h={H} unit={unit ?? 'smeter'} printH={printH} printTop={printTop} />}
+      {w > 0 && (
+        <GpuMeter kind="edge" style={{ position: 'absolute', left: 0, top: 0, width: w, height: H }}
+          reduceMotion={reduceMotion} capHz={capHz} cornerRadius={3} />
+      )}
+    </View>
+  );
+});

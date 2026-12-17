@@ -52,7 +52,9 @@ import { appBarStops, peakTickOn, peakTickX, sigBarAdcOvlStops, SIG_OVL_WORD, ty
 import { useMacSilenced } from '../services/macAudio';
 import NixieTubes, { nixieNaturalWidth } from './NixieTubes';
 import LedVu from './LedVu';
-import EdgeMeter from './EdgeMeter';
+import EdgeMeter, { GpuEdgeMeter } from './EdgeMeter';
+import { GpuMeter, GpuReadout } from './native/GpuMeters';
+import { NATIVE_METERS } from './nativeMetersOn';
 import DabMeter from './DabMeter';
 import { DAB_SEARCHING, type DabQuality } from '../utils/dabQuality';
 import { DRM_SEARCHING } from '../utils/drmQuality';
@@ -70,7 +72,7 @@ import { legendPath, LEGEND_CELL_H } from './AnnunciatorLegend';
 import { placePath } from './vfdMesh';
 import { StatusGhostContext, StatusRun } from './StatusField';
 import { statusParts, type StatusPart } from '../constants/statusField';
-import { androidGlass, FONT_DOTO, FONT_HYPER, LAMP_OFF_LEGEND, rgba, NO_DROP_SHADOW, screenOneWeight, statusDisplayFor, type StatusDisplay } from '../constants/faceplate';
+import { androidGlass, frameRateCapHz, FONT_DOTO, FONT_HYPER, LAMP_OFF_LEGEND, rgba, NO_DROP_SHADOW, screenOneWeight, statusDisplayFor, type StatusDisplay } from '../constants/faceplate';
 import { tunerKeysLayout } from '../constants/drumWell';
 import { DECK, portraitDeck, phoneBarStack, landscapeDeck, compactKeyHitSlop, sqlClosedOf, type MeterKind, type DeckLayout,
   type LandscapeLayout, METER_SCALES, formatReading, meterReading, meterUnitOf, scaleMeterValues,
@@ -213,7 +215,7 @@ function ControlSlot({ report, style, children }: {
   );
 }
 import { useTheme } from '../contexts/ThemeContext';
-import { useFaceplate, useFaceplateOnTrial, useFaceplateSettings } from '../contexts/FaceplateContext';
+import { useFaceplate, useFaceplateOnTrial, useFaceplateSettings, useMotionEffects } from '../contexts/FaceplateContext';
 import { explainMeterFault } from '../services/faceplateGuard';
 import type { PlateTokens } from '../constants/faceplate';
 import { useUiScale, UiScaleOverride, uprightBandScale } from '../hooks/useUiScale';
@@ -654,6 +656,11 @@ export interface ControlsBarProps {
   /** ★★ 12-14 the readout's unit when the screen knows better than meterLabel's FM-DX dBf — a VibeServer TEF reads
    *  S-units / Adaptive NR's SNR as the web's (TunerScreen). Absent = as before (meterUnitOf). */
   meterUnitOverride?: MeterUnit;
+  /** ★★★ 12-17 this screen's meter runs NATIVELY (SDRScreen: `NATIVE_METERS` from nativeMetersOn.ts) — it no longer emits
+   *  per-frame readings on meterBus, so the bar, LED strip, edgewise needles and the mode box's reading are drawn on the
+   *  GPU from the native meter core. Absent / false (TunerScreen's TEF bus, Android) = the JS meters, unchanged. Has no
+   *  effect unless NATIVE_METERS (iOS with the views and the core installed). */
+  gpuMeters?: boolean;
   /** Render the MENU button as a Back (‹) button — FM-DX has no menu; onMenu
    *  becomes the back action. */
   menuAsBack?: boolean;
@@ -780,7 +787,37 @@ export interface ControlsBarProps {
 
 // ── (the fill's gradient: constants/sigBar.ts — fixed zones on the whole track) ──
 
-function SignalCanvas({ width, height, signal: sigProp = 0, peak: peakProp = 0, bus }:
+/* ★★★ 12-17 THE GPU METERS (native-everything; Stuart: "make EVERYTHING native … GPU accelerate things like the analogue
+ *   needle meter too"). True only when the SCREEN says its meter runs natively (ControlsBar `gpuMeters`, SDRScreen with
+ *   NATIVE_METERS) — then it no longer emits per-frame readings on the bus, and the bar, the LED strip, the edgewise
+ *   needles and the mode box's reading are drawn by modules/vibe-spectrum/VibeGpuMeters.mm straight from the native
+ *   meter core: no JS per frame. Every other screen (TunerScreen's TEF bus) and every platform without the views keeps
+ *   the JS meters exactly as they were. Each meter picks its GPU or JS child by this — hooks never change order. */
+const GpuMetersContext = React.createContext(false);
+
+/** The FRAME RATE cap (Hz, 0 = none) for the GPU meters' display link — the cap the JS meters pace to (uiFrameCapHz). */
+function useGpuCapHz(): number {
+  const f = useFaceplateSettings();
+  return frameRateCapHz(f.settings, f.frameRateAutoHz);
+}
+
+function SignalCanvas(p: { width: number; height: number; signal?: number; peak?: number; bus?: MeterBus }) {
+  return React.useContext(GpuMetersContext) ? <GpuSignalCanvas width={p.width} /> : <JsSignalCanvas {...p} />;
+}
+
+/** The bar on the GPU: the same track, revealed gradient, peak tick and squelch line (VibeGpuMeterCore drawBar). */
+function GpuSignalCanvas({ width }: { width: number }) {
+  const ct = useFaceplate().chassis;
+  const capHz = useGpuCapHz();
+  const zones = useMemo(() => [...ct.meterZones], [ct.meterZones]);
+  if (width < 4) return null;
+  return (
+    <GpuMeter kind="bar" style={StyleSheet.absoluteFill} meterTrack={ct.meterTrack} meterZones={zones}
+      peakLine={ct.peakLine} sqlLine={ct.sqlLine} sqlHalo={ct.sqlHalo} capHz={capHz} />
+  );
+}
+
+function JsSignalCanvas({ width, height, signal: sigProp = 0, peak: peakProp = 0, bus }:
   { width: number; height: number; signal?: number; peak?: number; bus?: MeterBus }) {
   const ct = useFaceplate().chassis;
   /* ★★ THE MOVING PARTS ARE SHARED VALUES (the diet, Moto G35, 2026-10-11). This canvas re-rendered on every meter
@@ -1385,7 +1422,10 @@ interface ModeReading { text: string; active: boolean; sqlClosed: boolean; breat
    *  long as the flag holds. Outranks SQL — a fault before a state (an overloading front end can be WHY it is shut). */
   ovl: boolean;
   /** The readout's unit — the VCR readout lights its dB / F / S legends from it. */
-  unit: MeterUnit }
+  unit: MeterUnit;
+  /** ★ 12-17 the GPU draws the reading (GpuLiveModeReadout): text / sqlClosed / ovl above are unused — the native view
+   *  reads the board itself. `fallback` = the screen's static label while nothing live; `noBar` = OVER shows here. */
+  gpu?: { fallback: string; noBar: boolean } }
 
 /**
  * The mode box's live reading, shared by every meter (§4.6): the S-reading, or — while the squelch
@@ -1528,12 +1568,14 @@ function SegModeReadout({ reading, modeLabel, fmStereo, modeFontSize, readingFon
         color={dk.mode} glow={dk.modeGlow} ghostColor={ghostCol}
         accessibilityLabel={`${modeLabel}${lay.stereoSlot ? (fmStereo ? ', stereo' : ', mono') : ''}`} />
     </View>
-    <Animated.View style={{ height: rl, justifyContent: 'center', opacity: sql ? reading.breathe : 1 }}>
+    {reading.gpu ? (
+      <GpuReading g={reading.gpu} unit={reading.unit} face="seg" rf={rf} rl={rl} width={g.width} />
+    ) : <Animated.View style={{ height: rl, justifyContent: 'center', opacity: sql ? reading.breathe : 1 }}>
       <SegField fs={g.fs} width={g.width} ghost={SEG_READ_GHOST} lit={readLit}
         extras={readExtras} extrasKey={`leg|${g.fs}`}
         color={word ? dk.sqlClosed : dk.reading} glow={word ? dk.sqlGlow : dk.modeGlow} ghostColor={ghostCol}
         accessibilityLabel={readLabel} />
-    </Animated.View>
+    </Animated.View>}
   </>);
 }
 
@@ -1592,13 +1634,15 @@ function DotModeReadout({ reading, modeLabel, fmStereo, modeFontSize, readingFon
         accessibilityLabel={`${modeLabel}${lay.stereoSlot ? (fmStereo ? ', stereo' : ', mono') : ''}`} />
     </View>
     {/* ★ SQL in the readout's own cells, in the squelch colour, breathing — the other Displays' rule. */}
-    <Animated.View style={{ height: rl, justifyContent: 'center', opacity: sql ? reading.breathe : 1 }}>
+    {reading.gpu ? (
+      <GpuReading g={reading.gpu} unit={reading.unit} face="dot" rf={rf} rl={rl} width={DOT_READ_COLS * dotPitch(rf)} />
+    ) : <Animated.View style={{ height: rl, justifyContent: 'center', opacity: sql ? reading.breathe : 1 }}>
       {/* ★★★ b101 OVER (the converter overloading, no bar to show it): the same cells, right-aligned, steady. */}
       <DotField pitch={dotPitch(rf)} cols={DOT_READ_COLS} cellCols={DOT_READ_CELL_COLS}
         lit={ovl ? DOT_READ_OVER : sql ? DOT_READ_SQL : rd.cells}
         color={word ? dk.sqlClosed : dk.reading} glow={word ? dk.sqlGlow : dk.modeGlow} ghostColor={ghostCol}
         accessibilityLabel={ovl ? 'Overload' : sql ? 'Squelch closed' : reading.text} />
-    </Animated.View>
+    </Animated.View>}
   </>);
 }
 
@@ -1608,13 +1652,48 @@ function DotModeReadout({ reading, modeLabel, fmStereo, modeFontSize, readingFon
  *  a Skia canvas re-recorded from scratch for a frequency that had not moved. Counted on the XCover 4s (2026-10-12,
  *  black metal, FT8): CompactDisplay 5 renders/s, DotField 11/s. Only the box shows the reading, so only the box
  *  re-renders for it. */
-function LiveModeReadout({ bus, snrText, meterMode, signalActive, noBar = false, ...rest }: {
+type LiveModeReadoutProps = {
   bus: MeterBus | undefined; snrText: string | undefined; meterMode: MeterUnit | undefined; signalActive: boolean | undefined;
   /** ★ b101 the meter beside this box has no bar (LED VU, ANALOGUE) — an ADC overload shows here as SIG_OVL_WORD. */
   noBar?: boolean;
-} & Omit<React.ComponentProps<typeof ModeReadout>, 'reading'>) {
+} & Omit<React.ComponentProps<typeof ModeReadout>, 'reading'>;
+/* ★ 12-17 the GPU reading wherever the meter is native — except DAB, whose box shows the multiplex's MER from
+ *   DabMeterContext, not the board's reading: that stays the JS path (it changes a few times a second at most). */
+function LiveModeReadout(p: LiveModeReadoutProps) {
+  const gpu = React.useContext(GpuMetersContext);
+  const dab = React.useContext(DabMeterContext);
+  return gpu && !dab ? <GpuLiveModeReadout {...p} /> : <JsLiveModeReadout {...p} />;
+}
+function JsLiveModeReadout({ bus, snrText, meterMode, signalActive, noBar = false, ...rest }: LiveModeReadoutProps) {
   const reading = useModeReading(bus, snrText, meterMode, signalActive, noBar);
   return <ModeReadout reading={reading} {...rest} />;
+}
+/** The mode box with its reading on the GPU: this component never re-renders for the signal — only for its props. */
+function GpuLiveModeReadout({ bus: _bus, snrText, meterMode, signalActive: _sa, noBar = false, ...rest }: LiveModeReadoutProps) {
+  const breathe = useRef(new Animated.Value(1)).current;
+  const reading = useMemo((): ModeReading => ({
+    text: '', active: true, sqlClosed: false, ovl: false, breathe, unit: meterMode ?? 'snr',
+    gpu: { fallback: snrText ?? '', noBar },
+  }), [breathe, meterMode, snrText, noBar]);
+  return <ModeReadout reading={reading} {...rest} />;
+}
+
+/** The reading's native view, sized as the face's own field (the Text's width / height, the seg / dot field). */
+function GpuReading({ g, unit, face, rf, rl, width }: {
+  g: NonNullable<ModeReading['gpu']>; unit: MeterUnit; face: 'hyper' | 'nixie' | 'dot' | 'seg'; rf: number; rl: number;
+  /** Undefined = the box's width (a Text with no width is centred in it — the same place). */
+  width?: number;
+}) {
+  const dk = useFaceplate().deck;
+  const capHz = useGpuCapHz();
+  const vfd = face === 'dot' || face === 'seg';
+  return (
+    <GpuReadout field="reading" face={face}
+      style={width !== undefined ? { width, height: rl } : { alignSelf: 'stretch', height: rl }}
+      fontSize={rf} lineHeight={rl} color={dk.reading} sqlColor={dk.sqlClosed}
+      glow={vfd ? dk.modeGlow : undefined} sqlGlow={dk.sqlGlow ?? undefined}
+      ghostColor={rgba(dk.rgb, 0.10)} unit={unit} noBar={g.noBar} fallbackText={g.fallback} capHz={capHz} />
+  );
 }
 
 function ModeReadout({ reading, modeLabel, fmStereo, modeFontSize, modeLs, snrWidth, readingFontSize, oneLine = false }: {
@@ -1668,7 +1747,10 @@ function ModeReadout({ reading, modeLabel, fmStereo, modeFontSize, modeLs, snrWi
         </View>
       )}
     </View>
-    {reading.sqlClosed ? (
+    {reading.gpu ? (
+      <GpuReading g={reading.gpu} unit={reading.unit} face={dk.style === 'nixie' ? 'nixie' : 'hyper'} rf={rf} rl={rl}
+        width={snrWidth} />
+    ) : reading.sqlClosed ? (
       <Animated.Text style={[pm.snr, {
         color: dk.sqlClosed, fontFamily: dk.modeFont, width: snrWidth,
         fontSize: rf, lineHeight: rl,
@@ -1986,6 +2068,22 @@ function VuScaleLabels({ unit, padX, top, labelH }: { unit: MeterUnit; padX: num
   );
 }
 
+/** ★ 12-17 the LED strip on the GPU: LedVu's canvas (the same padX / padTop / LED height, the 4 pt gap, PAD/2 below)
+ *  in LedVu's own box — the eye filter, σ, steady LEDs and the squelch ring step natively (meter_ballistics.h). The
+ *  labels stay VuScaleLabels (RN Text, static). */
+function GpuLedVu({ height, padX, padTop, ledH }: { height: number; padX: number; padTop: number; ledH: number }) {
+  const s = useUiScale();
+  const motion = useMotionEffects();
+  const steady = useFaceplate().settings.steadyLeds || !motion;   // LedVu's rule: the setting, or MOTION EFFECTS off
+  const capHz = useGpuCapHz();
+  return (
+    <View style={{ height }} pointerEvents="none">
+      <GpuMeter kind="vu" style={{ position: 'absolute', left: 0, right: 0, top: 0, height: padTop + ledH + 7 }}
+        padX={padX} padTop={padTop} ledH={ledH} gap={s.r(4)} steadyLeds={steady} capHz={capHz} />
+    </View>
+  );
+}
+
 /** The LED strip's / edgewise meter's black housing (§4.3 / §4.5): `#030303 → #0b0b0b`, inset shadow,
  *  the chassis lip below, and the meter in it. */
 // ★ Memo (the diet, G35): the mode box above re-renders when its reading's text changes; the meters below do not
@@ -1999,6 +2097,8 @@ const MeterHousing = React.memo(function MeterHousing({ kind, height, shared, li
 }) {
   const s = useUiScale();
   const scaled = useScaledMeterBus(bus, unit);
+  const gpu = React.useContext(GpuMetersContext);
+  const capHz = useGpuCapHz();
   // ★★★ A METER CANNOT TAKE THE APP DOWN: a throw in its frame callback is caught there and lands
   //   here once — the BAR goes back, and the user is told (a crash on launch: faceplate.ts CRASH SAFETY).
   const { set: setFaceplate } = useFaceplateSettings();
@@ -2027,21 +2127,27 @@ const MeterHousing = React.memo(function MeterHousing({ kind, height, shared, li
     <View style={[cd.housing, { height }]}>
       <View pointerEvents="none" style={cd.housingShade} />
       <View pointerEvents="none" style={[cd.lip, { backgroundColor: kind === 'vu' ? 'rgba(255,255,255,0.22)' : lip }]} />
-      {kind === 'vu' && <LedVu bus={scaled} height={height} shared={shared} geom={ledGeom} onFault={onFault} />}
+      {kind === 'vu' && (gpu
+        ? <GpuLedVu height={height} padX={g.padX} padTop={g.padTop} ledH={g.ledH} />
+        : <LedVu bus={scaled} height={height} shared={shared} geom={ledGeom} onFault={onFault} />)}
       {kind === 'vu' && g.labelH > 0 && (
         <VuScaleLabels unit={unit} padX={g.padX} top={g.padTop + g.ledH + g.labelGap} labelH={g.labelH} />
       )}
       {kind === 'edge' && (land ? (
         // §9: a 24 pt window, padding 2, the 28 pt print shown 2 pt up (Deck.mockup `svgTop: -2px`).
         <View style={{ padding: land.edgePad }}>
-          <EdgeMeter bus={scaled} unit={unit} height={land.edgeWindow} printH={land.edgePrintH} printTop={land.edgePrintTop}
-            onFault={onFault} />
+          {gpu
+            ? <GpuEdgeMeter unit={unit} height={land.edgeWindow} printH={land.edgePrintH} printTop={land.edgePrintTop} capHz={capHz} />
+            : <EdgeMeter bus={scaled} unit={unit} height={land.edgeWindow} printH={land.edgePrintH} printTop={land.edgePrintTop}
+                onFault={onFault} />}
         </View>
       ) : (
         // §4.5: a 28 pt window in the 34 pt housing (padding 3; 2 with the shared banner).
         <View style={{ padding: s.r(shared ? DECK.edgePadShared : DECK.edgePad) }}>
           {/* ★ height − padding = the 28 pt window at the §4.1 housing; taller when the portrait deck grows it */}
-          <EdgeMeter bus={scaled} unit={unit} height={height - 2 * s.r(shared ? DECK.edgePadShared : DECK.edgePad)} onFault={onFault} />
+          {gpu
+            ? <GpuEdgeMeter unit={unit} height={height - 2 * s.r(shared ? DECK.edgePadShared : DECK.edgePad)} capHz={capHz} />
+            : <EdgeMeter bus={scaled} unit={unit} height={height - 2 * s.r(shared ? DECK.edgePadShared : DECK.edgePad)} onFault={onFault} />}
         </View>
       ))}
     </View>
@@ -3468,6 +3574,7 @@ function ControlsBar({
   stepList,
   meterLabel,
   meterUnitOverride,
+  gpuMeters = false,
   menuAsBack = false,
   freqFormat,
   vfoKeys = false,
@@ -3761,10 +3868,12 @@ function ControlsBar({
       {/* ★★ V12 …and DRM's, in the same slots (one context: every meter slot already knows how to draw it) */}
       <ZoomLampOffContext.Provider value={!!dabOn}>
       <DabMeterContext.Provider value={dabOn ? (dabMeter ?? DAB_SEARCHING) : drmOn ? (drmMeter ?? DRM_SEARCHING) : null}>
+      <GpuMetersContext.Provider value={NATIVE_METERS && gpuMeters}>
       {band
         ? <UiScaleOverride.Provider value={bandScale}><LandscapeBar {...shared} /></UiScaleOverride.Provider>
         : <PortraitBar  {...shared} />
       }
+      </GpuMetersContext.Provider>
       </DabMeterContext.Provider>
       </ZoomLampOffContext.Provider>
       </SupplementContext.Provider>
