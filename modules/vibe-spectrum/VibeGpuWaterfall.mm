@@ -20,6 +20,7 @@
 #include "spectrum_engine.h"
 #include "spec_socket.h"
 #include "gpu_pace.h"
+#include "vibe_signpost.h"   // ★ 12-17 Instruments marks
 #include <memory>
 #include <vector>
 
@@ -260,6 +261,7 @@ VG_PROP(BOOL, specShow, SpecShow) VG_PROP(BOOL, peakHold, PeakHold)
   double _avail, _rows, _moLo, _moHi, _quant, _lastTs;
   bool _needsDraw, _specDirty, _specHidden, _fullAsked;
   int _idleFrames;
+  bool _wasBusy;
   dispatch_semaphore_t _inflight;
   WfU _lastU;
 }
@@ -364,6 +366,7 @@ VG_PROP(BOOL, specShow, SpecShow) VG_PROP(BOOL, peakHold, PeakHold)
       rowsNew = true;
     }
     if (_upd.specNew) {
+      VIBE_MARK("rSpec", "hidden=%d", (int)_upd.specHidden);
       _specHidden = _upd.specHidden;
       if (_upd.specHidden) _glide.clear(); else _glide.target(_upd.spec);
       _specDirty = true;
@@ -382,6 +385,7 @@ VG_PROP(BOOL, specShow, SpecShow) VG_PROP(BOOL, peakHold, PeakHold)
   WfU u = [self uniformsFor:wfv];
   const bool wfChanged = rowsNew || _needsDraw || memcmp(&u, &_lastU, sizeof u) != 0;
   if (wfv && _ring && wfChanged) { if (!cb) cb = [_queue commandBuffer]; [self drawWaterfall:wfv into:cb uniforms:u]; _lastU = u; }
+  if (spv && _specDirty) VIBE_MARK("rSpecDraw", "settled=%d", (int)_glide.settled);
   if (spv && _specDirty) { if (!cb) cb = [_queue commandBuffer]; [self drawSpec:spv into:cb]; _specDirty = false; }
   _needsDraw = false;
   if (cb) {
@@ -396,6 +400,7 @@ VG_PROP(BOOL, specShow, SpecShow) VG_PROP(BOOL, peakHold, PeakHold)
   const bool moved = _upd.interactAt > 0 && wall - _upd.interactAt < 1000;
   const bool busy = moved || interacting || _pace.moving() || !_glide.settled;
   _idleFrames = (rowsNew || busy) ? 0 : _idleFrames + 1;
+  if (busy != _wasBusy) { VIBE_MARK("rRate", "busy=%d moved=%d inter=%d pace=%d glide=%d", (int)busy, (int)moved, (int)interacting, (int)_pace.moving(), (int)!_glide.settled); _wasBusy = busy; }
   [self paceLink:busy];
 }
 

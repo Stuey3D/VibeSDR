@@ -88,6 +88,25 @@ async function goToTarget(target: ResolvedTarget) {
   }));
 }
 
+/** ★ 12-17 TEST HOOK: Hermes's sampling profiler for `seconds` after `delay`, the trace left in
+ *  Documents/jsprofile.cpuprofile (overwritten each run). A release Hermes keeps the profiler off HermesInternal;
+ *  spectrum_jsi.cpp offers it as __vibeJsProfile (looked up when the timer fires: the spectrum module installs it with
+ *  the first waterfall). Started by lsv_dev_jsprofile at launch, or by vibesdr://dev/jsprofile?s=N on a running app
+ *  (macOS keeps this app's storage closed to other processes, so a link is the only door from outside). */
+function runJsProfile(delaySec: number, seconds: number): void {
+  const dir = (FileSystem.documentDirectory ?? '').replace(/^file:\/\//, '');
+  if (!dir) return;
+  const secs = Math.max(1, Math.min(60, seconds || 20));
+  setTimeout(() => {
+    const P = (globalThis as unknown as { __vibeJsProfile?: (cmd: string, path?: string) => boolean }).__vibeJsProfile;
+    if (!P) return;
+    try { P('start'); } catch { return; }
+    setTimeout(() => {
+      try { P('dump', decodeURIComponent(dir) + 'jsprofile.cpuprofile'); } catch { /* */ }
+    }, secs * 1000);
+  }, Math.max(0, delaySec) * 1000);
+}
+
 export function useDeepLinks(ready: boolean) {
   const pending    = useRef<string | null>(null);
   const lastUrl    = useRef<string>('');
@@ -158,6 +177,9 @@ export function useDeepLinks(ready: boolean) {
 
   const handle = (url: string | null) => {
     if (!url || !/^(vibesdr|sdr):\/\//i.test(url)) return;
+    // ★ 12-17 TEST HOOK (runJsProfile): profile the JS now, no navigation, no prompt.
+    const jp = /^vibesdr:\/\/dev\/jsprofile(?:\?s=(\d+))?$/i.exec(url);
+    if (jp) { runJsProfile(0, Number(jp[1]) || 20); return; }
     const now = Date.now();
     if (url === lastUrl.current && now - lastAt.current < 2000) return; // dedup
     lastUrl.current = url;
@@ -193,19 +215,7 @@ export function useDeepLinks(ready: boolean) {
         if (prof) {
           await AsyncStorage.removeItem('lsv_dev_jsprofile').catch(() => {});
           const [d, n] = prof.split(',').map(Number);
-          // (a release Hermes keeps the profiler off HermesInternal; spectrum_jsi.cpp offers it as __vibeJsProfile)
-          //  (looked up when the timer fires: the spectrum module installs it with the first waterfall)
-          const dir = (FileSystem.documentDirectory ?? '').replace(/^file:\/\//, '');
-          if (dir) {
-            setTimeout(() => {
-              const P = (globalThis as unknown as { __vibeJsProfile?: (cmd: string, path?: string) => boolean }).__vibeJsProfile;
-              if (!P) return;
-              try { P('start'); } catch { return; }
-              setTimeout(() => {
-                try { P('dump', decodeURIComponent(dir) + 'jsprofile.cpuprofile'); } catch { /* */ }
-              }, (n || 20) * 1000);
-            }, (d || 30) * 1000);
-          }
+          runJsProfile(d || 30, n || 20);
         }
         const dev = await AsyncStorage.getItem('lsv_dev_open_url').catch(() => null);
         if (dev) { await AsyncStorage.removeItem('lsv_dev_open_url').catch(() => {}); devUrl = dev; }

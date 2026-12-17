@@ -3,6 +3,7 @@
 #include "spectrum_engine.h"
 #include "wf_row_target.h"
 #include "wf_ring_grow.h"   // ★★ the growing ring
+#include "vibe_signpost.h"  // ★ 12-17 Instruments marks (Apple; free unless traced)
 #include "../vibedsp/vibe_denormals.h"
 #include <algorithm>
 #include <chrono>
@@ -239,7 +240,7 @@ void SpectrumEngine::runDue(double now) {
         if (nativeFedUntil_ > now + NATIVE_FED_MS) nativeFedUntil_ = 0;
     }
     for (auto& w : wides) applyWide(w.bytes, w.at);   // ★ V12 before the frames: a row drawn now uses the newest picture
-    for (auto& f : arrived) enqueue(std::move(f), f.arrivedMs);
+    for (auto& f : arrived) { VIBE_MARK("frameIn", "n=%d c=%.0f", (int)f.bins.size(), f.centerHz); enqueue(std::move(f), f.arrivedMs); }
     if (jbDueAt_ >= 0 && now >= jbDueAt_) { jbDueAt_ = -1; drain(now); }
     if (extraDueAt_ >= 0 && now >= extraDueAt_) {
         emitRepeatRow();
@@ -341,6 +342,7 @@ void SpectrumEngine::handleFrame(const Frame& f, double now) {
     if (n == 0 || cfg.width < 4) return;
     const bool interacting = cfg.smoothTune && now - interactAt_ < 1000;
     const vibedsp::SpectrumFrameOut fr = proc_.process(f.bins.data(), n, f.centerHz, f.bwHz, interacting, now);
+    VIBE_MARK("frameRun", "inter=%d cov=%d", (int)interacting, (int)covNow_);
     if (wide_) detP50_ = vibewf::medianOf(f.bins.data(), n, p50Scratch_);   // ★ V12 the layer's floor match
 
     {   // setLiveRange, 2 dB hysteresis
@@ -767,6 +769,7 @@ void SpectrumEngine::buildSpectrum(const vibedsp::SpectrumFrameOut& fr, bool boo
         // ★★ V12 2026-10-30 the A/V hold shrank: traces still waiting later than this one went with their rows.
         if (shrunk) while (!traceQ_.empty() && traceQ_.back().at > at) { if (traceQ_.back().peak) releasePath_(traceQ_.back().peak); traceQ_.pop_back(); }
         if (!traceQ_.empty() && at < traceQ_.back().at) at = traceQ_.back().at;
+        VIBE_MARK("traceQ", "wait=%.0f q=%d", at - now, (int)traceQ_.size());
         traceQ_.push_back(TraceItem{at, next, peak});
         const size_t cap = std::max<size_t>(4, rowClock_.q.size() + 1);   // ★ + the frames an A/V hold keeps waiting
         while (traceQ_.size() > cap) { if (traceQ_.front().peak) releasePath_(traceQ_.front().peak); traceQ_.pop_front(); }
@@ -777,6 +780,7 @@ void SpectrumEngine::buildSpectrum(const vibedsp::SpectrumFrameOut& fr, bool boo
 }
 void SpectrumEngine::publishTrace(const std::vector<float>& spec, void* peak) {
     std::lock_guard<std::mutex> lk(mx_);
+    VIBE_MARK("tracePub", "n=%d", (int)spec.size());
     if (gpu_) {   // ★★★ 12-17 the renderer draws the trace and the peak; JS hears nothing per frame
         gpuHidden_ = false;
         gpuOut_.spec = spec; gpuOut_.specNew = true; gpuOut_.specHidden = false;
@@ -805,6 +809,7 @@ void SpectrumEngine::runTrace(double now) {
     if (any) publishTrace(due.spec, due.peak);
 }
 void SpectrumEngine::traceDrop() {
+    if (!traceQ_.empty()) VIBE_MARK("traceDrop", "q=%d", (int)traceQ_.size());
     for (auto& it : traceQ_) if (it.peak) releasePath_(it.peak);
     traceQ_.clear();
 }
