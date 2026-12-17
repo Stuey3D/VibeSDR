@@ -2828,7 +2828,9 @@
         pass(R.bufI, R.texI, icons, n);
         pass(R.bufL, R.texL, labels, nl);
         drawN++;
-        { const e = g.getError(); if (e) fail('WebGL error ' + e); }
+        // ★ 12-16 getError waits for the GPU (a round trip every frame, profiled in each SNAP flight): the layer's first draws,
+        //   then one in 300 — a broken context still fails over within seconds
+        if (drawN <= 3 || drawN % 300 === 0) { const e = g.getError(); if (e) fail('WebGL error ' + e); }
       }
       /** The overlay's frame: sized to the map canvas the last map frame drew, cleared, the markers drawn. */
       function drawOverlay() {

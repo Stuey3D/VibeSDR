@@ -274,15 +274,23 @@
         var lb = el.querySelector('.vtl-lb'), ic = el.querySelector('.vtl-ic');
         if (lb) { lb.classList.remove('vtl-lbhide'); lb.classList.remove('vtl-lbl'); }
         if (yields(e)) { el.classList.remove('vtl-yhid'); if (ic) yl.push({ k: k, el: el, ic: ic, rank: k === sel ? Infinity : (opts.labelRank ? Number(opts.labelRank(e.item)) || 0 : 0) }); return; }
-        if (ic) icons.push({ k: k, r: ic.getBoundingClientRect() });
-        if (lb && on) arr.push({ k: k, lb: lb, rank: k === sel ? Infinity : (opts.labelRank ? Number(opts.labelRank(e.item)) || 0 : 0) });
+        if (ic) icons.push({ k: k, ic: ic, r: null });
+        if (lb && on) arr.push({ k: k, lb: lb, el: el, rank: k === sel ? Infinity : (opts.labelRank ? Number(opts.labelRank(e.item)) || 0 : 0) });
       });
+      /* ★★ 12-16 READ, THEN WRITE (Stuart: the AUTO flight "a bit jerky … like it wasnt able to load in time"): every rect is
+       *  read here, after all the class changes above and before any below — ONE layout a pass. The loop used to read a
+       *  rect between writes (a label moved left, then measured again; a yielding icon hidden, the next measured): a
+       *  forced layout per label, 50–70 ms at each SNAP flight's landing on the AIR & SEA map (profiled, 863 of the
+       *  samples in getBoundingClientRect). A label moved LEFT is now placed by arithmetic: the mirror across its marker. */
+      for (var ii = 0; ii < icons.length; ii++) icons[ii].r = icons[ii].ic.getBoundingClientRect();
       if (rxMk) { var re = elOf(rxMk); if (re) icons.push({ k: '', r: re.getBoundingClientRect() }); }
+      for (var yi = 0; yi < yl.length; yi++) yl[yi].r = yl[yi].ic.getBoundingClientRect();
+      for (var ai = 0; ai < arr.length; ai++) { arr[ai].r = arr[ai].lb.getBoundingClientRect(); arr[ai].mr = arr[ai].el.getBoundingClientRect(); }
       var yieldPass = function (placedNames) {
         yl.sort(function (a, b) { return b.rank - a.rank; });
         var kept = [], nHid = 0;
         for (var i = 0; i < yl.length; i++) {
-          var y = yl[i], r = y.ic.getBoundingClientRect(), bad = false;
+          var y = yl[i], r = y.r, bad = false;
           if (r.width && y.rank !== Infinity) {
             for (var m = 0; !bad && m < icons.length; m++) if (hit(r, icons[m].r)) bad = true;
             for (var n = 0; !bad && n < placedNames.length; n++) if (hit(r, placedNames[n])) bad = true;
@@ -304,13 +312,14 @@
         return false;
       };
       for (var i = 0; i < arr.length; i++) {
-        var a = arr[i], r = a.lb.getBoundingClientRect();
+        var a = arr[i], r = a.r;
         if (!r.width) continue;
         if (clash(a, r)) {   // ★ right of the icon is taken: try its left, then give up the name (never the icon)
-          a.lb.classList.add('vtl-lbl');
-          var r2 = a.lb.getBoundingClientRect();
-          if (!clash(a, r2) || a.rank === Infinity) { placed.push(r2); continue; }
-          a.lb.classList.remove('vtl-lbl'); a.lb.classList.add('vtl-lbhide');
+          // ★ the CSS's left placement (.vtl-lbl: right:100%, 3 px clear) = the right one mirrored across the marker
+          var gap = r.left - a.mr.right, l2 = a.mr.left - gap - r.width;
+          var r2 = { left: l2, right: l2 + r.width, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+          if (!clash(a, r2) || a.rank === Infinity) { a.lb.classList.add('vtl-lbl'); placed.push(r2); continue; }
+          a.lb.classList.add('vtl-lbhide');
           continue;
         }
         placed.push(r);

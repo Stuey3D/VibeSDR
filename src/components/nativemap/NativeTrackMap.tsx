@@ -43,7 +43,7 @@ import HtmlCard, { cardTitle, cardWords } from './HtmlCard';
 import AcPopup from './AcPopup';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SnapGlow, SnapPill } from './SnapMarks';
-import { SnapTracker, snapCands, snapFrame, snapPillPlace, snapStored, SNAP_STORE, HFDL_PAD_PT, type SnapCand } from '../../mapkit/mapSnap';
+import { SnapTracker, SnapHome, snapCands, snapFrame, snapPillPlace, snapStored, SNAP_STORE, HFDL_PAD_PT, SNAP_BOX_MS, type SnapCand } from '../../mapkit/mapSnap';
 
 import { BASE_ICONS, STYLE_SRC, resolveUrls, type Urls } from './basemap';
 
@@ -170,7 +170,12 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
   const [snapRing, setSnapRing] = useState<{ seq: number; c: SnapCand } | null>(null);
   const snapFlyUntil = useRef(0);        // ★ a SNAP flight is under way: no builds, no breath
   const snapRingT = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (snapRingT.current) clearTimeout(snapRingT.current); }, []);
+  /* ★★ 12-16 SNAP goes HOME a few seconds after it lands (Stuart: "time out after a few seconds and return to the full zoomed
+   *  out level rather than waiting for another signal") — the view the first flight left (mapSnap.ts SnapHome) */
+  const snapHome = useRef(new SnapHome<{ center: { lat: number; lon: number }; zoom: number }>());
+  const snapHomeT = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const snapHomeOff = () => { snapHome.current.touch(); if (snapHomeT.current) { clearTimeout(snapHomeT.current); snapHomeT.current = null; } };
+  useEffect(() => () => { if (snapRingT.current) clearTimeout(snapRingT.current); if (snapHomeT.current) clearTimeout(snapHomeT.current); }, []);
   const snapFlying = useCallback(() => Date.now() < snapFlyUntil.current, []);
   /** AUTO is SNAP on this map now (something to follow) */
   const snapMode = () => cfg.snap && snapAnyRef.current;
@@ -745,7 +750,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
     return { center: { lat: cc.lat as number, lon: cc.lon as number }, zoom: cam.zoom as number };
   };
   /** ★★★ 12-15 a new latest position: fly to it (MapLibre's own ease, the UberSDR map's 0.9 s) when allowed, then ring */
-  const snapGo = (c: SnapCand, fly: boolean) => {
+  const snapGo = (c: SnapCand, fly: boolean, stay = false) => {
     if (snapRingT.current) clearTimeout(snapRingT.current);
     const ring = () => setSnapRing({ seq: Date.now(), c });
     if (!fly || !view.current) { ring(); return; }
@@ -753,9 +758,30 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
     let center = f.at, zoom = f.zoom;
     if (f.pts) { const cam = snapCam(f.pts, HFDL_PAD_PT, f.maxZoom); if (cam) { center = cam.center; zoom = cam.zoom; } }
     const ms = pr.current.tier.animate ? f.ms : 0;
+    if (snapHomeT.current) { clearTimeout(snapHomeT.current); snapHomeT.current = null; }
+    const v0 = view.current;
+    snapHome.current.leave(v0 ? { center: { lat: v0.lat, lon: v0.lon }, zoom: v0.zoom } : null);
+    if (stay) snapHomeOff();   // ★ the PILL pressed: they asked to see it — it stays
     snapFlyUntil.current = Date.now() + ms + 150;
     glide(center, zoom, false, ms);
-    snapRingT.current = setTimeout(ring, ms ? ms + 100 : 0);
+    snapRingT.current = setTimeout(() => { ring(); snapHomeSoon(); }, ms ? ms + 100 : 0);
+  };
+  /** ★★ 12-16 SNAP_FOCUS_MS after landing: back to the view the first flight left — unless a hand moved the map since */
+  const snapHomeSoon = () => {
+    const H = snapHome.current;
+    H.landed(Date.now());
+    const due = H.dueIn(Date.now());
+    if (due == null) return;
+    if (snapHomeT.current) clearTimeout(snapHomeT.current);
+    snapHomeT.current = setTimeout(() => {
+      snapHomeT.current = null;
+      if (snapTr.current.held(Date.now()) || !snapOnRef.current) { H.touch(); return; }
+      const h = H.take();
+      if (!h) return;
+      const ms = pr.current.tier.animate ? SNAP_BOX_MS : 0;
+      snapFlyUntil.current = Date.now() + ms + 150;
+      glide(h.center, h.zoom, false, ms);
+    }, due);
   };
 
   // ── what the MAP CARDS read back (the page's cardsTell) ──
@@ -789,6 +815,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
           if (k === 'auto' && snapMode()) {   // ★★★ 12-15 AUTO is SNAP here: follow the latest HFDL / DSC, or leave the camera be
             const on = !snapOnRef.current;
             snapOnRef.current = on; setSnapOn(on); AsyncStorage.setItem(SNAP_STORE, on ? '1' : '0').catch(() => {});
+            if (!on) snapHomeOff();   // ★ not following: the camera stays where it is
           }
           else if (k === 'auto') { auto.current = auto.current === 'on' ? 'off' : 'on'; if (auto.current === 'on') { az.current?.reset(); fitNow(); } }
           else if (k === 'fit') { auto.current = 'on'; held.current = false; fitNow(); }   // ★ where AUTO is SNAP: a one-off frame
@@ -862,7 +889,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
   const onRegion = (e: any, done: boolean) => {
     const s = e?.nativeEvent ?? e;
     if (!s?.center) return;
-    if (s.userInteraction) { userAt.current = Date.now(); pause(); snapTr.current.touch(Date.now()); }   // ★★★ 12-15 a hand on the map holds SNAP
+    if (s.userInteraction) { userAt.current = Date.now(); pause(); snapTr.current.touch(Date.now()); snapHomeOff(); }   // ★★★ 12-15 a hand on the map holds SNAP
     view.current = { lat: s.center[1], lon: s.center[0], zoom: s.zoom, w: size.current.w, h: size.current.h };
     movingAt.current = done ? 0 : Date.now();   // ★★ 12-14 the camera is moving: the clock's builds wait (see the clock)
     if (isAc(selRef.current)) placePop();   // ★ the card rides the camera with its aircraft
@@ -1019,7 +1046,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
       {cfg.snap && snapLatest && (
         <SnapPill latest={snapLatest} mapW={size.current.w}
           place={snapPillPlace({ mapW: size.current.w, mapH: size.current.h, listW: listFoot.w, listH: listFoot.h, insets: p.insets ?? { top: 0, bottom: 0, left: 0, right: 0 } })}
-          onPress={() => { const c = snapLatest; snapGo(c, true); choose(c.key); }} />
+          onPress={() => { const c = snapLatest; snapGo(c, true, true); choose(c.key); }} />
       )}
     </View>
   );

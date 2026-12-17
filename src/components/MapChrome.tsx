@@ -483,7 +483,7 @@ export default function MapChrome(p: MapChromeProps) {
               <Text key={h.id} style={s.helpLine}><Text style={s.helpName}>{h.name}  </Text>{h.words}</Text>
             ))}
             {MAP_HELP_NOTES.map((n, i) => <Text key={i} style={s.helpNote}>{n}</Text>)}
-            {p.map.autoFollow && <Text style={s.helpNote}>{`${AUTO_FOLLOW_LABEL} (MAP): on this map the camera goes to the newest flight as it is heard; press it again to stop following.`}</Text>}
+            {p.map.autoFollow && <Text style={s.helpNote}>{`${AUTO_FOLLOW_LABEL} (MAP): on this map the camera goes to the newest flight as it is heard, then after a few seconds back to the view it left; press it again to stop following.`}</Text>}
             {!!p.map.ctl.snap && !p.map.autoFollow && <Text style={s.helpNote}>{SNAP_HELP}</Text>}
           </Card>
         )}
@@ -986,7 +986,7 @@ class KeyIcon extends React.Component<{ xml: string; size: number; gc?: string }
 /** ★★★ AUTO's words: a fit (frame everything shown) — or, on the HFDL map, FOLLOW LATEST (the camera goes to the newest flight). */
 export const AUTO_FOLLOW_LABEL = 'AUTO \u00b7 follow latest';
 export function autoWords(state: 'on' | 'off' | 'paused', follow: boolean, what = 'flight'): string {
-  if (follow) return state === 'off' ? `${AUTO_FOLLOW_LABEL} is off \u2014 press to follow the newest ${what}` : `${AUTO_FOLLOW_LABEL} is on \u2014 the camera goes to the newest ${what} as it is heard; press to stop following`;
+  if (follow) return state === 'off' ? `${AUTO_FOLLOW_LABEL} is off \u2014 press to follow the newest ${what}` : `${AUTO_FOLLOW_LABEL} is on \u2014 the camera goes to the newest ${what} as it is heard, then back to the view it left; press to stop following`;
   return state === 'off' ? 'Auto fit is off \u2014 press to keep everything in view' : state === 'paused' ? 'Auto fit is paused \u2014 press to resume' : 'Auto fit is on \u2014 press to turn it off';
 }
 /** AUTO: the magnifier with an A; off = a red slash, paused = an amber pause. */

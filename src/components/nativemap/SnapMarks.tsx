@@ -51,9 +51,18 @@ export function SnapGlow(p: { latest: SnapCand | null; ring: { seq: number; c: S
   const k = ph == null ? 0 : 1 - Math.pow(1 - ph, 3);
   return (
     <>
+      {/* ★★ 12-16 Stuart: "on a crowded section of the map its very difficult to see what the zoom is trying to highlight" —
+           the glow bigger and brighter, and a TARGET RING (solid, a dark edge under it so it reads on land, sea and a crowd of
+           aircraft alike) that holds still, drawn on every tier. The same marks as the web (mapSnapWeb .snapGlow / .snapRing). */}
       <Src id="nm-snap-glow" data={p.animate ? glowFc : EMPTY}>
-        <Lyr id="nm-snap-glow" type="circle" paint={{ 'circle-radius': ['case', ['has', 'gs'], 20, 16] as any, 'circle-color': ['get', 'c'], 'circle-blur': 1,   // eslint-disable-line @typescript-eslint/no-explicit-any
-                                                         'circle-opacity': 0.15 + 0.45 * breath }} />
+        <Lyr id="nm-snap-glow" type="circle" paint={{ 'circle-radius': ['case', ['has', 'gs'], 30, 26] as any, 'circle-color': ['get', 'c'], 'circle-blur': 0.8,   // eslint-disable-line @typescript-eslint/no-explicit-any
+                                                         'circle-opacity': 0.35 + 0.5 * breath }} />
+      </Src>
+      <Src id="nm-snap-target" data={glowFc}>
+        <Lyr id="nm-snap-target-edge" type="circle" paint={{ 'circle-radius': ['case', ['has', 'gs'], 25, 22] as any, 'circle-color': 'rgba(0,0,0,0)',   // eslint-disable-line @typescript-eslint/no-explicit-any
+                                                                'circle-stroke-color': 'rgba(0,0,0,0.7)', 'circle-stroke-width': 6 }} />
+        <Lyr id="nm-snap-target" type="circle" paint={{ 'circle-radius': ['case', ['has', 'gs'], 25, 22] as any, 'circle-color': 'rgba(0,0,0,0)',   // eslint-disable-line @typescript-eslint/no-explicit-any
+                                                           'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 }} />
       </Src>
       <Src id="nm-snap-rings" data={ph == null ? EMPTY : ringFc}>
         <Lyr id="nm-snap-rings" type="circle" paint={{ 'circle-radius': 13 + 26 * k, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': ['get', 'c'],

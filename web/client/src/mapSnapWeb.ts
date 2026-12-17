@@ -14,7 +14,7 @@
  *   · A HAND ON THE MAP (pointer down, wheel) holds SNAP for SNAP_HOLD_MS — the pill and the glow still follow.
  */
 import {
-  SnapTracker, snapCands, snapFrame, snapPillWords, snapStored, SNAP_STORE, SNAP_PRIME_MS, SNAP_WHAT, AUTO_FOLLOW_LABEL, SNAP_HFDL_RGB, HFDL_PAD_PT,
+  SnapTracker, SnapHome, SNAP_BOX_MS, snapCands, snapFrame, snapPillWords, snapStored, SNAP_STORE, SNAP_PRIME_MS, SNAP_WHAT, AUTO_FOLLOW_LABEL, SNAP_HFDL_RGB, HFDL_PAD_PT,
   type SnapCand,
 } from '../../../src/mapkit/mapSnap';
 
@@ -46,11 +46,17 @@ function addCss() {
   cssDone = true;
   const st = document.createElement('style');
   st.textContent = '.snapGlowMk{pointer-events:none !important;z-index:0}'
-    + '.snapGlow{position:absolute;left:50%;top:50%;width:40px;height:40px;margin:-20px 0 0 -20px;border-radius:50%;pointer-events:none;'
-    + 'background:radial-gradient(circle,rgba(var(--sc),0) 28%,rgba(var(--sc),.75) 46%,rgba(var(--sc),0) 72%);animation:snapBreath 1.2s ease-in-out infinite;will-change:opacity}'
-    + '.snapGlow.gs{width:48px;height:48px;margin:-24px 0 0 -24px}'
-    + '@keyframes snapBreath{0%,100%{opacity:.25}50%{opacity:.9}}'
-    + '@media (prefers-reduced-motion:reduce){.snapGlow{animation:none;opacity:.6}}'
+    // ★★ 12-16 Stuart: "on a crowded section of the map its very difficult to see what the zoom is trying to highlight" — a
+    //   bigger, brighter breath and a steady WHITE TARGET RING (white: the aircraft are HFDL orange; a dark edge so it reads on land, sea and a crowd), as the app
+    //   (SnapMarks nm-snap-target). The ring is a sibling, so the breath's opacity never dims it.
+    + '.snapGlow{position:absolute;left:50%;top:50%;width:60px;height:60px;margin:-30px 0 0 -30px;border-radius:50%;pointer-events:none;'
+    + 'background:radial-gradient(circle,rgba(var(--sc),.15) 20%,rgba(var(--sc),.9) 42%,rgba(var(--sc),0) 70%);animation:snapBreath 1.2s ease-in-out infinite;will-change:opacity}'
+    + '.snapGlow.gs{width:68px;height:68px;margin:-34px 0 0 -34px}'
+    + '.snapRing{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;pointer-events:none;box-sizing:border-box;'
+    + 'border:3px solid #fff;box-shadow:0 0 0 1.5px rgba(0,0,0,.7),inset 0 0 0 1.5px rgba(0,0,0,.7)}'
+    + '.snapRing.gs{width:50px;height:50px;margin:-25px 0 0 -25px}'
+    + '@keyframes snapBreath{0%,100%{opacity:.35}50%{opacity:.95}}'
+    + '@media (prefers-reduced-motion:reduce){.snapGlow{animation:none;opacity:.7}}'
     + '.snapPill{position:absolute;z-index:5;display:flex;justify-content:center;pointer-events:none;transition:bottom .2s ease,left .2s ease}'
     + '.snapPill button{pointer-events:auto;display:flex;align-items:baseline;gap:8px;max-width:100%;overflow:hidden;white-space:nowrap;background:rgba(9,6,2,.93);'
     + 'border:1px solid rgba(255,180,60,.30);border-radius:20px;padding:6px 14px;font:14px/1.2 ui-monospace,Menlo,monospace;letter-spacing:1px;color:rgb(255,180,60);cursor:pointer}'
@@ -74,6 +80,9 @@ export class WebSnap {
   private pill: HTMLElement;
   private ageT = 0;
   private landT = 0;
+  /** ★★ 12-16 SNAP goes HOME a few seconds after it lands (SnapHome, SNAP_FOCUS_MS): the view the first flight left */
+  private home = new SnapHome<{ lat: number; lng: number; z: number }>();
+  private homeT = 0;
   /** the pill pressed: its item's card opens once the camera lands (the layers' own focus would move the camera too) */
   private selAfter = '';
   constructor(private h: WebSnapHost) {
@@ -92,7 +101,7 @@ export class WebSnap {
   }
   /** AUTO's words while it is SNAP's */
   words(): string {
-    return this.on ? `${AUTO_FOLLOW_LABEL} is on \u2014 the camera goes to the newest ${SNAP_WHAT} as it is heard; press to stop following`
+    return this.on ? `${AUTO_FOLLOW_LABEL} is on \u2014 the camera goes to the newest ${SNAP_WHAT} as it is heard, then back to the view it left; press to stop following`
       : `${AUTO_FOLLOW_LABEL} is off \u2014 the camera stays where it is; press to follow the newest ${SNAP_WHAT}`;
   }
   /** the AUTO key drawn as SNAP's (over the auto fit's own paint) — or handed back */
@@ -105,6 +114,7 @@ export class WebSnap {
   }
   toggle() {
     this.on = !this.on;
+    if (!this.on) { this.home.touch(); clearTimeout(this.homeT); }
     try { localStorage.setItem(SNAP_STORE, this.on ? '1' : '0'); } catch { /* private */ }
     this.paint(); this.h.changed();
   }
@@ -129,7 +139,34 @@ export class WebSnap {
     if (!this.mode) return;
     this.hold(); this.paint();
   }
-  touch() { this.tr.touch(Date.now()); }
+  touch() { this.tr.touch(Date.now()); this.home.touch(); clearTimeout(this.homeT); }   // ★ a hand on the map: the view is theirs, no going home
+  /** the camera now, as the map's own (Leaflet) zoom */
+  private camNow(): { lat: number; lng: number; z: number } | null {
+    try { const m = this.h.map(), c = m?.getCenter?.(), z = m?.getZoom?.(); return c && Number.isFinite(z) ? { lat: c.lat, lng: c.lng, z } : null; } catch { return null; }
+  }
+  /** ★★ 12-16 back to the view the first flight left (Stuart: "time out after a few seconds and return to the full zoomed out level") */
+  private homeSoon() {
+    clearTimeout(this.homeT);
+    const due = this.home.dueIn(Date.now());
+    if (due == null) return;
+    this.homeT = window.setTimeout(() => {
+      if (this.tr.held(Date.now()) || !this.on) { this.home.touch(); return; }
+      const v = this.home.take(), map = this.h.map();
+      if (!v || !map) return;
+      const ms = reduced() ? 0 : SNAP_BOX_MS;
+      this.flyUntil = Date.now() + ms + 400;
+      let done = false;
+      const end = () => {
+        if (done) return; done = true; this.flyUntil = 0;
+        const d = this.deferred; this.deferred = null;
+        if (d) { try { this.h.refeed(d); } catch (e) { console.error('[snap] refeed', e); } }
+      };
+      try { map.once('moveend', end); } catch { /* none */ }
+      window.setTimeout(end, ms + 700);
+      try { map.flyTo([v.lat, v.lng], v.z, { duration: ms / 1000, animate: ms > 0 }); } catch (e) { console.error('[snap] home', e); end(); }
+    }, due);
+  }
+
   get flying(): boolean { return Date.now() < this.flyUntil; }
   /** TrackView.feed: true = held until the camera lands */
   deferFeed(items: any[]): boolean {   // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -151,6 +188,8 @@ export class WebSnap {
     const map = this.h.map(), L = this.h.L();
     if (!map || !L) { this.selNow(); return; }
     const f = snapFrame(c);
+    clearTimeout(this.homeT); this.home.leave(this.camNow());   // ★★ 12-16 the view to go back to (the first flight's)
+    if (this.selAfter) this.home.touch();   // ★ the PILL pressed: they asked to see it — it stays (its card opens)
     this.hold();   // ★ nothing else moves the camera while AUTO follows
     const ms = reduced() ? 0 : f.ms;
     this.flyUntil = Date.now() + ms + 400;
@@ -177,6 +216,7 @@ export class WebSnap {
     this.glowSync();
     this.ring(c);
     this.selNow();
+    this.home.landed(Date.now()); this.homeSoon();
   }
   private selNow() { const k = this.selAfter; this.selAfter = ''; if (k) { try { this.h.select(k); } catch (e) { console.error('[snap] select', e); } } }
   /** ★ the layers' own arrival rings — never a second set, never twice (they skip one still ringing) */
@@ -195,10 +235,16 @@ export class WebSnap {
     this.glows = [];
     if (!c || !k) return;
     const rgb = c.rgb || SNAP_HFDL_RGB;
+    // ★ 12-16 under the other MARKERS on Leaflet (-1000), never under the MAP: on the GPU map (vibemapgl-compat) a marker's
+    //   offset IS its z-index inside the canvas container, so -1000 put both glows beneath the opaque canvas — the ground
+    //   station never glowed (Stuart 12-16); the aircraft only seemed to, by the layer's own breath. The glow's centre is
+    //   clear, so above the canvas it rings the icon without covering it.
+    let gpu = false;
+    try { gpu = !!map.getContainer?.()?.classList?.contains('maplibregl-map'); } catch { /* Leaflet */ }
     const put = (lat: number, lon: number, gs: boolean) => {
       try {
-        const icon = L.divIcon({ className: 'snapGlowMk', html: `<div class="snapGlow${gs ? ' gs' : ''}" style="--sc:${rgb}"></div>`, iconSize: [0, 0] });
-        this.glows.push(L.marker([lat, lon], { icon, interactive: false, keyboard: false, zIndexOffset: -1000 }).addTo(map));
+        const icon = L.divIcon({ className: 'snapGlowMk', html: `<div class="snapGlow${gs ? ' gs' : ''}" style="--sc:${rgb}"></div><div class="snapRing${gs ? ' gs' : ''}" style="--sc:${rgb}"></div>`, iconSize: [0, 0] });
+        this.glows.push(L.marker([lat, lon], { icon, interactive: false, keyboard: false, zIndexOffset: gpu ? 1 : -1000 }).addTo(map));
       } catch (e) { console.error('[snap] glow', e); }
     };
     put(c.lat, c.lon, false);
@@ -244,6 +290,7 @@ export class WebSnap {
     this.tr = new SnapTracker(); this.latest = null; this.deferred = null; this.flyUntil = 0; this.bornAt = Date.now();
     this.mode = false; this.paint();
     clearTimeout(this.landT); clearInterval(this.ageT); this.ageT = 0;
+    clearTimeout(this.homeT); this.home = new SnapHome();
     this.pill.hidden = true;
   }
 }

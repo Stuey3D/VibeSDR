@@ -50,7 +50,10 @@ export const SNAP_STORE = 'vibesdr.airSeaSnap';          // ★ AUTO's state whe
 export const SNAP_WHAT = 'HFDL or DSC position';
 /** AUTO's label where it follows — the same words as the UberSDR HFDL map's AUTO (MapChrome AUTO_FOLLOW_LABEL) */
 export const AUTO_FOLLOW_LABEL = 'AUTO \u00b7 follow latest';
-export const SNAP_HELP = 'AUTO \u00b7 follow latest HFDL / DSC (MAP): the camera flies to each new HFDL or DSC position as it is heard \u2014 an HFDL aircraft with the ground station it was heard via, a DSC ship on its own \u2014 and nothing else moves it; press AUTO again to leave the camera where it is. FIT frames everything once. Never ADS-B. Move the map and it holds for a few seconds.';
+export const SNAP_HELP = 'AUTO \u00b7 follow latest HFDL / DSC (MAP): the camera flies to each new HFDL or DSC position as it is heard \u2014 an HFDL aircraft with the ground station it was heard via, a DSC ship on its own \u2014 and nothing else moves it; press AUTO again to leave the camera where it is. FIT frames everything once. Never ADS-B. After a few seconds on it the camera goes back to the view it left. Move the map and it holds for a few seconds.';
+/** ★★ 12-16 Stuart: "the focus on the aircraft and groundstation can time out after a few seconds and return to the full
+ *  zoomed out level rather than waiting for another signal to trigger a move" — the time on the latest before going home */
+export const SNAP_FOCUS_MS = 6000;
 export const SNAP_HOLD_MS = 8000;      // a person's move holds the camera this long after their last touch
 export const SNAP_PRIME_MS = 3000;     // the first data after opening: history, never flown to
 export const SNAP_FRESH_MS = 10 * 60_000;   // a position older than this is never "new" (a layer switched on, a late table)
@@ -77,6 +80,24 @@ export function snapCands(items: readonly unknown[]): SnapCand[] {
 }
 
 const sigOf = (c: SnapCand) => `${c.lat.toFixed(5)},${c.lon.toFixed(5)}`;
+
+/** ★★ 12-16 SNAP's way HOME (SNAP_FOCUS_MS): the view a flight left is kept — the FIRST flight's, so a run of positions
+ *  still goes back to the overview, not to the last aircraft — and SNAP_FOCUS_MS after a flight lands the camera returns
+ *  to it. A new position restarts the wait; a person's hand on the map (touch) forgets it: the view is theirs now. */
+export class SnapHome<V> {
+  home: V | null = null;
+  private at = 0;
+  /** a SNAP flight leaves `from` (kept only if none is kept) */
+  leave(from: V | null) { if (this.home == null && from != null) this.home = from; this.at = 0; }
+  /** the flight landed: home is due SNAP_FOCUS_MS from now */
+  landed(now: number) { if (this.home != null) this.at = now + SNAP_FOCUS_MS; }
+  /** a person moved the map: no going home */
+  touch() { this.home = null; this.at = 0; }
+  /** ms until home is due (null = nothing to go back to) */
+  dueIn(now: number): number | null { return this.home != null && this.at ? Math.max(0, this.at - now) : null; }
+  /** going home now: the view, forgotten */
+  take(): V | null { const h = this.home; this.home = null; this.at = 0; return h; }
+}
 
 /** What one batch of data meant for SNAP. */
 export interface SnapStep {

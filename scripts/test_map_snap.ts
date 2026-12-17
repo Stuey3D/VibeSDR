@@ -8,7 +8,7 @@
 //   · the native map, the chrome and the web view are wired to it (the source's own lines).
 import { readFileSync } from 'fs';
 import {
-  SnapTracker, snapCands, snapFrame, snapPillWords, snapPillPlace, snapStored, hfdlViaStation, hfdlStationAt,
+  SnapTracker, SnapHome, SNAP_FOCUS_MS, snapCands, snapFrame, snapPillWords, snapPillPlace, snapStored, hfdlViaStation, hfdlStationAt,
   AUTO_FOLLOW_LABEL, SNAP_HOLD_MS, SNAP_PRIME_MS, SNAP_FRESH_MS, SNAP_BOX_MS, SNAP_PT_MS, type SnapCand,
 } from '../src/mapkit/mapSnap';
 import { HFDL_SNAP_MAX_GL, HFDL_FLY_GL, hfdlSnapBox } from '../src/mapkit/hfdlFeatures';
@@ -119,6 +119,25 @@ ok(/if \(!this\.mode \|\| !\(e\.target instanceof Node\)/.test(webSnap) && /e\.s
 ok(/this\.snap\?\.touch\(\)/.test(web), 'web: a hand on the map holds SNAP');
 ok(/mixed: true, snap: true/.test(readFileSync('web/client/src/main.ts', 'utf8')), 'web: the Air & Sea view has SNAP');
 ok(/ring\(/.test(readFileSync('web/mapkit/adsblayer.js', 'utf8')) && /ring: ring/.test(readFileSync('web/mapkit/tracklayer.js', 'utf8')), 'web: the layers\' own arrival rings, reused');
+
+// ── ★★ 12-16 going HOME (Stuart: "time out after a few seconds and return to the full zoomed out level") ──
+{
+  const H = new SnapHome<string>();
+  eq(H.dueIn(0), null, "home: nothing kept, nothing due");
+  H.leave("overview"); eq(H.dueIn(0), null, "home: not due while flying");
+  H.landed(1000); eq(H.dueIn(1000), SNAP_FOCUS_MS, "home: due SNAP_FOCUS_MS after landing");
+  H.leave("aircraft A"); eq(H.home, "overview", "home: a second flight keeps the FIRST view (the overview, not the last aircraft)");
+  eq(H.dueIn(2000), null, "home: a new flight restarts the wait");
+  H.landed(3000); eq(H.dueIn(3000 + SNAP_FOCUS_MS + 5), 0, "home: overdue = now");
+  eq(H.take(), "overview", "home: taken"); eq(H.dueIn(0), null, "home: forgotten once taken");
+  H.leave("v2"); H.landed(0); H.touch(); eq(H.dueIn(0), null, "home: a hand on the map forgets it");
+  ok(SNAP_FOCUS_MS >= 3000 && SNAP_FOCUS_MS <= 10000, "home: a few seconds");
+  const ntm2 = readFileSync("src/components/nativemap/NativeTrackMap.tsx", "utf8"), hf2 = readFileSync("src/components/nativemap/NativeHfdlMap.tsx", "utf8"), ws2 = readFileSync("web/client/src/mapSnapWeb.ts", "utf8");
+  ok(/snapHome\.current\.leave\(/.test(ntm2) && /snapHomeSoon\(\)/.test(ntm2) && /snapTr\.current\.touch\(Date\.now\(\)\); snapHomeOff\(\)/.test(ntm2), "native Air & Sea: goes home, a hand cancels");
+  ok(/home\.current\.leave\(/.test(hf2) && /goHomeSoon\(\)/.test(hf2) && /if \(s\.userInteraction\) homeOff\(\)/.test(hf2), "native HFDL map: goes home, a hand cancels");
+  ok(/this\.home\.leave\(this\.camNow\(\)\)/.test(ws2) && /this\.home\.landed\(Date\.now\(\)\); this\.homeSoon\(\)/.test(ws2) && /this\.home\.touch\(\); clearTimeout\(this\.homeT\)/.test(ws2), "web: goes home, a hand cancels");
+  ok(/snapGo\(c, true, true\)/.test(ntm2) && /fitToLatest\(l\.key, l\.gsid, true\)/.test(hf2) && /if \(this\.selAfter\) this\.home\.touch\(\)/.test(ws2), "the PILL pressed: it stays");
+}
 
 console.log(`test_map_snap: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

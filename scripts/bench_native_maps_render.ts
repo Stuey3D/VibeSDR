@@ -34,6 +34,10 @@ import NativeSpotMap from '../src/components/nativemap/NativeSpotMap';
 import NativeHfdlMap from '../src/components/nativemap/NativeHfdlMap';
 import { TIER_PARAMS } from '../src/mapkit/mapTier';
 import { parseAdsbMapPrefs } from '../src/services/adsbTypes';
+import fs from 'fs';
+import path from 'path';
+import { AircraftDeltaStore } from '../src/services/aircraftDelta';
+import { sharedSanitise, avCompose, avLayersOf } from '../src/services/aviationMap';
 
 const clock = (globalThis as any).__clock as { advance: (ms: number) => void; now: () => number };
 const act: (fn: () => void) => void = (TR as any).act;
@@ -53,6 +57,24 @@ function aircraft(n: number, tAbs: number): any[] {
     out.push({ key: `adsb:${hex}`, lat, lon, _ic: { html: '', w: 0, h: 0 }, _lb: '', _cd: '', _rk: 1e12,
                _adsb: { hex, flight: 'TST' + i, lat, lon, alt_baro: 3000 + (i * 97) % 38000, gs: 250 + (i % 200), track: trk, seen_pos: 0.5, baro_rate: 0, category: 'A3' } });
   }
+  return out;
+}
+/** ★ 12-16 the AIR & SEA map as it really runs: aircraft COME AND GO (a tenth of the keys new every minute), a third by HFDL with
+ *  SNAP marks (_snap, a new latest every few seconds), and 20 ground stations — the 22-minute Hermes OOM (build 688). */
+function aircraftChurn(n: number, tAbs: number): any[] {
+  const t = tAbs - T0, gen = Math.floor(t / 6000);   // every 6 s a tenth of a minute later: n/10 keys a minute replaced
+  const out: any[] = [];
+  for (let j = 0; j < n; j++) {
+    const i = j + gen * Math.max(1, Math.round(n / 100));
+    const hex = (0x400000 + i).toString(16), hf = i % 3 === 0;
+    const trk = (i * 37) % 360, sp = 0.0012 * (1 + (i % 5));
+    const lat = 20 + (i % 50) * 0.8 + Math.cos(trk * Math.PI / 180) * sp * t / 1000, lon = -60 + (i % 97) * 1.2 + Math.sin(trk * Math.PI / 180) * sp * t / 1000;
+    const fixT = tAbs - ((i * 7919) % 30_000);
+    out.push({ key: `a:${hex}`, lat, lon, _ic: { html: "", w: 0, h: 0 }, _lb: "HF" + i, _cd: "<b>" + i + "</b>", _rk: 5e11 - i,
+               _adsb: { hex, flight: "TST" + i, lat, lon, alt_baro: 3000 + (i * 97) % 38000, gs: 250 + (i % 200), track: trk, seen_pos: 0.5, baro_rate: 0, category: "A3" },
+               ...(hf && !process.env.MB_NO_SNAP ? { _snap: { kind: "hfdl", t: fixT, cs: "HF" + i, via: "Station " + (i % 20), gs: { lat: 10 + (i % 20) * 3, lon: -40 + (i % 20) * 6 }, rgb: "255,166,87" } } : {}) });
+  }
+  for (let g = 0; g < 20; g++) out.push({ key: `g:${g}`, lat: 10 + g * 3, lon: -40 + g * 6, _ic: { html: "<svg></svg>", w: 20, h: 20 }, _lb: "HFDL Station " + g, _cd: "<b>gs</b>", _rk: 1e11 });
   return out;
 }
 function seaAreas(n: number): any[] {
@@ -123,7 +145,18 @@ async function run(name: string, mk: (host: HostMode) => { el: () => React.React
   if (bg) act(() => (globalThis as any).__setAppState('background'));   // --bg: the measured minute with the app in the background
   (globalThis as any).__mapComp = 0;
   const a0 = v8.getHeapStatistics().total_allocated_bytes, t0 = hr();
+  /* ★ 12-16 MB_LEAK_MIN=n (run with node --expose-gc): n simulated minutes, the heap LEFT after a full GC each minute —
+   *  the Mac app died of a Hermes OOM after 22 min on the AIR & SEA map (build 688): what grows without bound? */
+  const leakMin = Number(process.env.MB_LEAK_MIN) || 0;
+  if (leakMin) {
+    const gc = (globalThis as any).gc as (() => void) | undefined;
+    const used = () => { gc?.(); gc?.(); return v8.getHeapStatistics().used_heap_size / 1e6; };
+    const base = used(), row: string[] = [];
+    for (let m = 1; m <= leakMin; m++) { simulate(60_000); row.push(`${m}:${used().toFixed(0)}`); }
+    console.log(`   heap MB after GC (base ${base.toFixed(0)}${gc ? '' : ', NO gc — run with --expose-gc'}): ${row.join(' ')}`);
+  } else
   simulate(60_000);
+  if (process.env.MB_WHY) console.log("WHY", JSON.stringify((globalThis as any).__why));
   const jsMs = hr() - t0, allocMB = (v8.getHeapStatistics().total_allocated_bytes - a0) / 1e6;
   const probe = P();
   if (bg) act(() => (globalThis as any).__setAppState('active'));
@@ -138,6 +171,27 @@ const SCEN: Record<string, (h: HostMode) => any> = {
   airsea_z5: (h) => airsea(h, 5, false),
   airsea_z9: (h) => airsea(h, 9, false),
   airsea_z9_sel: (h) => airsea(h, 9, true),
+  /* ★ 12-16 aircraft coming and going, HFDL SNAP on (MB_LEAK_MIN=30 for the heap over half an hour) */
+  airsea_churn: (h) => airsea(h, 3, false, 0, true),
+  /* ★ 12-16 a RECORDED aircraft.json delta feed (MB_CAP=<dir of d001.json…>, polled every 3 s from a real server), through the
+   *  app's own path (AircraftDeltaStore → sharedSanitise → avCompose 'app') into the map, replayed in a loop */
+  airsea_real: (h) => {
+    const dir = process.env.MB_CAP || '';
+    const files = dir ? fs.readdirSync(dir).filter((x) => /^d\d+\.json$/.test(x)).sort().map((x) => JSON.parse(fs.readFileSync(path.join(dir, x), 'utf8'))) : [];
+    if (!files.length) throw new Error('MB_CAP: no d*.json');
+    const st = stableProps(h), layers = avLayersOf(null), rx = { lat: 52.31, lon: -0.88 };
+    let store = new AircraftDeltaStore(), i = 0, items: any[] = [];
+    const next = () => {
+      if (i >= files.length) { i = 0; store = new AircraftDeltaStore(); }   // the first file is the whole table: start again
+      const res = store.apply(files[i++]);
+      const j = res.json ? sharedSanitise(res.json) : null;
+      if (j) items = avCompose(null, j, 'datalink', layers, rx, 'app').items as any[];
+    };
+    next();
+    return { dataMs: 3000, zoom: 2, tick: () => next(),
+      el: () => { st.reset(); return React.createElement(NativeTrackMap, { kind: 'airsea', items, rx: st.rx(), imageBase: null, adsbPrefs: prefs, ndb: null, tier: TIER_PARAMS.high,
+        trail: st.trail, onMessage: st.fn(), onCard: st.fn(), onBudget: st.fn(), onFail: st.fn(), onSlow: st.fn() } as any); } };
+  },
   /* Air & Sea with 900 sea areas under 500 aircraft (the areas' objects kept between reports, as SDRScreen's navTrk keeps them) */
   airsea_areas: (h) => airsea(h, 5, false, 900),
   /* NAVTEX map: 900 sea areas, a report every 5 s */
@@ -180,15 +234,15 @@ function stableProps(h: HostMode) {
     reset: () => { i = 0; },
   };
 }
-function airsea(h: HostMode, zoom: number, sel: boolean, areasN = 0) {
-  const areas = seaAreas(areasN);
-  let items = [...aircraft(500, clock.now()), ...areas];
+function airsea(h: HostMode, zoom: number, sel: boolean, areasN = 0, churn = false) {
+  const areas = seaAreas(areasN), acs = churn ? aircraftChurn : aircraft;
+  let items = [...acs(churn ? 400 : 500, clock.now()), ...areas];
   const st = stableProps(h);
   // ★ one ref callback, as MapOverlay's one ref object
   const selRef = sel ? (x: any) => { if (x) (globalThis as any).__selectFirst = () => x.call('__trkFocus', 'adsb:400000'); } : undefined;
   return {
     dataMs: 500, zoom,
-    tick: (t: number) => { items = [...aircraft(500, t), ...areas]; },
+    tick: (t: number) => { items = [...acs(churn ? 400 : 500, t), ...areas]; },
     select: sel ? (p: Probe) => p.mapProps && (globalThis as any).__selectFirst?.() : undefined,
     el: () => { st.reset(); return React.createElement(NativeTrackMap, { kind: 'airsea', items, rx: st.rx(), imageBase: null, adsbPrefs: prefs, ndb: null, tier: TIER_PARAMS.high,
       trail: st.trail, onMessage: st.fn(), onCard: st.fn(), onBudget: st.fn(), onFail: st.fn(), onSlow: st.fn(),

@@ -20,6 +20,7 @@ import { Camera, Images, Map as MLMap, type CameraRef, type MapRef } from '@mapl
 import { Src, Lyr } from './mlSource';
 import { probeRender } from '../../mapkit/mapProbe';
 import { useMapAway } from './useMapAway';
+import { SnapHome } from '../../mapkit/mapSnap';
 import { nightRing } from '../../mapkit/nativeMapStyle';
 import { EMPTY_FC, fcSig, mppOf, project, rxFeature, rxSvg, type View as MapView } from '../../mapkit/airSeaFeatures';
 import { frameVerdict, onMapWords, type TierParams } from '../../mapkit/mapTier';
@@ -102,7 +103,12 @@ const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function Nat
   const [snap, setSnap] = useState(true);
   const snapRef = useRef(snap); snapRef.current = snap;
   useEffect(() => { AsyncStorage.getItem(SNAP_KEY).then((v) => { if (v != null) setSnap(v === '1'); }).catch(() => {}); }, []);
-  const setSnapSaved = (v: boolean) => { setSnap(v); AsyncStorage.setItem(SNAP_KEY, v ? '1' : '0').catch(() => {}); };
+  const setSnapSaved = (v: boolean) => { setSnap(v); AsyncStorage.setItem(SNAP_KEY, v ? '1' : '0').catch(() => {}); if (!v) homeOff(); };
+  /* ★★ 12-16 SNAP goes HOME a few seconds after it lands (Stuart: "time out after a few seconds and return to the full zoomed
+   *  out level rather than waiting for another signal") — the view the first flight left (mapSnap.ts SnapHome) */
+  const home = useRef(new SnapHome<{ center: { lat: number; lon: number }; zoom: number }>());
+  const homeT = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const homeOff = () => { home.current.touch(); if (homeT.current) { clearTimeout(homeT.current); homeT.current = null; } };
 
   // ── THE LATEST FLIGHT ──
   const [latest, setLatest] = useState<{ cs: string; gs: string; t: number; key: string; gsid: string | null } | null>(null);
@@ -216,9 +222,13 @@ const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function Nat
   const fit = fitRef.current;
   fit.auto = 'off';   // ★ HFDL has no auto fit of its own: its AUTO is SNAP
   const ringAfter = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const fitToLatest = (key: string, gsid: string | null) => {
+  const fitToLatest = (key: string, gsid: string | null, stay = false) => {
     const a = acNow.current.find((x) => x.key === key);
     if (!a) return;
+    if (homeT.current) { clearTimeout(homeT.current); homeT.current = null; }
+    const v0 = view.current;
+    home.current.leave(v0 ? { center: { lat: v0.lat, lon: v0.lon }, zoom: v0.zoom } : null);
+    if (stay) homeOff();   // ★ the PILL pressed: they asked to see it — it stays
     const g = gsid != null ? gsNow.current.find((x) => x.id === gsid) : null;
     let ms = 800;
     if (g) {
@@ -227,9 +237,22 @@ const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function Nat
     } else fit.glide({ lat: a.lat, lon: a.lon }, HFDL_FLY_GL, false, ms);
     // ★ the rings once the move ends (the page's moveend)
     if (ringAfter.current) clearTimeout(ringAfter.current);
-    ringAfter.current = setTimeout(() => startRings(key, gsid), pr.current.tier.animate ? ms + 100 : 0);
+    ringAfter.current = setTimeout(() => { startRings(key, gsid); goHomeSoon(); }, pr.current.tier.animate ? ms + 100 : 0);
   };
-  useEffect(() => () => { if (ringAfter.current) clearTimeout(ringAfter.current); }, []);
+  const goHomeSoon = () => {
+    const H = home.current;
+    H.landed(Date.now());
+    const due = H.dueIn(Date.now());
+    if (due == null) return;
+    if (homeT.current) clearTimeout(homeT.current);
+    homeT.current = setTimeout(() => {
+      homeT.current = null;
+      if (!snapRef.current) { H.touch(); return; }
+      const h = H.take();
+      if (h) fit.glide(h.center, h.zoom, false, 900);
+    }, due);
+  };
+  useEffect(() => () => { if (ringAfter.current) clearTimeout(ringAfter.current); if (homeT.current) clearTimeout(homeT.current); }, []);
   // ★ the page's opening view: the receiver at Leaflet zoom 4 — once it is known (a remote one comes from /api/description)
   const opened = useRef(!!p.rx);
   useEffect(() => { if (rx && !opened.current && !latestRef.current) { opened.current = true; fit.glide(rx, 3, true); } }, [rx?.lat, rx?.lon]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -306,6 +329,7 @@ const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function Nat
   const onRegion = (e: any, done: boolean) => {
     const s = e?.nativeEvent ?? e;
     if (!s?.center) return;
+    if (s.userInteraction) homeOff();   // ★★ 12-16 a hand on the map: the view is theirs, no going home
     view.current = { lat: s.center[1], lon: s.center[0], zoom: s.zoom, w: size.current.w, h: size.current.h };
     if (sel || done) setViewTick((x) => x + 1);
     if (done) tell();
@@ -314,7 +338,7 @@ const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function Nat
   const tapPill = () => {
     const l = latestRef.current;
     if (!l) return;
-    fitToLatest(l.key, l.gsid);
+    fitToLatest(l.key, l.gsid, true);
     selAt.current = Date.now(); setSel('ac:' + l.key);   // ★ and its card, now (Stuart 2026-09-28)
   };
 
@@ -343,7 +367,12 @@ const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function Nat
           <Lyr id="vs-night" type="fill" beforeId={firstSymbol} paint={{ 'fill-color': '#000', 'fill-opacity': 0.28, 'fill-antialias': false }} />
         </Src>
         <Src id="hf-glow" data={p.tier.animate ? glowFc : EMPTY_FC}>
-          <Lyr id="hf-glow" type="circle" paint={{ 'circle-radius': ['case', ['has', 'gs'], 20, 16] as any, 'circle-color': ['get', 'c'], 'circle-blur': 1, 'circle-opacity': 0.15 + 0.45 * breath, 'circle-translate': [0, 0] }} />
+          <Lyr id="hf-glow" type="circle" paint={{ 'circle-radius': ['case', ['has', 'gs'], 30, 26] as any, 'circle-color': ['get', 'c'], 'circle-blur': 0.8, 'circle-opacity': 0.35 + 0.5 * breath, 'circle-translate': [0, 0] }} />
+        </Src>
+        {/* ★★ 12-16 the TARGET RING, on every tier (SnapMarks' — "very difficult to see what the zoom is trying to highlight") */}
+        <Src id="hf-target" data={glowFc}>
+          <Lyr id="hf-target-edge" type="circle" paint={{ 'circle-radius': ['case', ['has', 'gs'], 25, 22] as any, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': 'rgba(0,0,0,0.7)', 'circle-stroke-width': 6 }} />
+          <Lyr id="hf-target" type="circle" paint={{ 'circle-radius': ['case', ['has', 'gs'], 25, 22] as any, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 }} />
         </Src>
         <Src id="hf-gs" data={gsFc} onPress={(e) => { e.stopPropagation(); press(e.nativeEvent.features?.[0]); }}>
           <Lyr id="hf-gs" type="symbol" layout={{ 'icon-image': ['get', 'img'], 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'icon-ignore-placement': true }} />
