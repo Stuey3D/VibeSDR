@@ -34736,7 +34736,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 if (qparam("usbcheck") == "1") {
                     std::string uj;
                     const double meas = 20.0;
-                    if (LocalSdrShim::instance().isRunning() && !LocalSdrShim::instance().radioIsReleased() && sampleRate > 0) {
+                    /* ★★★ 12-18 ONLY WHEN THE RUNNING RADIO *IS* THIS USRP — the request reaches the front door, which runs a
+                     *  radio of its own (the Lenovo's RTL at 2.4 MS/s, released): "measuring this radio's own stream" counted
+                     *  THAT one, idle, and told Stuart his new B210 delivered 0.00 %. */
+                    if (usrp && usrp->isOpen() && LocalSdrShim::instance().isRunning() && !LocalSdrShim::instance().radioIsReleased() && sampleRate > 0) {
                         auto read = [this](vibe::benchprof::UsbCounters& c) {
                             c.t = Impl::nowSecs();
                             c.samples = g_iqInSamples.load(std::memory_order_relaxed);

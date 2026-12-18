@@ -8893,7 +8893,14 @@ function usrpStartPaint(hw, r) {
   /* ★★★ 12-18 STEP 2 — THE RECEIVER BENCHMARK, on the radio's own tab (Stuart: "move the wide benchmark to the step after the
    *  firmware load and radio start … specific to the radio as it tests the USB port too"), and CHECK USB CONNECTION. */
   if (running || (st && st.started)) {
-    const rates = ((running ? hw.rates : st.rates) || []).map(Number).filter(x => x >= 8e6 && x <= 61.44e6).sort((a, b) => a - b);
+    /* ★★★ 12-18 THE RATES TO *TRY*, NOT THE RATES ALREADY PROVEN (Stuart's B210 on the Lenovo: "its only offering 16msps even
+     *  though it claims USB3"). The radio's list stops at 16 MS/s until this very benchmark proves more (vibe_usrp_caps.h
+     *  ratesFor) — offering only that list here meant the higher rates could never be measured. On USB 3 every gated rate
+     *  (gatedRates: 20–56 MS/s, the AD9361's single-channel top) is offered to test. */
+    const link3 = (running ? hw.radio && hw.radio.usbSpeed : st && st.usbSpeed) >= 3;
+    const tryRates = link3 ? [20e6, 25e6, 28e6, 30.72e6, 32e6, 40e6, 50e6, 56e6] : [];
+    const rates = [...new Set([...((running ? hw.rates : st.rates) || []).map(Number), ...tryRates])]
+                    .filter(x => x >= 8e6 && x <= 61.44e6).sort((a, b) => a - b);
     const w = BENCH && BENCH.wide && BENCH.wide[r.serial];
     const wl = w ? benchWideLines(w, r.label || "this radio") : null;
     h += `<div class="sectionTitle" style="margin:12px 0 6px"><b>Step 2 &mdash; Receiver Benchmark</b></div>

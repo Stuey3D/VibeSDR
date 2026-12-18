@@ -416,7 +416,7 @@ std::string UsrpSource::probeJson(bool reset) {
                 char id[16]; std::snprintf(id, sizeof id, "%04x:%04x", d.idVendor, d.idProduct);
                 const std::string clean = usrpcaps::cleanSerial(ser);
                 const std::string state = boot ? "FX3 bootloader: no firmware loaded"
-                                        : usrpcaps::isPreFirmwareSerial(clean) ? "firmware running, but it reports the generic serial 0000000004BE"
+                                        : usrpcaps::isPreFirmwareSerial(clean) ? "in its own loader (serial 0000000004BE, USB 2 only) - our firmware has not been loaded into it yet; START loads it and it comes back on USB 3 under its own serial"
                                         : "firmware running";
                 if (!first) j += ',';
                 first = false;
