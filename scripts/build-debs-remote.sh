@@ -183,11 +183,12 @@ build_remote() {   # build_remote <arch>
     -f $DF -t $IMAGE . >/dev/null" || return 1
   echo "==> [$A] build + package, revision $REV"
   NAME="vibe-build-$A$SUF"
-  ENVS="-e JOBS=4 -e VIBE_PGO=$(printf %q "$PGO") -e VIBE_EXTRA_CFLAGS=$(printf %q "${VIBE_EXTRA_CFLAGS:-}")"
+  RJOBS="${VIBE_REMOTE_JOBS:-8}"   # ★ 12-18 Stuart: "just crank the builds at max pace" — the B210 stutters during a build; accepted
+  ENVS="-e JOBS=$RJOBS -e VIBE_PGO=$(printf %q "$PGO") -e VIBE_EXTRA_CFLAGS=$(printf %q "${VIBE_EXTRA_CFLAGS:-}")"
   ENVS="$ENVS -e VIBE_X86_32_FLAGS=$(printf %q "${VIBE_X86_32_FLAGS:-}")"
   rsh "docker rm -f $NAME >/dev/null 2>&1 || true
        rm -rf ~/$RO && mkdir -p ~/$RO && \
-       docker run --rm --name $NAME --platform $PLAT --cpus 4 \
+       docker run --rm --name $NAME --platform $PLAT --cpus $RJOBS \
          -v \$HOME/$RSRC:/work/VibeSDR:ro -v \$HOME/$RO:/out $PGOMNT $ENVS \
          $IMAGE nice -n 19 bash /work/VibeSDR/vibeserver/linux/build-deb.sh $A $(printf %q "$REV") /out" || return 1
   if [ "$PGO" = generate ]; then
