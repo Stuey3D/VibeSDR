@@ -907,6 +907,10 @@ bool UsrpSource::start(std::string& err) {
         const size_t pkt = std::max<size_t>(rx->get_max_num_samps(), 1024);
         const size_t want = impl_->rate > 0 ? (size_t)(impl_->rate * 0.005) : pkt;
         const size_t maxN = std::max(pkt, std::min<size_t>(want, 262144));
+        // ★ 12-18 PROVE THE PACKET SIZE (Stuart: "increasing the data packet size over USB") — 4086 samples = the 16360-byte
+        //   USB 3 maximum in force; ~2040 = UHD's 8176-byte default (a USB 2 link, or the owner's own recv_frame_size)
+        std::fprintf(stderr, "VibeServer: USRP USB packets of %zu samples (%zu bytes on the wire), %zu-sample hand-offs\n",
+                     rx->get_max_num_samps(), rx->get_max_num_samps() * 4 + 16, maxN);
         /* ★★★ THE OVER-BUFFER (Stuart, 2026-11-14: "can we make an over buffer?"). recv() writes straight into a slot of
          *  the ring and this thread goes straight back to recv(); the DSP hand-off runs on its own thread (below). ~100 ms
          *  of slots, at most 64 MB (56 MS/s: 21 slots of 2 MB). The radio is never kept waiting by the DSP. */
