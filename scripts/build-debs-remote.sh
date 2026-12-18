@@ -190,7 +190,7 @@ build_remote() {   # build_remote <arch>
        rm -rf ~/$RO && mkdir -p ~/$RO && \
        docker run --rm --name $NAME --platform $PLAT --cpus $RJOBS \
          -v \$HOME/$RSRC:/work/VibeSDR:ro -v \$HOME/$RO:/out $PGOMNT $ENVS \
-         $IMAGE nice -n 19 bash /work/VibeSDR/vibeserver/linux/build-deb.sh $A $(printf %q "$REV") /out" || return 1
+         $IMAGE nice -n ${VIBE_REMOTE_NICE:-0} bash /work/VibeSDR/vibeserver/linux/build-deb.sh $A $(printf %q "$REV") /out" || return 1
   if [ "$PGO" = generate ]; then
     echo "==> [$A] instrumented binaries in $HOST:~/$RO/pgogen/ — train them (counters -> ~/$PGO_DIR), then VIBE_PGO=use"
     return 0
