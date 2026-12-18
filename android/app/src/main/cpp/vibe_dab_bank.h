@@ -215,8 +215,40 @@ public:
     size_t slices() const { return slices_.size(); }
     /** Feed `n` complex input samples; every Slice appends its 2.048 MS/s output to `outs[i]` (outs.size() ≥ slices()).
      *  `onHop` (optional) runs per hop with the spectrum — the runner hands slices to its workers through it. */
+    /* ★★★ 12-18 THE FORWARD FFT OFFLOADED (Stuart: the M5 Pro's S-cores "locked at 4.6 GHz since I plugged the B210 in"; the
+     *  B210's home is to be the LENOVO — Nvidia or Intel graphics, "either"). The forward FFT is the bank's only full-rate
+     *  work. A backend — the Mac's Metal batch FFT now (vibedsp::gpufront), a Vulkan one for the Lenovo next — takes every
+     *  hop of a feed at once: `lin(samples)` = a buffer for that many complex samples (nullptr = not now), `run(N, H, k)` =
+     *  k spectra of N at hop H, standard order, unscaled — pffft_transform_ordered's forward exactly. Any failure = this feed
+     *  and every later one on pffft, the bank's state untouched (buf_/fill_ only read until the GPU answered).
+     *  ★ Set before the first feed (the Runner's owner does it right after making it). */
+    using FwdLin = std::function<float*(size_t)>;
+    using FwdRun = std::function<const float*(int, int, int)>;
+    void setFwdOffload(FwdLin lin, FwdRun run) { gLin_ = std::move(lin); gRun_ = std::move(run); }
+    bool fwdOffloaded() const { return (bool)gRun_; }
     template <class OnHop>
     void processHops(const float* in, size_t n, OnHop&& onHop) {
+        if (gLin_ && gRun_ && P_.ok()) {
+            const size_t total = size_t(fill_) + n, N = size_t(P_.N), H = size_t(P_.H);
+            if (total >= N) {
+                const int k = int((total - N) / H + 1);
+                float* L = gLin_(total);
+                const float* S = nullptr;
+                if (L) {
+                    std::memcpy(L, buf_.get(), sizeof(float) * 2 * size_t(fill_));
+                    std::memcpy(L + 2 * size_t(fill_), in, sizeof(float) * 2 * n);
+                    S = gRun_(P_.N, P_.H, k);
+                }
+                if (S) {
+                    for (int j = 0; j < k; ++j) onHop(S + size_t(j) * 2 * N);
+                    const size_t used = size_t(k) * H;
+                    fill_ = int(total - used);
+                    std::memcpy(buf_.get(), L + 2 * used, sizeof(float) * 2 * size_t(fill_));
+                    return;
+                }
+                gLin_ = nullptr; gRun_ = nullptr;   // ★ failed: pffft from here on
+            }
+        }
         size_t i = 0;
         while (i < n) {
             const size_t take = std::min(size_t(P_.N - fill_), n - i);
@@ -244,6 +276,8 @@ private:
     std::vector<float> hf_;
     int fill_ = 0;
     std::vector<std::shared_ptr<Slice>> slices_;
+    FwdLin gLin_;
+    FwdRun gRun_;
 };
 
 
@@ -278,6 +312,9 @@ public:
     double rate() const { return fs_; }
     int workers() const { return workers_; }
     const Plan& plan() const { return bank_.plan_(); }
+    /** ★★★ 12-18 the forward FFT offloaded (Bank::setFwdOffload) — before the first feed. */
+    void setFwdOffload(Bank::FwdLin lin, Bank::FwdRun run) { bank_.setFwdOffload(std::move(lin), std::move(run)); }
+    bool fwdOffloaded() const { return bank_.fwdOffloaded(); }
     /** The multiplexes to cut (by key = block index), applied before the next block. A key kept keeps its slice's state. */
     void setOutputs(std::vector<Out> outs) {
         // ★ new blocks get their slice built HERE, on the caller's thread — the bank thread only swaps pointers between blocks

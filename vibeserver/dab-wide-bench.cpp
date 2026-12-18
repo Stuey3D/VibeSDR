@@ -17,6 +17,7 @@
 //    offset (rfCentre), the bank its shift; the content is the same air at each copy.
 #include "vibe_dab_service.h"
 #include "vibe_dab_bank.h"   // ★★ V12 §11.1 DAB_BANK=1: the filter bank instead of the per-mux DDCs
+#include "vibedsp/gpu_front.h"   // ★★★ 12-18 DAB_BANK_GPU=1: the bank's forward FFT on the Mac GPU
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -141,6 +142,14 @@ int main(int argc, char** argv) {
         const char* wEnv = std::getenv("DAB_BANK_WORKERS");   // ★ measure the split: 0 = the bank thread alone
         bankR = std::make_unique<vibedab::bank::Runner>(outRate, wEnv ? std::atoi(wEnv) : std::max(0, std::min(3, hw / 2 - 1)));
         if (const char* c = std::getenv("DAB_BANK_CHUNK_KB")) bankR->chunkBytes(size_t(std::atoi(c)) << 10);
+#if defined(VIBE_GPU_FRONT_BUILD)
+        if (std::getenv("DAB_BANK_GPU") && std::atoi(std::getenv("DAB_BANK_GPU")) == 1) {
+            std::shared_ptr<vibedsp::Channelizer::BatchFft> g(vibedsp::gpufront::makeBatchFft(bankR->plan().N).release());
+            if (g) bankR->setFwdOffload([g](size_t n) { return reinterpret_cast<float*>(g->lin(n)); },
+                                        [g](int n, int hop, int k) { return reinterpret_cast<const float*>(g->run(n, hop, k)); });
+            std::fprintf(stderr, "bank: forward FFT on the GPU: %s\n", bankR->fwdOffloaded() ? "yes" : "NO (not available)");
+        }
+#endif
         std::vector<vibedab::bank::Runner::Out> outs;
         for (size_t k = 0; k < mux.size(); ++k) { vibedab::DabService* svc = mux[k].svc.get();
             outs.push_back({ int(k), shifts[k], [svc](const float* y, size_t n, size_t raw) { svc->feedChannelised(y, n, raw); }, nullptr }); }

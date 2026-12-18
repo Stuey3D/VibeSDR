@@ -23874,11 +23874,29 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 const double b = cut.bank.fwdAt(rate) + cut.bank.sliceAt(rate) * used, d = cut.ddc8 * rate / 8e6 * used;
                 want = lrBank_ ? b < d * 1.10 : b < d * 0.90;
             }
+            /* ★★★ 12-18 WITH THE FORWARD FFT ON THE GPU the bank wins from ONE multiplex at a wide rate: what is left on the
+             *  CPU is a slice's small inverse FFT, against a DDC filtering every wide sample (the B210 at 56 MS/s, one listener:
+             *  vibe-dab-ddc the busiest thread on the M5 Pro). The bank's own GPU check runs when it is made; a GPU failure
+             *  puts its FFT back on pffft, and the benchmark rule above takes over again on the next rebuild. */
+#if defined(VIBE_GPU_FRONT_BUILD)
+            if (!want && used >= 1 && rate >= 16e6 && vibedsp::gpufront::enabled()) want = true;
+#endif
             if (want) {
                 if (!lrBank_ || std::fabs(lrBank_->rate() - rate) > 1.0) {
                     const int hw = int(std::max(1u, std::thread::hardware_concurrency()));
                     lrBank_ = std::make_shared<vibedab::bank::Runner>(rate, std::max(0, std::min(3, hw / 2 - 1)));
                     lrBankKeys_.clear();
+#if defined(VIBE_GPU_FRONT_BUILD)
+                    // ★★★ 12-18 the bank's forward FFT on the GPU (Bank::setFwdOffload) — the channelizer's Metal batch FFT
+                    if (vibedsp::gpufront::enabled() && lrBank_->plan().ok()) {
+                        std::shared_ptr<vibedsp::Channelizer::BatchFft> g(vibedsp::gpufront::makeBatchFft(lrBank_->plan().N).release());
+                        if (g) {
+                            lrBank_->setFwdOffload([g](size_t n) { return reinterpret_cast<float*>(g->lin(n)); },
+                                                   [g](int n, int hop, int k) { return reinterpret_cast<const float*>(g->run(n, hop, k)); });
+                            LOGI("[DAB-LR] the bank's forward FFT on the GPU (N=%d, hop %d)", lrBank_->plan().N, lrBank_->plan().H);
+                        }
+                    }
+#endif
                     LOGI("[DAB-LR] the filter bank cuts the blocks: %d open at %.3f MS/s (one forward FFT for all, %d worker%s)",
                          used, rate / 1e6, lrBank_->workers(), lrBank_->workers() == 1 ? "" : "s");
                 }
