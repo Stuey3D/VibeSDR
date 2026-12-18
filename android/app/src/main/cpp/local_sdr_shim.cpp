@@ -23536,9 +23536,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         static constexpr size_t kPrimeFrames = 48000 / 4;   // ★ the primary's working depth (pumpDabAudio)
         if (!st.svc || socks.empty() || want == 0) return;
         const size_t avail = st.svc->pcmAvailable();
-        if (!st.primed) { if (avail < kPrimeFrames) return; st.primed = true; }
+        /* ★★★ 12-18 SILENCE IS STILL A STREAM. Until the station has primed (an empty or undecodable multiplex: never) this
+         *  sent NOTHING — and every client's audio watchdog reads "no frames for 6 s" as a dead socket and reopens it (the
+         *  contract: the server sends continuous frames in every mode, silent ones included — audioSelfHeal.ts). Each reopen
+         *  was a burst of hiss (see dabLrMuted). So: silence frames until there is audio. */
+        bool silent = false;
+        if (!st.primed) { if (avail < kPrimeFrames) silent = true; else st.primed = true; }
         std::vector<float> f(want * 2, 0.0f);
-        const size_t got = st.svc->takePcm(f.data(), std::min(avail, want));
+        const size_t got = silent ? want : st.svc->takePcm(f.data(), std::min(avail, want));
         if (got < want) st.filled += uint32_t(want - got);
         const float g = audioGain.load();
         DabOwnSt::EncJob job;
@@ -23637,6 +23642,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         struct Pump { std::shared_ptr<DabOwnSt> st; std::vector<std::shared_ptr<net::Socket>> socks; };
         std::vector<Pump> pumps;                                    // each playing station and its listeners' audio sockets
         std::set<net::Socket*> muted;                               // every socket of a listener in DAB: no VFO audio
+        std::set<std::string> mutedSess;                            // ★★★ 12-18 …and by SESSION — a reconnected socket is not in `muted` yet
         std::shared_ptr<vibedab::bank::Runner> bank;                // ★★ V12 §11.1: set = the filter bank cuts every block (one feed)
     };
     struct LrGone { int idx; uint32_t sid; double at; };
@@ -23876,6 +23882,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             const uint32_t sid = m.roster.stationOf(s.first);
             std::shared_ptr<DabOwnSt> st = m.own;
             if (sid) { auto f = m.st.find(sid); if (f != m.st.end()) st = f->second; }
+            v->mutedSess.insert(s.first);
             auto a = aud.find(s.first);
             if (a != aud.end()) {
                 auto k = slot.find(st.get());
@@ -24238,10 +24245,16 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         for (auto& s : v->feeds) { s->setRfCentre(c); s->setRfRate(r); s->feed(reinterpret_cast<const float*>(iq), n); }
     }
     /** The per-client audio path: is this socket's listener in DAB here (their station plays instead of their VFO)? */
-    bool dabLrMuted(net::Socket* sk) {
+    /*  ★★★ 12-18 AND BY SESSION (Stuart on the B210, DAB only, an empty multiplex: "every so often it makes a hissing noise
+     *  like it has dropped to USB/LSB for a second or so"). `muted` holds SOCKETS, rebuilt every 250 ms (dabLrTick); a
+     *  listener's audio socket that had just reconnected was not in it yet, so the ordinary chain's demod of the DAB block —
+     *  hiss — went to it until the next publish. Their session was in DAB all along. */
+    bool dabLrMuted(net::Socket* sk, const std::string* sess = nullptr) {
         if (dabLrCount_.load(std::memory_order_relaxed) == 0) return false;
         const auto v = dabLrViewNow();
-        return v && v->muted.count(sk) != 0;
+        if (!v) return false;
+        if (v->muted.count(sk) != 0) return true;
+        return sess && !sess->empty() && v->mutedSess.count(*sess) != 0;
     }
 
     /** The `own` / `playing` / `mine` fields into a report, before its final brace (legacy and live). */
@@ -24720,7 +24733,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (count <= 0) return;
         // ★ Same rule for the per-client path — see dabInject_. And ADS-B — see onAudio.
         if (g_dabMode.load(std::memory_order_relaxed) && !dabInject_) return;
-        if (dabLrMuted(sock.get())) return;   // ★★★ V12 Phase 2: this listener is in DAB — their station plays, not their VFO
+        if (dabLrMuted(sock.get(), c ? &c->session : nullptr)) return;   // ★★★ V12 Phase 2: this listener is in DAB — their station plays, not their VFO
         if (g_adsbMode.load(std::memory_order_relaxed) || g_ismMode.load(std::memory_order_relaxed) || g_ndbMode.load(std::memory_order_relaxed) || g_aisMode.load(std::memory_order_relaxed) || g_avMode.load(std::memory_order_relaxed) || g_sdMode.load(std::memory_order_relaxed) || g_vorMode.load(std::memory_order_relaxed)) return;
         // ★★★ V12 PAGING: silence while a paging receiver runs here — so every recording of this stream is silent too
         //     (vibe_paging_gate.h). Before the encoder: Opus and PCM alike carry the silence.
