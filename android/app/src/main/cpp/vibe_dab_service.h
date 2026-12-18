@@ -351,9 +351,26 @@ public:
      *  never for the DX sweep or a band scan (disarmAutoChoice). */
     void armAutoChoice() {
         std::lock_guard<std::mutex> lk(m_);
-        autoArmed_ = true; autoPrevSid_ = prevSid_; autoPrevLabel_ = prevLabel_;
+        autoArmed_ = true; autoPrevSid_ = prevSid_; autoPrevLabel_ = prevLabel_; autoLastHere_ = 0;
         want_ = 0;
         if (sid_) { rx_.clearSelection(); sid_ = 0; }
+    }
+    /** ★★★ 12-18 THE SAME RULE FOR A WIDE RANGE'S LISTENER (Stuart: "its not remembering the last station I was using in a
+     *  multiplex, and if 2 multiplexes have the same station its not choosing the same station on the next multiplex"). There
+     *  every multiplex is its own fresh decoder, so it never saw what the listener played before: the shim hands it over —
+     *  the station they were on (SId + label) and the one they last played on THIS multiplex (0 = the store's). */
+    void armAutoChoiceFor(uint32_t prevSid, const std::string& prevLabel, uint32_t lastHere) {
+        std::lock_guard<std::mutex> lk(m_);
+        autoArmed_ = true; autoPrevSid_ = prevSid; autoPrevLabel_ = prevLabel; autoLastHere_ = lastHere;
+        want_ = 0;
+        if (sid_) { rx_.clearSelection(); sid_ = 0; }
+    }
+    /** ★ 12-18 the list as a listener's choice reads it (vibe_dab_last_service.h), and a service's label ("" = not known). */
+    std::vector<vibedablast::Candidate> audioCandidates() { std::lock_guard<std::mutex> lk(m_); return candidatesLocked_(); }
+    std::string labelOf(uint32_t sid) {
+        std::lock_guard<std::mutex> lk(m_);
+        auto it = rx_.ensemble().services.find(sid);
+        return it == rx_.ensemble().services.end() ? std::string() : it->second.label;
     }
     /** A block change by the server itself (a scan, the DX sweep): no choice — and with `clearWant`, nothing carried. */
     void disarmAutoChoice(bool clearWant) {
@@ -3385,26 +3402,33 @@ private:
     // ★ The server's own choice on a block change (armAutoChoice) and the store behind rule 2.
     bool autoArmed_ = false;
     uint32_t prevSid_ = 0, autoPrevSid_ = 0;
+    uint32_t autoLastHere_ = 0;   ///< ★ 12-18 a wide range's listener's own "last on this multiplex" (armAutoChoiceFor) — 0 = the store
     std::string prevLabel_, autoPrevLabel_;
     vibedablast::Store lastStore_;
     std::string lastFile_;
     uint32_t remSid_ = 0, remEid_ = 0; int remCh_ = -1;
 
     /** Under m_. Waits for the list (MCI complete, EId known), then picks per vibe_dab_last_service.h and plays it. */
-    void autoChoose_() {
+    /** Under m_. The playable audio services, in the report's filter and order — what every client lists. */
+    std::vector<vibedablast::Candidate> candidatesLocked_() {
         const Ensemble& e = rx_.ensemble();
-        if (!e.mciComplete() || e.eid == 0 || channel_ < 0) return;
         std::vector<vibedablast::Candidate> list;
-        for (const auto& kv : e.services) {     // ★ the report's filter and order — what every client lists
+        for (const auto& kv : e.services) {
             const Service& sv = kv.second;
             if (sv.isData || !sv.complete(e.subChannels)) continue;
             const ServiceComponent* pc = sv.primaryComponent();
             if (!pc || pc->tmid != 0 || pc->subChId < 0 || pc->ca) continue;
             list.push_back({ kv.first, sv.label });
         }
+        return list;
+    }
+    void autoChoose_() {
+        const Ensemble& e = rx_.ensemble();
+        if (!e.mciComplete() || e.eid == 0 || channel_ < 0) return;
+        const std::vector<vibedablast::Candidate> list = candidatesLocked_();
         const char* why = "";
-        const uint32_t pick = vibedablast::chooseService(list, autoPrevSid_, autoPrevLabel_,
-                                                         lastStore_.lookup(uint32_t(e.eid), kBandIII[channel_].name), &why);
+        const uint32_t lastHere = autoLastHere_ ? autoLastHere_ : lastStore_.lookup(uint32_t(e.eid), kBandIII[channel_].name);
+        const uint32_t pick = vibedablast::chooseService(list, autoPrevSid_, autoPrevLabel_, lastHere, &why);
         if (!pick) return;
         autoArmed_ = false;
         want_ = pick;

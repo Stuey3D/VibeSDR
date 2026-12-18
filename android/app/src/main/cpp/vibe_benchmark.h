@@ -1160,6 +1160,18 @@ inline std::string runWideBenchmark(double hz, const benchhw::Radio& radio, cons
     const std::string three = benchwide::threeProfilesJson(P, cores, availKB);
     if (!three.empty()) j += "," + three;
     if (!wideV.empty()) j += "," + benchwide::captureJson(wideV);
+    /* ★★★ 12-18 THE CUTTING FIGURES ARE KEPT (Stuart's B210: the wide run measured the bank and the DDC at 56 MS/s, said
+     *  "127 DAB users" from them, and threw them away — the shim's bank-or-DDCs choice reads saved figures only, found none,
+     *  and cut six multiplexes with six DDCs fed by one vibe-dsp: half the samples lost). "dabCut" carries them; the shim
+     *  reads it when the quick run has none (vsDabCutFigures). */
+    if (dab && (d.ddc8 > 0 || d.bank.ok())) {
+        auto arr = [](const std::vector<double>& v) { std::string o = "["; char b2[32];
+            for (size_t k = 0; k < v.size(); ++k) { std::snprintf(b2, sizeof b2, "%s%.3f", k ? "," : "", v[k]); o += b2; } return o + "]"; };
+        char c[64]; std::snprintf(c, sizeof c, ",\"dabCut\":{\"ddc8Pct\":%.3f", d.ddc8);
+        j += c;
+        if (d.bank.ok()) j += ",\"bank\":{\"rates\":" + arr(d.bank.rates) + ",\"fwd\":" + arr(d.bank.fwd) + ",\"slice\":" + arr(d.bank.slice) + "}";
+        j += "}";
+    }
     char tb[48]; std::snprintf(tb, sizeof tb, ",\"benchSec\":%.1f}", benchdec::rowClock() - t0);
     return j + tb;
 }

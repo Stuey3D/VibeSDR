@@ -7037,6 +7037,31 @@ static VsDabCut vsDabCutFigures() {
     };
     arr("\"rates\":", v.bank.rates); arr("\"fwd\":", v.bank.fwd); arr("\"slice\":", v.bank.slice);
     if (!v.bank.ok()) v.bank = vibedab::wide::BankCost();
+    /* ★★★ 12-18 THE WIDE RUN'S OWN FIGURES (vibe_benchmark.h runWideBenchmark "dabCut") when the quick run has none — the
+     *  quick run measures at 2.048 MS/s and leaves the bank to the wide one (Stuart's B210: ddc8 −1, no bank, so six
+     *  multiplexes were cut by six DDCs). The first wide entry that has them. */
+    if (!(v.ddc8 > 0) || !v.bank.ok()) {
+        namespace bp = vibe::benchprof;
+        const std::string wide = bp::jsonTop(j, "wide");
+        size_t at = 0;
+        while (!wide.empty() && (at = wide.find("\"dabCut\":{", at)) != std::string::npos) {
+            const std::string dc = wide.substr(at + 9, bp::jsonSkip(wide, at + 9) - (at + 9));
+            at += 9;
+            if (!(v.ddc8 > 0)) { const double x = bp::jsonNum(dc, "ddc8Pct", -1); if (x > 0) v.ddc8 = x; }
+            if (!v.bank.ok()) {
+                const std::string bk = bp::jsonTop(dc, "bank");
+                vibedab::wide::BankCost c;
+                auto rd = [&](const char* key, std::vector<double>& out) {
+                    const std::string a = bp::jsonTop(bk, key); if (a.size() < 2 || a[0] != '[') return;
+                    const char* q = a.c_str() + 1; const char* end = a.c_str() + a.size() - 1;
+                    while (q < end) { char* nx = nullptr; const double d = std::strtod(q, &nx); if (nx == q) break; out.push_back(d); q = nx; while (q < end && (*q == ',' || *q == ' ')) ++q; }
+                };
+                rd("rates", c.rates); rd("fwd", c.fwd); rd("slice", c.slice);
+                if (c.ok()) v.bank = c;
+            }
+            if (v.ddc8 > 0 && v.bank.ok()) break;
+        }
+    }
     return v;
 }
 static int vsDabLrListeners(double centreHz, double rateHz) {
@@ -7074,8 +7099,11 @@ static int vsDabLrListeners(double centreHz, double rateHz) {
         const std::string j = getFn ? getFn() : std::string();
         namespace bp = vibe::benchprof;
         auto fits = [&](const std::string& dab) {
+            /* ★★ 12-18 AT LEAST this many blocks, not exactly: the B210's wide run measured 27 at its own centre and the
+             *  capture holds 26 at the owner's — a figure for MORE blocks open is a safe one for fewer (and an exact match
+             *  fell through to a formula with no cutting figures: 0 listeners, no own stations). */
             return !dab.empty() && dab[0] == '{' && std::fabs(bp::jsonNum(dab, "rate", 0) - rateHz) < 1.0
-                && int(bp::jsonNum(dab, "blocks", 0)) == std::max(1, muxes) && bp::jsonNum(dab, "n", -1) >= 0;
+                && int(bp::jsonNum(dab, "blocks", 0)) >= std::max(1, muxes) && bp::jsonNum(dab, "n", -1) >= 0;
         };
         double capPct = -1, capRate = 0;
         const std::string wide = bp::jsonTop(j, "wide");
@@ -23666,6 +23694,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::shared_ptr<vibedab::bank::Runner> bank;                // ★★ V12 §11.1: set = the filter bank cuts every block (one feed)
     };
     struct LrGone { int idx; uint32_t sid; double at; };
+    /** ★★★ 12-18 A LISTENER'S DAB MEMORY ON A WIDE RANGE (Stuart: "the normal DAB rules arent applying"): the station they were
+     *  on (SId + label — rule 1, the same station on the next multiplex) and the one they last played on each block (rule 2).
+     *  Each multiplex is its own decoder here, so the memory is the listener's, kept by the shim. Under dabLrOpMtx_. */
+    struct LrMem { uint32_t sid = 0; std::string label; std::map<int, uint32_t> lastByBlock; };
+    std::map<std::string, LrMem> lrMem_;
     std::mutex dabLrOpMtx_, dabLrViewMtx_, dabLrThrMtx_;
     std::map<int, std::unique_ptr<LrMux>> lrMux_;                   // under dabLrOpMtx_
     std::map<std::string, int> lrSess_;                             // session → block, under dabLrOpMtx_
@@ -23767,10 +23800,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         sendText(sock, std::string("{\"type\":\"") + errType + "\",\"why\":\"" + onlyModeWhy(k) + "\"}");
         return true;
     }
+    /* ★★★ 12-18 THE MULTIPLEXES OPEN, NOT THE BLOCKS THE CAPTURE HOLDS (Stuart's B210: 26 blocks in 56 MS/s, a limit of 20
+     *  users — 20 − 26 left NO station decoder, so the second listener's pick on a multiplex changed the station for everyone
+     *  on it: "every station decoder on this radio is busy" with seven people on). Each OPEN multiplex has its own station;
+     *  the rest of the listener figure is own stations. Atomic: the report path reads it without dabLrOpMtx_. */
+    std::atomic<int> lrOpenN_{0};
     int lrCap() {
         const double c = lrCentre(), r = sampleRate;
         return vibedab::wide::stationCap(g_dabOwnSetting.load(), vsDabLrListeners(c, r), g_vsMaxUsers.load(),
-                                         int(vibedab::wide::blocksIn(c, r).size()));
+                                         lrOpenN_.load(std::memory_order_relaxed));
     }
     int lrStationsOpenLocked_() const { int n = 0; for (const auto& kv : lrMux_) n += int(kv.second->st.size()); return n; }
     static uint32_t lrOwnSid(const LrMux& m) { const uint32_t s = m.svc->service(); return s ? s : m.svc->wantedService(); }
@@ -23812,6 +23850,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              vibedab::kBandIII[idx].name, sampleRate / 1e6, lrCentre() / 1e6, lrMux_.size() + 1);
         LrMux* raw = m.get();
         lrMux_[idx] = std::move(m);
+        lrOpenN_.store(int(lrMux_.size()), std::memory_order_relaxed);
         return raw;
     }
     /** Close a multiplex nobody is on: its stations, then the decoder itself (its threads join on vibe-dab-lr). */
@@ -23822,6 +23861,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         lrGrave_.push_back(m.own);
         LOGI("[DAB-LR] multiplex %s closed \xe2\x80\x94 nobody is on it (%zu open)", vibedab::kBandIII[m.idx].name, lrMux_.size() - 1);
         lrMux_.erase(it);
+        lrOpenN_.store(int(lrMux_.size()), std::memory_order_relaxed);
     }
     /** Carry out a roster action on one multiplex (Phase 1's dabOwnApplyLocked_, per multiplex). dabLrOpMtx_ held. */
     void lrApplyLocked_(LrMux& m, const std::string& sess, const vibedab::own::Action& a, const std::shared_ptr<net::Socket>& sock) {
@@ -23867,11 +23907,23 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             LrMux& m = *it->second;
             const uint32_t mine = m.roster.stationOf(sess);
             if (remember) lrGone_[sess] = { m.idx, mine ? mine : lrOwnSid(m), nowSecs() };
+            lrRememberLocked_(m, sess);
             const uint32_t c = m.roster.leave(sess, nowSecs());
             if (c) lrApplyLocked_(m, sess, vibedab::own::Action{ vibedab::own::Action::None, 0, c }, nullptr);
             if (m.roster.presentList().empty()) lrCloseMuxLocked_(it);
         }
         lrSess_.erase(s);
+    }
+    /** ★ 12-18 What `sess` is playing on `m`, into their memory (LrMem). dabLrOpMtx_ held. */
+    void lrRememberLocked_(LrMux& m, const std::string& sess) {
+        const uint32_t mine = m.roster.stationOf(sess);
+        const uint32_t sid = mine ? mine : lrOwnSid(m);
+        if (!sid) return;
+        LrMem& mem = lrMem_[sess];
+        mem.sid = sid;
+        const std::string l = m.svc->labelOf(sid);
+        if (!l.empty()) mem.label = l; else if (mem.sid != sid) mem.label.clear();
+        mem.lastByBlock[m.idx] = sid;
     }
     /** Put `sess` on block `idx` (opening it), then on `sid` if one was named. dabLrOpMtx_ held. */
     void lrJoinLocked_(const std::string& sess, int idx, uint32_t sid, const std::shared_ptr<net::Socket>& sock) {
@@ -23882,11 +23934,25 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         LrMux& m = fresh ? *lrOpenMuxLocked_(idx) : *it->second;
         if (!m.roster.present(sess)) m.roster.arrive(sess, nowSecs());
         lrSess_[sess] = idx;
+        /* ★★★ 12-18 NO STATION NAMED: the ordinary DAB rule, with THIS listener's memory (LrMem) — the same station if this
+         *  multiplex carries it, else the one they last played here, else the first. A fresh multiplex chooses once its list
+         *  arrives (armAutoChoiceFor); one already open and listed chooses now — a multiplex still acquiring keeps its own. */
+        const LrMem* mem = nullptr;
+        { auto mi = lrMem_.find(sess); if (mi != lrMem_.end()) mem = &mi->second; }
+        uint32_t lastHere = 0;
+        if (mem) { auto lb = mem->lastByBlock.find(idx); if (lb != mem->lastByBlock.end()) lastHere = lb->second; }
+        if (!sid && !fresh && mem) {
+            const auto list = m.svc->audioCandidates();
+            const char* why = "";
+            sid = vibedablast::chooseService(list, mem->sid, mem->label, lastHere, &why);
+            if (sid) LOGI("[DAB-LR] %s: %04X for a listener (%s) [%s]", vibedab::kBandIII[idx].name, unsigned(sid), why, sess.c_str());
+        }
         if (sid) {
             if (fresh) m.svc->setService(sid);   // ★ the first listener's pick IS the multiplex's own station
             else lrApplyLocked_(m, sess, m.roster.pick(sess, sid, lrOwnSid(m), std::max(0, lrCap() - lrStationsOpenLocked_() + int(m.st.size()))), sock);
         } else if (fresh) {
-            m.svc->armAutoChoice();               // ★ the server chooses, once the list has arrived (the radio's own rule)
+            if (mem) m.svc->armAutoChoiceFor(mem->sid, mem->label, lastHere);   // ★ once the list has arrived
+            else m.svc->armAutoChoice();               // ★ the server chooses, once the list has arrived (the radio's own rule)
         }
     }
     /** Publish what vibe-dsp, the clock and the per-client audio path read. dabLrOpMtx_ held. */
@@ -23925,6 +23991,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (used >= 2 && cut.bank.ok() && cut.ddc8 > 0) {
                 const double b = cut.bank.fwdAt(rate) + cut.bank.sliceAt(rate) * used, d = cut.ddc8 * rate / 8e6 * used;
                 want = lrBank_ ? b < d * 1.10 : b < d * 0.90;
+            } else if (used >= 2 && rate >= 16e6) {
+                /* ★★★ 12-18 NOT MEASURED AT A WIDE RATE: THE BANK. Each DDC is fed a copy of every wide sample by vibe-dsp, so
+                 *  their cost grows with every multiplex on ONE thread — the B210 at 56 MS/s lost half its samples at six
+                 *  (Stuart's load test, 12-18). The bank is one copy and one forward FFT whatever is open. */
+                want = true;
             }
             /* ★★★ 12-18 WITH THE FORWARD FFT ON THE GPU the bank wins from ONE multiplex at a wide rate: what is left on the
              *  CPU is a slice's small inverse FFT, against a DDC filtering every wide sample (the B210 at 56 MS/s, one listener:
