@@ -14437,6 +14437,12 @@ function setClass(el: Element | null, c: string, on: boolean) { if (el && el.cla
 /** ⌖ ZOOM TO VFO's target span (Stuart's screenshot, 12-13: ~0.73–1.09 MHz around 909 kHz). */
 const ZOOM_TO_VFO_SPAN_HZ = 360e3;
 let centreChipZooms = false;
+/* ★★ ZOOM TO VFO ONLY WHILE THE VIEW IS MOVING (Stuart 12-18, B210 whole-Band-III view: "zoom to VFO badge still on screen when
+ *  zooming is not in use"). The chip appears when the span or the view's centre changes and goes ZOOM_CHIP_HOLD_MS after it
+ *  stops; a wide view nobody is touching (an RX888, a B210 — always wide) stays clean. CENTRE ON VFO (dial off screen) is an
+ *  alert and is not timed. */
+const ZOOM_CHIP_HOLD_MS = 5000;
+let zoomChipSpan = 0, zoomChipCentre = 0, zoomChipUntil = 0, zoomChipTimer = 0;
 function updateCentreBtn() {
   if (!wf || !spec) return;
   const span = wf.spanHz;
@@ -14454,8 +14460,21 @@ function updateCentreBtn() {
   const float = document.getElementById('mCentreFloat');
   // ★ WIDE VIEW, DIAL ON SCREEN → the chip offers ZOOM TO VFO (see its onclick). "Wide" = more than ten times the
   //   target span, so it appears on the RX888's 32 MHz and an RSP's 8 MHz, never on an RTL's 2.4 MHz or once zoomed in.
-  centreChipZooms = !offscreen && span > ZOOM_TO_VFO_SPAN_HZ * 10;
+  const wide = !offscreen && span > ZOOM_TO_VFO_SPAN_HZ * 10;
+  const viewCentre = wf.displayCenterHz();
+  if (span !== zoomChipSpan || viewCentre !== zoomChipCentre) {
+    // ★ the first sight of a view (page load) is not "zooming in use" — only a CHANGE from a known view arms it
+    if (zoomChipSpan > 0) zoomChipUntil = performance.now() + ZOOM_CHIP_HOLD_MS;
+    zoomChipSpan = span; zoomChipCentre = viewCentre;
+    if (wide && zoomChipUntil > 0) {
+      clearTimeout(zoomChipTimer);
+      zoomChipTimer = window.setTimeout(updateCentreBtn, ZOOM_CHIP_HOLD_MS + 50);
+    }
+  }
+  centreChipZooms = wide && performance.now() < zoomChipUntil;
   if (float) {
+    // ★ breathes only as the off-screen ALERT — as ZOOM TO VFO it holds still (the app dropped the pulse 12-13: compositor heat)
+    float.classList.toggle('calm', centreChipZooms);
     setHidden(float, !offscreen && !centreChipZooms);
     if (centreChipZooms) { const z = '⌖ ZOOM TO VFO'; if (float.textContent !== z) float.textContent = z; }
     if (offscreen) {
