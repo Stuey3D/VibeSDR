@@ -544,6 +544,7 @@ const AUTO_NOTCH_KEY = 'lsv_auto_notch';
 const AUTO_STYLE_KEY = 'lsv_autobw_style';
 /** The modes the web draws the style row in (main.ts AUTO_STYLE_MODES): AM family + SSB voice. */
 const ZOOM_TO_VFO_SPAN_HZ = 360e3;   // ★★ b104 the ⌖ chip's zoom (web main.ts ZOOM_TO_VFO_SPAN_HZ)
+const ZOOM_CHIP_HOLD_MS = 5000;   // ★ 12-18 the ZOOM TO VFO chip hides this long after the view stops moving (web main.ts)
 const AUTO_STYLE_MODES = new Set(['am', 'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst', 'dsb', 'usb', 'lsb']);
 /** ★★ b102 THE NOISE BLANKER (`nbx`, every mode but WFM — the web's `nbx` pref), remembered GLOBALLY like AUTO NOTCH:
  *  '1' / '0', written only by a press; absent = never chosen (the server's default, off). Stuart 12-05: "NB … might
@@ -5114,7 +5115,22 @@ export default function SDRScreen({ route, navigation }: Props) {
      status.frequency > status.centerHz + status.bwHz / 2);
   // ★★ b104 ZOOM TO VFO (web main.ts centreChipZooms, Stuart 12-13: "a zoom and centre on VFO button … about this level"):
   //    the same chip, shown in a view wider than 10 × 360 kHz while the VFO is on screen, zooms to ~360 kHz centred on it
-  const vfoChipZooms = !vfoOffscreen && status.bwHz > ZOOM_TO_VFO_SPAN_HZ * 10;
+  /* ★★ 12-18 ONLY WHILE THE VIEW IS MOVING (Stuart, B210 Band III: "zoom to VFO badge still on screen when zooming is not in
+   *  use"; web main.ts ZOOM_CHIP_HOLD_MS): a change of span or centre shows it, ZOOM_CHIP_HOLD_MS of stillness hides it.
+   *  The first view after connecting does not count. CENTRE ON VFO (off screen) is an alert and is not timed. */
+  const [zoomChipLive, setZoomChipLive] = useTrackedState(false);
+  const zoomChipViewRef = useRef({ bw: 0, centre: 0 });
+  useEffect(() => {
+    const was = zoomChipViewRef.current;
+    if (status.bwHz === was.bw && status.centerHz === was.centre) return;
+    const first = was.bw === 0;
+    zoomChipViewRef.current = { bw: status.bwHz, centre: status.centerHz };
+    if (first || status.bwHz <= 0) return;
+    setZoomChipLive(true);
+    const t = setTimeout(() => setZoomChipLive(false), ZOOM_CHIP_HOLD_MS);
+    return () => clearTimeout(t);
+  }, [status.bwHz, status.centerHz]);
+  const vfoChipZooms = zoomChipLive && !vfoOffscreen && status.bwHz > ZOOM_TO_VFO_SPAN_HZ * 10;
   const vfoChipZoomsRef = useRef(false);
   vfoChipZoomsRef.current = vfoChipZooms;
 
