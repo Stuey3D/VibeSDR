@@ -354,6 +354,9 @@ export interface WaterfallViewProps {
   // existing callers are byte-for-byte unchanged.
   /** Boundary walls — the inclusive Hz edges the view may pan across. */
   panLoHz?:   number;
+  /** ★★★ 12-18 the walls' words when they frame the DAB range of a wide locked range (SDRScreen dabRange); else LOWER / UPPER LIMIT. */
+  wallLoLabel?: string;
+  wallHiLabel?: string;
   panHiHz?:   number;
   showWalls?: boolean;            // true only when unlocked
   /** Secondary RF-centre marker (local IQ only; fed in Phase 2). */
@@ -795,7 +798,7 @@ function WaterfallView({
   bgImageUrl = null, bgOpacity = 0, stationId = null, onStationIdHeight, stationIdRight = 6, stationIdLeft,
   stationIdFadeMs, stationIdWake, stationIdMinTop, storms = null,
   smoothTune = true, wfBoost: wfBoostOn = true, gpuRenderer = false, lastInteractAt,
-  panLoHz, panHiHz, showWalls = false,
+  panLoHz, panHiHz, showWalls = false, wallLoLabel, wallHiLabel,
   centerMarkerHz, showCenterMarker = false, showNeedleReadout, centerMarkerColor = '#36c5f0', dcSpikeHz = 0, knownSignals = null, orbOverlay = null,
   onKnownTap, deckOcclusion = null, dabBlocks = null, onDabBlockTap,
   ptrFreqOn = false, ptrUnit = 'khz', ptrTarget, ptrBookmark, onMouseSeen,
@@ -3968,7 +3971,7 @@ function WaterfallView({
                   left: limitLeft(Math.max(2, wallOverlay.loX + 3)), top: specTop + LIMIT_TOP_OFF,
                   width: 130, textAlign: 'left', fontSize: 9,
                 }]}>
-            {'LOWER LIMIT: ' + fmtHz(panLoHz as number)}
+            {wallLoLabel ?? ('LOWER LIMIT: ' + fmtHz(panLoHz as number))}
           </Text>
         )}
         {wallOverlay?.hiX != null && (
@@ -3978,7 +3981,7 @@ function WaterfallView({
                   left: limitLeft(Math.max(2, wallOverlay.hiX - 133)), top: specTop + LIMIT_TOP_OFF,
                   width: 130, textAlign: 'right', fontSize: 9,
                 }]}>
-            {'UPPER LIMIT: ' + fmtHz(panHiHz as number)}
+            {wallHiLabel ?? ('UPPER LIMIT: ' + fmtHz(panHiHz as number))}
           </Text>
         )}
 

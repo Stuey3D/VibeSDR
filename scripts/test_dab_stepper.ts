@@ -309,6 +309,11 @@ eq('EXIT on a box left open out of DAB only closes it — never enters', dabExit
   eq('5A outside it', dabBlockInCapture(174928e3, 216135e3, 56e6), false);
   eq('unknown capture: never instant', dabBlockInCapture(225648e3, 0, 0), false);
   eq('a 2.048 MS/s single block: never instant', dabBlockInCapture(225648e3, 225648e3, 2.048e6), false);
+  const { dabRangeEdges } = await import('../src/services/dabBlocks.ts');
+  const r = dabRangeEdges(211818e3, 56e6);   // Stuart's B210 12-18: locked 56 MS/s, the capture's centre at 211.818 MHz
+  eq('the B210 range runs 7B…13C (vibe_dab_wide.h blocksIn: 800 kHz half-block, 42 % flat)', r && [r.first, r.last], ['7B', '13C']);
+  eq('…its walls at the outer edges of those blocks', r && [r.lo, r.hi], [190640e3 - 768e3, 234208e3 + 768e3]);
+  eq('a single-block capture has no DAB range', dabRangeEdges(225648e3, 2.048e6), null);
 }
 
 console.log(`dab stepper: ${passes} passed, ${fails} failed`);

@@ -221,7 +221,7 @@ import { serverZoneAt } from '../../../src/utils/serverZone';   // ★ the recei
 import { buildBookmarkHoverIndex, bookmarkAt, newBookmarkHit, type BookmarkHoverIndex } from '../../../src/utils/bookmarkHover';
 import { dabServiceStereo, dabLicensedTail, dabTxSpecsTail } from '../../../src/services/dabTypes';
 import { DabBlockStepper, DabAskGuard, DAB_STEP_SETTLE_MS } from '../../../src/services/dabStepper';
-import { dabBlockInCapture } from '../../../src/services/dabBlocks';
+import { dabBlockInCapture, dabRangeEdges } from '../../../src/services/dabBlocks';
 import { hopStrip, ismHopIndex, ismHopStrip, spotsHopIndex, spotsHopStrip, spotsShortName, type HopStrip } from '../../../src/services/hopKeys';
 import { parseDabScan, parseFmScan, dabScanKey, dabUnscannedLine, dabScanMayTune, scanLockLine, SCAN_LOCK_FLIP_MS, dabScanRows, dabScanLine, dabScanOthersLine, dabScanQuality, dabScanCount, dabScanMHz, dabScanToggle,
          type DabScanState } from '../../../src/services/dabBandScan';
@@ -2482,7 +2482,10 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
         dabServerBlock = DAB_BLOCKS.findIndex(b => b.name === d.channel);
       }
       // ★★★ 12-18 the capture (RF centre, rate) — kept past dabState's reset, for the instant block change (dabStepper)
-      if (d.rfCentreHz && d.rfCentreHz > 0) { dabRfCentreHz = d.rfCentreHz; dabRfRateHz = d.rfRateHz || 0; }
+      if (d.rfCentreHz && d.rfCentreHz > 0 && (d.rfCentreHz !== dabRfCentreHz || (d.rfRateHz || 0) !== dabRfRateHz)) {
+        dabRfCentreHz = d.rfCentreHz; dabRfRateHz = d.rfRateHz || 0;
+        updateViewOverlays();   // ★ 12-18 the DAB range walls follow the capture
+      }
       if (!dabOn) {
         /* ★★★ SOMEBODY ELSE PUT THIS RECEIVER ON A MULTIPLEX (or we reloaded while it was on):
          *  the box opens now, with no message to the server. See dabUiOn. */
@@ -10729,6 +10732,7 @@ function dabRememberedChannel(): number {
 function dabUiOn() {
   // ★ Entering DAB changes what the arrows do, so it changes what they must say — see syncDialTips.
   setTimeout(syncDialTips, 0);
+  setTimeout(updateViewOverlays, 0);   // ★ 12-18 the walls frame the DAB range in DAB (and back on exit, dabUiOff)
   if (!dabOn) spec?.dabScanGet();   // ★★ V12: the last scan's list (MULTIPLEXES), for anyone — an older server ignores it
   dabOn = true;
   drmBoxSync();        // ★★ a DRM box left from before DAB closes now (it follows dabOn as well as the mode)
@@ -10910,6 +10914,7 @@ function dabUiOff() {
   // ★★ the DRM box may come back once DAB has let go (a listener still on DRM underneath) — after the caller has
   //    cleared dabOn, which some paths do just after this call
   setTimeout(drmBoxSync, 0);
+  setTimeout(updateViewOverlays, 0);   // ★ 12-18 the capture's own walls again (after the caller clears dabOn)
   setTimeout(dabBlocksSync, 0);   // ★★ V12 the block labels go with the mode (after dabOn is cleared)
   dabScanMine = false;   // ★ V12: out of DAB the scan pane has nowhere to be (a running scan ends with the mode)
   dabStepper.cancel(); dabAsk.clear();   // ★ leaving DAB: a burst still settling dies, nothing is awaited
@@ -14548,6 +14553,17 @@ function updateViewOverlays() {
   // different thing and not what the app means by a wall.
   wf.wallLoHz = fs ? rf - fs / 2 : null;
   wf.wallHiHz = fs ? rf + fs / 2 : null;
+  wf.wallLoLabel = wf.wallHiLabel = null;
+  /* ★★★ 12-18 IN DAB ON A WIDE LOCKED RANGE THE WALLS FRAME THE DAB RANGE (Stuart: "we need to put the boundaries to frame
+   *  the allowed DAB range"): the outer edges of the first and last blocks the server will cut from this capture
+   *  (dabRangeEdges = vibe_dab_wide.h's rule), not the capture's ±Fs/2 — at 56 MS/s those sat 2–3 MHz further out, over
+   *  blocks the arrows never reach. The capture comes from the `dab` reports (dabRfCentreHz/RateHz). */
+  const dr = dabOn ? dabRangeEdges(dabRfCentreHz, dabRfRateHz) : null;
+  if (dr) {
+    wf.wallLoHz = dr.lo; wf.wallHiHz = dr.hi;
+    wf.wallLoLabel = `DAB ${dr.first} ${(dr.lo / 1e6).toFixed(3)}M`;
+    wf.wallHiLabel = `DAB ${dr.last} ${(dr.hi / 1e6).toFixed(3)}M`;
+  }
   wf.captureLoHz = null;   // the walls now do this job; no second bracket
   wf.captureHiHz = null;
 }

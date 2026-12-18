@@ -43,9 +43,20 @@ export const DAB_PTY: string[] = [
 ];
 
 /** ★★★ 12-18 Is block centre `hz` wholly inside a capture at `rfCentreHz` / `rfRateHz` (the `dab` report's
- *  diagnostics)? Then changing to it moves nothing on the radio (the server cuts the block out in software). A DAB
- *  block is 1.536 MHz wide; 90 % of the rate is usable (the anti-alias skirts). Unknown capture = false. */
+ *  diagnostics)? Then changing to it moves nothing on the radio (the server cuts the block out in software). THE SERVER'S
+ *  OWN RULE (vibe_dab_wide.h blocksIn: half a block 800 kHz, the flat 42 % each side of centre) — so the blocks drawn and
+ *  stepped to are exactly the ones the server offers. Unknown capture, or below 4 MS/s = false. */
 export function dabBlockInCapture(hz: number, rfCentreHz?: number, rfRateHz?: number): boolean {
-  if (!(rfCentreHz && rfCentreHz > 0 && rfRateHz && rfRateHz > 4e6)) return false;
-  return Math.abs(hz - rfCentreHz) + 768e3 <= rfRateHz * 0.45;
+  if (!(rfCentreHz && rfCentreHz > 0 && rfRateHz && rfRateHz >= 4e6 - 1000)) return false;
+  return Math.abs(hz - rfCentreHz) + 800e3 <= rfRateHz * 0.42;
+}
+
+/** ★★★ 12-18 THE DAB RANGE OF A WIDE CAPTURE (Stuart: "we need to put the boundaries to frame the allowed DAB range"): from
+ *  the lower edge of the first block inside it to the upper edge of the last (768 kHz = half the 1.536 MHz ensemble), or
+ *  null when fewer than two blocks fit (not a wide range — the ordinary walls stand). Web walls and the app's alike. */
+export function dabRangeEdges(rfCentreHz?: number, rfRateHz?: number): { lo: number; hi: number; first: string; last: string } | null {
+  const inside = DAB_BLOCKS.filter(b => dabBlockInCapture(b.hz, rfCentreHz, rfRateHz));
+  if (inside.length < 2) return null;
+  const a = inside[0], z = inside[inside.length - 1];
+  return { lo: a.hz - 768e3, hi: z.hz + 768e3, first: a.name, last: z.name };
 }

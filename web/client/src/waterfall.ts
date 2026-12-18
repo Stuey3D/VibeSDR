@@ -313,6 +313,10 @@ export class Waterfall {
    *  which is what LOCK does. */
   wallLoHz: number | null = null;
   wallHiHz: number | null = null;
+  /** ★★★ 12-18 the walls' words when they frame something other than the capture — the DAB range of a wide locked range
+   *  ("DAB 7B 189.872M"); null = LOWER / UPPER LIMIT with the frequency (the capture's edges). */
+  wallLoLabel: string | null = null;
+  wallHiLabel: string | null = null;
   rfCenterHz: number | null = null;
   /** ★★ V12 beta25: the radio's DC spike — a small red "DC Spike / Not a real signal" label (main.ts decides when). */
   dcSpikeHz: number | null = null;
@@ -1835,7 +1839,7 @@ export class Waterfall {
         ctx.fillStyle = 'rgba(255,200,80,0.85)';
         ctx.fillRect(x - 0.75, 0, 1.5, H);
         this.markerLabel(ctx, x, W, H - 24 * dpr,
-          `LOWER LIMIT ${(this.wallLoHz / 1e6).toFixed(3)}M`, WALL);
+          this.wallLoLabel ?? `LOWER LIMIT ${(this.wallLoHz / 1e6).toFixed(3)}M`, WALL);
       }
     }
     if (this.wallHiHz != null) {
@@ -1846,7 +1850,7 @@ export class Waterfall {
         ctx.fillStyle = 'rgba(255,200,80,0.85)';
         ctx.fillRect(x - 0.75, 0, 1.5, H);
         this.markerLabel(ctx, x, W, H - 24 * dpr,
-          `UPPER LIMIT ${(this.wallHiHz / 1e6).toFixed(3)}M`, WALL);
+          this.wallHiLabel ?? `UPPER LIMIT ${(this.wallHiHz / 1e6).toFixed(3)}M`, WALL);
       }
     }
 
