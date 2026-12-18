@@ -114,7 +114,7 @@ eq(amListStatus(1, 0, []), '1 station on the map', 'status: one, none unplaced')
 /* ── 28 MAP CONTROLS ── */
 eq(amMapNotes({ othersOff: true, sessionT0: 1_764_000_000 }), 'Only this radio’s own decodes · Only what was first heard since 16:00 UTC (this session)', 'notes');
 eq(amMapNotes({ othersOff: false, sessionT0: 0 }), '', 'no notes');
-eq(amClockText(now, () => 'LOCAL'), 'UTC 16:00:00 · LOCAL', 'the clock');
+eq(amClockText(now, () => 'LOCAL'), 'UTC 24 Nov 16:00:00 · LOCAL', 'the clock (with its UTC date, 12-18)');
 eq(amEmptyMapWords(0, { windowWords: 'the last 24 hours', srvOk: false, aprsOnly: false }), 'No stations with a locator in the last 24 hours yet — leave DIGITAL SPOTS running.', 'the empty map');
 eq(amEmptyMapWords(0, { windowWords: 'the last hour', srvOk: true, aprsOnly: true }), 'No APRS station with a position in the last hour — leave the APRS decoder running.', 'the empty map, APRS only');
 eq(amEmptyMapWords(3, { windowWords: 'x', srvOk: true, aprsOnly: false }), '', 'something on the map: no note');

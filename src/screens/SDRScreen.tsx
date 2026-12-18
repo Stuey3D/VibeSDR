@@ -34,7 +34,7 @@ import { liveChrome, livePresent, liveChips, liveProfile, liveTabs, liveTabPick,
          AV_ID, SHIP_ID, TAB_LABEL, LIVE_CHIP_COLOUR, type LiveLayerId, type LiveMode, type LiveTab, type AircraftSort, type LiveMsg } from '../services/liveMaps';   // ★ V12 2026-11-16 the AVIATION MAP
 import { setClientMapRows, mapRowsFromDeviceClass, shownOfWords } from '../utils/mapCeiling';   // ★★ beta98-2 the map ceiling from this device's RAM
 import { ownerLocked, antennaOwnerLocked } from '../utils/ownerOnly';   // ★★★ b101 the owner-only controls, from the server's hwinfo list
-import { digiStationsSanitise, digiStationsMerge, digiStationRows, digiTotalsOf, type StoredStation, type DigiTotals } from '../services/digiStations';   // ★ beta90 the DIGI MODES MAP
+import { digiStationsSanitise, digiStationsMerge, digiStationRows, digiNoLocRows, digiTotalsOf, type StoredStation, type DigiTotals } from '../services/digiStations';   // ★ beta90 the DIGI MODES MAP
 import type { LogRadio } from '../utils/logRadio';   // ★ beta92 the logs' radio filter
 import { digiAprsPoints, digiOverlayClean, type DigiMapOverlay } from '../utils/digiMapShared';
 import { setDigiModesMapOpener, openDigiModesMap } from '../services/digiModesMap';
@@ -14405,6 +14405,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     return () => { live = false; if (t) clearTimeout(t); };
   }, [digiStorePolling, digiWin, connectBase]);   // eslint-disable-line react-hooks/exhaustive-deps
   const digiSpots = useMemo(() => (digiStore.size ? [...digiStationRows(digiStore), ...spots] : spots), [digiStore, spots]);
+  const digiNoLoc = useMemo(() => (digiStore.size ? digiNoLocRows(digiStore) : []), [digiStore]);   // ★★★ 12-18 listed, never drawn
   /* ★★ b101 THE REMEMBERED APRS (src/utils/aprsStored.ts; Stuart 12-03: "HF APRS stations on the map, like the VHF ones"):
    *  the server's APRS day cards — one per channel per day, background decoding's and every listener's, any radio — over
    *  the HEARD IN window, read with the mesh nodes (same loader, same 2-minute beat, only while the map is open). */
@@ -21211,6 +21212,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         rxLat={(serverPos ?? recvLoc)?.lat ?? 0}
         rxLon={(serverPos ?? recvLoc)?.lon ?? 0}
         spots={digiSpots}
+        spotsNoLoc={digiNoLoc}
         /* ★★ beta90 THE DIGI MODES MAP: the server's windows, its kept stations (digiSpots) and the APRS layer */
         storeWindows={digiStorePolling}
         onDigiWindow={(w) => { setDigiWin(w); setDigiStore(new Map()); }}

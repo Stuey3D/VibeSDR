@@ -133,6 +133,11 @@ ${ST}
 // ★★ MUTABLE, and everything that reads it lives in render(). The page used to be top-level
 //    procedural code over a const, which is exactly why it could never update.
 let spots = [];
+/* ★★★ 12-18 HEARD WITHOUT A LOCATOR — IN THE LIST (Stuart, after Mac Ha's first ever JTTY: a CQ with no locator, counted
+ *  "JTTY 1" by the MODE chip and the gallery, on no map and in no list — no way back to it). The window's stations that
+ *  gave no locator (the BAND / MODE chips honoured): never drawn, but SPOTS rows like the rest, "no locator · not on the
+ *  map", whose card has its messages. */
+let noLoc = [];
 // ★★ beta90 THE DIGI MODES MAP's data: this page's LIVE spots (pushed by the opener), this server's STORED stations
 //    (polled from the station store — every radio, background decoding and listeners), APRS (pushed), an OVERLAY.
 let live = ${safe(pts)};
@@ -321,6 +326,16 @@ function cleanStations(list) {
   }
   return out;
 }
+/** ★★★ 12-18 THE WINDOW WITH ITS DATES (Stuart: Mac Ha, in Vietnam, read the 24H filter beside a UTC clock with no date
+ *  as "from that minute to that minute"): " · since Thu 17 Dec 04:20 UTC" — the window's start, always with its day. */
+function winSinceWords() {
+  const nowMs = srvNow ? srvNow * 1000 : Date.now();
+  const startMs = sess ? (t0 > 0 ? t0 * 1000 : 0) : winSec() ? nowMs - winSec() * 1000 : 0;
+  if (!startMs) return '';
+  const d = new Date(startMs);
+  const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return ' \u00b7 since ' + DAY[d.getUTCDay()] + ' ' + d.getUTCDate() + ' ' + MON[d.getUTCMonth()] + ' ' + d.toISOString().slice(11, 16) + ' UTC';
+}
 function winSec() { return win === '1h' ? 3600 : win === '24h' ? 86400 : win === '7d' ? 8 * 86400 : win === '30d' ? 31 * 86400 : 0; }
 /* ★★★ b97 BAND and MODE (MAP CONTROLS): this viewer's own filter of the spots, remembered in this browser */
 const FILT_KEY = 'vibesdr.digiMapFilter';
@@ -364,7 +379,8 @@ function mergeSpots() {
   }
   const all = Array.from(by.values());
   FACETS = facetsOf(all);   // ★★★ b97 BAND and MODE in MAP CONTROLS: a view filter, this viewer's own
-  unplaced = all.filter((s) => (s.lat == null || s.lon == null) && filtOk(s)).length;
+  noLoc = all.filter((s) => (s.lat == null || s.lon == null) && filtOk(s));
+  unplaced = noLoc.length;
   spots = all.filter((s) => s.lat != null && s.lon != null && filtOk(s));
   for (const s of spots) { const q = placeIn(s); s.plat = q[0]; s.plon = q[1]; }
 }
@@ -728,6 +744,8 @@ let listSort = 'latest';
 function listSync() {
   cardSync();   // ★★★ 11-30 an open station card follows (its messages, EXPAND / EXPLAIN)
   const n = amCounts();
+  const onMapSpots = n.spots;
+  n.spots += noLoc.length;   // ★★★ 12-18 the SPOTS tab counts (and lists) the no-locator stations too
   const tabs = ['spots', 'aprs', 'mesh', 'beacons'].filter((t) => n[t] > 0 || t === liveLayer || t === openedOn);
   // ★★★ b101 MESSAGES beside the stations, wherever this server keeps the log (its first answer came back)
   const dmOn = !!(DMF && DMF.all.ok === true);
@@ -752,7 +770,7 @@ function listSync() {
         beyond: !!dv.st.v2 && !!dv.st.more && msgs.length < DM_CEIL, onBeyond: () => DMF.older(), fetching: 'Fetching older messages from the server\u2026' } : undefined,
       rowsHtml: msgs.length ? undefined : '<div class="trkRow" style="cursor:default"><span class="id"><small>' + esc(msgKey ? 'No messages with ' + msgKey + ' in this window.'
         : 'No decodes in this window yet \u2014 every FT8, FT4, WSPR, JS8 \u2026 message this server decodes is kept here for 24 hours.') + '</small></span></div>',
-      status: dv.count.toLocaleString('en-GB') + ' message' + (dv.count === 1 ? '' : 's') + (msgKey ? ' with ' + msgKey : '') + (dv.filt ? ' (BAND / MODE filtered)' : '') });
+      status: dv.count.toLocaleString('en-GB') + ' message' + (dv.count === 1 ? '' : 's') + (msgKey ? ' with ' + msgKey : '') + (dv.filt ? ' (BAND / MODE filtered)' : '') + winSinceWords() });
     MC.listSort(null, () => {}, 'messages');
     return;
   }
@@ -765,9 +783,13 @@ function listSync() {
    *  line, the order is held off page 1. A row's HTML is made only for the page drawn. */
   let src = [], rowOf = null;
   if (tab === 'spots') {
-    src = spots.slice().sort((a, b) => by(a, b, kmOf(a), kmOf(b)) || b.timestamp - a.timestamp);
-    rowOf = (s) => ({ key: s.callsign, colour: s.colour, name: s.callsign,
-      second: [s.mode, s.band, s.country, s.stored ? amSrcWords(s.src) : 'Heard by this page’s decoder'].filter(Boolean).join(' · '), pill: [s.km != null ? s.km + ' km' : '', s.snr != null ? (s.snr > 0 ? '+' : '') + s.snr + ' dB' : ''], age: amAgo((nowMs - s.timestamp) / 1000) });
+    src = spots.concat(noLoc).sort((a, b) => by(a, b, kmOf(a), kmOf(b)) || b.timestamp - a.timestamp);
+    rowOf = (s) => {
+      const off = s.lat == null || s.lon == null;   // ★★★ 12-18 heard without a locator: listed, not drawn
+      return { key: s.callsign, colour: s.colour || (STYLE[s.fam || s.mode] || {}).colour, name: s.callsign,
+        second: [s.mode, s.band, s.country, off ? 'no locator · not on the map' : s.stored ? amSrcWords(s.src) : 'Heard by this page’s decoder'].filter(Boolean).join(' · '),
+        pill: [s.km != null ? s.km + ' km' : '', s.snr != null ? (s.snr > 0 ? '+' : '') + s.snr + ' dB' : ''], age: amAgo((nowMs - s.timestamp) / 1000) };
+    };
   } else if (tab === 'aprs') {
     src = aprsIn().slice().sort((a, b) => by(a, b, a.km, b.km) || a.age - b.age);
     rowOf = (a) => ({ key: a.key, colour: '#88CCEE', name: a.call, second: [a.band, a.symName || 'APRS', a.comment].filter(Boolean).join(' · '), pill: [a.km != null ? a.km + ' km' : ''], age: amAgo(a.age) });
@@ -781,13 +803,13 @@ function listSync() {
   const keyOf = (x) => String(tab === 'spots' ? x.callsign : x.key);
   const empty = '<div class="trkRow" style="cursor:default"><span class="id"><small>' + esc(tab === 'mesh' ? 'No mesh node with a position in this window — ISM mode hears MeshCore and Meshtastic.'
     : tab === 'beacons' ? 'No NCDXF beacon heard in this window — the NCDXF decoder tracks them.' : tab === 'aprs' ? 'No APRS station with a position in this window.' : 'No station with a locator in this window.') + '</small></span></div>';
-  const shownN = (show.spots ? n.spots : 0) + (show.aprs ? n.aprs : 0) + (show.mesh ? n.mesh : 0) + (show.beacons ? n.beacons : 0);
+  const shownN = (show.spots ? onMapSpots : 0) + (show.aprs ? n.aprs : 0) + (show.mesh ? n.mesh : 0) + (show.beacons ? n.beacons : 0);
   MC.list({ items: [], count: src.length, rx: me,
     rows: src.length ? { keys: src.map(keyOf), html: (i) => VibeMapChrome.mapRowHtml(rowOf(src[i])), noun: tab === 'mesh' ? 'nodes' : tab === 'beacons' ? 'beacons' : 'stations',
       total: src.length, ctx: tab + '|' + listSort + '|' + radioPick + '|' + Array.from(bandOff).join(',') + '|' + Array.from(modeOff).join(',') } : undefined,
     rowsHtml: src.length ? undefined : empty,
-    status: shownN + ' station' + (shownN === 1 ? '' : 's') + ' on the map' + (unplaced ? ' · ' + unplaced + ' heard without a locator' : '')
-    + (srvOk ? ' · ' + ((WINDOWS.find((w) => w.id === win) || { words: '' }).words) : '') });
+    status: shownN + ' station' + (shownN === 1 ? '' : 's') + ' on the map' + (unplaced ? ' · ' + unplaced + ' heard without a locator (listed)' : '')
+    + (srvOk ? ' · ' + ((WINDOWS.find((w) => w.id === win) || { words: '' }).words) : '') + winSinceWords() });
   MC.listSort(tab === 'beacons' ? null : listSort, (s2) => { listSort = s2; listSync(); }, 'stations');
 }
 function rowPick(key) {
@@ -804,6 +826,10 @@ function rowPick(key) {
   }
   // ★★★ b101 a STATION → its messages are the MESSAGES tab's (as the AIR & SEA map's aircraft)
   if (key && (stored.has(key) || live.some((s) => s.callsign === key))) { msgPick(key); cardOpen(key); }   // ★★★ 11-30 …and its card
+  if (key && !spots.some((s) => s.callsign === key) && noLoc.some((s) => s.callsign === key)) {   // ★★★ 12-18 nothing to fly to
+    MC.view.note('Not on the map \u2014 no locator from ' + key + ' in this window. Its messages are in its card.', 3000);
+    return;
+  }
   focusKey = key || ''; MC.fitPause(); focusOnce();
 }
 /* ── STATS (digiMapStats.ts digiStats — the app's same numbers), as the card system's tabs of rows ── */
@@ -1312,7 +1338,8 @@ function tick() {
     right = hhmmss + ' ' + label;
   }
   const ck = document.getElementById('amClock');
-  if (ck) ck.textContent = 'UTC ' + d.toISOString().slice(11, 19) + ' · ' + right;
+  // ★★★ 12-18 the UTC clock says its DATE too (a 24H window read against a dateless clock looked like minute-to-minute)
+  if (ck) ck.textContent = 'UTC ' + d.getUTCDate() + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()] + ' ' + d.toISOString().slice(11, 19) + ' · ' + right;
 }
 tick(); setInterval(tick, 1000);
 ${ES}`;

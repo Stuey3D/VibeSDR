@@ -49,6 +49,17 @@ export function digiWindowSec(w: string): number {
   return w === '1h' ? 3600 : w === '24h' ? 86400 : w === '7d' ? 8 * 86400 : w === '30d' ? 31 * 86400 : 0;
 }
 
+/** ★★★ 12-18 THE WINDOW WITH ITS DATE (Stuart: Mac Ha, in Vietnam, read the 24H filter beside a dateless UTC clock as "from
+ *  that minute to that minute"): " · since Thu 17 Dec 04:20 UTC" — the window's start, always with its day; '' for ALL.
+ *  The web map's winSinceWords (web/client/src/digiMapPage.ts) says the same. */
+export function digiSinceWords(win: string, nowMs: number): string {
+  const sec = digiWindowSec(win);
+  if (!sec) return '';
+  const d = new Date(nowMs - sec * 1000);
+  const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return ` \u00b7 since ${DAY[d.getUTCDay()]} ${d.getUTCDate()} ${MON[d.getUTCMonth()]} ${d.toISOString().slice(11, 16)} UTC`;
+}
+
 const okStr = (v: unknown, re: RegExp, max: number) => String(v ?? '').replace(re, '').slice(0, max);
 const okNum = (v: unknown): number => { const n = Number(v); return v == null || v === '' || !Number.isFinite(n) ? 0 : n; };
 
@@ -94,6 +105,20 @@ export function digiStationsMerge(held: Map<string, StoredStation>, got: StoredS
 /** ★★ 12-14 a stored station's row carries its store counts too (the AMATEUR map's merge — amateurMap.ts amSpotsIn: the
  *  reports kept, its bands and modes — the card's "heard N×", the popup's tally). */
 export type DigiSpotRow = SpotRow & { count?: number; bands?: string[]; modes?: string[] };
+/** ★★★ 12-18 THE STATIONS HEARD WITHOUT A LOCATOR (Stuart, after Mac Ha's first ever JTTY — a CQ with no locator, counted
+ *  by the MODE chip, on no map and in no list): the same rows as digiStationRows, grid '', for the AMATEUR map's SPOTS LIST
+ *  only (MapOverlay spotsNoLoc) — never drawn. */
+export function digiNoLocRows(held: Map<string, StoredStation>): DigiSpotRow[] {
+  const out: DigiSpotRow[] = [];
+  for (const s of held.values()) {
+    if (s.grid) continue;
+    out.push({ kind: 'digi', time: s.last * 1000, mode: s.mode, band: s.band, call: s.call, snr: s.snr, freqHz: s.freq,
+               grid: '', country: s.country, ...(s.radios.length ? { radios: s.radios } : {}),
+               src: s.src, ...(s.first ? { first: s.first * 1000 } : {}),
+               count: s.count, ...(s.bands.length ? { bands: s.bands } : {}), ...(s.modes.length ? { modes: s.modes } : {}) });
+  }
+  return out;
+}
 export function digiStationRows(held: Map<string, StoredStation>): DigiSpotRow[] {
   const out: DigiSpotRow[] = [];
   for (const s of held.values()) {

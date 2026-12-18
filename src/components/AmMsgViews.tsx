@@ -23,7 +23,7 @@ export function DigiMsgRowView({ r, onPress }: { r: DigiMsgRowModel; onPress: ()
   return (
     <NavRow>
       <TouchableOpacity ref={viewRef as never} style={st.row} onPress={onPress} activeOpacity={0.7} accessibilityRole="button"
-                        accessibilityLabel={`${r.call}, ${r.pill.join(', ')}, ${r.second || r.lines.map((l) => l.text).join('. ')}, ${r.time} UTC`}>
+                        accessibilityLabel={`${r.call}, ${r.pill.join(', ')}, ${r.second || r.lines.map((l) => l.text).join('. ')}, ${r.day ? `${r.day} ` : ''}${r.time} UTC`}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <View style={st.top}>
             <View style={[st.sw, { backgroundColor: r.colour }]} />
@@ -34,7 +34,10 @@ export function DigiMsgRowView({ r, onPress }: { r: DigiMsgRowModel; onPress: ()
           {!!r.detail && <Text style={st.detail}>{r.detail}</Text>}
           {r.lines.map((l, i) => <Text key={i} style={[st.msg, l.kind === 'expl' && { color: C.expl }, l.kind === 'raw' && st.raw]}>{l.text}</Text>)}
         </View>
-        <Text style={st.age}>{r.time}</Text>
+        <View style={{ alignItems: 'flex-end' }}>
+          {!!r.day && <Text style={st.age}>{r.day}</Text>}
+          <Text style={st.age}>{r.time}</Text>
+        </View>
         <NavRing on={focused} color={ring} radius={4} />
       </TouchableOpacity>
     </NavRow>
