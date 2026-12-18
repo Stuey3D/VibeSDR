@@ -1756,12 +1756,25 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
              a full scan to show where the blocks are and offer an optimal"). Shown for a DAB single-use radio whose span
              holds more than one block; it writes the centre above, always in a gap between blocks. -->
         <div id="dabWin" class="hide" style="margin-top:14px">
-          <div class="lbl">DAB blocks in the window</div>
-          <input type="range" id="dabWinFirst" min="0" max="0" step="1" style="width:100%">
-          <div id="dabWinStrip" style="display:flex;gap:2px;margin:6px 0;flex-wrap:nowrap;overflow:hidden"></div>
-          <div id="dabWinText" class="hint"></div>
-          <div style="margin-top:8px"><button type="button" class="ghost" id="dabWinBest">PUT THE WINDOW WHERE THE MULTIPLEXES ARE</button></div>
-          <div id="dabWinScanHint" class="hint"></div>
+          <!-- ★★★ 12-18 QUICK DAB SETUP | MANUAL SETUP (Stuart's onboarding, single-use DAB only). -->
+          <div class="lbl">DAB setup</div>
+          <div class="row" style="gap:16px;margin:4px 0 8px">
+            <label><input type="radio" name="dabSetupWay" id="dabWayQuick" value="quick" checked> <b>Quick DAB setup</b> &mdash; scan every block, then frame the ones you want</label>
+            <label><input type="radio" name="dabSetupWay" id="dabWayManual" value="manual"> <b>Manual setup</b> &mdash; type the RF centre</label>
+          </div>
+          <div id="dabWayManualNote" class="hint hide">Type the RF centre (kHz) into the centre frequency box above. Put it in a gap
+            between blocks, so no multiplex sits on the centre's DC spike.</div>
+          <div id="dabWayQuickBox">
+            <div class="row"><button type="button" class="btn" id="dabSweepBtn">SCAN EVERY BLOCK</button>
+              <span id="dabSweepMsg" class="sub" style="margin-left:8px"></span></div>
+            <div id="dabSweepList" class="hint"></div>
+            <div class="lbl" style="margin-top:10px">Select RF centre &mdash; drag the bracket over the blocks you want</div>
+            <input type="range" id="dabWinFirst" min="0" max="0" step="1" style="width:100%">
+            <div id="dabWinStrip" style="display:flex;gap:2px;margin:6px 0;flex-wrap:nowrap;overflow:hidden;cursor:ew-resize;touch-action:none"></div>
+            <div id="dabWinText" class="hint"></div>
+            <div style="margin-top:8px"><button type="button" class="ghost" id="dabWinBest">PUT THE WINDOW WHERE THE MULTIPLEXES ARE</button></div>
+            <div id="dabWinScanHint" class="hint"></div>
+          </div>
         </div>
 
       </div>
@@ -4932,8 +4945,8 @@ function dabWinPaint() {
   const known = B.some(b => b.g);
   $("dabWinBest").classList.toggle("hide", !known);
   $("dabWinScanHint").textContent = known ? ""
-    : "No multiplexes have been found on this machine yet. Put the radio on air, then press SCAN ALL DAB BLOCKS in the DAB "
-      + "panel: the coloured blocks then show where they are, and this card offers the window that holds the most of them.";
+    : "No multiplexes have been found on this machine yet. Press SCAN EVERY BLOCK above: the blocks it finds are coloured "
+      + "and named, and this card offers the window that holds the most of them.";
   const lf = $("lockFreq"), want = String(Math.round(w.centre / 1000));
   if (sl.dataset.touched && lf.value !== want) { lf.value = want; lf.dispatchEvent(new Event("input", {bubbles: true})); }
 }
@@ -4953,6 +4966,96 @@ if ($("dabWinBest")) $("dabWinBest").addEventListener("click", () => {
   $("dabWinFirst").value = String(best.w.i);
   $("dabWinFirst").dataset.touched = "1";
   coverage();
+});
+/* ★★★ 12-18 THE BRACKET, DRAGGED: a press or drag on the strip puts the window over the block under the pointer — the window
+ *  whose blocks are centred nearest it (the slider follows). */
+(function () {
+  const strip = $("dabWinStrip");
+  if (!strip) return;
+  let dragging = false;
+  const at = (ev) => {
+    if (!DAB_BLOCKS) return;
+    const r = strip.getBoundingClientRect();
+    const k = Math.max(0, Math.min(DAB_BLOCKS.length - 1, Math.floor((ev.clientX - r.left) / r.width * DAB_BLOCKS.length)));
+    const rate = parseFloat($("rate").value) || 0;
+    let bi = 0, bd = Infinity;
+    for (let i = 0; i < DAB_BLOCKS.length; i++) {
+      const w = dabWinFor(i, rate), mid = (w.i + w.j) / 2, d = Math.abs(mid - k);
+      if (d < bd) { bd = d; bi = i; }
+    }
+    $("dabWinFirst").value = String(bi);
+    $("dabWinFirst").dataset.touched = "1";
+    coverage();
+  };
+  strip.addEventListener("pointerdown", (ev) => { dragging = true; strip.setPointerCapture(ev.pointerId); at(ev); });
+  strip.addEventListener("pointermove", (ev) => { if (dragging) at(ev); });
+  strip.addEventListener("pointerup", () => { dragging = false; });
+  strip.addEventListener("pointercancel", () => { dragging = false; });
+})();
+/* ★★★ 12-18 QUICK DAB SETUP | MANUAL — which half of the card is shown. */
+function dabWayPaint() {
+  const manual = $("dabWayManual") && $("dabWayManual").checked;
+  if ($("dabWayQuickBox")) $("dabWayQuickBox").classList.toggle("hide", !!manual);
+  if ($("dabWayManualNote")) $("dabWayManualNote").classList.toggle("hide", !manual);
+}
+if ($("dabWayQuick")) $("dabWayQuick").addEventListener("change", dabWayPaint);
+if ($("dabWayManual")) $("dabWayManual").addEventListener("change", dabWayPaint);
+/* ★★★ 12-18 SCAN EVERY BLOCK — the door streams the radio (not on air yet) at the chosen rate and decodes every block
+ *  (dabsweep in the server); what it finds colours and names the strip, and each multiplex's stations become the
+ *  landing station's choices (dabLandStations), so the starting station can be set before anything is saved. */
+let dabSweepFound = null;
+function dabSweepApply(found) {
+  dabSweepFound = found;
+  if (DAB_BLOCKS) for (const f of found) {
+    const b = DAB_BLOCKS.find(x => x.b === f.block);
+    if (!b) continue;
+    b.g = f.complete && (f.services || []).length ? "good" : "marginal";
+    if (f.ensemble) b.name = f.ensemble;
+    if (f.mer) b.mer = f.mer;
+  }
+  if (typeof dabLandStations === "object") for (const f of found) {
+    if (Array.isArray(f.services) && f.services.length && f.channel >= 0) dabLandStations[f.channel] = f.services;
+    const lb = typeof dabLandBlocks === "function" ? dabLandBlocks()[f.channel] : null;
+    if (lb && lb.name === f.block && f.ensemble) lb.ensemble = f.ensemble;   // ★ the landing's default block is one heard
+  }
+  const list = $("dabSweepList");
+  if (list) list.innerHTML = found.length
+    ? "<b>Multiplexes found:</b><br>" + found.map(f => `<b>${esc(f.block)}</b> ${esc(f.ensemble || "(no name yet)")} &mdash; `
+        + `${(f.services || []).length} station${(f.services || []).length === 1 ? "" : "s"}${f.mer ? ", MER " + f.mer + " dB" : ""}`).join("<br>")
+    : "No multiplex locked anywhere in Band III. Check the aerial (and its power, if it needs a bias-T), then scan again.";
+  if (found.length) { const bb = $("dabWinBest"); if (bb) bb.click(); }
+  coverage();
+  if (typeof dabLandRender === "function") { try { dabLandRender(); } catch (e) {} }
+}
+if ($("dabSweepBtn")) $("dabSweepBtn").addEventListener("click", async () => {
+  const r = radio(), btn = $("dabSweepBtn"), msg = $("dabSweepMsg");
+  if (!r) return;
+  const rate = parseFloat($("rate").value) || 2048000;
+  btn.disabled = true;
+  const t0 = Date.now();
+  try {
+    let q = await authQueryFor(HW_PREFIX);
+    const go = await fetch(`${HW_PREFIX}/vibeserver/usrp-images?dabsweep=1&serial=${encodeURIComponent(r.serial || "")}&rate=${rate}&${q}`, {cache: "no-store"});
+    if (go.status === 401) throw new Error("the server did not accept the admin password");
+    let j = null;
+    try { j = JSON.parse(await go.text()); } catch (e) { throw new Error("this server cannot scan before setup yet (it needs the next VibeServer update)"); }
+    if (j.dabsweep && j.dabsweep.error && !j.dabsweep.running) throw new Error(j.dabsweep.error);
+    for (;;) {
+      await new Promise(ok => setTimeout(ok, 1000));
+      q = await authQueryFor(HW_PREFIX);
+      const pr = await fetch(`${HW_PREFIX}/vibeserver/usrp-images?dabsweep=poll&${q}`, {cache: "no-store"});
+      const pj = (JSON.parse(await pr.text()) || {}).dabsweep || {};
+      const secs = Math.round((Date.now() - t0) / 1000);
+      if (pj.running) { msg.textContent = `${pj.step || "Scanning"}… ${secs} s (about a minute for the whole band)`; continue; }
+      if (pj.error) throw new Error(pj.error);
+      const found = Array.isArray(pj.result) ? pj.result : [];
+      msg.textContent = `Band III scanned in ${secs} s — ${found.length} multiplex${found.length === 1 ? "" : "es"} found.`;
+      dabSweepApply(found);
+      break;
+    }
+  } catch (e) {
+    msg.innerHTML = `<span style="color:var(--warn)">The scan did not run: ${esc(String(e.message || e))}</span>`;
+  } finally { btn.disabled = false; }
 });
 
 // ★ Say what the listener cap COSTS, because the number is meaningless on its own. Measured on a

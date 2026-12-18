@@ -8897,6 +8897,158 @@ static std::string vsNavWarmJson() {
     return b;
 }
 
+/* ★★★ 12-18 QUICK DAB SETUP — THE WHOLE OF BAND III, SCANNED BEFORE THE RADIO IS SET UP (Stuart's onboarding: "Quick DAB
+ *  setup chosen → full block scan carried out → multiplexes found on 7D NNDAB, 9A Rugby+Daventry … → select RF centre").
+ *  The front door streams a USRP that is not running at the rate the owner picked, and decodes EVERY block inside each
+ *  window at once — one DabService per block, fed by the shared filter bank (vibe_dab_bank.h, as a locked range does) —
+ *  then moves to the next window: two windows cover Band III at 56 MS/s, so the band takes ~30 s, not 38 blocks × 8 s.
+ *  At a rate too narrow for two blocks it falls back to one block at a time at 2.048 MS/s. Asynchronous: the page polls.
+ *  Nothing is saved to the radio; the multiplexes found go into this machine's dab-ensembles.txt (the DAB window's names)
+ *  and the result is kept for the page (its station lists become the landing station's choices). */
+namespace dabsweep {
+struct Block { int idx = -1; bool locked = false, complete = false; float mer = 0; std::string ensemble; std::vector<vibedab::DabService::LearnRow> rows; };
+std::mutex g_m;
+bool g_running = false;
+std::string g_step, g_result = "null", g_error;
+int g_done = 0, g_total = 0;
+inline std::string esc(const std::string& s) { std::string o; for (char c : s) { if (c == '"' || c == '\\') o += '\\'; if ((unsigned char)c >= 0x20) o += c; } return o; }
+inline std::string stateJson() {
+    std::lock_guard<std::mutex> lk(g_m);
+    return "{\"running\":" + std::string(g_running ? "true" : "false") + ",\"step\":\"" + esc(g_step) + "\",\"done\":" + std::to_string(g_done)
+         + ",\"total\":" + std::to_string(g_total) + ",\"error\":\"" + esc(g_error) + "\",\"result\":" + g_result + "}";
+}
+inline void step(const std::string& s, int done) { std::lock_guard<std::mutex> lk(g_m); g_step = s; g_done = done; }
+/** Run one window: every block in [i, j] decoded from a capture at `rate` centred on `centre`. */
+inline void runWindow(vibe::UsrpSource& u, double rate, double centre, int i, int j, std::vector<Block>& out, double maxSec) {
+    u.setFrequency(centre);
+    std::vector<std::unique_ptr<vibedab::DabService>> svc;
+    std::vector<vibedab::bank::Runner::Out> outs;
+    for (int k = i; k <= j; ++k) {
+        auto d = std::make_unique<vibedab::DabService>();
+        d->setRfRate(rate); d->setRfCentre(centre); d->setChannel(k);
+        vibedab::DabService* raw = d.get();
+        outs.push_back({ k, double(vibedab::kBandIII[k].centreHz) - centre, [raw](const float* y, size_t n, size_t r) { raw->feedChannelised(y, n, r); }, nullptr });
+        svc.push_back(std::move(d));
+    }
+    const bool narrow = rate < 2.5e6;   // ★ one block, natively: no bank
+    std::unique_ptr<vibedab::bank::Runner> bank;
+    if (!narrow) {
+        const int hw = int(std::max(1u, std::thread::hardware_concurrency()));
+        bank = std::make_unique<vibedab::bank::Runner>(rate, std::max(0, std::min(3, hw / 2 - 1)));
+        bank->setOutputs(std::move(outs));
+    }
+    vibedab::DabService* one = narrow ? svc.front().get() : nullptr;
+    u.setSink([&bank, one](const float* iq, int n) { if (bank) bank->feed(iq, size_t(n)); else if (one) one->feed(iq, size_t(n)); });
+    std::string err;
+    if (!u.start(err)) { u.setSink(nullptr); return; }
+    const auto t0 = std::chrono::steady_clock::now();
+    std::vector<double> stableAt(svc.size(), 0.0);
+    std::vector<size_t> lastN(svc.size(), 0);
+    for (;;) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        bool allDone = true;
+        for (size_t m = 0; m < svc.size(); ++m) {
+            const auto q = svc[m]->quality();
+            bool complete = false;
+            const auto rows = svc[m]->playableAudio(&complete);
+            if (rows.size() != lastN[m]) { lastN[m] = rows.size(); stableAt[m] = t; }
+            const bool settled = (complete && !rows.empty()) || (!rows.empty() && t - stableAt[m] > 3.0) || (!q.locked && t > 8.0);
+            if (!settled) allDone = false;
+        }
+        if ((allDone && t > 4.0) || t > maxSec) break;
+    }
+    u.stop();
+    u.setSink(nullptr);
+    for (size_t m = 0; m < svc.size(); ++m) {
+        Block b; b.idx = i + int(m);
+        const auto q = svc[m]->quality();
+        b.rows = svc[m]->playableAudio(&b.complete);
+        b.locked = q.locked || !b.rows.empty();
+        b.mer = q.merDb;
+        b.ensemble = svc[m]->ensembleLabel();
+        while (!b.ensemble.empty() && b.ensemble.back() == ' ') b.ensemble.pop_back();
+        out.push_back(std::move(b));
+    }
+    bank.reset();
+    svc.clear();
+}
+inline void run(std::string serial, double rate) {
+    const int N = int(vibedab::kBandIIICount);
+    // ★ the windows: the usable part of a capture is ±42 % of the rate (DAB_FLAT 0.84); a block must sit wholly inside it
+    const double half = rate * 0.42, bh = 768e3;
+    std::vector<std::pair<int, int>> win;   // [first, last] blocks per window
+    if (rate * 0.84 < 2 * 2 * bh) for (int k = 0; k < N; ++k) win.push_back({k, k});
+    else for (int k = 0; k < N; ) {
+        int j = k;
+        // ★ a margin of one block + a guard, so the centre can step off a block (the DC spike) without losing an edge one
+        // ★ and no more blocks at once than this machine has cores (4–16): 28 multiplexes decoding at once is a big server's load
+        const int cap = std::max(4, std::min(16, int(std::thread::hardware_concurrency())));
+        while (j + 1 < N && j + 1 - k < cap && double(vibedab::kBandIII[j + 1].centreHz) + bh - (double(vibedab::kBandIII[k].centreHz) - bh) <= 2 * (half - bh - 60e3)) ++j;
+        win.push_back({k, j});
+        k = j + 1;
+    }
+    { std::lock_guard<std::mutex> lk(g_m); g_total = N; g_done = 0; g_error.clear(); g_result = "null"; }
+    std::vector<Block> found;
+    // ★ open once, at the chosen rate (2.048 MS/s for the block-at-a-time fallback), and keep it across the windows
+    const bool narrow = win.size() == size_t(N);
+    const double openRate = narrow ? 2.048e6 : rate;
+    std::string err;
+    std::unique_ptr<vibe::UsrpSource> u = std::make_unique<vibe::UsrpSource>();
+    {
+        // the board by serial, or the only one (UsrpSource::startCheckJson's rule) — via its index in the walk
+        int idx = -1;
+        for (int k = 0; k < vibe::UsrpSource::deviceCount(); ++k) if (vibe::UsrpSource::deviceSerial(k) == serial) { idx = k; break; }
+        if (idx < 0 && vibe::UsrpSource::deviceCount() == 1) idx = 0;
+        if (idx < 0 || !u->open(idx, openRate, double(vibedab::kBandIII[0].centreHz), 0, err)) {
+            std::lock_guard<std::mutex> lk(g_m);
+            g_error = idx < 0 ? "that radio is not on USB" : "the radio would not start: " + err;
+            g_running = false;
+            return;
+        }
+    }
+    // ★ the gain: the AD9361's own AGC when it has one (an unknown aerial), else a middle step
+    u->setGainTenthDb(u->hasHwAgc() ? -1 : 400);
+    for (const auto& w : win) {
+        const double lo = double(vibedab::kBandIII[w.first].centreHz) - bh, hi = double(vibedab::kBandIII[w.second].centreHz) + bh;
+        double centre = narrow ? double(vibedab::kBandIII[w.first].centreHz) : (lo + hi) / 2;
+        // ★ never centre ON a block in use here (the DC spike): nudge into the nearest gap inside the margin
+        if (!narrow) for (int k = w.first; k <= w.second; ++k) {
+            const double c = double(vibedab::kBandIII[k].centreHz);
+            if (std::fabs(c - centre) < bh + 50e3) { const double up = c + bh + 50e3, dn = c - bh - 50e3;
+                centre = std::fabs(up - centre) < std::fabs(dn - centre) ? up : dn; break; }
+        }
+        step(std::string("Scanning ") + vibedab::kBandIII[w.first].name + (w.second > w.first ? std::string("–") + vibedab::kBandIII[w.second].name : std::string()), w.first);
+        runWindow(*u, openRate, centre, w.first, w.second, found, narrow ? 10.0 : 16.0);
+    }
+    u->close();
+    // ★ the machine's own names for the DAB window strip (dab-ensembles.txt) — by the same rule as every other learner
+    std::string r = "[";
+    bool first = true;
+    for (const auto& b : found) {
+        if (!b.locked) continue;
+        if (!b.ensemble.empty() && b.complete) dabEnsRemember(b.idx, b.ensemble);
+        if (!first) r += ',';
+        first = false;
+        r += "{\"block\":\"" + std::string(vibedab::kBandIII[b.idx].name) + "\",\"channel\":" + std::to_string(b.idx)
+           + ",\"hz\":" + std::to_string((long long)vibedab::kBandIII[b.idx].centreHz) + ",\"ensemble\":\"" + esc(b.ensemble)
+           + "\",\"mer\":" + std::to_string((int)std::lround(b.mer)) + ",\"complete\":" + (b.complete ? "true" : "false") + ",\"services\":[";
+        bool f2 = true;
+        for (const auto& row : b.rows) {
+            std::string l = row.label; while (!l.empty() && l.back() == ' ') l.pop_back();
+            if (l.empty()) continue;
+            if (!f2) r += ',';
+            f2 = false;
+            r += "{\"sid\":" + std::to_string(row.sid) + ",\"label\":\"" + esc(l) + "\"}";
+        }
+        r += "]}";
+    }
+    r += "]";
+    std::lock_guard<std::mutex> lk(g_m);
+    g_result = r; g_running = false; g_done = g_total; g_step = "done";
+}
+}  // namespace dabsweep
+
 struct LocalSdrShim::Impl {
 #if defined(__linux__) && !defined(__ANDROID__)
     /* ★★★ V12 R36S — THE SPEAKER SOCKETS (vibe_local_speaker.h). On the handheld the page opens its audio socket with
@@ -34578,6 +34730,25 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         }
                     }
                     reply(200, "OK", listing(",\"usbcheck\":" + uj));
+                    return;
+                }
+                /* ★★★ 12-18 QUICK DAB SETUP's full Band III scan (dabsweep) — the door, for a radio not on air. */
+                if (qparam("dabsweep") == "1" || qparam("dabsweep") == "poll") {
+                    if (qparam("dabsweep") == "1") {
+                        if (usrp && usrp->isOpen()) { reply(200, "OK", listing(",\"dabsweep\":{\"running\":false,\"error\":\"this radio is on air \u2014 the full scan is for a radio being set up; use the station scan for one block\"}")); return; }
+                        if (!vsDabDecoderAvailable()) { reply(200, "OK", listing(",\"dabsweep\":{\"running\":false,\"error\":\"this server was built without a DAB+ audio decoder\"}")); return; }
+                        std::string want = qparam("serial");
+                        if (want.size() > 64 || want.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-") != std::string::npos) want.clear();
+                        double hz = std::atof(qparam("rate").c_str());
+                        if (!(hz >= 1e6 && hz <= 61.44e6)) hz = 2.048e6;
+                        bool start = false;
+                        { std::lock_guard<std::mutex> lk(dabsweep::g_m); if (!dabsweep::g_running) { dabsweep::g_running = true; dabsweep::g_step = "starting the radio"; start = true; } }
+                        if (start) {
+                            LOGI("[DAB] QUICK DAB SETUP: scanning Band III with USRP %s at %.3f MS/s, asked by %s", want.empty() ? "(any)" : want.c_str(), hz / 1e6, ip.c_str());
+                            std::thread([want, hz] { vibeThreadName("vibe-dabsweep"); dabsweep::run(want, hz); }).detach();
+                        }
+                    }
+                    reply(200, "OK", listing(",\"dabsweep\":" + dabsweep::stateJson()));
                     return;
                 }
                 if (qparam("probe") == "1") {
