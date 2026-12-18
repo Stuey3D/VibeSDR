@@ -2594,7 +2594,7 @@ static std::atomic<int>    g_vsMaxUsers{1};
  *  perClientDsp() (every DSP block); read by vsMulti() wherever the code asked "more than one listener?" to pick a
  *  BEHAVIOUR. vsSharedDial() is untouched: it is an unlocked radio by definition. */
 static std::atomic<bool>   g_vsWideGpu{false};
-static inline bool vsMulti() { return vsMulti() || g_vsWideGpu.load(std::memory_order_relaxed); }
+static inline bool vsMulti() { return g_vsMaxUsers.load() > 1 || g_vsWideGpu.load(std::memory_order_relaxed); }
 /** ★★★ THERE ARE STILL ONLY TWO MODES, AND THIS IS NOT A THIRD ONE.
  *
  *  Stuart, 2026-08-20, cutting a whole concept out of this: *"Why are we building this as a full
