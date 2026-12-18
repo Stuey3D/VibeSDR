@@ -7110,7 +7110,16 @@ async function dabLandScanRun() {
     const res = await fetch(`${HW_PREFIX}/vibeserver/dab-scan?block=${encodeURIComponent(b.name)}&${q}`,
                             {cache:"no-store"});
     if (res.status === 401) throw new Error("the server did not accept the admin password");
-    const j = await res.json();
+    // ★★ 12-18 A RADIO NOT ON AIR YET has no process to scan with: the door answers with an error page, not JSON, and Safari
+    //    then said only "The string did not match the expected pattern" (Stuart's fresh B210). Say what to do instead.
+    const body = await res.text();
+    let j = null;
+    try { j = JSON.parse(body); } catch (e) { j = null; }
+    if (!j) {
+      msg.textContent = "This radio is not on air yet, so it cannot scan. Press \u201cSave radio settings\u201d and "
+        + "\u201cApply Changes\u201d to start it, then scan again. (You can leave the station as it is for now.)";
+      return;
+    }
     if (!j.ok) msg.textContent = "Scan not done: " + (j.why || "the server refused");
     else {
       dabLandStations[idx] = Array.isArray(j.services) ? j.services : [];
