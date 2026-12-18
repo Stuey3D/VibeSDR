@@ -5900,7 +5900,7 @@ int main(int argc, char** argv) {
                 for (const auto& r : vibe::detectRadios()) {
                     if (r.driver != "usrp") continue;
                     bool claimed = false;
-                    for (const auto& rc : g_serverConfig.radios) if (rc.serial == r.serial) claimed = true;
+                    for (const auto& rc : g_serverConfig.radios) if (rc.serial == r.serial && rc.configured) claimed = true;   // ★ a blank entry the app added for it does not
                     if (claimed) continue;
                     std::fprintf(stderr, "VibeServer: the USRP saved as 0000000004BE (its serial before its firmware) is %s\n", r.serial.c_str());
                     drv = r.driver; drvIdx = r.driverIndex; break;
