@@ -4603,7 +4603,7 @@ int main(int argc, char** argv) {
                 /* ★★★ 12-18 FORGET is the Setup page's on every platform (Stuart: the TUI/app window is first run only). The
                  *  app re-adds an attached radio it does not find in the file as NOT SET UP on its next Start, and this
                  *  handler re-adds it at once — so the two agree: forgotten = back, fresh. */
-                if (action != "order" && action != "bgstate" && action != "bgorder" && action != "forget"
+                if (action != "order" && action != "bgstate" && action != "bgorder" && action != "forget" && action != "dabblocks"
                     && !(beast && (action == "remove" || action == "pause" || action == "resume")))
                     return fail(409, "radios on a Mac are added and removed in the VibeServer app");
             }
@@ -4617,6 +4617,44 @@ int main(int argc, char** argv) {
             /* ★★★ b97-cpu-budget THE BACKGROUND PRIORITY LIST (vibe_bg_budget.h). "bgstate" = the card's read (the order, each
              *  row's live state across the box, the power words); "bgorder" = the owner's new order, saved to the file and
              *  to the live copy every radio process reads at its next health tick — no restart, nobody dropped. */
+            /* ★★★ 12-18 THE DAB WINDOW'S MAP (Setup page, Range card, a DAB single-use radio): every Band III block with what
+             *  THIS MACHINE has learnt about it — its grade (dab-quality.txt) and its multiplex's name (dab-ensembles.txt),
+             *  both machine-wide, written by the live decode and the band scans — so the page can show where the
+             *  multiplexes are and offer the window that holds the most of them. Read-only. */
+            if (action == "dabblocks") {
+                std::map<std::string, std::string> grade, mer, ens;
+                if (FILE* f = std::fopen((vsDataDir() + "/dab-quality.txt").c_str(), "r")) {
+                    char line[160];
+                    while (std::fgets(line, sizeof line, f)) {
+                        char nm[8] = {}, g[12] = {}; float m = 0, fib = 0; long long t = 0;
+                        if (std::sscanf(line, "%7s %11s %f %f %lld", nm, g, &m, &fib, &t) == 5) {
+                            grade[nm] = g; char b[16]; std::snprintf(b, sizeof b, "%.1f", m); mer[nm] = b; }
+                    }
+                    std::fclose(f);
+                }
+                if (FILE* f = std::fopen((vsDataDir() + "/dab-ensembles.txt").c_str(), "r")) {
+                    char line[256];
+                    while (std::fgets(line, sizeof line, f)) {
+                        std::string ln(line);
+                        while (!ln.empty() && (ln.back() == '\n' || ln.back() == '\r')) ln.pop_back();
+                        const size_t sp = ln.find(' ');
+                        if (sp == std::string::npos || sp == 0) continue;
+                        std::string label = ln.substr(sp + 1);
+                        if (label.size() > 64) label.resize(64);
+                        ens[ln.substr(0, sp)] = label;
+                    }
+                    std::fclose(f);
+                }
+                std::string j = "{\"blocks\":[";
+                for (size_t i = 0; i < vibedab::kBandIIICount; ++i) {
+                    const std::string nm = vibedab::kBandIII[i].name;
+                    j += std::string(i ? "," : "") + "{\"b\":\"" + nm + "\",\"hz\":" + std::to_string(vibedab::kBandIII[i].centreHz);
+                    if (grade.count(nm)) j += ",\"g\":\"" + jsonEscape(grade[nm]) + "\",\"mer\":" + mer[nm];
+                    if (ens.count(nm)) j += ",\"name\":\"" + jsonEscape(ens[nm]) + "\"";
+                    j += "}";
+                }
+                return j + "]}";
+            }
             if (action == "bgstate") return LocalSdrShim::bgPriorityJson();
             if (action == "bgorder") {
                 std::string ids;

@@ -1750,6 +1750,17 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           <!-- moved out of the locked-only block: every radio has a sample rate -->
         </div>
         <div class="hint" id="coverage"></div>
+        <!-- ★★★ 12-18 THE DAB WINDOW (Stuart: "pick a sample rate, then using a slider choose the block range you want … offer
+             a full scan to show where the blocks are and offer an optimal"). Shown for a DAB single-use radio whose span
+             holds more than one block; it writes the centre above, always in a gap between blocks. -->
+        <div id="dabWin" class="hide" style="margin-top:14px">
+          <div class="lbl">DAB blocks in the window</div>
+          <input type="range" id="dabWinFirst" min="0" max="0" step="1" style="width:100%">
+          <div id="dabWinStrip" style="display:flex;gap:2px;margin:6px 0;flex-wrap:nowrap;overflow:hidden"></div>
+          <div id="dabWinText" class="hint"></div>
+          <div style="margin-top:8px"><button type="button" class="ghost" id="dabWinBest">PUT THE WINDOW WHERE THE MULTIPLEXES ARE</button></div>
+          <div id="dabWinScanHint" class="hint"></div>
+        </div>
 
       </div>
     </div><!-- /lockedOnly -->
@@ -4831,10 +4842,109 @@ function mdnsLabel(s) {
 
 function coverage() {
   const f = parseFloat($("lockFreq").value) * 1e3, r = parseFloat($("rate").value);
+  dabWinPaint();
   if (!(f > 0 && r > 0)) { $("coverage").textContent = ""; return; }
   const lo = (f - r/2) / 1e6, hi = (f + r/2) / 1e6;
   $("coverage").textContent = `Listeners will be able to tune ${lo.toFixed(3)} – ${hi.toFixed(3)} MHz.`;
 }
+
+/* ★★★ 12-18 THE DAB WINDOW — the Band III blocks (with this machine's grades and multiplex names, sdr-change "dabblocks"),
+ *  a slider for the first block, and the centre worked out so that it sits in a GAP (the DC spike never on a multiplex).
+ *  The usable part of a capture is ±42 % of the rate (vibe_dab_wide / dabPlanFor kFlat); a block is ±768 kHz. */
+let DAB_BLOCKS = null, dabWinBusy = false;
+const DAB_HALF = 768000, DAB_FLAT = 0.84;
+async function dabWinLoad() {
+  if (DAB_BLOCKS || dabWinBusy) return;
+  dabWinBusy = true;
+  try {
+    const r = await fetch("/vibeserver/sdr-change?" + await authQuery(), {method: "POST", body: JSON.stringify({action: "dabblocks", serial: ""})});
+    const j = await r.json();
+    if (r.ok && Array.isArray(j.blocks)) DAB_BLOCKS = j.blocks.filter(b => b.hz > 0).sort((a, b) => a.hz - b.hz);
+  } catch (e) { /* no map: the card stays hidden */ }
+  dabWinBusy = false;
+  dabWinPaint();
+}
+/** The blocks a window starting at block `i` can hold at `rate`, and the centre for it (in a gap). */
+function dabWinFor(i, rate) {
+  const B = DAB_BLOCKS, use = rate * DAB_FLAT;
+  let j = i;
+  while (j + 1 < B.length && (B[j + 1].hz + DAB_HALF) - (B[i].hz - DAB_HALF) <= use) j++;
+  const lo = B[i].hz - DAB_HALF, hi = B[j].hz + DAB_HALF, mid = (lo + hi) / 2;
+  const cMin = hi - use / 2, cMax = lo + use / 2;
+  const inBlock = c => B.some(b => Math.abs(b.hz - c) < DAB_HALF + 20000);
+  let best = mid, bestD = Infinity;
+  const tries = [mid];
+  for (const b of B) { tries.push(b.hz - DAB_HALF - 25000, b.hz + DAB_HALF + 25000); }
+  for (const c of tries) {
+    if (c < cMin - 0.5 || c > cMax + 0.5 || inBlock(c)) continue;
+    const d = Math.abs(c - mid);
+    if (d < bestD) { bestD = d; best = c; }
+  }
+  return { i, j, centre: Math.round(best / 1000) * 1000 };
+}
+function dabWinScore(w) {
+  let s = 0;
+  for (let k = w.i; k <= w.j; k++) { const g = DAB_BLOCKS[k].g; s += g === "good" ? 3 : g === "marginal" ? 2 : g === "bad" ? 1 : 0; }
+  return s;
+}
+function dabWinPaint() {
+  const box = $("dabWin");
+  if (!box) return;
+  const isDab = $("singlePick") && $("singlePick").value === "dab";
+  const rate = parseFloat($("rate") && $("rate").value) || 0;
+  const show = isDab && rate * DAB_FLAT >= 2 * (2 * DAB_HALF) && curRadio >= 0;
+  box.classList.toggle("hide", !show || !DAB_BLOCKS);
+  if (!show) return;
+  if (!DAB_BLOCKS) { dabWinLoad(); return; }
+  const B = DAB_BLOCKS, sl = $("dabWinFirst");
+  sl.max = String(B.length - 1);
+  const ser = radio() && radio().serial;
+  if (sl.dataset.serial !== ser) { sl.dataset.serial = ser || ""; delete sl.dataset.touched; }
+  // ★ the slider follows the centre already set (the first block whose window contains it)
+  const f = parseFloat($("lockFreq").value) * 1e3;
+  if (!sl.dataset.touched && f > 0) {
+    let k = 0;
+    for (let i = 0; i < B.length; i++) { const w = dabWinFor(i, rate); if (w.centre >= f - rate * DAB_FLAT / 2) { k = i; break; } }
+    sl.value = String(k);
+  }
+  const w = dabWinFor(Number(sl.value) || 0, rate);
+  const strip = $("dabWinStrip");
+  strip.innerHTML = B.map((b, k) => {
+    const inW = k >= w.i && k <= w.j;
+    const col = b.g === "good" ? "#3ecf6e" : b.g === "marginal" ? "#ffb833" : b.g === "bad" ? "#ff6b5e" : "rgba(255,255,255,.18)";
+    const tip = b.b + " " + (b.hz / 1e6).toFixed(3) + " MHz" + (b.name ? " — " + b.name : "") + (b.g ? " (" + b.g + (b.mer != null ? ", MER " + b.mer + " dB" : "") + ")" : "");
+    return `<div title="${esc(tip)}" style="flex:1;min-width:0;height:22px;border-radius:2px;background:${col};opacity:${inW ? 1 : .35};`
+      + `outline:${inW ? "1px solid var(--amber)" : "none"};font-size:8px;line-height:22px;text-align:center;color:#000;overflow:hidden">${esc(b.b)}</div>`;
+  }).join("");
+  const names = B.slice(w.i, w.j + 1).filter(b => b.name).map(b => b.b + " " + b.name);
+  $("dabWinText").innerHTML = `Covers <b>${esc(B[w.i].b)} – ${esc(B[w.j].b)}</b> (${w.j - w.i + 1} blocks), centre `
+    + `<b>${(w.centre / 1e6).toFixed(3)} MHz</b>, in a gap so no multiplex sits on the centre.`
+    + (names.length ? "<br>Multiplexes found here: " + names.map(esc).join(" · ") : "");
+  const known = B.some(b => b.g);
+  $("dabWinBest").classList.toggle("hide", !known);
+  $("dabWinScanHint").textContent = known ? ""
+    : "No multiplexes have been found on this machine yet. Put the radio on air, then press SCAN ALL DAB BLOCKS in the DAB "
+      + "panel: the coloured blocks then show where they are, and this card offers the window that holds the most of them.";
+  const lf = $("lockFreq"), want = String(Math.round(w.centre / 1000));
+  if (sl.dataset.touched && lf.value !== want) { lf.value = want; lf.dispatchEvent(new Event("input", {bubbles: true})); }
+}
+// ★ the rate and the one mode both change what the card shows; a different radio's tab starts from its own centre
+if ($("rate")) $("rate").addEventListener("change", () => coverage());
+if ($("singlePick")) $("singlePick").addEventListener("change", () => coverage());
+if ($("dabWinFirst")) $("dabWinFirst").addEventListener("input", () => { $("dabWinFirst").dataset.touched = "1"; coverage(); });
+if ($("dabWinBest")) $("dabWinBest").addEventListener("click", () => {
+  if (!DAB_BLOCKS) return;
+  const rate = parseFloat($("rate").value) || 0;
+  let best = null;
+  for (let i = 0; i < DAB_BLOCKS.length; i++) {
+    const w = dabWinFor(i, rate), sc = dabWinScore(w);
+    if (!best || sc > best.sc || (sc === best.sc && (w.j - w.i) > (best.w.j - best.w.i))) best = { w, sc };
+  }
+  if (!best) return;
+  $("dabWinFirst").value = String(best.w.i);
+  $("dabWinFirst").dataset.touched = "1";
+  coverage();
+});
 
 // ★ Say what the listener cap COSTS, because the number is meaningless on its own. Measured on a
 //   Pi: ~0.2 Mb/s per listener at the default width, and roughly four times that if uncompressed
