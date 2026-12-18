@@ -696,6 +696,16 @@ bool UsrpSource::open(int index, double sampleRateHz, double centreHz, int gainT
          *  56 MS/s, 16 ms at 32 — Ettus's own advice for high rates. Costs 2 MB of RAM on a box that runs a USRP, and no
          *  latency anyone can hear (samples are only buffered when the host is late). An owner's own value is kept. */
         if (!addr.has_key("num_recv_frames")) addr["num_recv_frames"] = "256";
+        /* ★★★ 12-18 AND BIGGER FRAMES ON A USB 3 LINK. UHD's B200 default recv frame is 8176 bytes — ~27 000 packets a
+         *  second at 56 MS/s, each unpacked and copied by UHD's transport on vibe-usrp (27 % of a core on the M5 Pro with
+         *  the conversion already on the GPU, so it is the PACKETS, not the arithmetic). 16360 is the B2xx's USB 3 maximum
+         *  (Ettus's own figure for high rates): half the packets, and 256 frames then hold ~4 MB = 18 ms at 56 MS/s. Only on
+         *  a link already seen at USB 3 (walk), so a USB 2 board keeps UHD's default; an owner's own value is kept. */
+        if (!addr.has_key("recv_frame_size")) {
+            int sp = 0;
+            for (const auto& g : walk(false)) if (g.vid == f.vid && g.pid == f.pid) sp = std::max(sp, g.speed);
+            if (sp >= 3) addr["recv_frame_size"] = "16360";
+        }
         // ★★ 12-18 the frames are only half of it: the threads that resubmit them are now ranked too (raiseUsbThreads)
         std::lock_guard<std::recursive_mutex> lk(impl_->mtx);
         impl_->usrp = uhd::usrp::multi_usrp::make(addr);
