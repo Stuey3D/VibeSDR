@@ -124,7 +124,10 @@ rsh() {   # rsh <remote command> — exit 255 is ssh's own failure, never the re
   fi
   return "$rc"
 }
-rsync_to_host() { rsync -a --timeout=60 -e "ssh $SSH_OPTS" "$@" || { echo "!! rsync to/from $HOST failed (exit $?)" >&2; return 1; }; }
+# ★★ 12-18 THE COPY IS CAPPED (Stuart: "everything totally froze then" — the Lenovo's Wi-Fi was full of this rsync, and
+#    every listener's audio and waterfall on its radios stalled). 3 MB/s leaves the radios their link; VIBE_RSYNC_KBPS=0 = no cap.
+RSYNC_BW="${VIBE_RSYNC_KBPS:-3000}"
+rsync_to_host() { rsync -a --timeout=60 $([ "$RSYNC_BW" != 0 ] && echo "--bwlimit=$RSYNC_BW") -e "ssh $SSH_OPTS" "$@" || { echo "!! rsync to/from $HOST failed (exit $?)" >&2; return 1; }; }
 
 if [ -n "$REMOTE_ARCHES" ]; then
   rsh true || { echo "!! cannot reach $HOST"; exit 1; }
