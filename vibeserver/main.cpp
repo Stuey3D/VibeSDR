@@ -3898,6 +3898,22 @@ int main(int argc, char** argv) {
                             testHeld = !shim.radioIsReleased();
                         } else usb = "{\"ok\":false,\"notRun\":\"" + jsonEscape(uerr) + "\"}";
                         if (!uerr.empty()) std::fprintf(stderr, "VibeServer: wide benchmark USB test: %s\n", uerr.c_str());
+                    } else if (stub <= 0 && !held && drv == "usrp" && g_amFrontDoor.load() && !(r.enabled && r.configured)) {
+                        /* ★★★ 12-18 A USRP NOT ON AIR YET GETS ITS USB HALF TOO (Stuart: "the wide benchmark can be specific to
+                         *  the radio as it tests the USB port too"): the door streams the board itself at the chosen rate
+                         *  (UsrpSource::usbTest — nothing else holds it) and the same verdict is kept. */
+                        vibe::benchStep("USB bus @ " + vibe::benchhw::rateWords(wideHz) + ": streaming the radio");
+                        vibe::UsrpSource::UsbTestResult ur;
+                        std::string uerr;
+                        if (vibe::UsrpSource::usbTest(r.serial, wideHz, settle, measure, ur, uerr)) {
+                            vibe::benchprof::UsbCounters a, b;
+                            b.t = ur.seconds; b.samples = ur.samples; b.usbEvents = ur.overflows;
+                            usb = vibe::benchprof::usbJson(vibe::benchprof::usbVerdict(a, b, ur.rateHz > 0 ? ur.rateHz : wideHz), settle);
+                        } else {
+                            usb = "{\"ok\":false,\"notRun\":\"" + jsonEscape("the radio would not stream for the test: " + uerr) + "\"}";
+                            std::fprintf(stderr, "VibeServer: wide benchmark USB test (front door): %s\n", uerr.c_str());
+                        }
+                        vibe::benchStep("");
                     } else {
                         vibe::benchStep("");
                         usb = std::string("{\"ok\":false,\"notRun\":\"") + (stub > 0 ? "test stub"

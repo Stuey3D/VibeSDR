@@ -519,6 +519,8 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
       <div id="forgetRow" class="hide" style="margin-top:8px"><button type="button" class="ghost" id="forgetBtn"
         title="Delete this radio's settings. If it is still plugged in it comes straight back as a new radio to set up.">FORGET THIS RADIO</button>
         <span id="forgetMsg" class="sub" style="margin-left:8px;font-size:12px"></span></div>
+      <!-- ★★★ 12-18 STEP 1 FOR A USRP: start it before its setup (usrpStartPaint). -->
+      <div id="usrpStartCard" class="hide" style="margin-top:12px"></div>
     </div>
     <!-- ★★★ beta96 b96-setupux OPEN ALL / CLOSE ALL — every section of the tab in front of you (the rest keep theirs). -->
     <div id="secAllRow"><button type="button" class="ghost" id="secOpenAll">OPEN ALL</button>
@@ -8739,6 +8741,147 @@ async function usrpProbe(reset) {
     out.innerHTML = `<div class="hint" style="color:var(--warn)">Could not read the board: ${String(e.message || e)}</div>`;
   }
 }
+/* ★★★ 12-18 STEP 1 — START THE RADIO BEFORE ITS SETUP (Stuart: "Step one load firmware, step two start radio, step three
+ *  setup now detects radio in USB3 mode and can offer all modes to it"). The door opens a USRP that is not running for a
+ *  moment (UsrpSource::startCheckJson): firmware, FPGA, a real open, its account, closed again. Nothing is saved. */
+const USRP_STARTED = {};   // serial → {started, model, serial, usbSpeed, antennas, rates, fmin, fmax, secs} | {started:false, error}
+function usrpStartPaint(hw, r) {
+  const box = $("usrpStartCard");
+  if (!box) return;
+  const show = curRadio >= 0 && r && r.driver === "usrp" && !ANDROID;
+  box.classList.toggle("hide", !show);
+  if (!show) return;
+  const e = (t) => String(t == null ? "" : t).replace(/[&<>"']/g,
+    c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const link = (n) => n === 3 ? "USB 3" : n === 2 ? "<b>USB 2</b>" : "an unknown link";
+  const top = (rates) => Array.isArray(rates) && rates.length ? (Math.max(...rates) / 1e6).toFixed(rates.some(x => x % 1e6) ? 2 : 0) + " MS/s" : "?";
+  const running = hw && !hw.offline && !hw.startedOnly && hw.radio && hw.radio.driver === "usrp";
+  const st = USRP_STARTED[r.serial];
+  let h = `<div class="card" style="padding:12px 14px"><div class="sectionTitle" style="margin:0 0 6px"><b>Step 1 &mdash; start the radio</b></div>`;
+  if (running) {
+    h += `<div class="hint">&#10003; <b>${e(hw.radio.model || "USRP")}</b> is running on ${link(hw.radio.usbSpeed)}, serial <b>${e(r.serial)}</b>. Everything below is read from it.</div>`;
+  } else if (st && st.started) {
+    h += `<div class="hint">&#10003; <b>Started:</b> USRP ${e(st.model || "B2xx")} on ${link(st.usbSpeed)}, serial <b>${e(st.serial || r.serial)}</b>`
+       + ` (in ${Number(st.secs) || 0} s). Sockets: ${st.antennas && st.antennas.length ? st.antennas.map(e).join(", ") : "one"}; rates up to <b>${top(st.rates)}</b>`
+       + `${st.fmin && st.fmax ? `; ${(st.fmin / 1e6).toFixed(0)}&ndash;${(st.fmax / 1e9).toFixed(1)} GHz` : ""}.`
+       + ` It has been let go again &mdash; set it up below and save; nothing is saved yet.</div>`;
+    if (st.usbSpeed !== 3) h += `<div class="hint" style="color:var(--warn)">It is on USB 2, so the rates stop at 8 MS/s. Plug it straight into a blue USB 3 port (not a hub) and start it again for the wide rates.</div>`;
+    if (st.serial && st.serial !== r.serial) h += `<div class="hint">Its own serial is <b>${e(st.serial)}</b> &mdash; VibeServer will know it by that from now on.</div>`;
+    h += `<div class="row"><button type="button" class="ghost" onclick="usrpStart()">START IT AGAIN</button></div>`;
+  } else {
+    h += `<div class="hint">Loads its firmware and FPGA image and opens it for a moment, so everything below is read from the
+         radio itself &mdash; its real serial, the USB link, its sockets and the rates it can run. Nothing is saved.
+         ${st && st.error ? `<br><span style="color:var(--warn)">It did not start: ${e(st.error)}</span>
+         <br>A board that is not Ettus's own may need its maker's FPGA image first, and <b>Read this board</b> shows what it says
+         &mdash; both at the bottom of this tab.` : `A board that is not Ettus's own may need its maker's FPGA image first
+         (<b>Board's own firmware / FPGA image</b>, at the bottom of this tab).`}</div>
+       <div class="row"><button type="button" class="btn" id="usrpStartBtn" onclick="usrpStart()">LOAD FIRMWARE &amp; START</button>
+         <span id="usrpStartMsg" class="sub" style="margin-left:8px"></span></div>`;
+  }
+  /* ★★★ 12-18 STEP 2 — THE RECEIVER BENCHMARK, on the radio's own tab (Stuart: "move the wide benchmark to the step after the
+   *  firmware load and radio start … specific to the radio as it tests the USB port too"), and CHECK USB CONNECTION. */
+  if (running || (st && st.started)) {
+    const rates = ((running ? hw.rates : st.rates) || []).map(Number).filter(x => x >= 8e6 && x <= 61.44e6).sort((a, b) => a - b);
+    const w = BENCH && BENCH.wide && BENCH.wide[r.serial];
+    const wl = w ? benchWideLines(w, r.label || "this radio") : null;
+    h += `<div class="sectionTitle" style="margin:12px 0 6px"><b>Step 2 &mdash; Receiver Benchmark</b></div>
+      <div class="hint">Measures whether this machine keeps up with this radio at a rate, then streams the radio at it to test the
+        USB port and cable. The rates it proves are the ones offered below. About two minutes${running ? "; the radio is off the air meanwhile" : ""}.</div>
+      <div class="row"><button type="button" class="btn" id="rbRun" onclick="radioBenchRun()">RUN RECEIVER BENCHMARK</button>
+        <select id="rbRate" aria-label="Sample rate">${rates.map(x => `<option value="${x}"${x === Math.max(...rates) ? " selected" : ""}>${(x / 1e6).toFixed(x % 1e6 ? 2 : 0)} MS/s</option>`).join("")}</select>
+        <span id="rbMsg" class="sub" style="margin-left:8px"></span></div>`
+      + (wl ? `<div class="hint"><b>${e(wl.head)}</b>${w.at ? ` (${e(new Date(w.at * 1000).toLocaleString())})` : ""}<br>${wl.lines.map(e).join("<br>")}`
+              + `<br><span style="color:${wl.unusable ? "#ff8a7d" : (w.usb && w.usb.ok) ? "#7bd88f" : "var(--dim)"}">${e(wl.usb)}</span></div>` : "")
+      + `<div class="row" style="margin-top:8px"><button type="button" class="ghost" onclick="radioUsbCheck()">CHECK USB CONNECTION</button>
+        <span id="usbChkMsg" class="sub" style="margin-left:8px"></span></div>
+      <div class="hint" style="margin-top:2px">${running ? "Counts this radio's own samples for 20 s at the rate it is running &mdash; listeners are not disturbed."
+        : "Streams the radio for 25 s at the rate chosen above and counts what arrives."} For a new cable or a different port.</div>`;
+  }
+  box.innerHTML = h + `</div>`;
+}
+async function radioBenchRun() {
+  const r = radio(), msg = $("rbMsg"), btn = $("rbRun");
+  const hz = Number($("rbRate") && $("rbRate").value) || 0;
+  if (!r || !(hz > 0)) return;
+  if (btn) btn.disabled = true;
+  const t0 = Date.now(), started = t0 / 1000;
+  const tick = setInterval(() => { if (msg) msg.textContent = `Measuring at ${(hz / 1e6).toFixed(hz % 1e6 ? 2 : 0)} MS/s… ${Math.round((Date.now() - t0) / 1000)} s`; }, 500);
+  try {
+    let pre = await benchWidePrefix(r.serial);
+    const run = async (force) => {
+      const q = await authQueryFor(pre);
+      return fetch(`${pre}/vibeserver/benchmark?wide=${hz}&radio=${encodeURIComponent(r.serial || "")}&${q}${force ? "&force=1" : ""}`, {method: "POST", cache: "no-store"});
+    };
+    let res = await run(false);
+    let j = {};
+    try { j = JSON.parse(await res.text()); } catch (e) { j = {}; }
+    if (res.status === 409 && /listener/.test(j.error || "") && confirm((j.error || "Busy") + ".\n\nRun it anyway?")) {
+      res = await run(true); try { j = JSON.parse(await res.text()); } catch (e) { j = {}; }
+    }
+    if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
+    for (let i = 0; i < 150; i++) {
+      await new Promise(ok => setTimeout(ok, 2000));
+      try {
+        const rr = await fetch("/vibeserver/benchmark?" + await authQuery(), {cache: "no-store"});
+        if (!rr.ok) continue;
+        const b = await rr.json();
+        const w = b && b.wide && b.wide[r.serial];
+        if (w && Number(w.at) >= started - 30) { BENCH = b; if (typeof renderBench === "function") renderBench(b); break; }
+      } catch (e) { /* the radio is being taken back */ }
+    }
+  } catch (e) {
+    if (msg) msg.textContent = "The Receiver Benchmark did not run: " + (e.message || e);
+    clearInterval(tick); if (btn) btn.disabled = false;
+    return;
+  }
+  clearInterval(tick);
+  await renderHw();
+}
+async function radioUsbCheck() {
+  const r = radio(), msg = $("usbChkMsg");
+  if (!r || !msg) return;
+  const hz = Number($("rbRate") && $("rbRate").value) || 8e6;
+  const t0 = Date.now();
+  const tick = setInterval(() => { msg.textContent = `Counting samples… ${Math.round((Date.now() - t0) / 1000)} s of about 25`; }, 500);
+  try {
+    const q = await authQueryFor(HW_PREFIX);
+    const res = await fetch(`${HW_PREFIX}/vibeserver/usrp-images?usbcheck=1&serial=${encodeURIComponent(r.serial || "")}&rate=${hz}&${q}`, {cache: "no-store"});
+    if (res.status === 401) throw new Error("the server did not accept the admin password");
+    let j = null;
+    try { j = JSON.parse(await res.text()); } catch (e) { throw new Error("this server cannot check a USB connection yet (it needs the next VibeServer update)"); }
+    const u = j.usbcheck || {};
+    if (u.error) throw new Error(u.error);
+    const v = u.verdict || {};
+    const link = u.link === 3 ? "USB 3" : u.link === 2 ? "USB 2" : "";
+    msg.innerHTML = v.ok
+      ? `<span style="color:#7bd88f">&#10003; Cable and port good${link ? " (" + link + ")" : ""}: ${Number(v.deliveredPct || 0).toFixed(2)} % of the samples arrived at ${(Number(v.hz) / 1e6).toFixed(2)} MS/s over ${Number(v.seconds || 0).toFixed(0)} s, no drops.</span>`
+      : `<span style="color:#ff8a7d">&#10007; Not keeping up${link ? " on " + link : ""}: ${String(v.why || "samples were lost")}. Try another port (blue USB 3, not a hub) or cable, or a lower rate.</span>`;
+  } catch (e) {
+    msg.innerHTML = `<span style="color:var(--warn)">The check did not run: ${String(e.message || e)}</span>`;
+  } finally { clearInterval(tick); }
+}
+async function usrpStart() {
+  const r = radio();
+  if (!r) return;
+  const msg = $("usrpStartMsg"), btn = $("usrpStartBtn");
+  if (btn) btn.disabled = true;
+  const t0 = Date.now();
+  const tick = setInterval(() => { if (msg) msg.textContent = `Loading its firmware and starting it… ${Math.round((Date.now() - t0) / 1000)} s (up to about 30 s)`; }, 250);
+  try {
+    const q = await authQueryFor(HW_PREFIX);
+    const res = await fetch(`${HW_PREFIX}/vibeserver/usrp-images?start=1&serial=${encodeURIComponent(r.serial || "")}&${q}`, {cache:"no-store"});
+    if (res.status === 401) throw new Error("the server did not accept the admin password");
+    const body = await res.text();
+    let j = null;
+    try { j = JSON.parse(body); } catch (e) { throw new Error("this server cannot start a radio before its setup yet (it needs the next VibeServer update)"); }
+    USRP_STARTED[r.serial] = j.start || { started: false, error: "no answer" };
+  } catch (e) {
+    USRP_STARTED[r.serial] = { started: false, error: String(e.message || e) };
+  } finally {
+    clearInterval(tick);
+  }
+  await renderHw();
+}
 let USRP_IMG_SCAN = null;
 async function usrpImgLoad(scan) {
   const box = $("usrpImg");
@@ -9702,6 +9845,17 @@ async function renderHw() {
              gains: [], biasT: d.biasT, rfNotch: d.rfNotch, offline: true };
     }
   }
+  /* ★★★ 12-18 A USRP STARTED BEFORE ITS SETUP (step 1, usrpStart): what the radio itself reported stands in for its
+   *  running process — its real rates on its real link, its sockets (the antenna card and its lock), its range. */
+  {
+    const st = r.driver === "usrp" && hw && hw.offline ? USRP_STARTED[r.serial] : null;
+    if (st && st.started) {
+      hw = Object.assign({}, hw, { rates: Array.isArray(st.rates) && st.rates.length ? st.rates : hw.rates,
+        radio: { driver: "usrp", model: "USRP " + (st.model || "B2xx"), antennasAll: st.antennas || [], antennas: st.antennas || [],
+                 usbSpeed: st.usbSpeed, fmin: st.fmin, fmax: st.fmax }, startedOnly: true });
+    }
+  }
+  usrpStartPaint(hw, r);
   // ★ The band names ride along with the hardware description — one fetch, and they are the
   //   server's own list rather than a copy that could drift from it.
   // ★★★ IN FREQUENCY ORDER. The server groups its bands by KIND, which puts medium wave nowhere
@@ -10672,6 +10826,8 @@ function paintPanes() {
   if (ss) ss.classList.toggle("hide", curRadio >= 0 || ANDROID);
   const fr = $("forgetRow");
   if (fr) fr.classList.toggle("hide", curRadio < 0 || ANDROID || POCKET);
+  const uc = $("usrpStartCard");
+  if (uc && curRadio < 0) uc.classList.add("hide");   // ★ 12-18 step 1 is a radio tab's (usrpStartPaint shows it)
   paintApplyGate();
 }
 

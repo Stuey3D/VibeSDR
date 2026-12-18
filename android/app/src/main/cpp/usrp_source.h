@@ -71,6 +71,13 @@ public:
     static std::string probeJson(bool reset);
     /** The open radio's own account (model, serial, UHD's rx info) — READ THIS BOARD while it runs. */
     std::string liveJson() const;
+    /** ★★★ 12-18 setup's step 1: model, serial, link, sockets, rates, range of the OPEN radio (JSON members, no braces). */
+    std::string capsJson() const;
+    /** ★★★ 12-18 open a radio that is not running (front door), read capsJson, close — {"started":bool,…}. */
+    static std::string startCheckJson(const std::string& serial);
+    struct UsbTestResult { double seconds = 0, rateHz = 0; unsigned long long samples = 0, overflows = 0; int usbSpeed = 0; };
+    /** ★★★ 12-18 a not-running board streamed at `hz`: settle, then count `meas` s (CHECK USB CONNECTION). */
+    static bool usbTest(const std::string& serial, double hz, double settle, double meas, UsbTestResult& out, std::string& err);
 
     bool open(int index, double sampleRateHz, double centreHz, int gainTenthDb, std::string& err);
     void close();
@@ -171,6 +178,10 @@ public:
     static std::string shippedImageDir() { return ""; }
     static std::string probeJson(bool) { return "{\"error\":\"this VibeServer build has no USRP support\"}"; }
     std::string liveJson() const { return "{}"; }
+    std::string capsJson() const { return ""; }
+    struct UsbTestResult { double seconds = 0, rateHz = 0; unsigned long long samples = 0, overflows = 0; int usbSpeed = 0; };
+    static bool usbTest(const std::string&, double, double, double, UsbTestResult&, std::string& err) { err = "no USRP support"; return false; }
+    static std::string startCheckJson(const std::string&) { return "{\"started\":false,\"error\":\"this VibeServer build has no USRP support\"}"; }
     bool open(int, double, double, int, std::string& err) { err = "this VibeServer build has no USRP support"; return false; }
     void close() {}
     bool isOpen() const { return false; }

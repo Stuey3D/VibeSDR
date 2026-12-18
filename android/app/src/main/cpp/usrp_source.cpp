@@ -431,10 +431,70 @@ std::string UsrpSource::probeJson(bool reset) {
     return j;
 }
 
+/* ★★★ 12-18 STEP 1 OF A RADIO'S SETUP (Stuart: "load firmware, start radio, THEN setup detects it in USB 3 mode and can
+ *  offer all modes"). The open radio's own account of what setup needs: model, real serial, link, sockets, rates, range. */
+std::string UsrpSource::capsJson() const {
+    std::string j = "\"model\":" + usrpcaps::jsonQ(model_) + ",\"serial\":" + usrpcaps::jsonQ(serial_)
+                  + ",\"usbSpeed\":" + std::to_string(usbSpeed_) + ",\"fmin\":" + std::to_string((long long)fmin_)
+                  + ",\"fmax\":" + std::to_string((long long)fmax_) + ",\"antennas\":[";
+    for (size_t i = 0; i < antennas_.size(); i++) j += (i ? "," : "") + usrpcaps::jsonQ(antennas_[i]);
+    j += "],\"rates\":[";
+    for (size_t i = 0; i < rates_.size(); i++) j += (i ? "," : "") + std::to_string(rates_[i]);
+    return j + "]";
+}
+/** ★★★ 12-18 the front door starts a radio that is not set up yet: firmware, FPGA, a real open at 8 MS/s, its account, then
+ *  closed again — nothing streams, nothing is saved. Picks the board by its (cleaned) serial; with one board on the bus,
+ *  that one whatever it calls itself. */
+std::string UsrpSource::startCheckJson(const std::string& serial) {
+    const auto l = walkReal();
+    int idx = -1;
+    for (size_t i = 0; i < l.size(); i++) if (l[i].serial == serial) { idx = (int)i; break; }
+    if (idx < 0 && l.size() == 1) idx = 0;
+    if (idx < 0) return std::string("{\"started\":false,\"error\":") + usrpcaps::jsonQ(l.empty()
+        ? "no B2xx is on USB" : "that board is not on USB (" + std::to_string(l.size()) + " other B2xx found)") + "}";
+    UsrpSource u;
+    std::string err;
+    const auto t0 = std::chrono::steady_clock::now();
+    if (!u.open(idx, 8e6, 100e6, 0, err)) return "{\"started\":false,\"error\":" + usrpcaps::jsonQ(err) + "}";
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    std::string j = "{\"started\":true,\"secs\":" + std::to_string((int)std::lround(secs)) + "," + u.capsJson() + "}";
+    u.close();
+    return j;
+}
+
+/* ★★★ 12-18 CHECK USB CONNECTION / the Receiver Benchmark's USB half for a radio that is NOT running (Stuart: "a check USB
+ *  connection button would be useful — I've just had my new cable delivered"). The board streams at `hz` for `settle` s,
+ *  then its samples and UHD's overflows are counted for `meas` s — the same verdict (vibe_bench_profiles.h usbVerdict) the
+ *  running radio's test feeds. Nothing else touches the samples: this is the link and the driver, not our DSP. */
+bool UsrpSource::usbTest(const std::string& serial, double hz, double settle, double meas, UsbTestResult& out, std::string& err) {
+    const auto l = walkReal();
+    int idx = -1;
+    for (size_t i = 0; i < l.size(); i++) if (l[i].serial == serial) { idx = (int)i; break; }
+    if (idx < 0 && l.size() == 1) idx = 0;
+    if (idx < 0) { err = l.empty() ? "no B2xx is on USB" : "that board is not on USB"; return false; }
+    UsrpSource u;
+    if (!u.open(idx, hz, 100e6, 0, err)) return false;
+    std::atomic<unsigned long long> cnt{0};
+    u.setSink([&cnt](const float*, int n) { cnt.fetch_add((unsigned long long)n, std::memory_order_relaxed); });
+    if (!u.start(err)) { u.close(); return false; }
+    std::this_thread::sleep_for(std::chrono::milliseconds((long long)(settle * 1000)));
+    (void)u.takeOverflows();
+    const auto t0 = std::chrono::steady_clock::now();
+    const unsigned long long a = cnt.load();
+    std::this_thread::sleep_for(std::chrono::milliseconds((long long)(meas * 1000)));
+    const unsigned long long b = cnt.load();
+    out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    out.samples = b - a;
+    out.overflows = u.takeOverflows();
+    out.usbSpeed = u.usbSpeed();
+    out.rateHz = u.rateHz();
+    u.close();
+    return true;
+}
+
 /* ★★★ 12-18 READ THIS BOARD on a RUNNING radio: what the open radio says (the EEPROM's fields as UHD read them). */
 std::string UsrpSource::liveJson() const {
-    std::string j = "{\"running\":true,\"model\":" + usrpcaps::jsonQ(model_) + ",\"serial\":" + usrpcaps::jsonQ(serial_)
-                  + ",\"usbSpeed\":" + std::to_string(usbSpeed_);
+    std::string j = "{\"running\":true," + capsJson();
     std::lock_guard<std::recursive_mutex> lk(impl_->mtx);
     if (impl_->usrp) {
         try {

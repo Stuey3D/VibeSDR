@@ -29,7 +29,8 @@
 #include "vibe_usrp_caps.h"
 #include "vibe_usrp_images.h"
 #include "rx888_source.h"   // ★ V12: RX888 MkII — the header's inline stub off Linux amd64/arm64 (docs/v12/RX888.md)
-#include "vibe_rx888_caps.h"   // ★ V12: the owner's image folder (a clone's own FPGA image) — /vibeserver/usrp-images
+#include "vibe_rx888_caps.h"
+#include "vibe_bench_profiles.h"   // ★ 12-18 CHECK USB CONNECTION uses the wide benchmark's usbVerdict   // ★ V12: the owner's image folder (a clone's own FPGA image) — /vibeserver/usrp-images
 
 /* ★★★ b100 THE AIRSPY HF+'s FIRMWARE AND RATE CHOICE, as JSON fields — told to the apps (hwinfo's `radio`) and the setup
  *  page (/vibeserver/hardware's `ahf`) from ONE function, so the two cannot drift (vibe_airspyhf_fw.h has the rules).
@@ -34518,6 +34519,67 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (!isPost) {
                 /* ★★★ 12-18 READ THIS BOARD (vibe::UsrpSource::probeJson) — the running radio answers for itself; a radio
                  *     that is not running is read by the door, which holds nothing (Almere's B210: Setup access only). */
+                /* ★★★ 12-18 STEP 1 — START THE RADIO before its setup: the running radio answers with its own account; one
+                 *     that is not running is opened by the door for a moment (UsrpSource::startCheckJson) and let go. */
+                if (qparam("start") == "1") {
+                    std::string sj;
+                    if (usrp && usrp->isOpen()) sj = "{\"started\":true,\"running\":true," + usrp->capsJson() + "}";
+                    else {
+                        std::string want = qparam("serial");
+                        if (want.size() > 64 || want.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-") != std::string::npos) want.clear();
+                        LOGI("USRP: START before setup (serial %s), asked by %s", want.empty() ? "any" : want.c_str(), ip.c_str());
+                        sj = vibe::UsrpSource::startCheckJson(want);
+                    }
+                    reply(200, "OK", listing(",\"start\":" + sj));
+                    return;
+                }
+                /* ★★★ 12-18 CHECK USB CONNECTION (Stuart: "my new cable has been delivered … a check USB connection button
+                 *     would be useful"). A RUNNING radio is measured where it stands — its own rate, its own stream, 20 s of
+                 *     counting, nobody disturbed (any driver: the counters are the intake's). A USRP that is not running is
+                 *     streamed by the door for the test (UsrpSource::usbTest). The verdict is the wide benchmark's. */
+                if (qparam("usbcheck") == "1") {
+                    std::string uj;
+                    const double meas = 20.0;
+                    if (LocalSdrShim::instance().isRunning() && !LocalSdrShim::instance().radioIsReleased() && sampleRate > 0) {
+                        auto read = [this](vibe::benchprof::UsbCounters& c) {
+                            c.t = Impl::nowSecs();
+                            c.samples = g_iqInSamples.load(std::memory_order_relaxed);
+                            c.usbEvents = g_usbDropEvents.load(std::memory_order_relaxed);
+                            c.usbLost = g_usbDropSamples.load(std::memory_order_relaxed);
+                            c.iqDrops = (unsigned long long)std::max(0LL, g_iqDrops.load(std::memory_order_relaxed));
+                            c.iqLost = iqDroppedSamples.load(std::memory_order_relaxed);
+                            c.gaps = g_iqGaps.load(std::memory_order_relaxed);
+                        };
+                        vibe::benchprof::UsbCounters a, b;
+                        const double hz = sampleRate;
+                        LOGI("USB check: measuring this radio's own stream at %.3f MS/s for %.0f s, asked by %s", hz / 1e6, meas, ip.c_str());
+                        read(a);
+                        std::this_thread::sleep_for(std::chrono::milliseconds((long long)(meas * 1000)));
+                        read(b);
+                        const auto v = vibe::benchprof::usbVerdict(a, b, hz);
+                        const int link = (usrp && usrp->isOpen()) ? usrp->usbSpeed() : 0;
+                        uj = "{\"running\":true,\"link\":" + std::to_string(link) + ",\"verdict\":" + vibe::benchprof::usbJson(v, 0) + "}";
+                        LOGI("USB check: %s (%.2f %% delivered)", v.ok ? "kept up" : v.why.c_str(), v.deliveredPct);
+                    } else {
+                        std::string want = qparam("serial");
+                        if (want.size() > 64 || want.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-") != std::string::npos) want.clear();
+                        double hz = std::atof(qparam("rate").c_str());
+                        if (!(hz >= 1e6 && hz <= 61.44e6)) hz = 8e6;
+                        LOGI("USB check: streaming USRP %s at %.3f MS/s for the test, asked by %s", want.empty() ? "(any)" : want.c_str(), hz / 1e6, ip.c_str());
+                        vibe::UsrpSource::UsbTestResult r;
+                        std::string err;
+                        if (!vibe::UsrpSource::usbTest(want, hz, 4.0, meas, r, err)) uj = "{\"running\":false,\"error\":\"" + jsonEscape(err) + "\"}";
+                        else {
+                            vibe::benchprof::UsbCounters a, b;
+                            b.t = r.seconds; b.samples = r.samples; b.usbEvents = r.overflows;
+                            const auto v = vibe::benchprof::usbVerdict(a, b, r.rateHz > 0 ? r.rateHz : hz);
+                            uj = "{\"running\":false,\"link\":" + std::to_string(r.usbSpeed) + ",\"verdict\":" + vibe::benchprof::usbJson(v, 4.0) + "}";
+                            LOGI("USB check: %s (%.2f %% delivered, link USB %d)", v.ok ? "kept up" : v.why.c_str(), v.deliveredPct, r.usbSpeed);
+                        }
+                    }
+                    reply(200, "OK", listing(",\"usbcheck\":" + uj));
+                    return;
+                }
                 if (qparam("probe") == "1") {
                     std::string pj;
                     if (usrp && usrp->isOpen()) pj = usrp->liveJson();
