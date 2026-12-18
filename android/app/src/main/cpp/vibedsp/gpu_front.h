@@ -40,6 +40,18 @@ public:
     virtual int process(const int16_t* in, int n, bool randomiser, const float** out, vibe::rx888dsp::Stats& st) = 0;
 };
 std::unique_ptr<R2C> makeR2C();                                  // nullptr = not available (logged)
+/** ★★★ 12-18 THE USRP's INGEST ON THE GPU (Stuart: "the GPU needs to handle the whole ingest exactly like the RX888").
+ *  UHD hands over the wire's int16 I/Q untouched (host format sc16 — no CPU conversion); this turns it into interleaved
+ *  float I/Q ×1/32768 (exactly UHD's sc16→fc32) in shared memory, which the channelizer and the DAB bank read in place.
+ *  One per USRP stream, used from its hand-off thread only. */
+class S16 {
+public:
+    virtual ~S16() {}
+    /** `n` complex int16 samples → `*out` (valid until the next call). Returns n; −1 = failed (fail() called — the caller
+     *  converts on the CPU from then on). */
+    virtual int process(const int16_t* in, int n, const float** out) = 0;
+};
+std::unique_ptr<S16> makeS16();                                  // nullptr = not available (logged)
 std::unique_ptr<Channelizer::BatchFft> makeBatchFft(int fftSize); // nullptr = not available / unsupported size
 #else
 inline bool enabled() { return false; }

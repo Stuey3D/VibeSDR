@@ -2587,6 +2587,14 @@ static std::atomic<bool>   g_vsRfNotch{false};
 static std::atomic<bool>   g_vsDabNotch{false};
 // ★ How many spectrum listeners may attach at once. 1 = the old single-occupant behaviour.
 static std::atomic<int>    g_vsMaxUsers{1};
+/* ★★★ 12-18 THE LISTENER CAP IS ONLY A CAP (Stuart: "it needs to be GPU at all times … regardless of if 1 listener or 100").
+ *  g_vsMaxUsers used to mean two things: how many may connect, AND which pipeline runs (one listener = the personal
+ *  pipeline, CPU only). A WIDE locked range on a GPU server now always runs the multi-listener pipeline (channelizer +
+ *  DAB bank on the GPU) — the cap still limits who gets in (specListenerCountLocked() >= maxUsers, unchanged). Set by
+ *  perClientDsp() (every DSP block); read by vsMulti() wherever the code asked "more than one listener?" to pick a
+ *  BEHAVIOUR. vsSharedDial() is untouched: it is an unlocked radio by definition. */
+static std::atomic<bool>   g_vsWideGpu{false};
+static inline bool vsMulti() { return vsMulti() || g_vsWideGpu.load(std::memory_order_relaxed); }
 /** ★★★ THERE ARE STILL ONLY TWO MODES, AND THIS IS NOT A THIRD ONE.
  *
  *  Stuart, 2026-08-20, cutting a whole concept out of this: *"Why are we building this as a full
@@ -13129,17 +13137,17 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** ★ The gate. Per-client DSP exists only where it means something: a SHARED receiver, where
      *  the owner has locked the centre and more than one listener is allowed. */
     bool perClientDsp() const {
-        if (audioRadio()) return false;   // ★★★ one physical receiver — see g_icomOn
         // ★ THIS IS THE LOCKED-CENTRE MODE, and vsSharedDial() is exactly its complement: a pinned
         //   window gives every listener their own VFO, an unpinned one gives them all the same
         //   dial. Two settings, two modes, no third flag to keep in step.
-        if (g_vsLockedCentre.load() <= 0.0) return false;
-        if (g_vsMaxUsers.load() > 1) return true;
-        /* ★ 12-18 TRIED AND REVERTED: forcing this path for ONE listener on a wide locked range, to reach the GPU
-         *  (channelizer + DAB bank). On the B210 at 56 MS/s one listener then had a VFO outside the window (13B), a zoom row
-         *  at 182 MHz and the app's dial stuck at the capture centre — the per-listener path at maxUsers 1 is untested
-         *  ground. The GPU goes INTO the one-listener pipeline instead. */
-        return false;
+        const bool pinned = !audioRadio() && g_vsLockedCentre.load() > 0.0;   // ★★★ an audio radio: one physical receiver — see g_icomOn
+        bool wide = false;
+#if defined(VIBE_GPU_FRONT_BUILD)
+        wide = pinned && sampleRate >= 30e6 && vibedsp::gpufront::enabled();
+#endif
+        if (!pinned) { if (g_vsWideGpu.load(std::memory_order_relaxed)) g_vsWideGpu.store(false, std::memory_order_relaxed); return false; }
+        if (g_vsWideGpu.load(std::memory_order_relaxed) != wide) g_vsWideGpu.store(wide, std::memory_order_relaxed);
+        return wide || g_vsMaxUsers.load() > 1;   // ★★★ 12-18 see g_vsWideGpu
     }
 
     /** Narrowest channel that still carries this mode, as a power of two dividing fftSize.
@@ -22779,7 +22787,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (!vsDabCapable()) return !vsDabDecoderAvailable()
             ? "this server was built without a DAB+ audio decoder, so it cannot do DAB"
             : "this radio cannot reach a DAB multiplex at 2.048 MS/s with its current settings";
-        if (sock && g_vsMaxUsers.load() > 1 && !adminNow(sock))
+        if (sock && vsMulti() && !adminNow(sock))
             return "Scanning is only offered on a single-listener radio. This one is shared, and a scan would move the "
                    "dial for everybody on it \xe2\x80\x94 its owner can scan from the setup page.";
         return "";
@@ -22897,7 +22905,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const uint32_t prevSid = fromSetup ? 0u : (g_dab.service() ? g_dab.service() : g_dab.wantedService());
         dabScanAdminPage_ = false; dabScanReAdsb_ = false;
         // ★★ V12: an ADMIN's own socket on a shared radio is an owner's scan too — the listeners are locked out (g_scanLock)
-        const bool byAdmin = !fromSetup && g_vsMaxUsers.load() > 1;
+        const bool byAdmin = !fromSetup && vsMulti();
         if (byAdmin) ownerScanBegin();
         {
             std::lock_guard<std::mutex> lk(g_dabBandMtx);
@@ -31192,7 +31200,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              *     picker back on what the radio is really doing without disturbing anybody else.
              *  ★ Before sharedGate, so a listener on a locked range gets this sentence rather than
              *    adminGate's "that password was not accepted", which they never typed. */
-            if ((vsSharedDial() || (g_vsLockedCentre.load() > 0.0 && g_vsMaxUsers.load() > 1))
+            if ((vsSharedDial() || (g_vsLockedCentre.load() > 0.0 && vsMulti()))
                     && !adminNow(sock)) {
                 LOGI("tunerbw refused — the IF filter is shared hardware; only the owner sets it here");
                 sendText(sock, "{\"type\":\"notice\",\"why\":\"The IF filter is shared by everyone "
@@ -32419,7 +32427,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         /* ★★ 12-15 + a LOCKED RANGE: setSampleRate refuses every rate change on one (the centre and the rate are the window),
          *  so the clients must not offer it (Stuart: the Air RX888's rate keys did nothing, not signed in) */
         if (!ahf && !icom && (g_vsRateLock.load() || vsSharedDial() || lockedRange)) k.push_back("sampleRate");
-        if (!icom && (vsSharedDial() || (lockedRange && g_vsMaxUsers.load() > 1))) k.push_back("tunerbw");
+        if (!icom && (vsSharedDial() || (lockedRange && vsMulti()))) k.push_back("tunerbw");
         if (rsp && g_rspAgcSetLock.load()) k.push_back("agcSet");
         if (rsp && (vsAutoNotchOn() || !vsUserNotchAllowed())) k.push_back("notch");
         std::string out = ",\"ownerOnly\":[";
@@ -38531,7 +38539,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             //     recently holds it, which is the rule that lets an owner reclaim their receiver
             //     from a phone when they have left it unlocked on the Mac.
             if (adminAuthed) adminOk.store(true);
-            else if (g_vsMaxUsers.load() <= 1 && newOccupant) adminOk.store(false);
+            else if (!vsMulti() && newOccupant) adminOk.store(false);
             // ★★★ REMEMBER WHICH SOCKET PROVED IT, not merely that somebody did. The radio-wide
             //     flag cannot answer "is THIS listener an admin" once there can be two of them —
             //     and the session build below was reading exactly that flag, so an ordinary
@@ -38678,7 +38686,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             { std::lock_guard<std::mutex> lk(clientMtx);
               if (perClientDsp()) {
                   stale = nullptr;                       // each listener owns its own channel
-              } else if (g_vsMaxUsers.load() > 1) {
+              } else if (vsMulti()) {
                   // ★★★ A SECOND LISTENER IS NOT A RECONNECT. On the shared dial every listener has
                   //     their own audio socket while sharing ONE stream, so taking the single slot
                   //     and closing the previous holder — which is what this did — cut the first
@@ -38777,7 +38785,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
               specExtra.erase(std::remove_if(specExtra.begin(), specExtra.end(),
                   [](const std::shared_ptr<net::Socket>& c){ return !c || !c->isOpen(); }),
                   specExtra.end());
-              if (specClient && specClient->isOpen() && g_vsMaxUsers.load() > 1) {
+              if (specClient && specClient->isOpen() && vsMulti()) {
                   specExtra.push_back(sock); asExtra = true;
               } else {
                   stale = specClient;
@@ -39258,7 +39266,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 //  ★ The single-user fallback is kept deliberately, for the same reason adminNow()
                 //    keeps it: on a receiver that can only ever have one listener the radio-wide
                 //    flag IS this listener's, and removing it would break every such server.
-                if (g_vsMaxUsers.load() > 1) {
+                if (vsMulti()) {
                     std::lock_guard<std::mutex> al(adminSockMtx);
                     c->adminOk.store(sock && adminSocks.count(sock.get()) > 0);
                 } else {
@@ -40532,7 +40540,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (g_vsRawIqMode.load(std::memory_order_relaxed) == 0) return 0;
         { const int cap = g_vsRawIqLanMaxHz.load(std::memory_order_relaxed);
           if (cap > 0 && sampleRate > (double)cap + 1.0) return 0; }      // ★ the owner's LAN ceiling
-        if (g_vsMaxUsers.load() > 1) return 0;
+        if (vsMulti()) return 0;
         if (g_dabMode.load(std::memory_order_relaxed)) return 0;
         return (int)std::lround(sampleRate);
     }
@@ -40569,7 +40577,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const bool local = isPrivateIp(peer, sock->socketLocalAddress());
         if (!local && mode < 2) return refuse("raw IQ out is local-network only on this receiver");
         // ★ Never on a shared dial: an rtl_tcp client's tune would move everybody.
-        if (g_vsMaxUsers.load() > 1 && !perClientDsp()) return refuse("not on a shared dial — every listener here shares one VFO");
+        if (vsMulti() && !perClientDsp()) return refuse("not on a shared dial — every listener here shares one VFO");
         if (g_dabMode.load(std::memory_order_relaxed)) return refuse("not while DAB has the receiver");
         // ★★★ V12 PAGING: never while a paging receiver runs here — an IQ stream can be recorded and decoded later
         if (!vibe::pagingAllowsIqOut(DecoderHost::pagingRunning().load(std::memory_order_relaxed)))
@@ -42108,7 +42116,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (!sock) return false;
         std::string sess;
         { std::lock_guard<std::mutex> lk(clientMtx); auto it = dxSockSession.find(sock.get()); if (it != dxSockSession.end()) sess = it->second; }
-        if (g_vsMaxUsers.load() <= 1) return adminOk.load();
+        if (!vsMulti()) return adminOk.load();
         if (sess.empty()) return false;
         std::set<const net::Socket*> admins;
         { std::lock_guard<std::mutex> al(adminSockMtx); admins = adminSocks; }
@@ -42150,7 +42158,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     bool adminNow(const std::shared_ptr<net::Socket>& sock) {
         if (simpleLanPeer(sock)) return true;   // ★★★ b101 Simple: the listener is the owner (see simpleLanPeer)
         if (auto d = dspFor(sock)) return d->adminOk.load();
-        if (g_vsMaxUsers.load() > 1) {
+        if (vsMulti()) {
             std::lock_guard<std::mutex> lk(adminSockMtx);
             return sock && adminSocks.count(sock.get()) > 0;
         }
@@ -42187,7 +42195,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const std::string a = sock->peerAddress();
         if (a.empty() || isLoopback(a)) return false;
         std::lock_guard<std::mutex> lk(clientMtx);
-        const std::string key = g_vsMaxUsers.load() <= 1 ? occupantKeyLocked() : turnKeyLocked(sock.get(), a);
+        const std::string key = !vsMulti() ? occupantKeyLocked() : turnKeyLocked(sock.get(), a);
         return turnSpentLocked(key, Impl::nowSecs());
     }
 
@@ -42196,7 +42204,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (limitMin <= 0) return -1;
         const bool exempt = adminNow(sock);
         if (exempt) return -1;                        // the owner is exempt, so no countdown
-        if (g_vsMaxUsers.load() <= 1)
+        if (!vsMulti())
             return LocalSdrShim::instance().occupantSecsLeft(0);
 
         const std::string a = sock ? sock->peerAddress() : std::string();
@@ -42851,7 +42859,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  shared-dial contract), never on a range-locked radio or an owner's locked centre (the window is the owner's), never
      *  on an Icom or a SpyServer (no window of ours to move). */
     bool watchCentreFollows() const {
-        return g_vsMaxUsers.load() <= 1 && g_vsLockedCentre.load() <= 0.0 && !audioRadio() && !useSpy() && !perClientDsp();
+        return !vsMulti() && g_vsLockedCentre.load() <= 0.0 && !audioRadio() && !useSpy() && !perClientDsp();
     }
     /** How far from a VFO of passband `bw` the capture's centre may sit — dongleForView's own figure for VFO A (the
      *  usable half-span, less the edge margin, less half the passband), so neither VFO's passband is ever in the roll-off. */
@@ -46945,7 +46953,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** AOS of a linear-transponder pass on a SATELLITES radio: the radio becomes a locked range over the passband. */
     void satHybridBeginLocked(long long norad, int tx, const vibe::sat::SatDef& sd, const vibe::sat::Transmitter& t, const vibe::sat::Pass& ps) {
         if (satHybrid_.on) return;
-        if (g_vsMaxUsers.load() <= 1 || audioRadio() || useSpy()) {
+        if (!vsMulti() || audioRadio() || useSpy()) {
             LOGI("[sat] hybrid: not on this radio (%s) \xe2\x80\x94 the pass runs on the one dial", audioRadio() ? "an audio-only receiver" : useSpy() ? "a SpyServer" : "one listener at a time");
             return;
         }
@@ -48143,7 +48151,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         j += ",\"fm\":";
         { std::lock_guard<std::mutex> lk(g_fmScanMtx); j += fmScanJsonLocked(); }
         j += ",\"dabWhyNot\":\"" + dabEscape(dabWhy) + "\",\"fmWhyNot\":\"" + dabEscape(fmWhy) + "\""
-           + ",\"shared\":" + (g_vsMaxUsers.load() > 1 ? "true" : "false");
+           + ",\"shared\":" + (vsMulti() ? "true" : "false");
         if (!err.empty()) j += ",\"error\":\"" + dabEscape(err) + "\"";
         return j + "}";
     }
@@ -48381,7 +48389,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         }
         // ★ The idle limit (per-VFO radios: enforceIdleListeners) — where it would have ended them, the hold ends.
         const int idleMin = g_vsIdleKickMin.load();
-        if (idleMin > 0 && g_vsMaxUsers.load() > 1 && !vsSharedDial()) {
+        if (idleMin > 0 && vsMulti() && !vsSharedDial()) {
             auto h = decoders_.find(sess);
             const bool decoding = h && h->wantsAudio();   // ★ decoding IS using the radio — the idle rule's own exception
             if (!decoding)
@@ -49376,7 +49384,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         for (auto& kv : clientDsp) if (kv.second && kv.second->adminOk.load()) return true;
         // ★ The radio-wide flag is the one-listener radio's (adminNow) and outlives the socket that earned it, so it
         //   counts only while that radio has somebody on it — an admin who has gone has gone.
-        return g_vsMaxUsers.load() <= 1 && adminOk.load() && !nobodyWatchingLocked();
+        return !vsMulti() && adminOk.load() && !nobodyWatchingLocked();
     }
     /** ★★★ V12 THE OWNER'S AGC LOCK COMES BACK WHEN THE ADMIN GOES (Stuart, 2026-11-17: "if i am signed in as admin I
      *  should be able to disable the AGC and set both gains by hand, but for users I want to simply lock VibeAGC on").
@@ -49780,7 +49788,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      */
     void enforceIdleListeners() {
         const int idleMin = g_vsIdleKickMin.load();
-        if (idleMin <= 0 || g_vsMaxUsers.load() <= 1) return;   // off, or a one-listener radio
+        if (idleMin <= 0 || !vsMulti()) return;   // off, or a one-listener radio
         // ★★★ NOT IN A SHARED-DIAL MODE, AT ALL. This whole feature rests on "no interaction is
         //     weak evidence of absence" — and in open or spectator tuning that evidence does not
         //     exist: the mode is DESIGNED so that one person tunes and everybody else follows
@@ -49881,7 +49889,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // ★★★ A SHARED RADIO IS A DIFFERENT PROBLEM AND HAS ITS OWN PASS. Everything below this
         //     line reasons about `occupantSession` — a SINGLE occupant — which is right for a
         //     one-at-a-time receiver and meaningless where ten people are listening.
-        if (g_vsMaxUsers.load() > 1) { enforceSharedSessionLimit(limitMin); enforceSharedDialLimit(limitMin); return; }
+        if (vsMulti()) { enforceSharedSessionLimit(limitMin); enforceSharedDialLimit(limitMin); return; }
 
         std::shared_ptr<net::Socket> spec, aud;
         std::string addr, sess; double since; int warned;
@@ -52568,7 +52576,7 @@ bool LocalSdrShim::claimableNow() const {
     //     Not full = there is a free slot and the card already says so; nobody over time = the
     //     next arrival genuinely has to wait, and telling them otherwise would be a lie that
     //     turns into a stuck "connecting" screen.
-    if (g_vsMaxUsers.load() > 1) {
+    if (vsMulti()) {
         std::lock_guard<std::mutex> lk(p->clientMtx);
         int live = 0; bool anyOver = false;
         for (auto& kv : p->clientDsp) {

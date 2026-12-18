@@ -45,6 +45,9 @@
 #include <cstring>
 #include <mutex>
 #include <thread>
+#if defined(VIBE_GPU_FRONT_BUILD)
+#include "vibedsp/gpu_front.h"
+#endif
 #if defined(__APPLE__)
 #  include <mach-o/dyld.h>
 #  include <climits>
@@ -257,6 +260,7 @@ struct UsrpSource::Impl {
     std::thread                 thr;
     std::thread                 handThr;      // ★ hands full slots of `ring` to the DSP — see vibe_iq_slot_ring.h
     vibe::IqSlotRing            ring;
+    std::atomic<bool>           s16{false};   // ★★★ 12-18 the stream carries raw int16 (sc16 host) — the GPU converts (gpufront::S16)
     std::atomic<bool>           run{false};
     std::atomic<bool>           rxEnded{false};   // ★ the recv thread left its loop on its own (a recv exception) — see start()
     std::atomic<bool>           paused{false};
@@ -801,7 +805,15 @@ bool UsrpSource::rebuildStream(std::string& err) {
     if (!impl_->usrp) { err = "not open"; return false; }
     try {
         impl_->rx.reset();
-        uhd::stream_args_t sa("fc32", "sc16");   // ★ host float, wire int16 — UHD's SIMD converter does the step
+        /* ★★★ 12-18 ON A GPU SERVER THE WIRE'S int16 COMES THROUGH UNTOUCHED (host sc16) and the GPU converts it, as the
+         *  RX888's raw samples go to the GPU (Stuart: "the GPU needs to handle the whole ingest … like the RX888 on the
+         *  Air"). Otherwise host float, wire int16 — UHD's SIMD converter does the step on the CPU. */
+        bool s16 = false;
+#if defined(VIBE_GPU_FRONT_BUILD)
+        s16 = vibedsp::gpufront::enabled();
+#endif
+        impl_->s16.store(s16);
+        uhd::stream_args_t sa(s16 ? "sc16" : "fc32", "sc16");
         sa.channels = { impl_->port.chan };
         impl_->rx = impl_->usrp->get_rx_stream(sa);
     } catch (const std::exception& e) { err = std::string("USRP stream: ") + e.what(); return false; }
@@ -862,12 +874,35 @@ bool UsrpSource::start(std::string& err) {
         impl_->handThr = std::thread([this] {
             vibeIqThread("vibe-usrp-hand");
             const float* data = nullptr; size_t n = 0; uint64_t holes = 0;
+#if defined(VIBE_GPU_FRONT_BUILD)
+            std::unique_ptr<vibedsp::gpufront::S16> gpu;
+            bool gpuTried = false;
+#endif
+            std::vector<float> cpuConv;   // ★ the CPU's conversion, only when the GPU is unavailable / has failed
             while (impl_->run.load(std::memory_order_relaxed)) {
                 if (!impl_->ring.pop(data, n, holes, 200)) continue;
                 // ★ the hole is counted just BEFORE the block after it, so the sink's takeOverflows() marks that block
                 if (holes) { impl_->overflows.fetch_add(holes, std::memory_order_relaxed);
                              impl_->overflowsTotal.fetch_add(holes, std::memory_order_relaxed); }
-                if (sink_ && n) sink_(data, (int)n);
+                if (sink_ && n) {
+                    if (impl_->s16.load(std::memory_order_relaxed)) {
+                        const int16_t* raw = reinterpret_cast<const int16_t*>(data);
+                        const float* f = nullptr;
+#if defined(VIBE_GPU_FRONT_BUILD)
+                        if (!gpuTried) {
+                            gpuTried = true; gpu = vibedsp::gpufront::makeS16();
+                            std::fprintf(stderr, "VibeServer: USRP: the int16 → float ingest %s\n", gpu ? "on the GPU" : "on the CPU (no GPU kernel)");
+                        }
+                        if (gpu && gpu->process(raw, (int)n, &f) != (int)n) { gpu.reset(); f = nullptr; }
+#endif
+                        if (!f) {
+                            cpuConv.resize(2 * n);
+                            for (size_t i = 0; i < 2 * n; ++i) cpuConv[i] = (float)raw[i] * (1.0f / 32768.0f);
+                            f = cpuConv.data();
+                        }
+                        sink_(f, (int)n);
+                    } else sink_(data, (int)n);
+                }
                 impl_->ring.release();
             }
         });

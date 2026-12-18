@@ -42,6 +42,12 @@ kernel void r2c(device const short* in [[buffer(0)]], constant float* g [[buffer
   for (uint k=0;k<H;++k){ const float s = ev(in,P-p.L+1+k,p.pair0par,p.rnd) + ev(in,P-k,p.pair0par,p.rnd); const float t = g[k]*s; acc = acc + t; }
   out[m] = float2(acc, od(in,P-p.D,p.pair0par,p.rnd));
 }
+// ── ★★★ 12-18 the USRP's sc16 → fc32 (UHD's own scale, 1/32768) — exact: every int16 is a float, the scale a power of two ──
+kernel void s16f(device const short2* in [[buffer(0)]], device float2* out [[buffer(1)]], constant uint& n [[buffer(2)]],
+                 uint i [[thread_position_in_grid]]) {
+  if (i >= n) return;
+  out[i] = float2(in[i]) * (1.0f / 32768.0f);
+}
 // ── the gain loop's Stats: one partial per thread (`per` pairs each), summed on the CPU — exact integers ──
 struct StP { uint nPairs; uint hist; uint rnd; uint per; };
 struct Part { long sum; ulong sq; uint clips; int peak; };
@@ -115,7 +121,7 @@ static std::once_flag g_initOnce;
 static bool g_ready = false;
 static id<MTLDevice> g_dev;
 static id<MTLCommandQueue> g_q;
-static id<MTLComputePipelineState> g_pR2c, g_pStats, g_pF4a, g_pF4b, g_pBhdb;
+static id<MTLComputePipelineState> g_pR2c, g_pStats, g_pF4a, g_pF4b, g_pBhdb, g_pS16;
 
 #define GLOG(...) do { std::fprintf(stderr, "[gpu-front] "); std::fprintf(stderr, __VA_ARGS__); std::fputc('\n', stderr); } while (0)
 
@@ -175,6 +181,7 @@ static bool init() {
             return p;
         };
         g_pR2c = pso("r2c"); g_pStats = pso("stats"); g_pF4a = pso("f4a"); g_pF4b = pso("f4b");
+        g_pS16 = pso("s16f");   // ★★★ 12-18 optional: nil = a USRP converts on the CPU (makeS16 returns nullptr)
         g_pBhdb = pso("bhdb");   // ★★ 12-16 optional: nil = the wide row stays on the CPU (BatchFftImpl::rowDb)
         if (!g_pR2c || !g_pStats || !g_pF4a || !g_pF4b) { fail("pipeline"); return; }
         if (g_pF4a.maxTotalThreadsPerThreadgroup < 512 || g_pF4b.maxTotalThreadsPerThreadgroup < 512) { fail("threadgroup too small"); return; }
@@ -308,6 +315,53 @@ std::unique_ptr<R2C> makeR2C() {
     if (!init()) return nullptr;
     std::unique_ptr<R2CImpl> r(new R2CImpl);
     if (!r->setup()) { fail("R2C setup"); return nullptr; }
+    return r;
+}
+
+// ── ★★★ 12-18 S16: the USRP's ingest ───────────────────────────────────────────────────────────────────────────────
+class S16Impl : public S16 {
+public:
+    int process(const int16_t* in, int n, const float** out) override {
+        if (n <= 0) return 0;
+        if (g_failed.load(std::memory_order_relaxed)) return -1;
+        if (n > cap_ && !grow(n)) { fail("S16 buffer"); return -1; }
+        std::memcpy(in_.contents, in, (size_t)n * 4);
+        @autoreleasepool {
+            id<MTLCommandBuffer> cb = [g_q commandBuffer];
+            id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+            const uint32_t un = (uint32_t)n;
+            [e setComputePipelineState:g_pS16];
+            [e setBuffer:in_ offset:0 atIndex:0]; [e setBuffer:out_ offset:0 atIndex:1]; [e setBytes:&un length:4 atIndex:2];
+            [e dispatchThreads:MTLSizeMake((NSUInteger)n, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+            [e endEncoding];
+            const double t0 = nowMs();
+            if (!commitAndWait(cb, "usrp ingest")) return -1;
+            meter_.add(cb, nowMs() - t0);
+        }
+        const float* o = (const float*)out_.contents;
+        if (!checked_) {   // ★ once: the first block against the CPU's arithmetic, bit for bit — a wrong GPU is never used
+            checked_ = true;
+            for (int i = 0; i < 2 * n; ++i)
+                if (o[i] != (float)in[i] * (1.0f / 32768.0f)) { fail("S16 self-check (GPU ≠ CPU)"); return -1; }
+            GLOG("USRP ingest: int16 → float on the GPU (self-check exact on %d samples)", n);
+        }
+        *out = o;
+        return n;
+    }
+private:
+    bool grow(int n) {
+        cap_ = n;
+        in_ = [g_dev newBufferWithLength:(size_t)n * 4 options:MTLResourceStorageModeShared];
+        out_ = [g_dev newBufferWithLength:(size_t)n * 8 options:MTLResourceStorageModeShared];
+        return in_ != nil && out_ != nil;
+    }
+    int cap_ = 0; bool checked_ = false;
+    id<MTLBuffer> in_, out_;
+    Meter meter_{"usrp ingest"};
+};
+std::unique_ptr<S16> makeS16() {
+    if (!init() || !g_pS16) return nullptr;
+    std::unique_ptr<S16Impl> r(new S16Impl);
     return r;
 }
 
