@@ -6675,9 +6675,19 @@ function dabLandHwCan() {
   // ★ A radio that is not running cannot answer; its DRIVER can. The HF+ never reaches 2.048 MS/s.
   // ★ V12 and the door's answer (vibe_radio_caps.h). `typeof`: the unit tests lift this function out on its own.
   else can = r.driver !== "airspyhf" && DAB_DECODER && (typeof capMode !== "function" || capMode("dab", r));
-  // ★ A locked centre with its own VFOs cannot move the capture onto a multiplex (vsDabCapable).
-  if (r.mode === "locked" && parseInt($("users").value || "1", 10) > 1) can = false;
+  // ★ A locked centre with its own VFOs cannot move the capture onto a multiplex (vsDabCapable)…
+  /* ★★★ 12-18 …UNLESS THE RANGE IS A WIDE DAB RANGE (Stuart, the B210 at 56 MS/s, individual VFOs: "on the mac you can set a
+   *  DAB station to land on but for some reason its missing here"). There every listener gets their OWN multiplex cut from the
+   *  capture, and the server lands them on the owner's block (dabLrTick, g_vsLandingDabCh) — the server's dabHw still answers
+   *  for whole-radio DAB, which this range never uses. Same rule as vibe_dab_wide.h eligible(): ≥ 4 MS/s, ≥ 2 whole blocks. */
+  if (r.mode === "locked" && parseInt($("users").value || "1", 10) > 1) can = DAB_DECODER && r.driver !== "airspyhf" && dabLandWideRange();
   return can && dabLandBlocks().length > 0;
+}
+/** The locked range holds at least two whole DAB blocks at ≥ 4 MS/s (vibe_dab_wide.h: blocksIn / eligible — kFlat 0.42). */
+function dabLandWideRange() {
+  const f = parseFloat($("lockFreq").value) * 1e3, rate = parseFloat($("rate").value);
+  if (!(f > 0) || !(rate >= 4e6 - 1000)) return false;
+  return dabLandBlocks().filter(b => b && b.hz > 0 && Math.abs(b.hz - f) + 800e3 <= 0.42 * rate).length >= 2;
 }
 function plainLandingWords() {
   const k = parseFloat($("landingFreq").value || "0");
