@@ -2322,6 +2322,21 @@ static void radioStatusClear(const std::string& serial) {
     ::unlink(radioStatusPath(serial).c_str());
 }
 
+/** ★★★ FORGET THIS RADIO (Stuart 12-18: "quickly remove a radio with a duff config and it immediately shows up ready to be
+ *  set up fresh" — Almere's B210, from the Setup page, no TUI). What the radio LEARNED goes with it: its status, AFC
+ *  correction, last DAB block and DAB scan, an Icom's power record. What the OWNER made stays: bookmarks (by serial —
+ *  they come back when it is set up again) and the connection history. */
+static void radioForgetFiles(const std::string& serial) {
+    if (!vsconfig::validSerial(serial)) return;
+    radioStatusClear(serial);
+    std::string tag;
+    for (char c : serial) if (std::isalnum((unsigned char)c) || c == '-' || c == '_') tag += c;
+    const std::string d = vsDataDir();
+    for (const std::string& f : { d + "/afc-" + tag + ".txt", d + "/dab-scan-" + tag + ".txt", d + "/dab-last-" + tag + ".txt",
+                                  d + "/icom-power-" + serial + ".json" })
+        ::unlink(f.c_str());
+}
+
 /** ★★★ IS THIS CONFIGURED RADIO UNPLUGGED? See sdr_presence.h for the rule and why.
  *  `heldUnseen` = OUR OWN radios of the same driver that should be running (enabled, configured, no
  *  failure on file) and that the driver did not name — a sibling process streaming an RSP makes it
@@ -4580,7 +4595,10 @@ int main(int argc, char** argv) {
                 /* ★★★ b104 and the BACKGROUND PRIORITY LIST is not a radio either (Stuart 12-13 on the M1 Air: the card said "Could
                  *  not read the priority list — radios on a Mac are added and removed in the VibeServer app"): bgstate / bgorder
                  *  were refused here since b97, so a Mac never had the card's list or its reorder. */
-                if (action != "order" && action != "bgstate" && action != "bgorder"
+                /* ★★★ 12-18 FORGET is the Setup page's on every platform (Stuart: the TUI/app window is first run only). The
+                 *  app re-adds an attached radio it does not find in the file as NOT SET UP on its next Start, and this
+                 *  handler re-adds it at once — so the two agree: forgotten = back, fresh. */
+                if (action != "order" && action != "bgstate" && action != "bgorder" && action != "forget"
                     && !(beast && (action == "remove" || action == "pause" || action == "resume")))
                     return fail(409, "radios on a Mac are added and removed in the VibeServer app");
             }
@@ -4643,6 +4661,32 @@ int main(int argc, char** argv) {
             const vsconfig::RadioConfig* target = nullptr;
             for (const auto& r : next.radios) if (r.serial == serial) { target = &r; break; }
             const bool wasServed = target && target->enabled && target->configured;
+
+            /* ★★★ 12-18 FORGET THIS RADIO: its entry goes, and if it is still attached it is added straight back as a NEW
+             *  radio — NOT SET UP, the driver's defaults — so its tab is there to set up fresh. "Attached" = the bus lists
+             *  it now, or it was on air a moment ago (a running radio's driver may not list a device it holds itself). */
+            if (action == "forget") {
+                if (!target) return fail(400, "no radio with that serial is set up here");
+                const std::string oldDriver = target->driver;
+                std::string aDrv, aName; int same = 0;
+                for (const auto& d : vibe::detectRadios())
+                    if (d.serial == serial) { same++; aDrv = d.driver; aName = d.name; }
+                if (!vsconfig::applySdrChange(next, "remove", serial, "", "", "", err)) return fail(400, err);
+                bool back = false;
+                if (same == 1 || (same == 0 && wasServed && oldDriver != "beast")) {
+                    std::string e2;
+                    back = vsconfig::applySdrChange(next, "add", serial, "", same == 1 ? aDrv : oldDriver, aName, e2);
+                }
+                if (!vsconfig::saveServer(g_configPath, next, err)) return fail(400, err);
+                g_serverConfig = next;
+                radioForgetFiles(serial);
+                if (g_applyDirectory) g_applyDirectory(next, true);
+                if (wasServed) { g_restartNotBefore.store(nowMonoSecs() + 1.5); g_restartRequested.store(true); }
+                std::fprintf(stderr, "VibeServer: forgot radio %s (%s)%s\n", serial.c_str(), oldDriver.c_str(),
+                             back ? " — still attached, back as a new radio to set up" : "");
+                return std::string("{\"ok\":true,\"restart\":") + (wasServed ? "true" : "false")
+                     + ",\"back\":" + (back ? "true" : "false") + "}";
+            }
 
             if (action == "add" || action == "replace") {
                 // ★★ THE NEW RADIO MUST BE ON THE BUS NOW, and its driver and name come from the

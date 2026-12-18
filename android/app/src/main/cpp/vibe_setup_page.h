@@ -514,6 +514,11 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
       <div style="margin-top:8px"><button type="button" class="ghost" id="addTefBtn"
         title="A TEF6686 receiver (PE5PVB firmware) on a USB serial port, with its audio on a sound input">+ ADD A TEF6686 RECEIVER</button></div>
       <div id="hwScope" class="hide sub" style="margin-top:8px;font-size:12px;opacity:.8"></div>
+      <!-- ★★★ 12-18 FORGET THIS RADIO (Stuart: "quickly remove a radio with a duff config and it immediately shows up ready
+           to be set up fresh") — on the radio's own tab, every platform; the TUI / Mac app window is first run only. -->
+      <div id="forgetRow" class="hide" style="margin-top:8px"><button type="button" class="ghost" id="forgetBtn"
+        title="Delete this radio's settings. If it is still plugged in it comes straight back as a new radio to set up.">FORGET THIS RADIO</button>
+        <span id="forgetMsg" class="sub" style="margin-left:8px;font-size:12px"></span></div>
     </div>
     <!-- ★★★ beta96 b96-setupux OPEN ALL / CLOSE ALL — every section of the tab in front of you (the rest keep theirs). -->
     <div id="secAllRow"><button type="button" class="ghost" id="secOpenAll">OPEN ALL</button>
@@ -10458,6 +10463,8 @@ function paintPanes() {
   //     pressed it to "save the server" before ever opening a radio. Not on a phone's server (its own save path).
   const ss = $("saveServerBtn");
   if (ss) ss.classList.toggle("hide", curRadio >= 0 || ANDROID);
+  const fr = $("forgetRow");
+  if (fr) fr.classList.toggle("hide", curRadio < 0 || ANDROID || POCKET);
   paintApplyGate();
 }
 
@@ -14468,6 +14475,60 @@ async function sdrReloadRadios() {
   curRadio = keepSerial ? radioList().findIndex(x => x.serial === keepSerial) : -1;
   renderTabs(); fill(); paintPanes();
 }
+
+/** ★★★ 12-18 FORGET THIS RADIO — the server drops its entry and, if it is still attached, adds it straight back as a NEW
+ *  radio (NOT SET UP, the driver's defaults). The page forgets its own copy too, so nothing typed into the old tab comes back. */
+async function forgetRadio() {
+  if (curRadio < 0) return;
+  const rad = radio(), serial = rad.serial, name = rad.label || rad.driver;
+  const msg = $("forgetMsg"), btn = $("forgetBtn");
+  if (!confirm(`Forget ${name} (serial ${serial})?\n\nEvery setting of this radio is deleted. If it is still plugged in it `
+               + "comes straight back as a NEW radio, NOT SET UP, ready to set up fresh. Its bookmarks are kept."
+               + (rad.configured && rad.enabled !== false ? "\n\nIt is on air now: VibeServer restarts, so its listeners are dropped." : ""))) return;
+  btn.disabled = true; msg.textContent = "Working…";
+  let j = {};
+  try {
+    const r = await fetch("/vibeserver/sdr-change?" + await authQuery(), {
+      method: "POST", body: JSON.stringify({action: "forget", serial})});
+    j = await r.json().catch(() => ({}));
+    if (!r.ok) { msg.textContent = j.error || ("Refused (" + r.status + ")."); btn.disabled = false; return; }
+  } catch (e) { msg.textContent = "Failed — " + ((e && e.message) || e); btn.disabled = false; return; }
+  stashRadio(); stashServer();
+  cfg.radios = (cfg.radios || []).filter(x => x.serial !== serial);   // ★ the old tab's typed values must not come back
+  curRadio = -1;
+  if (j.restart) {
+    msg.textContent = "Forgotten. VibeServer is restarting…";
+    for (let i = 0; i < 90; i++) {
+      await new Promise(res => setTimeout(res, 1000));
+      try {
+        const s = await (await fetch("/vibeserver.json", {cache: "no-store"})).json();
+        if (s.instance && s.instance !== BOOT_ID) { BOOT_ID = s.instance; break; }
+      } catch (e) { /* down while it restarts — expected */ }
+    }
+  }
+  try {
+    const r = await fetch("/vibeserver/config?" + await authQuery(), {cache: "no-store"});
+    if (r.ok) {
+      const fresh = await r.json();
+      const local = new Map((cfg.radios || []).map(x => [x.serial, x]));
+      cfg.radios = (fresh.radios || []).map(fr => {
+        const l = local.get(fr.serial);
+        if (!l) return fr;
+        l.enabled = fr.enabled; l.order = fr.order; l.usbPath = fr.usbPath;
+        return l;
+      });
+    }
+  } catch (e) { /* the tabs below still redraw from what we have */ }
+  curRadio = j.back ? radioList().findIndex(x => x.serial === serial) : -1;
+  renderTabs(); fill(); paintPanes();
+  if (curRadio >= 0) refreshHw();
+  const m2 = $("forgetMsg");
+  if (m2) m2.textContent = j.back ? "Forgotten — it is still plugged in, so here it is as a new radio. Set it up and save it."
+                                  : "Forgotten.";
+  if ($("forgetBtn")) $("forgetBtn").disabled = false;
+  if (!j.back) { const h = $("radioTabHint"); if (h) h.textContent = `${name} (serial ${serial}) has been forgotten.`; }
+}
+if ($("forgetBtn")) $("forgetBtn").addEventListener("click", () => { forgetRadio(); });
 
 async function sdrAct(action, serial, newSerial) {
   const msg = $("sdrCheckMsg");
