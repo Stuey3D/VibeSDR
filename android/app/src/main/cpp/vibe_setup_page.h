@@ -8823,6 +8823,13 @@ function usrpProbeHtml(p) {
   }
   const imgs = Array.isArray(p.images) ? p.images : [];
   if (imgs.length) say.push("An open would load: " + imgs.map((i) => `${e(i.name)} &mdash; ${i.path ? (i.owner ? "<b>the board's own</b>, " : "VibeServer's, ") + e(i.kind) : "<b>missing</b>"}`).join("; ") + ".");
+  // ★★ 12-18 OWNER FILES THAT ARE LIKELY WRONG (Almere had six): firmware from another UHD, or a file nobody recognises
+  const ownFw = imgs.find((i) => i.owner && /_fw\.hex$/.test(i.name));
+  if (ownFw) say.push(`<span style="color:var(--warn)"><b>Your own firmware file (${e(ownFw.name)}) replaces VibeServer's.</b> `
+    + `Firmware from a different UHD version can leave the board unable to talk to this driver. Unless the seller says this board needs it, `
+    + `delete it from the list above and VibeServer's own is used.</span>`);
+  for (const i of imgs) if (i.owner && /not recognised/.test(i.kind || ""))
+    say.push(`<span style="color:var(--warn)"><b>${e(i.name)} is not a file VibeServer recognises</b> as an FPGA image &mdash; check it is the bitstream itself, not an archive or a web page.</span>`);
   let h = `<div class="hint">${say.join("<br>")}</div>`;
   if (p.uhdLog) h += `<details><summary class="hint">The driver's own messages</summary><pre style="white-space:pre-wrap;font-size:12px">${e(p.uhdLog)}</pre></details>`;
   return h;
@@ -11308,7 +11315,7 @@ function paintAntPortCard() {
   if ($("antPortsNote")) $("antPortsNote").textContent = !ports.length ? ""
     : viaSwitch
       ? "These are the antenna switch’s antennas: this section drives the switch. The radio’s own socket stays where it is."
-      : "This radio has " + ports.length + " sockets: " + ports.join(", ") + "."
+      : "This radio has " + ports.length + " sockets: " + ports.map(p => antCaseAlias(r, p)).join(", ") + "."
         + (r.driver === "sdrplay" && ports.some(p => /^Tuner /.test(p))
            ? " On an RSPduo each is a tuner, so a change restarts the radio for a moment." : "");
   if ($("antennaMap")) $("antennaMap").value = r.antennaMap || "";
@@ -11422,6 +11429,14 @@ function antPortsCommit(r) {
                                     rows, ...(st.hfDual ? { hfDual: true } : {}) });
 }
 /** Ports in use + the default antenna — generated inside #antPortNames (no ids of their own). */
+/* ★★ 12-18 A B210 CLONE's CASE reads TRX1 / RX1 / RX2 / TRX2 where Ettus prints TX/RX and RX2 per channel (Stuart: "put the
+ *  alternate labels in brackets after the ones we have"). DISPLAY ONLY: the saved name stays the driver's, so every rule
+ *  and lock already saved still matches. */
+function antCaseAlias(r, p) {
+  if (!r || r.driver !== "usrp") return p;
+  const m = { "TX/RX (A)": "TRX1", "RX2 (A)": "RX1", "RX2 (B)": "RX2", "TX/RX (B)": "TRX2" }[p];
+  return m ? `${p} (${m})` : p;
+}
 function paintAntPortNames(r, ports) {
   const host = $("antPortNames");
   if (!host) return;
@@ -11429,7 +11444,7 @@ function paintAntPortNames(r, ports) {
   if (!ports.length) { paintAntAuto(r, ports); return; }
   const st = antPortsState(r);
   const names = antPortNamesOf(r);
-  const lbl = (p) => names[p] ? antPortLabel(p, names) : "Antenna " + p;
+  const lbl = (p) => names[p] ? antPortLabel(p, names) : "Antenna " + antCaseAlias(r, p);
   const head = document.createElement("span");
   head.className = "lbl"; head.style.display = "block"; head.textContent = "Antenna ports in use";
   host.appendChild(head);
@@ -11446,7 +11461,7 @@ function paintAntPortNames(r, ports) {
       if (st.def && !antInUse(st, st.def)) st.def = "";
       antPortsCommit(r); paintAntPortCard(); renderAntBands();
     });
-    const t = document.createElement("span"); t.textContent = p;   // ★ the driver's own name, as printed on the case
+    const t = document.createElement("span"); t.textContent = antCaseAlias(r, p);   // ★ the driver's own name, + a clone's case name
     l.appendChild(box); l.appendChild(t); use.appendChild(l);
   }
   const dl = document.createElement("label");

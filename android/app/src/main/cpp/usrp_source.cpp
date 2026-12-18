@@ -190,9 +190,17 @@ std::vector<Found> walkReal() {
     if (!generic(l)) return l;
     static std::mutex m;
     static std::chrono::steady_clock::time_point lastTry{};
+    /* ★★★ 12-18 A BOARD WHOSE FIRMWARE IS ALREADY RUNNING (2500:0020) AND STILL SAYS 0000000004BE is not waiting for its
+     *  firmware: the firmware read the EEPROM and found no serial there (Almere, 12-18 — blank or unreadable chip, or a
+     *  board starved of power on a USB 2 hub). Loading firmware again cannot change that, so after one try that changed
+     *  nothing, it is tried every 10 minutes, not every 30 s — and said once, in words, in the log. READ THIS BOARD tells
+     *  the owner the same. */
+    static bool stuck = false;
     std::lock_guard<std::mutex> lk(m);
     const auto now = std::chrono::steady_clock::now();
-    if (lastTry.time_since_epoch().count() != 0 && now - lastTry < std::chrono::seconds(30)) return l;
+    const bool fwRunning = [&] { for (const auto& f : l) if (usrpcaps::isPreFirmwareSerial(f.serial) && f.vid == 0x2500) return true; return false; }();
+    const auto gap = (stuck && fwRunning) ? std::chrono::seconds(600) : std::chrono::seconds(30);
+    if (lastTry.time_since_epoch().count() != 0 && now - lastTry < gap) return l;
     lastTry = now;
     const std::string fw = usrpcaps::resolveImage(usrpcaps::firmwareFile(), imageDirs());
     if (fw.empty()) return l;
@@ -209,11 +217,19 @@ std::vector<Found> walkReal() {
         auto again = walk(true);
         if (!again.empty() && !generic(again)) {
             for (const auto& f : again) std::fprintf(stderr, "VibeServer: USRP firmware loaded — its own serial is %s\n", f.serial.c_str());
+            stuck = false;
             return again;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(250));
     }
-    return walk(true);
+    auto last = walk(true);
+    if (generic(last) && !stuck) {
+        stuck = true;
+        std::fprintf(stderr, "VibeServer: USRP still reports the generic serial 0000000004BE with its firmware running — the board "
+                             "is not reading its memory chip (EEPROM): unplug it for 5 s and plug it straight into a USB 3 port "
+                             "(not a hub), on its own power if it has a socket. Retrying every 10 minutes, not every 30 s.\n");
+    }
+    return last;
 }
 }  // namespace
 
