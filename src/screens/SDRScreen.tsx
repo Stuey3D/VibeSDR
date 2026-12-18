@@ -8916,6 +8916,11 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  sent: the server's DAB / ADS-B / AIS pipelines and the listener's own filter are untouched. */
   const wideMode: WideVfoMode | null = dabOn ? 'dab' : adsbOn ? 'adsb' : aisOn ? 'ais' : null;
   const wideCentre = wideMode === 'dab' && dabState?.centreHz ? dabState.centreHz : status.frequency;
+  /* ★★★ 12-18 THE DIAL FOLLOWS THE MULTIPLEX (the web's dabRender, parity). DAB never moves a listener's VFO: on a ONE-listener
+   *  radio the server retunes its own dial to the block, so the readout followed by accident — on a MULTI-listener locked range
+   *  the listener's VFO stays where it was (the capture centre) and the app read 209784 while 12B played (Stuart, the B210 at
+   *  2 listeners: "VFO is never recovering"). Display only — the readout and the needle; nothing is sent. */
+  const dialHz = dabOn && dabState?.centreHz ? dabState.centreHz : status.frequency;
   const wideDrawn = wideMode ? wideVfoPassband(wideMode, status.frequency, wideCentre) : null;
   /* ★★ b101 THE LISTENER'S PASSBAND AS THE SPECTRUM SHOWS IT (the web's syncBw, Stuart 12-02): AUTO's edges while it is
    *  on and cutting (shownEdges — display only, never sent), the listener's own otherwise; and the Lower / Upper readouts
@@ -18801,7 +18806,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         binCount={status.binCount}
         centerHz={status.centerHz}
         bwHz={status.bwHz}
-        tuneHz={status.frequency}
+        tuneHz={dialHz}
         needleOffsetHz={satMarkerShiftHz(satRo) /* ★★★ beta94 offset less the follow: the dial already carries it */}
         /* ★★ THE CW SKIMMER'S VFO IS ITS SEGMENT (Stuart, 2026-10-25) — drawn only, never sent (cwList cwDrawnPassband);
          *  tuning moves it as ever, and the server's skimmer follows the dial. */
@@ -19572,7 +19577,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           dabMeter={dabMeterShown}
           drmOn={status.mode === 'drm' && !dabOn}
           drmMeter={drmQuality}
-          frequency={status.frequency}
+          frequency={dialHz}
           /* ★ In ADS-B the mode box reads ADSB, not the demod the receiver will come back to (status.mode stays on it,
            *  as in DAB) — the OWRX ADS-B profile already reads this way (constants/modeBox composeModeLabel). */
           mode={adsbOn ? ('adsb' as SDRMode) : ismOn ? ('ism' as SDRMode) : aisOn ? ('ais' as SDRMode) : status.mode}
