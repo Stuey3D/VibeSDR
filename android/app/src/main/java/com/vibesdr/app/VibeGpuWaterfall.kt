@@ -13,7 +13,14 @@ import android.os.HandlerThread
 import android.os.Process
 import android.view.Choreographer
 import android.view.Surface
+import android.view.View
 import android.view.TextureView
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.graphics.PixelFormat
+import android.widget.FrameLayout
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.uimanager.SimpleViewManager
@@ -110,7 +117,13 @@ object VibeGpuRenderThread {
     fun detachedMeter() = handler.post { meters = max(0, meters - 1); stopIfIdle() }
 }
 
-class VibeGpuWaterfallView(context: Context) : TextureView(context), TextureView.SurfaceTextureListener {
+/* ★★★ 12-18 THE WATERFALL ON A SURFACEVIEW (Moto G35, first phone test): a TextureView's every frame made the APP's RenderThread
+ *  redraw the whole window and copy the waterfall texture into it — 9.1 ms a frame × 30 fps = 28 % of a big core, measured
+ *  (gfxinfo framestats: UI thread < 1 ms, draw-command issue 9.1 ms). A SurfaceView's buffer goes straight to SurfaceFlinger
+ *  as its own layer — as the Metal layer does on iOS — and the window is not redrawn for it at all.
+ *  ★ Only part "wf": it is opaque and rectangular. A SurfaceView sits BEHIND the window (a hole is punched for it), so a
+ *    see-through part — the trace ("spec") over the views behind it, a meter's rounded corners — stays a TextureView. */
+class VibeGpuWaterfallView(context: Context) : FrameLayout(context), TextureView.SurfaceTextureListener, SurfaceHolder.Callback {
     companion object {
         private val ids = AtomicInteger(1)
         private var atkinson: Typeface? = null
@@ -134,6 +147,8 @@ class VibeGpuWaterfallView(context: Context) : TextureView(context), TextureView
     }
     // ★ a new id on every re-attach: the old record's removal is queued on the render thread and must not take the new one
     var gid = ids.getAndIncrement(); private set
+    /** Nothing of React's is drawn behind this view (set before mount; the JS keys the view on it, so a change remounts). */
+    var solid = false
     var part = "wf"; set(v) { field = v; VibeGpuNative.nativeSetPart(gid, v); VibeGpuRenderThread.wake() }
     // the numeric props, in gles_renderer.cpp nativeProps order
     val props = doubleArrayOf(100.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.85, 1.0, 1.0, 0.0, 0.0, 13.0)
@@ -151,9 +166,62 @@ class VibeGpuWaterfallView(context: Context) : TextureView(context), TextureView
     private val density = context.resources.displayMetrics.density.toDouble()
 
     init {
-        isOpaque = false
-        surfaceTextureListener = this
         VibeGpuNative.nativeAddView(gid, part)
+    }
+    /** The drawing surface, made on first attach — by then React has set `part`. */
+    private var child: View? = null
+    private fun ensureChild() {
+        if (child != null) return
+        /* ★ ONLY the waterfall. 12-18 the trace as a SURFACEVIEW too (`solid`) HALVED IT on the Moto G35: two SurfaceViews
+         *  swapped from the one render thread ran both at 30 fps on a 60 Hz panel (SurfaceFlinger timestats: 30.3 fps each;
+         *  with one SurfaceView the loop ran at 60) — eglSwapInterval(0) or not. The trace must run at 60, the waterfall at
+         *  30 (Stuart), so the trace stays a TextureView. `solid` is kept (the JS sends it) for when both draw into ONE surface. */
+        val v: View = if (part == "wf") SurfaceView(context).also { sv ->
+            sv.holder.setFormat(PixelFormat.OPAQUE)
+            sv.holder.addCallback(this)
+        } else TextureView(context).also { tv -> tv.isOpaque = false; tv.surfaceTextureListener = this }
+        child = v
+        addView(v, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        if (width > 0 && height > 0) {
+            placedW = width; placedH = height
+            v.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+            v.layout(0, 0, width, height)
+        }
+    }
+    /* ★ React lays THIS view out (layout() from its mounting layer); the child is not React's, so it is placed here — and
+     *  ONLY here. No requestLayout() hook: laying out a SurfaceView asks for another layout, and re-running one from that
+     *  request redrew the window every vsync (12-18: 60 fps window frames, RenderThread 47 %). Placed only when the size
+     *  actually changes. */
+    private var placedW = -1
+    private var placedH = -1
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val c = child ?: return
+        val w = r - l; val h = b - t
+        if (w == placedW && h == placedH && !c.isLayoutRequested) return
+        placedW = w; placedH = h
+        c.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
+        c.layout(0, 0, w, h)
+    }
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
+    }
+
+    // ── SurfaceView (part "wf") ──
+    override fun surfaceCreated(holder: SurfaceHolder) {}
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
+        ensureNative()
+        val s = holder.surface
+        surface = s
+        VibeGpuRenderThread.handler.post { VibeGpuNative.nativeSurface(gid, s, w, h, density) }
+        if (stampList != null) rebuildStamps()
+        VibeGpuRenderThread.wake()
+    }
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        surface = null
+        // ★ the EGL surface must be gone BEFORE this returns — the Surface is torn down right after
+        val done = CountDownLatch(1)
+        VibeGpuRenderThread.handler.post { VibeGpuNative.nativeSurface(gid, null, 0, 0, density); done.countDown() }
+        done.await(500, TimeUnit.MILLISECONDS)
     }
 
     fun setProp(i: Int, v: Double) { if (props[i] != v) { props[i] = v; propsDirty = true } }
@@ -168,7 +236,7 @@ class VibeGpuWaterfallView(context: Context) : TextureView(context), TextureView
         VibeGpuRenderThread.wake()
     }
 
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); VibeGpuRenderThread.attached() }
+    override fun onAttachedToWindow() { ensureChild(); super.onAttachedToWindow(); VibeGpuRenderThread.attached() }
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         // a re-attach makes a new native view record (the old one goes with its surface)
@@ -280,6 +348,7 @@ class VibeGpuWaterfallManager : SimpleViewManager<VibeGpuWaterfallView>() {
     override fun onAfterUpdateTransaction(view: VibeGpuWaterfallView) { super.onAfterUpdateTransaction(view); view.commit() }
 
     @ReactProp(name = "part") fun setPart(v: VibeGpuWaterfallView, p: String?) { v.part = p ?: "wf" }
+    @ReactProp(name = "solid") fun setSolid(v: VibeGpuWaterfallView, b: Boolean) { v.solid = b }
     @ReactProp(name = "lut") fun setLut(v: VibeGpuWaterfallView, a: ReadableArray?) {
         if (a == null || a.size() < 1024) return
         val b = ByteArray(1024) { a.getInt(it).toByte() }

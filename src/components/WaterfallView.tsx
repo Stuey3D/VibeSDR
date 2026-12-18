@@ -585,7 +585,7 @@ const GPU_VIEW_OK = (() => {
   catch { return false; }
 })();
 type GpuViewProps = {
-  part: 'wf' | 'spec'; style?: object; pointerEvents?: 'none';
+  part: 'wf' | 'spec'; solid?: boolean; style?: object; pointerEvents?: 'none';
   lut?: number[]; visibleRows?: number; rowPx?: number; colPx?: number; sharp?: number; contrast?: number; drawH?: number;
   specTop?: number; wfTop?: number; fillOpacity?: number; stops?: number[]; peakColor?: number[]; specShow?: boolean; peakHold?: boolean; capHz?: number;
   stamps?: NativeStamp[]; stampRowPt?: number; stampBand?: number; stampFontPt?: number; stampColor?: number[];
@@ -3779,6 +3779,7 @@ function WaterfallView({
   })();
   const labelItems = useMemo(() => (labelItemsJson ? JSON.parse(labelItemsJson) as LabelItem[] : []), [labelItemsJson]);
 
+  const specSolid = !(bgImageUrl != null && bgOpacity > 0 && specShow && specH > 8);
   // ── Render ──────────────────────────────────────────────────────────────────
   // Canvas 1 (bottom): waterfall texture only — the ONLY thing the 120Hz
   // Reanimated scroll repaints. Canvas 2 (top): everything else, repainted at
@@ -3869,6 +3870,8 @@ function WaterfallView({
             (sharing one canvas redrew the whole overlay per tween tick). */}
         {active && gpuOn && VibeGpuWaterfall && (
           <VibeGpuWaterfall part="spec" pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, width, height: wfTop + 1 }}
+                            /* ★★ 12-18 Android: with nothing behind it the trace is a SurfaceView (no window redraw at 60) */
+                            key={specSolid ? 'spec-solid' : 'spec-see-through'} solid={specSolid}
                             specTop={specTop} wfTop={wfTop} fillOpacity={specFillPct / 100} stops={gpuStops}
                             peakColor={gpuPeakColor} specShow={specShow} peakHold={peakHold} />
         )}
