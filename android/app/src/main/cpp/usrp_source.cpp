@@ -170,6 +170,49 @@ void quietUhdLog() {
     });
 }
 
+
+/* ★★★ 12-18 A B2xx's SERIAL BEFORE ITS FIRMWARE IS NOT ITS SERIAL (Stuart's own B210 clone on the M5 Pro; Almere's since
+ *  11-18). With no firmware in the FX3 the board answers with a GENERIC serial — 0000000004BE on these clones — and only
+ *  once the firmware is loaded (UHD's find loads it) does it give its own, from the EEPROM (Stuart's: 31B92DD). So the same
+ *  radio had TWO names, depending on whether a power cut, a replug or a cold boot had cleared the firmware since the server
+ *  last looked: saved under one, it came back as the other — "the driver did not list this serial", never opened again
+ *  (since 03b15723e a different serial is a different radio). OpenWebRX+ keys nothing on serials, so it carried on.
+ *  Now: any B2xx showing the generic serial is given its firmware FIRST (what UHD's own find does, and only to a board
+ *  with none — nobody can be using it), and listed by the serial it then reports. Never more than once in 30 s. */
+std::vector<Found> walkReal() {
+    auto l = walk(true);
+    auto generic = [](const std::vector<Found>& v) {
+        for (const auto& f : v) if (usrpcaps::isPreFirmwareSerial(f.serial)) return true;
+        return false;
+    };
+    if (!generic(l)) return l;
+    static std::mutex m;
+    static std::chrono::steady_clock::time_point lastTry{};
+    std::lock_guard<std::mutex> lk(m);
+    const auto now = std::chrono::steady_clock::now();
+    if (lastTry.time_since_epoch().count() != 0 && now - lastTry < std::chrono::seconds(30)) return l;
+    lastTry = now;
+    const std::string fw = usrpcaps::resolveImage(usrpcaps::firmwareFile(), imageDirs());
+    if (fw.empty()) return l;
+    quietUhdLog();
+    try {
+        uhd::device_addr_t hint;
+        hint["type"] = "b200";
+        hint["fw"] = fw;
+        (void)uhd::device::find(hint, uhd::device::USRP);   // ★ loads the firmware into every B2xx that has none, waits
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "VibeServer: USRP firmware load to read its own serial: %s\n", e.what());
+    } catch (...) {}
+    for (int i = 0; i < 20; i++) {   // ★ up to ~5 s for the re-enumeration
+        auto again = walk(true);
+        if (!again.empty() && !generic(again)) {
+            for (const auto& f : again) std::fprintf(stderr, "VibeServer: USRP firmware loaded — its own serial is %s\n", f.serial.c_str());
+            return again;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    }
+    return walk(true);
+}
 }  // namespace
 
 struct UsrpSource::Impl {
@@ -220,12 +263,12 @@ UsrpSource::~UsrpSource() { impl_->gain.stop(); close(); delete impl_; }
 int UsrpSource::deviceCount() { return (int)walk(false).size(); }
 
 std::string UsrpSource::deviceSerial(int index) {
-    const auto l = walk(true);
+    const auto l = walkReal();
     return (index >= 0 && index < (int)l.size()) ? l[(size_t)index].serial : std::string();
 }
 
 std::string UsrpSource::deviceName(int index) {
-    const auto l = walk(true);
+    const auto l = walkReal();
     if (index < 0 || index >= (int)l.size()) return "";
     return usrpcaps::displayName(usrpcaps::nameForUsbId(l[(size_t)index].vid, l[(size_t)index].pid), l[(size_t)index].serial);
 }
@@ -233,7 +276,7 @@ std::string UsrpSource::deviceName(int index) {
 bool UsrpSource::open(int index, double sampleRateHz, double centreHz, int gainTenthDb, std::string& err) {
     close();
     quietUhdLog();
-    const auto l = walk(true);
+    const auto l = walkReal();
     if (index < 0 || index >= (int)l.size()) { err = "no USRP at that index"; return false; }
     const Found f = l[(size_t)index];
     const auto dirs = imageDirs();

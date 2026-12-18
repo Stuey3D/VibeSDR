@@ -5892,6 +5892,20 @@ int main(int argc, char** argv) {
                         if (r.serial == o.radioSerial) { drv = r.driver; drvIdx = r.driverIndex; break; }
                 }
             }
+            /* ★★★ 12-18 A USRP SAVED UNDER ITS PRE-FIRMWARE SERIAL (0000000004BE — usrp_source.cpp walkReal): the board now
+             *  lists by its own serial, which no config entry names. Take the B2xx that no other saved radio claims — the one
+             *  this entry always meant — so a radio set up before this fix keeps its settings. Only for that generic serial:
+             *  any real serial still has to match (03b15723e, a different serial is a different radio). */
+            if (drvIdx < 0 && o.radioSerial == "0000000004BE") {
+                for (const auto& r : vibe::detectRadios()) {
+                    if (r.driver != "usrp") continue;
+                    bool claimed = false;
+                    for (const auto& rc : g_serverConfig.radios) if (rc.serial == r.serial) claimed = true;
+                    if (claimed) continue;
+                    std::fprintf(stderr, "VibeServer: the USRP saved as 0000000004BE (its serial before its firmware) is %s\n", r.serial.c_str());
+                    drv = r.driver; drvIdx = r.driverIndex; break;
+                }
+            }
             if (drvIdx < 0) {
                 /* ★★ AND SAY WHAT *IS* THERE. "no radio with serial X" leaves the owner comparing
                  *    a string against hardware they cannot see, when we have just enumerated it.
