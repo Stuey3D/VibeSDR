@@ -8965,6 +8965,7 @@ struct LocalSdrShim::Impl {
         std::weak_ptr<net::Socket> ws = sock;
         recPlayRunning_.fetch_add(1);
         std::thread([this, f, ch, rate, dataAt, dataLen, dur, gen, ws, name] {
+            vibeAudioThread("vibe-recplay");   // ★ 12-18 rank audit: playback to the speaker is the AUDIO path — it inherited vibe-conn (nice 0)
             const uint64_t frames = dataLen / (ch * 2);
             double pos = 0;                                   // in source frames
             const double step = (double)rate / 48000.0;       // source frames per output frame
@@ -9414,8 +9415,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     std::thread spyFftThread;
 
     void spyFftLoop() {
-        vibeThreadName("vibe-spy-fft");
-        vibe::vibeFlushDenormals();   // ★ a spectrum thread by another name — see vibedsp/vibe_denormals.h
+        vibeSpectrumThread("vibe-spy-fft");   // ★ 12-18 rank audit: was only NAMED (nice 0) — it is spectrum work (-5)
         std::vector<uint8_t> frame;
         while (spyFftRunning.load()) {
             {
@@ -39165,6 +39165,13 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             tuneHold.applied(monoMs());
         };
         int peerCloseCode = -1;   // ★ V12 PRESENCE: the code in the peer's close frame (1001 = going away), -1 = none sent
+        /* ★★★ 12-18 RANK AUDIT — THE LISTENER'S COMMANDS ARE NETWORK. This vibe-conn thread now reads a listener's WebSocket:
+         *  its tune / mode / control frames are applied HERE (clientFrame). Unranked it sat at nice 0 — below spectrum (-5)
+         *  and the waterfall send (-10) — and on a MAC at the DEFAULT class, BELOW every decoder (USER_INITIATED since 12-08):
+         *  on the Air a tune waited behind hundreds of decoder wake-ups (Stuart 12-18: "the lower network priority causing
+         *  some of the tuning blips"). Only after the upgrade: plain HTTP on vibe-conn takes the spectrogram / gallery / client
+         *  locks and stays at the default. The reader blocks in recvWs almost always; the work per frame is small. */
+        vibeNetThread("vibe-ws");
         while (serverRunning.load() && sock->isOpen()) {
             std::string payload;
             const int heldWait = tuneHold.waitMs(monoMs());
@@ -50954,7 +50961,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     void startHwWriter() {
         if (hwWrRun.exchange(true)) return;
         hwWrThread = std::thread([this]{
-            vibeThreadName("vibe-hwwr");
+            vibeNetThread("vibe-hwwr");   // ★ 12-18 rank audit: the RETUNE/gain USB writer — a listener's tune lands through it (asleep otherwise)
             std::unique_lock<std::mutex> lk(hwWrMtx);
             while (hwWrRun.load()) {
                 hwWrCv.wait(lk, [this]{

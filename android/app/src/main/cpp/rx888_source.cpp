@@ -454,7 +454,8 @@ struct Rx888Source::Impl {
     }
 
     void reaperLoop() {
-        vibeNetThread("vibe-rx888-usb");   // ★ the IQ input: the top of Network > Audio > Spectrum > Decoders
+        vibeIqThread("vibe-rx888-usb");   // ★ the IQ input: the top of Network > Audio > Spectrum > Decoders. ★★★ 12-18 RANK AUDIT (Stuart: client/server order Network > Audio > Spectrum > Decoders(user) > Decoders(background)): vibeIqThread, as every
+                                          //   other radio's reader — on a Mac it adds REAL-TIME (vibeMacRealtime); vibeNetThread did not (Linux: same -20)
         timeval tv{0, 100000};
         double lastCpu = 0;
         while (streaming.load() || active.load() > 0) {

@@ -303,7 +303,7 @@ public:
 private:
     bool running() const { std::lock_guard<std::mutex> lk(m_); return run_; }
     void loop() {
-        vibeNetThread("vibe-uberhfdl");
+        vibeBackgroundThread("vibe-uberhfdl");   // ★★★ 12-18 RANK AUDIT (Stuart: client/server order Network > Audio > Spectrum > Decoders(user) > Decoders(background)): a 5-s map poll, not listener network — was at the NETWORK rung, above audio
         std::string lastFail = "\x01";   // ★ nothing said yet: the first answer (good or not) is logged
         while (running()) {
             std::string host; int port; int64_t keep; Sink sink; double every;

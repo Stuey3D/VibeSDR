@@ -33,6 +33,7 @@
 //   compile it as it is. HTTPS (the ranking) goes through a fetcher the host sets (curl on the daemon, VibeHttp on Android).
 #pragma once
 
+#include "vibe_thread.h"   // ★ 12-18 thread ranks
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -774,6 +775,7 @@ public:
         if (th_.joinable()) return;
         stop_ = false;
         th_ = std::thread([this] {
+            vibeBackgroundThread("vibe-pskr");   // ★ 12-18 rank audit: PSK Reporter / WSPRnet uploads were UNRANKED (nice 0, above decoders)
             std::unique_lock<std::mutex> l(tm_);
             while (!stop_) {
                 l.unlock(); tick(); l.lock();

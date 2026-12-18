@@ -25,6 +25,7 @@
 //    Tracker's own aging. Every socket on its source's own thread (Network), never audio or DSP.
 #pragma once
 
+#include "vibe_thread.h"   // ★ 12-18 thread ranks
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -221,6 +222,7 @@ private:
         return b;
     }
     void loop() {
+        vibeBackgroundThread("vibe-feedsrc");   // ★ 12-18 rank audit: the SBS/feed listener was UNRANKED (nice 0)
         struct C { int fd; int id; std::string peer; };
         std::vector<C> cs;
         int lfd = -1; double retryAt = 0, rateT = mono(); uint64_t rateN = 0;

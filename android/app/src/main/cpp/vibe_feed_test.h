@@ -468,7 +468,7 @@ inline Detected detect(const std::string& hostIn, int given, const Opts& o, cons
     std::vector<std::string> tried(ports.size());
     std::vector<std::thread> th;
     for (size_t i = 0; i < ports.size(); ++i)
-        th.emplace_back([&, i] { vibeNetThread("vibe-feedfind"); probePort(host, ports[i], addrs, 1.5, 1.2, 1.8, cancelled, hits[i], tried[i]); });
+        th.emplace_back([&, i] { vibeBulkThread("vibe-feedfind");   /* ★ 12-18 rank audit: an admin probe, not listener network */ probePort(host, ports[i], addrs, 1.5, 1.2, 1.8, cancelled, hits[i], tried[i]); });
     for (auto& t : th) t.join();
     bool beastHit = false, uberKept = false;
     for (auto& v : hits) for (auto& h : v) if (h.cfg.fmt == "beast") beastHit = true;
@@ -534,7 +534,7 @@ public:
         if (!one.owns_lock()) { Result r; r.verdict = "busy"; r.line = busyWords(); return r; }
         const uint64_t gen = gen_.load();
         auto res = std::make_shared<Result>();
-        std::thread th([this, c, o, res, gen] { vibeNetThread("vibe-feedtest"); *res = run(c, o, [this, gen] { return gen_.load() != gen; }); });
+        std::thread th([this, c, o, res, gen] { vibeBulkThread("vibe-feedtest"); *res = run(c, o, [this, gen] { return gen_.load() != gen; }); });
         th.join();
         ++tests_;
         return *res;
@@ -545,7 +545,7 @@ public:
         if (!one.owns_lock()) { d.line = busyWords(); return false; }
         const uint64_t gen = gen_.load();
         auto res = std::make_shared<Detected>();
-        std::thread th([this, host, port, o, res, gen] { vibeNetThread("vibe-feedtest"); *res = detect(host, port, o, [this, gen] { return gen_.load() != gen; }); });
+        std::thread th([this, host, port, o, res, gen] { vibeBulkThread("vibe-feedtest"); *res = detect(host, port, o, [this, gen] { return gen_.load() != gen; }); });
         th.join();
         ++tests_;
         d = *res;

@@ -41,6 +41,7 @@
 //   to ride over a quick exit and re-entry), so an aggregator never sees a silent feeder from us.
 #pragma once
 
+#include "vibe_thread.h"   // ★ 12-18 thread ranks
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -609,6 +610,7 @@ private:
     }
 
     void loop() {
+        vibeBackgroundFrontThread("vibe-beasthub");   // ★ 12-18 rank audit: the feed hub (MLAT needs its timestamps, not speed) was UNRANKED
         uint64_t seenGen = 0;
         Config c; Timing t;
         std::vector<Link> readers, pushes;
@@ -1023,6 +1025,7 @@ private:
         if (f) f(name_ + " " + where + ": " + l);
     }
     void loop() {
+        vibeBackgroundThread("vibe-feedin");   // ★ 12-18 rank audit: a feed's Beast decode was UNRANKED (nice 0 = above every decoder)
         std::vector<uint8_t> buf(16 * 1024);
         std::vector<Decoded> out;
         while (running()) {
