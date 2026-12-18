@@ -8921,7 +8921,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  the listener's VFO stays where it was (the capture centre) and the app read 209784 while 12B played (Stuart, the B210 at
    *  2 listeners: "VFO is never recovering"). Display only — the readout and the needle; nothing is sent. */
   const dialHz = dabOn && dabState?.centreHz ? dabState.centreHz : status.frequency;
-  const wideDrawn = wideMode ? wideVfoPassband(wideMode, status.frequency, wideCentre) : null;
+  const wideDrawn = wideMode ? wideVfoPassband(wideMode, dialHz, wideCentre) : null;   // ★ 12-18 offsets from the DRAWN dial (dialHz) — from status.frequency the block sat 7 MHz off on a locked range
   /* ★★ b101 THE LISTENER'S PASSBAND AS THE SPECTRUM SHOWS IT (the web's syncBw, Stuart 12-02): AUTO's edges while it is
    *  on and cutting (shownEdges — display only, never sent), the listener's own otherwise; and the Lower / Upper readouts
    *  at those edges (utils/edgeLabels) — none for a whole-channel or band view, a skimmer's segment, ISM, or the modes
