@@ -61,6 +61,13 @@ export class DabBlockStepper {
     this.clamp = edges === 'clamp';
   }
 
+  /** ★★★ 12-18 THE INSTANT CASE (Stuart, the B210 at 56 MS/s locked: "it tunes in a weird way when shifting DAB blocks").
+   *  When the block is already INSIDE the radio's capture, changing to it moves nothing on the radio — the server cuts
+   *  a different slice in software — so there is no re-acquire to save by waiting: each press is sent at once. The
+   *  caller says when that holds (it knows the capture's RF centre and rate from the `dab` reports). */
+  private instant: ((i: number) => boolean) | null = null;
+  setInstant(fn: ((i: number) => boolean) | null): void { this.instant = fn; }
+
   /** The block a burst is heading for, or -1 when nothing is waiting to be sent. */
   pending(): number { return this.target; }
 
@@ -75,6 +82,14 @@ export class DabBlockStepper {
     if (this.target < 0) this.origin = current;
     this.target = next;
     this.show(next);
+    if (this.instant && this.instant(next)) {
+      if (this.timer != null) this.timers.clear(this.timer);
+      this.timer = null;
+      this.target = -1;
+      this.origin = -1;
+      this.send(next);
+      return next;
+    }
     if (this.timer != null) this.timers.clear(this.timer);
     this.timer = this.timers.set(() => {
       this.timer = null;

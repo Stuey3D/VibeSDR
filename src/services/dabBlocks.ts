@@ -41,3 +41,11 @@ export const DAB_PTY: string[] = [
   'Religion', 'Phone In', 'Travel', 'Leisure', 'Jazz', 'Country', 'National Music', 'Oldies',
   'Folk', 'Documentary',
 ];
+
+/** ★★★ 12-18 Is block centre `hz` wholly inside a capture at `rfCentreHz` / `rfRateHz` (the `dab` report's
+ *  diagnostics)? Then changing to it moves nothing on the radio (the server cuts the block out in software). A DAB
+ *  block is 1.536 MHz wide; 90 % of the rate is usable (the anti-alias skirts). Unknown capture = false. */
+export function dabBlockInCapture(hz: number, rfCentreHz?: number, rfRateHz?: number): boolean {
+  if (!(rfCentreHz && rfCentreHz > 0 && rfRateHz && rfRateHz > 4e6)) return false;
+  return Math.abs(hz - rfCentreHz) + 768e3 <= rfRateHz * 0.45;
+}

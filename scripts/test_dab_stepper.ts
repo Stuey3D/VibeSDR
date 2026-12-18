@@ -290,5 +290,26 @@ eq('EXIT on a box left open out of DAB only closes it — never enters', dabExit
   eq('EXIT pressed ten seconds later sends nothing that enters DAB', st.sent, ['off']);
 }
 
+// ★★★ 12-18 THE INSTANT CASE: a block inside the capture is sent on its own press, no settle; outside it, the burst rule.
+{
+  const sent: number[] = []; const shown: number[] = [];
+  const s = new DabBlockStepper(40, (i) => sent.push(i), (i) => shown.push(i), 450, timers, 'clamp');
+  s.setInstant((i) => i >= 20 && i <= 30);
+  s.step(20, 1); s.step(21, 1); s.step(22, 1);
+  eq('inside the capture: each press is sent at once', sent, [21, 22, 23]);
+  eq('…and nothing is left pending', s.pending(), -1);
+  s.step(23, 10);   // to 33 — outside: waits for the settle
+  eq('outside the capture: not sent yet', sent, [21, 22, 23]);
+  eq('…the label moved', shown[shown.length - 1], 33);
+}
+{
+  const { dabBlockInCapture } = await import('../src/services/dabBlocks.ts');
+  eq('12B inside a 56 MS/s capture at 216.135 MHz', dabBlockInCapture(225648e3, 216135e3, 56e6), true);
+  eq('7D inside it too (188–244 MHz)', dabBlockInCapture(194064e3, 216135e3, 56e6), true);
+  eq('5A outside it', dabBlockInCapture(174928e3, 216135e3, 56e6), false);
+  eq('unknown capture: never instant', dabBlockInCapture(225648e3, 0, 0), false);
+  eq('a 2.048 MS/s single block: never instant', dabBlockInCapture(225648e3, 225648e3, 2.048e6), false);
+}
+
 console.log(`dab stepper: ${passes} passed, ${fails} failed`);
 if (fails) process.exit(1);

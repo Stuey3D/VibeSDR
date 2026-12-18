@@ -221,6 +221,7 @@ import { serverZoneAt } from '../../../src/utils/serverZone';   // ★ the recei
 import { buildBookmarkHoverIndex, bookmarkAt, newBookmarkHit, type BookmarkHoverIndex } from '../../../src/utils/bookmarkHover';
 import { dabServiceStereo, dabLicensedTail, dabTxSpecsTail } from '../../../src/services/dabTypes';
 import { DabBlockStepper, DabAskGuard, DAB_STEP_SETTLE_MS } from '../../../src/services/dabStepper';
+import { dabBlockInCapture } from '../../../src/services/dabBlocks';
 import { hopStrip, ismHopIndex, ismHopStrip, spotsHopIndex, spotsHopStrip, spotsShortName, type HopStrip } from '../../../src/services/hopKeys';
 import { parseDabScan, parseFmScan, dabScanKey, dabUnscannedLine, dabScanMayTune, scanLockLine, SCAN_LOCK_FLIP_MS, dabScanRows, dabScanLine, dabScanOthersLine, dabScanQuality, dabScanCount, dabScanMHz, dabScanToggle,
          type DabScanState } from '../../../src/services/dabBandScan';
@@ -2480,6 +2481,8 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       } else if (d.channel) {
         dabServerBlock = DAB_BLOCKS.findIndex(b => b.name === d.channel);
       }
+      // ★★★ 12-18 the capture (RF centre, rate) — kept past dabState's reset, for the instant block change (dabStepper)
+      if (d.rfCentreHz && d.rfCentreHz > 0) { dabRfCentreHz = d.rfCentreHz; dabRfRateHz = d.rfRateHz || 0; }
       if (!dabOn) {
         /* ★★★ SOMEBODY ELSE PUT THIS RECEIVER ON A MULTIPLEX (or we reloaded while it was on):
          *  the box opens now, with no message to the server. See dabUiOn. */
@@ -9609,6 +9612,10 @@ const dabStepper = new DabBlockStepper(DAB_BLOCKS.length,
     syncDialTips();   // ★ the arrows name the NEXT blocks — see syncDialTips
   },
   DAB_STEP_SETTLE_MS, undefined, 'clamp');
+/* ★★★ 12-18 a block already inside the capture is a software cut on the server — nothing on the radio moves — so each
+ *  press goes at once (Stuart's B210 at 56 MS/s locked: the dial lagged the block name and jumped in lumps). */
+let dabRfCentreHz = 0, dabRfRateHz = 0;
+dabStepper.setInstant((i) => dabBlockInCapture(DAB_BLOCKS[i].hz, dabRfCentreHz, dabRfRateHz));
 
 /* ★★ V12 DAB BLOCK LABELS AND THE BLOCK SWAPPER (src/utils/dabBlockView.ts — Stuart, 2026-11-15, the Almere B210 at
  *  56 MS/s showing all of Band III: "add the spectrum labels to show the blocks and, if in the memory, show the MUX name
@@ -9829,8 +9836,12 @@ function dabRender() {
    *  DAB does not move a VFO — so stepping 12B -> 11D left it reading 225657 kHz while the mux bar
    *  said 222.064 (11D). Two readings of one fact, disagreeing, which is the thing the tuning
    *  block exists not to do. */
-  if (d && spec && Math.abs(spec.frequency - d.centreHz) > 1) {
-    spec.frequency = d.centreHz;
+  /* ★★★ 12-18 AND IT FOLLOWS THE BLOCK YOU STEPPED TO AT ONCE — between the press and the server's report (dabState is
+   *  cleared on a press) the readout sat on the OLD multiplex while the name beside the arrows had moved on, then jumped
+   *  in lumps as reports arrived (Stuart's recording, 12-18). The block's centre is the same figure the server reports. */
+  const dialHz = d ? d.centreHz : (dabOn && dabChannel >= 0 ? DAB_BLOCKS[dabChannel].hz : 0);
+  if (dialHz > 0 && spec && Math.abs(spec.frequency - dialHz) > 1) {
+    spec.frequency = dialHz;
     mobileUi?.refresh();          // the card owns the readout; nudge it rather than paint it here
   }
   if (lbl) lbl.textContent = d

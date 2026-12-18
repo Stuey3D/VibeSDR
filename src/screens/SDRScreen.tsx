@@ -143,7 +143,7 @@ import { DabBlockStepper, DabAskGuard, liveStationAfterDab, dabExitAction } from
 import { hopKeysMode, hopVfoKeys, HOP_SWEEP_PER_SEC, ismHopIndex, ismHopStrip, spotsHopIndex, spotsHopNext, spotsHopStrip, dabHopStrip } from '../services/hopKeys';
 import { DAB_SEARCHING, DabQualityMeter, dabWithPlayback, type DabQuality } from '../utils/dabQuality';
 import { DAB_GAIN_FRESH_MS, dabGainLine, dabLabelWithGain, parseDabGain, withDabGain, type DabGainStage } from '../utils/dabGainStage';   // ★★ 12-12
-import { DAB_BLOCKS, dabBlockIndex } from '../services/dabBlocks';
+import { DAB_BLOCKS, dabBlockIndex, dabBlockInCapture } from '../services/dabBlocks';
 /** The block names the DAB keys show (hopKeys.ts dabHopStrip) — built once. */
 const DAB_BLOCK_NAMES: readonly string[] = DAB_BLOCKS.map((b) => b.name);
 import { resolveVibeAdminAuth, verifyVibePin, resolveRadioAuth, withReadAuth } from '../services/vibeAuth';
@@ -3559,6 +3559,13 @@ export default function SDRScreen({ route, navigation }: Props) {
     dabStepper.current?.step(dabBlockRef.current, steps);
   };
   useEffect(() => () => dabStepper.current?.cancel(), []);
+  /* ★★★ 12-18 a block already inside the capture is a software cut on the server (nothing on the radio moves), so each
+   *  press goes at once — the web's rule (main.ts setInstant). The capture comes from the `dab` reports, kept in a ref
+   *  past a block change. */
+  const dabRfRef = useRef<{ c: number; r: number }>({ c: 0, r: 0 });
+  useEffect(() => {
+    dabStepper.current?.setInstant((i) => dabBlockInCapture(DAB_BLOCKS[i]?.hz ?? 0, dabRfRef.current.c, dabRfRef.current.r));
+  }, []);
   /* ★★★ NO SNAP-BACK (2026-10-21, Stuart on the Pi 2: "it kept snapping back"). After we send a block,
    *  reports still naming the block we LEFT are dropped until the server names ours, 6 s pass, or a third
    *  block shows somebody else moved the dial (DabAskGuard says why). Display only — nothing is re-sent.
@@ -8931,12 +8938,18 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  things like DAB") — DAB's 1.536 MHz block about its centre, ADS-B's ~2 MHz, AIS's two channels. Drawn only, never
    *  sent: the server's DAB / ADS-B / AIS pipelines and the listener's own filter are untouched. */
   const wideMode: WideVfoMode | null = dabOn ? 'dab' : adsbOn ? 'adsb' : aisOn ? 'ais' : null;
-  const wideCentre = wideMode === 'dab' && dabState?.centreHz ? dabState.centreHz : status.frequency;
+  // ★ the capture, for the instant block change (dabRfRef above)
+  if (dabState?.rfCentreHz && dabState.rfCentreHz > 0) dabRfRef.current = { c: dabState.rfCentreHz, r: dabState.rfRateHz || 0 };
+  /* ★★★ 12-18 THE DIAL FOLLOWS THE BLOCK YOU STEPPED TO AT ONCE (Stuart's recording: the readout sat on the old multiplex,
+   *  then jumped in lumps as the server's reports came in — the app's "VFO glitch"). The stepper's block (dabBlock) leads;
+   *  its centre is the same figure the server will report. */
+  const dabLeadHz = dabOn && dabBlock >= 0 && DAB_BLOCKS[dabBlock] ? DAB_BLOCKS[dabBlock].hz : 0;
+  const wideCentre = wideMode === 'dab' && (dabLeadHz || dabState?.centreHz) ? (dabLeadHz || dabState!.centreHz) : status.frequency;
   /* ★★★ 12-18 THE DIAL FOLLOWS THE MULTIPLEX (the web's dabRender, parity). DAB never moves a listener's VFO: on a ONE-listener
    *  radio the server retunes its own dial to the block, so the readout followed by accident — on a MULTI-listener locked range
    *  the listener's VFO stays where it was (the capture centre) and the app read 209784 while 12B played (Stuart, the B210 at
    *  2 listeners: "VFO is never recovering"). Display only — the readout and the needle; nothing is sent. */
-  const dialHz = dabOn && dabState?.centreHz ? dabState.centreHz : status.frequency;
+  const dialHz = dabOn && (dabLeadHz || dabState?.centreHz) ? (dabLeadHz || dabState!.centreHz) : status.frequency;
   const wideDrawn = wideMode ? wideVfoPassband(wideMode, dialHz, wideCentre) : null;   // ★ 12-18 offsets from the DRAWN dial (dialHz) — from status.frequency the block sat 7 MHz off on a locked range
   /* ★★ b101 THE LISTENER'S PASSBAND AS THE SPECTRUM SHOWS IT (the web's syncBw, Stuart 12-02): AUTO's edges while it is
    *  on and cutting (shownEdges — display only, never sent), the listener's own otherwise; and the Lower / Upper readouts
