@@ -143,8 +143,9 @@ fi
 bash "$SRC_DIR/tools/cloudflared-desktop/fetch.sh" >/dev/null
 
 # ★ ONE exclude list for both copies, so the Mac and the Lenovo build from the same tree.
+# ★ ios/build (12-18): the local ad-hoc IPA builds' archives + DerivedData, 13 GB — it was copied to the Lenovo over Wi-Fi.
 EXCLUDES=(--exclude node_modules --exclude .git --exclude 'android/app/build'
-  --exclude 'android/app/.cxx' --exclude 'ios/Pods' --exclude 'vibeserver/build'
+  --exclude 'android/app/.cxx' --exclude 'ios/Pods' --exclude 'ios/build' --exclude 'vibeserver/build'
   --exclude 'vibeserver/build-*' --exclude 'web/dist' --exclude .claude --exclude spike
   --exclude tvos --exclude lite --exclude '*.zip' --exclude '*.raw' --exclude '*.iq16' --exclude '*.cf32'
   --exclude fuzz-corpus --exclude .armhf-out --exclude '.prebuilt-*')

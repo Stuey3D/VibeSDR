@@ -54,6 +54,7 @@
 //   8-bit variants: same layout but values are uint8 (0..255 mapped to dBFS range)
 
 import { gateDiag } from './gateDiag';
+import { ttr } from './tuneTrace';   // ★ 12-18 TEST HOOK
 import { dabAgcFrom } from '../utils/dabAgc';   // ★★★ b101 the RTL DAB AGC's SIGNAL row
 import { gapLogOn, jsMark, jsTimed } from '../utils/frameGapLog';
 import type { ShareOut } from './chatShare';
@@ -294,6 +295,13 @@ export abstract class VibeServerWsClient {
   /** ★★★ THE CONNECTED RADIO IS AN ICOM (hwinfo.radio.driver "icom", receive only) — null otherwise.
    *  Read by zoom() (the span ladder) and icomControl() (only values the radio listed are ever sent). */
   private icom: IcomRadio | null = null;
+  /** ★★ 12-18 hwinfo.radio.driver ('' until told). The tuner IF filter is an RTL-SDR's alone (local_sdr_shim: "RTL only"),
+   *  yet the server's status carries tunerBw/ifBw for every radio — Stuart 12-18: "IF WIDE AUTO" on the RX888, which has no
+   *  such filter. AGENTS.md: a readout that only means something on one radio does not appear on the others. */
+  //   ★ null = not told yet: the config can come BEFORE hwinfo, and letting it through then painted "IF WIDE AUTO" on the
+  //     RX888 for good (7040, Stuart's screenshot) — nothing clears it later. '' = an older server's radio without a driver.
+  private radioDriver: string | null = null;
+  private hasTunerIf(): boolean { return this.radioDriver === '' || this.radioDriver === 'rtl'; }
 
   // VFO lock / waterfall panning (see SDRBackend.setFollowMode/panSpan).
   // followVfo=true reproduces today's behaviour: tune() recentres the view.
@@ -597,6 +605,7 @@ export abstract class VibeServerWsClient {
     if (this.askBlocked()) return;       // ★★ ask before tuning — see tuneLocked
     if (this.dabHeld || this.adsbHeld || this.ismHeld || this.ndbHeld || this.vormapHeld || this.aisHeld) return;   // ★ see dabHeld — the multiplex IS the tuning
     const prevFreq = this.status.frequency;   // ★ read BEFORE it is overwritten — see sameSpot below
+    ttr('tune', { f: frequency, prev: prevFreq, mode: mode ?? '' });
     this.lastLocalTuneAt = Date.now();   // ★ so the server's echo is not read as somebody else
     this.localTunes++;                   // ★ 103-6: a tune that passed every gate (VibeTefAdapter's TefVibeClient reads it)
     this._armTuneSettleAsk();
@@ -1357,7 +1366,7 @@ export abstract class VibeServerWsClient {
 
   /** ★ One pacer per client: the frequency and mode travel together, so the newest pair wins whole. */
   private tunePacer = new TunePacer<{ frequency: number; mode: string }>(
-    (t) => VibePowerModule?.sendTuneCommand(t.frequency, t.mode));
+    (t) => { ttr('send', { f: t.frequency, mode: t.mode }); VibePowerModule?.sendTuneCommand(t.frequency, t.mode); });
   /** The last health levels and RTT the pacer was set from — see _retuneTunePace. */
   private tuneLoad: { cpuLevel: number; throttled: boolean } = { cpuLevel: 0, throttled: false };
   private _retuneTunePace() {
@@ -1375,6 +1384,7 @@ export abstract class VibeServerWsClient {
   private viewFromServer = false;
   private _sendView(frequency: number, binBandwidth: number) {
     this.viewFromServer = false;
+    ttr('view', { c: frequency, bb: binBandwidth });
     this.pendingView = { frequency, binBandwidth };
     this._mirrorView();
     const wait = this.lastSendAt + VIEW_SEND_MS - Date.now();
@@ -3551,6 +3561,7 @@ export abstract class VibeServerWsClient {
       // know yet must still be able to say what it is.
       if (msg.radio && typeof msg.radio === 'object') {
         this.icom = parseIcomRadio(msg.radio);
+        this.radioDriver = String((msg.radio as { driver?: unknown }).driver ?? '').toLowerCase();
         this.noSpectrum = (msg.radio as { noSpectrum?: unknown }).noSpectrum === true;   // ★★ 103-3 a TEF6686
         this.callbacks.onRadioCaps?.(msg.radio as RadioCaps);
       }
@@ -3694,7 +3705,7 @@ export abstract class VibeServerWsClient {
         this.callbacks.onHwBlockedModes?.((msg.blocked as string[]).map(x => String(x).toLowerCase()));
       // ★ Only when the server actually states it — an older server has no such filter and must
       //   not be read as "wide open", which is a claim about hardware we have not been told about.
-      if (msg.tunerBw !== undefined && !this.icom)
+      if (msg.tunerBw !== undefined && !this.icom && this.hasTunerIf())
         this.callbacks.onHwTunerBw?.(Number(msg.tunerBw) || 0, msg.tunerBwAuto === true);
       // ★ The filter's manual widths, the owner's ceiling and its lock — see onHwIfPolicy. Sent
       //   beside tunerBw, so only a server that has the filter says anything here.
@@ -3780,7 +3791,7 @@ export abstract class VibeServerWsClient {
        *  servers; these fields are absent there, so nothing changes against one. */
       // ★ An Icom has no IF filter, gain table or VibeAGC of ours — the generic fields still ride the config and
       //   MEAN NOTHING there (contract), so they must not paint "IF wide" / a gain on the readout.
-      if (typeof msg.ifBw === 'number' && !this.icom && msg.icom !== true)
+      if (typeof msg.ifBw === 'number' && !this.icom && msg.icom !== true && this.hasTunerIf())
         this.callbacks.onHwTunerBw?.(msg.ifBw, msg.ifAuto === true);
       if (typeof msg.gainNow === 'number' && msg.gainNow >= 0 && !this.icom && msg.icom !== true)
         this.callbacks.onHwGainNow?.(msg.gainNow);
@@ -3914,6 +3925,8 @@ export abstract class VibeServerWsClient {
         const wouldAdopt = (sharedNow || !this.wantTune) && settled
                         && Number.isFinite(sv) && sv > 0 && moved > 100
                         && !this.satFollow.holds(sv);   // ★★★ beta94 the followed lock's nominal: the digits show + follow
+        if (Number.isFinite(sv) && sv > 0) ttr('cfg', { vfo: sv, ours: Number(aS.frequency), moved: Math.round(moved), settled, shared: sharedNow,
+          adopt: wouldAdopt, sinceTuneMs: Date.now() - this.lastLocalTuneAt, center: Number(msg.center ?? msg.centerFreq ?? 0), bb: Number(msg.binBandwidth ?? 0) });
         if (!wouldAdopt && Number.isFinite(sv) && sv > 0 && moved > 100) {
           noteDecision('vibe', `dial NOT adopted ${sv} (moved ${Math.round(moved)})`
             + ` shared=${sharedNow ? 1 : 0} settled=${settled ? 1 : 0}`

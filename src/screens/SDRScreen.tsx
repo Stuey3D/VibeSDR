@@ -14,6 +14,7 @@
  *   └── AudioPlayer           (renderless; plays Opus stream)
  */
 
+import { ttr } from '../services/tuneTrace';   // ★ 12-18 TEST HOOK
 import { setAmSyncShown } from '../services/amSyncStore';
 import { gateDiag } from '../services/gateDiag';
 import { lastCall } from '../utils/lastCall';
@@ -3182,6 +3183,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [rx888Line, setRx888Line, rx888LineGate] = useGatedState<{ text: string; amber: boolean } | null>(null);   // ★ 12-17 the panel's
   const rx888Mark = useRef<Rx888ClipMark>(null);
   /** ★★ 12-14 the RX888 loop's gain while VibeAGC runs (VGA − ATT, tenths of dB — the web's rx888LiveGain); -1 = none. */
+  /** ★ 12-18 the last gainNow (tenths of dB, -1 none) — onHwAgc's status-row figure when the gain came first. */
+  const gainNowRef = useRef(-1);
   const [rx888AgcTenth, setRx888AgcTenth, rx888AgcGate] = useGatedState(-1);   // ★ 12-17 the panel's
   const rx888LineFrom = useCallback((rx: unknown) => {
     if (!rx || typeof rx !== 'object') { setRx888Line(null); setRx888AgcTenth(-1); return; }
@@ -5873,6 +5876,21 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, []);
   const [modeSelOpen,   setModeSelOpen]   = useTrackedState(false);
   const [audioSheetOpen, setAudioSheetOpen] = useTrackedState(false);
+  /* ★★ 12-18 AUTO SQUELCH WAS GREYED ON EVERY VIBESERVER (Stuart, the Air: "auto squelch doesnt work in the app" — "manual
+   *  squelch works though"). Since NATIVE METERS (12-17) the auto squelch runs in meter_core.cpp and the frame emit that set
+   *  `sqlAutoOk` no longer runs for a VibeServer/UberSDR — so it stayed at its initial false and the button said "Needs a
+   *  channel signal reading this receiver does not send", untrue. The native core knows (MeterReadout.sqlAutoOk); it is read
+   *  here once a second WHILE THE AUDIO PANEL IS OPEN — the only place the flag is shown — and not at all otherwise. */
+  useEffect(() => {
+    if (!NATIVE_METERS || !audioSheetOpen) return;
+    const read = () => {
+      const ok = !!meterRead()?.sqlAutoOk;
+      if (ok !== sqlAutoOkRef.current) { sqlAutoOkRef.current = ok; setSqlAutoOk(ok); }
+    };
+    read();
+    const t = setInterval(read, 1000);
+    return () => clearInterval(t);
+  }, [audioSheetOpen, setSqlAutoOk]);
 
   // ── Signal / SNR ──────────────────────────────────────────────────────────
 
@@ -9437,8 +9455,15 @@ export default function SDRScreen({ route, navigation }: Props) {
       /** ★ The server's answer to a raw IQ request: the address or the pairing code, or why not. */
       onIqOut: (m) => {
         if (destroyed.current) return;
-        if (m.on) { setIqState({ on: true, rate: m.rate, host: m.host, port: m.port, code: m.code, public: m.public }); registerIqCode(connectBase, m.code, m.token); }
-        else { setIqState({ on: false }); registerIqCode(connectBase); if (m.why) appAlert('Raw IQ out', m.why); }
+        /* ★★ 12-18 THE SAME ANSWER KEEPS THE SAME OBJECT. The server restates this in its ~2 s status, and a fresh
+         *  `{ on: false }` each time re-rendered this whole screen every 2 s (renderTrace: hook 45, ~2.7 MB a render — the
+         *  collector's food on the S-cores, Stuart 12-18). React skips a render only for the identical value. */
+        const next: NonNullable<typeof iqState> = m.on
+          ? { on: true, rate: m.rate, host: m.host, port: m.port, code: m.code, public: m.public } : { on: false };
+        setIqState((prev) => prev && prev.on === next.on && prev.rate === next.rate && prev.host === next.host
+          && prev.port === next.port && prev.code === next.code && prev.public === next.public ? prev : next);
+        if (m.on) registerIqCode(connectBase, m.code, m.token);
+        else { registerIqCode(connectBase); if (m.why) appAlert('Raw IQ out', m.why); }
       },
       /** ★ DAB, about once a second, with the whole measured state of the multiplex. `null` means
        *  it has ended; `why` is the server's refusal, which is an explanation and not an error —
@@ -9852,6 +9877,19 @@ export default function SDRScreen({ route, navigation }: Props) {
       onHwGainNow: (tenthDb: number) => {
         if (destroyed.current) return;
         setHwGainLive(tenthDb);
+        /* ★★ 12-18 THE FIGURE ON THE STATUS ROW FROM THE START (Stuart: "any chance of getting the actual AGC figure displayed?"
+         *  — the RX888 sat on a bare "AGC"). The row learned the gain only from 'ovl', which comes on a CHANGE: join a radio
+         *  whose loop has settled and it read "AGC" for as long as it stayed settled. gainNow (hwinfo/config — and the RX888's
+         *  rx888stat VGA − ATT) is the figure NOW, so a bare "AGC" or a settled "GAIN · n dB" takes it. Never a moving
+         *  "GAIN ↑/↓" (its arrow times out to "·" on its own), a "(held)" manual gain, or ISM's own item. */
+        gainNowRef.current = tenthDb;
+        if (tenthDb >= 0 && !(ismOnRef.current && ismGainChip(ismReportRef.current))) {
+          const b = meterBus.current, cur = b?.value.agcText ?? '';
+          if (b && (cur === 'AGC' || /^GAIN · -?[\d.]+ dB$/.test(cur))) {
+            const t = `GAIN · ${(tenthDb / 10).toFixed(1)} dB`;
+            if (t !== cur) b.emit({ ...b.value, agcText: t });
+          }
+        }
         if (!adoptHw) return;
         /* ★★★ THE GAIN FIGURE, NOT THE MODE. This also did setHwAutoGain(false) on every report —
          *  and a server running VibeAGC reports the gain the loop has chosen (≥ 0) on every step, so
@@ -9892,7 +9930,9 @@ export default function SDRScreen({ route, navigation }: Props) {
         if (adoptHw) setHwAutoGain(on);
         const b = meterBus.current;
         if (ismOnRef.current && ismGainChip(ismReportRef.current)) return;   // ★ beta94 ISM's own gain item stays
-        if (b) b.emit({ ...b.value, agcText: on ? b.value.agcText || 'AGC' : '' });
+        // ★ 12-18 the figure if gainNow came first (the config message carries it ahead of `agc`) — see onHwGainNow
+        const g0 = gainNowRef.current;
+        if (b) b.emit({ ...b.value, agcText: on ? b.value.agcText || (g0 >= 0 ? `GAIN · ${(g0 / 10).toFixed(1)} dB` : 'AGC') : '' });
       },
       onOverload: ({ gainTenthDb, dir, agc }) => {
         if (destroyed.current) return;
@@ -12770,6 +12810,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     const snapped = fine ? Math.round((Math.round(st.hz / s) + dir) * s) : stepTarget(st.hz, s, dir, 'dir', String(c.getStatus().mode));
     const [loHz, hiHz] = tuneBoundsOf(c);
     const hz = Math.max(loHz, Math.min(hiHz, snapped));
+    ttr('step', { dir, s, fine, base: st.hz, live: c.getStatus().frequency, to: hz, mode: String(c.getStatus().mode) });   // ★ 12-18 TEST HOOK
     if (hz === st.hz) return;                    // already against the band edge
     st.hz = hz;
     setStatus((prev: SDRStatus) => ({ ...prev, frequency: hz }));   // readout is immediate
@@ -12803,6 +12844,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     fineStepSeen.current = step;
     if (fineUntilRef.current) fineRun((l) => l.off());
   }, [step, fineRun]);
+  useEffect(() => { ttr('readout', { f: status.frequency }); }, [status.frequency]);   // ★ 12-18 TEST HOOK (tuneTrace)
   const fineFreqSeen = useRef(status.frequency);
   useEffect(() => {
     const f = status.frequency, was = fineFreqSeen.current;

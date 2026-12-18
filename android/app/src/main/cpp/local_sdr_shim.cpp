@@ -4411,7 +4411,59 @@ struct SfericDetect {
     static constexpr double kWarmupS  = 5.0;    // same reason m9psy warms up: no triggers on connect
 
     /** @return true if this frame WAS a strike. */
-    bool feed(const float* accum, float inv, int bins, double now, bool suppress) {
+    /* ★★★ 12-18 BREADTH IS JUDGED BAND BY BAND, NOT ACROSS THE WHOLE CAPTURE (Stuart, a storm off Corsica at 93/min:
+     *  "the lightning warning isnt working"). The rule was built on an RTL's 2 MHz of MW; on the RX888's 0–32 MHz the
+     *  crashes lift only the quiet night-time bands, so "a quarter of ALL the bins" was never met — the Air counted no
+     *  strike at all (ago -1) through an audible storm. Measured on the Air 12-18 (7.8 kHz bins, scratch lx/ev.py): on a
+     *  crash 1.8–5 MHz lifted 46–62 % of its bins by 6 dB+, the SAME 5 crashes at a 15, 25 or 35 % bar (the gap is wide);
+     *  5–8 MHz caught 3–4 of them; MW 0 (its bins are carriers and sidebands, which the crash does not out-shout at this
+     *  width); below 300 kHz 0; 12–20 MHz 0.4 % at most.
+     *  ★★ AND THE AERIAL DECIDES WHICH BAND HEARS IT, so no band is hard-coded as THE band: Stuart's loop is rated from
+     *     ~500 kHz and shows crashes from the NDB band up; a VLF aerial (UberSDR's detector lived there) hears them below
+     *     300 kHz. Each band in view is judged on its own and the broadest one is the frame's breadth — a band the aerial
+     *     is deaf in never lifts, so it costs nothing, and it no longer dilutes the bands that do.
+     *  ★ A band counts only with kBandMinBins of it in view. None in view (an RTL parked on 20 m) = the old whole-row
+     *    rule, so a narrow radio behaves exactly as it did. */
+    static constexpr int kBandMinBins = 24;
+    struct LxBand { double lo, hi; };
+    static constexpr LxBand kBands[] = { { 10e3, 300e3 }, { 300e3, 1.8e6 }, { 1.8e6, 5e6 }, { 5e6, 8e6 } };
+    float breadth(const float* accum, float inv, int bins, double loHz, double binHz) const {
+        int overAll = 0;
+        for (int i = 0; i < bins; i++) if (accum[i] * inv - base[i] > kOverDb) overAll++;
+        float best = -1.0f;
+        if (binHz > 0.0) {
+            for (const auto& b : kBands) {
+                const int i0 = std::max(0, (int)std::ceil((b.lo - loHz) / binHz));
+                const int i1 = std::min(bins, (int)std::floor((b.hi - loHz) / binHz));
+                if (i1 - i0 < kBandMinBins) continue;
+                int over = 0;
+                for (int i = i0; i < i1; i++) if (accum[i] * inv - base[i] > kOverDb) over++;
+                best = std::max(best, (float)over / (float)(i1 - i0));
+            }
+        }
+        return best >= 0.0f ? best : (float)overAll / (float)bins;
+    }
+
+    /* ★★ 12-18 WHAT HAPPENED TO EVERY CANDIDATE, once a minute in the journal (only when there was one). The Air saw the
+     *  storm's crashes and counted none — every candidate "still up after 0.5s" — and the log could not say whether the AGC
+     *  move each crash causes was blinding it or the crashes came in bursts. Counted per frame that clears the breadth bar:
+     *  suppressed by WHY (1 a big gain swing, 2 a retune/IF move, 3 the hardware moved, 4 held), warming up, refractory,
+     *  then once decided: rejected as a step, or counted. Also the quiet-night check's evidence (no storm → no "counted"). */
+    struct LxDiag { int over = 0, sup[5] = {0,0,0,0,0}, warm = 0, refr = 0, steps = 0, counted = 0; double at = 0.0; float maxFrac = 0.0f; } diag;
+    void diagMaybeLog(double now) {
+        if (diag.at <= 0.0) { diag.at = now; return; }
+        if (now - diag.at < 60.0) return;
+        if (diag.over > 0)
+            LOGI("sferic: last %.0fs — %d frame(s) over the bar (max %.0f %%): suppressed swing %d retune %d hw %d held %d, warming %d, "
+                 "too soon %d; decided: %d step(s), %d counted (window hits %zu)",
+                 now - diag.at, diag.over, diag.maxFrac * 100.0, diag.sup[1], diag.sup[2], diag.sup[3], diag.sup[4], diag.warm,
+                 diag.refr, diag.steps, diag.counted, hits.size());
+        diag = LxDiag{}; diag.at = now;
+    }
+
+    bool feed(const float* accum, float inv, int bins, double loHz, double binHz, double now, int why) {
+        const bool suppress = why != 0;
+        diagMaybeLog(now);
         // ★ A pending "forget" from a control thread — see sfericForget. Honoured HERE because this
         //   is the thread that owns `hits`.
         if (g_sfericClearReq.exchange(false, std::memory_order_relaxed)) {
@@ -4428,17 +4480,21 @@ struct SfericDetect {
             armedAt = now + kWarmupS;
             return false;
         }
-        int over = 0;
-        for (int i = 0; i < bins; i++) if (accum[i] * inv - base[i] > kOverDb) over++;
-        const float frac = (float)over / (float)bins;
+        const float frac = breadth(accum, inv, bins, loHz, binHz);   // ★ the broadest band in view — see breadth()
         // ★ Baseline updated even while suppressed — it must keep following the band, or the
         //   first frame after a gain change reads as one enormous strike.
         for (int i = 0; i < bins; i++) base[i] += kAlpha * (accum[i] * inv - base[i]);
 
         while (!hits.empty() && now - hits.front() > kWindowS) hits.pop_front();
+        if (frac >= kFrac) {
+            diag.over++; diag.maxFrac = std::max(diag.maxFrac, frac);
+            if (suppress) diag.sup[std::min(4, std::max(1, why))]++;
+            else if (now < armedAt) diag.warm++;
+            else if (now - lastStrikeAt < kRefracS) diag.refr++;
+        }
         if (suppress || now < armedAt) return false;
-        if (frac < kFrac) return false;
-        if (now - lastStrikeAt < kRefracS) return false;
+        if (frac < kFrac && pendingAt <= 0.0) return false;
+        if (pendingAt <= 0.0 && now - lastStrikeAt < kRefracS) return false;
 
         /* ★★★ A STRIKE COMES BACK DOWN; A GAIN CHANGE STAYS UP. This is the discriminator, and it
          *  needs no telemetry at all — which is the point, because the RSP1A's IF AGC lives inside
@@ -4464,8 +4520,10 @@ struct SfericDetect {
         if (now - pendingAt < kConfirmS) return false;              // not yet — keep waiting
         const bool cameBack = frac < kFrac * 0.5f;                  // the band has returned
         const double heldFrac = frac;
+        const float  candFrac = pendingFrac;
         pendingAt = 0.0;
         if (!cameBack) {
+            diag.steps++;
             // ★ Still up after kConfirmS: that was a level SHIFT. Say so in the journal, because a
             //   badge that silently drops things is as hard to trust as one that invents them.
             LOGI("sferic: ignored — %.0f %% of the band still up after %.1fs, that is a gain step",
@@ -4474,9 +4532,12 @@ struct SfericDetect {
         }
         lastStrikeAt = now;
         hits.push_back(now);
+        diag.counted++;
         // ★ One line per strike (they are rare by construction): the fraction of the band that
         //   lifted, so a false alarm can be SEEN in the journal beside whatever else happened.
-        LOGI("sferic: %.0f %% of the band up %.0f dB (hits in window: %zu)", frac * 100.0, (double)kOverDb, hits.size());
+        // ★ 12-18 the CANDIDATE's breadth (pendingFrac) — `frac` here is the band after it came back down (it logged "4 %").
+        LOGI("sferic: %.0f %% of the band up %.0f dB, back down after %.1fs (hits in window: %zu)",
+             candFrac * 100.0, (double)kOverDb, kConfirmS, hits.size());
         return true;
     }
     /* ★★★ A BADGE MEANS "THERE IS A STORM ABOUT", NOT "A SFERIC HAPPENED". Stuart: "one or 2
@@ -4493,7 +4554,11 @@ struct SfericDetect {
      * ★ Silent (0) unless all three hold: the caller reports what it is given, so the decision
      *   lives here where the evidence is, not in three separate clients. */
     static constexpr size_t kMinHits  = 5;      // a handful, not one or two
-    static constexpr double kMinRate  = 6.0;    // per minute; the FM control measured 1
+    /* ★★ 12-18 3, NOT 6 (Stuart: "ok do 3"). The band-by-band breadth counted a storm off Corsica (~1,300 km, 93 flashes/min
+     *  on lightningmaps) at 3.8–4.1/min on the Air — audible, on the waterfall, and under 6, so no badge. kMinHits (5) and
+     *  kStaleS (2 min) still stand between a stray crash and the badge. ★ OWED: a QUIET night's Air log ("sferic:" lines)
+     *  — any strike counted with no storm about and this goes back up. */
+    static constexpr double kMinRate  = 3.0;    // per minute; the FM control measured 1
     static constexpr double kStaleS   = 120.0;  // nothing for two minutes = it has moved on
 
     /** Flashes per minute, or 0 when it does not amount to a storm. */
@@ -17215,6 +17280,97 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         else if (zoomFrames_ % 100 == 0)
             LOGV("zoom spectrum: %lld frames sent", (long long)zoomFrames_);
     }
+    /* ★★★ 12-18 THE LIGHTNING DETECTOR RUNS AT ITS OWN PACE, NOT THE DISPLAY'S (Stuart: "on an always on radio like the Air it
+     *  could be always on watch for storms and the badge should show when anyone connects"). It used to judge the display
+     *  row, and with nobody connected the engine drops to its 2 fps idle floor — each row then averaged half a second, so a
+     *  crash of a few milliseconds was diluted ~4x more than while somebody listened at 20 fps, and an idle radio missed the
+     *  storm it was meant to be watching. So every sub-row (each onSpectrum call: 80/s listening, 8/s idle) is summed here
+     *  into the detector's own rows of ~50 ms (idle: one 125 ms sub-row, not 500 ms) and judged when one is complete. Its own sum,
+     *  re-anchored on a tuner move (a retune suppresses it anyway). Cost: one add a bin a sub-row + the breadth pass ≤20x/s. */
+    std::vector<float> lxSum_; int lxN_ = 0; double lxStart_ = 0.0, lxCentre_ = 0.0;
+    static constexpr double kLxRowS = 0.05;   // = the 20 fps display row tested 12-18 while listening; idle = one 125 ms sub-row
+    void lxFeedSub(const float* db, int bins) {
+        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        const double c = rtlCenter.load() + hwOffsetHz();
+        if ((int)lxSum_.size() != bins || c != lxCentre_) { lxSum_.assign(bins, 0.0f); lxN_ = 0; lxCentre_ = c; }
+        if (lxN_ == 0) lxStart_ = now;
+        for (int i = 0; i < bins; i++) lxSum_[i] += db[i];
+        ++lxN_;
+        if (now - lxStart_ + 1e-3 < kLxRowS && lxN_ < 64) return;   // not a whole row yet (64: a cap if the clock stalls)
+        lxDetect(lxSum_.data(), 1.0f / (float)lxN_, bins);
+        std::fill(lxSum_.begin(), lxSum_.end(), 0.0f); lxN_ = 0;
+    }
+    /* ── Lightning (lxDetect), from the detector's own ~50 ms row — see lxFeedSub (see SfericDetect) ─────────────────────
+     * ★★ SUPPRESSED AROUND A GAIN CHANGE. A gain step lifts every bin at once and is the one
+     *    thing that looks exactly like a sferic. g_agcForgetAt already marks a retune or an
+     *    IF-filter move; a gain step marks itself through g_ovlLastChangeAt.
+     * ★ ABOVE ~30 MHz THIS MEANS NOTHING and is not offered: measured on FM at 96.1 it found
+     *   1 event/min against 28-33 on MW. Reporting a rate the band cannot support would be
+     *   inventing a reading, which is the one thing a badge must never do. */
+    void lxDetect(const float* acc, float inv, int bins) {
+        {
+            const double lxNow = std::chrono::duration<double>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+            const double sinceGain = lxNow - g_ovlLastChangeAt.load(std::memory_order_relaxed);
+            const double sinceCfg  = lxNow - g_agcForgetAt.load(std::memory_order_relaxed);
+            const bool   hfBand    = rtlCenter.load() < 32e6;
+            const double sinceHw   = lxNow - g_hwMovedAt.load(std::memory_order_relaxed);
+            const bool   held      = lxNow < g_sfericHoldUntil.load(std::memory_order_relaxed);
+            /* ★★★ ARMED ONLY ONCE THE GAIN HAS BEEN STILL — which is the whole rule, and it
+             *  replaces three special cases with one.
+             *
+             *  ★★ WHAT THIS BADGE IS FOR, in Stuart's words (2026-09-25): "what prompted the
+             *     detector to be made in the first place was the evening with a storm nearby, the
+             *     noise floor was rapidly bouncing and stripy with the RTL SDR gain at minimum ...
+             *     the detector was to explain those bands in the noisefloor in the waterfall
+             *     history. It doesnt need to detect from the second you load in, it needs to work
+             *     after the agc has settled and not be falsly triggered by large agc changes when
+             *     moving from say the 40m band to MW or FM bands."
+             *  ★★★ So the question is never "how long since we started" — it is "has the front end
+             *      stopped moving". A gain step lifts every bin at once and is indistinguishable
+             *      from a strike while it happens; once the gain is quiet, anything that lifts the
+             *      band IS the band. That covers startup, a band change, and an AGC ramp in the
+             *      middle of a session, without a rule for each.
+             *  ★ 1.5 s was far too short for a real settle: the RSP's API initialisation and
+             *    VibeAGC's opening climb both run for several seconds, which is why the badge fired
+             *    on connect and on every hop between 40 m and MW. 8 s is comfortably past both.
+             *  ★ AND IT COSTS US REAL STRIKES DURING A RAMP, deliberately: "the agc will hide
+             *    genuine strikes when firing up". Missing a few is the right trade for a badge whose
+             *    job is to EXPLAIN a stripy waterfall afterwards, not to catch every flash. */
+            /* ★★★ IT IS THE SIZE OF THE SWING, NOT THE FACT OF ONE. The rule above suppressed on
+             *  ANY gain movement for 8 s, and that is wrong in the one case this badge exists for:
+             *  Stuart, 2026-09-25: "It needs to handle some agc movement just not massive rapid
+             *  swings when the AGC first fires up. In a normal storm the AGC especially the RSP IF
+             *  agc that is API driven will swing up and down like mad."
+             *  ★★ So a detector blind to gain movement is blind to a storm. What distinguishes the
+             *     startup ramp is its MAGNITUDE — twenty-odd dB in one go, end to end — against the
+             *     few dB an AGC hunts by while riding real static crashes.
+             *  ★ Measured over a SHORT window (peak-to-trough of the commanded gain over 3 s) so a
+             *    fast, large move suppresses and a busy little wobble does not. A slow drift of the
+             *    same total size does not suppress either, which is right: that is the band, not us.
+             *  ★ A retune still gets a short settle of its own — arriving on a new band is a genuine
+             *    discontinuity in what "the noise floor" even means, and it is over in a second. */
+            static constexpr double kSwingDb    = 8.0;    // ★ a ramp, not a wobble
+            static constexpr double kSwingWinS  = 3.0;
+            static constexpr double kRetuneSettleS = 2.0;
+            static std::deque<std::pair<double,int>> gainHist;   // (when, tenth dB), DSP thread only
+            const int gNow = LocalSdrShim::instance().currentGainTenthDb();
+            if (gNow >= 0) {
+                gainHist.emplace_back(lxNow, gNow);
+                while (!gainHist.empty() && lxNow - gainHist.front().first > kSwingWinS)
+                    gainHist.pop_front();
+            }
+            int gLo = INT_MAX, gHi = INT_MIN;
+            for (const auto& g : gainHist) { gLo = std::min(gLo, g.second); gHi = std::max(gHi, g.second); }
+            const bool bigSwing = gHi > gLo && (gHi - gLo) >= (int)(kSwingDb * 10);
+            const double lxBinHz = bins > 0 ? sampleRate / (double)bins : 0.0;
+            const double lxLoHz  = rtlCenter.load() + hwOffsetHz() - sampleRate / 2.0;   // row 0 = the lowest bin
+            const int lxWhy = bigSwing ? 1 : sinceCfg < kRetuneSettleS ? 2 : sinceHw < kRetuneSettleS ? 3 : held ? 4 : 0;
+            if (hfBand) g_sferic.feed(acc, inv, bins, lxLoHz, lxBinHz, lxNow, lxWhy);
+            else        { g_sferic.hits.clear(); gainHist.clear(); }
+        }
+
+    }
     void onSpectrum(const float* db, int bins) {
         const float specComp = g_specCompDb.load(std::memory_order_relaxed);   // ★ vibe_agc_rules.h §7
         // ★★ b101 the tuner's DC line bridged in THIS row before anything sums it (vibe_dc_bin_repair.h): every reader of
@@ -17278,6 +17434,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 for (int i = 0; i < bins; i++) fftAccum[i] += db[i];
             }
         }
+        lxFeedSub(db, bins);   // ★ 12-18 the lightning detector's own pace — every sub-row, idle or not
         if (++accumCount < FFT_AVG) return;
         float inv = 1.0f / (float)accumCount;
         // Averaged dB at a signed bin offset from DC (DC = bins/2 in fftshifted).
@@ -17297,74 +17454,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 buildWideFrame(bins, specComp);
         }
 
-        /* ── Lightning, from the same averaged frame (see SfericDetect) ─────────────────────
-         * ★★ SUPPRESSED AROUND A GAIN CHANGE. A gain step lifts every bin at once and is the one
-         *    thing that looks exactly like a sferic. g_agcForgetAt already marks a retune or an
-         *    IF-filter move; a gain step marks itself through g_ovlLastChangeAt.
-         * ★ ABOVE ~30 MHz THIS MEANS NOTHING and is not offered: measured on FM at 96.1 it found
-         *   1 event/min against 28-33 on MW. Reporting a rate the band cannot support would be
-         *   inventing a reading, which is the one thing a badge must never do. */
-        {
-            const double lxNow = std::chrono::duration<double>(
-                std::chrono::steady_clock::now().time_since_epoch()).count();
-            const double sinceGain = lxNow - g_ovlLastChangeAt.load(std::memory_order_relaxed);
-            const double sinceCfg  = lxNow - g_agcForgetAt.load(std::memory_order_relaxed);
-            const bool   hfBand    = rtlCenter.load() < 32e6;
-            const double sinceHw   = lxNow - g_hwMovedAt.load(std::memory_order_relaxed);
-            const bool   held      = lxNow < g_sfericHoldUntil.load(std::memory_order_relaxed);
-            /* ★★★ ARMED ONLY ONCE THE GAIN HAS BEEN STILL — which is the whole rule, and it
-             *  replaces three special cases with one.
-             *
-             *  ★★ WHAT THIS BADGE IS FOR, in Stuart's words (2026-09-25): "what prompted the
-             *     detector to be made in the first place was the evening with a storm nearby, the
-             *     noise floor was rapidly bouncing and stripy with the RTL SDR gain at minimum ...
-             *     the detector was to explain those bands in the noisefloor in the waterfall
-             *     history. It doesnt need to detect from the second you load in, it needs to work
-             *     after the agc has settled and not be falsly triggered by large agc changes when
-             *     moving from say the 40m band to MW or FM bands."
-             *  ★★★ So the question is never "how long since we started" — it is "has the front end
-             *      stopped moving". A gain step lifts every bin at once and is indistinguishable
-             *      from a strike while it happens; once the gain is quiet, anything that lifts the
-             *      band IS the band. That covers startup, a band change, and an AGC ramp in the
-             *      middle of a session, without a rule for each.
-             *  ★ 1.5 s was far too short for a real settle: the RSP's API initialisation and
-             *    VibeAGC's opening climb both run for several seconds, which is why the badge fired
-             *    on connect and on every hop between 40 m and MW. 8 s is comfortably past both.
-             *  ★ AND IT COSTS US REAL STRIKES DURING A RAMP, deliberately: "the agc will hide
-             *    genuine strikes when firing up". Missing a few is the right trade for a badge whose
-             *    job is to EXPLAIN a stripy waterfall afterwards, not to catch every flash. */
-            /* ★★★ IT IS THE SIZE OF THE SWING, NOT THE FACT OF ONE. The rule above suppressed on
-             *  ANY gain movement for 8 s, and that is wrong in the one case this badge exists for:
-             *  Stuart, 2026-09-25: "It needs to handle some agc movement just not massive rapid
-             *  swings when the AGC first fires up. In a normal storm the AGC especially the RSP IF
-             *  agc that is API driven will swing up and down like mad."
-             *  ★★ So a detector blind to gain movement is blind to a storm. What distinguishes the
-             *     startup ramp is its MAGNITUDE — twenty-odd dB in one go, end to end — against the
-             *     few dB an AGC hunts by while riding real static crashes.
-             *  ★ Measured over a SHORT window (peak-to-trough of the commanded gain over 3 s) so a
-             *    fast, large move suppresses and a busy little wobble does not. A slow drift of the
-             *    same total size does not suppress either, which is right: that is the band, not us.
-             *  ★ A retune still gets a short settle of its own — arriving on a new band is a genuine
-             *    discontinuity in what "the noise floor" even means, and it is over in a second. */
-            static constexpr double kSwingDb    = 8.0;    // ★ a ramp, not a wobble
-            static constexpr double kSwingWinS  = 3.0;
-            static constexpr double kRetuneSettleS = 2.0;
-            static std::deque<std::pair<double,int>> gainHist;   // (when, tenth dB), DSP thread only
-            const int gNow = LocalSdrShim::instance().currentGainTenthDb();
-            if (gNow >= 0) {
-                gainHist.emplace_back(lxNow, gNow);
-                while (!gainHist.empty() && lxNow - gainHist.front().first > kSwingWinS)
-                    gainHist.pop_front();
-            }
-            int gLo = INT_MAX, gHi = INT_MIN;
-            for (const auto& g : gainHist) { gLo = std::min(gLo, g.second); gHi = std::max(gHi, g.second); }
-            const bool bigSwing = gHi > gLo && (gHi - gLo) >= (int)(kSwingDb * 10);
-            if (hfBand) g_sferic.feed(fftAccum.data(), inv, bins, lxNow,
-                                      bigSwing || sinceCfg < kRetuneSettleS
-                                      || sinceHw < kRetuneSettleS || held);
-            else        { g_sferic.hits.clear(); gainHist.clear(); }
-        }
-
+        // ★ Lightning is no longer judged here, on this display row — see lxFeedSub (12-18): it takes each sub-row as it arrives.
         /* ── ★★ V12 the VARA HF tag, stage 1 — the same averaged row (vibe_varatag.h). Gated: HF capture, the channeliser
          *  path (perClientDsp: its slice needs the shared forward FFT), the owner's switch (re-read every 2 s, not per
          *  frame), and someone with a spectrum to show it on. Off → forgotten, so nothing stale comes back. */
@@ -19540,7 +19630,13 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     const auto& lxC = p.dsp;   // ★ resolved once per frame (see `peers`); null = one pipeline
                     const double lxVfo = lxC ? lxC->vfoHz
                                              : LocalSdrShim::instance().listenFrequency();
-                    const bool lxBand = lxVfo > 0 && lxVfo < 10e6;
+                    /* ★★★ 12-18 STUART OVERRULED THE VFO GATE: "light up the indicator if strikes occur within that SDR's window
+                     *  at the time — doesn't matter where it's tuned, even if up at 20m band or whatever". The radio's own capture
+                     *  decides (SfericDetect: band by band where the low bands are in view, the whole window where they are not);
+                     *  every listener of that radio is told. The capture gate stays where it was: a VHF/UHF capture feeds nothing
+                     *  and keeps no hits (hfBand at the feed), so FM/airband listeners still read 0. lxVfo is kept only so a
+                     *  listener with no VFO yet (0) is not told. */
+                    const bool lxBand = lxVfo > 0;
                     const double lxRate = lxBand ? g_sferic.ratePerMin(lxT) : 0.0;
                     snprintf(sb, sizeof sb, "{\"type\":\"lx\",\"rate\":%.1f,\"ago\":%.0f}",
                              lxRate, lxBand ? g_sferic.agoSecs(lxT) : -1.0);
@@ -43558,11 +43654,16 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             ++wideSumN_;
         } else if (last || (avgOn && (decim - wideDecim_) % stride == 0)) {
             const auto t0 = std::chrono::steady_clock::now();
-            for (int i = 0; i < n; i++) {
-                const int k = (i + half) % n;
-                const float p = rect ? (bins[k].real() * bins[k].real() + bins[k].imag() * bins[k].imag()) * scale
-                                     : vibe::widewin::bhPower(bins, n, k) * scale;
-                wideSum_[i] += 10.0f * std::log10(p + 1e-30f) + (rect ? kWideCalDb : kWideBhCalDb);
+            if (!rect) {
+                // ★★ 12-18 4 bins at a time and the waterfall's fast log (≤0.001 dB): 6.5× cheaper a block on the Lenovo, 3.1× on
+                //    the Pi 2 — the 3 % below buys that many more blocks, so the RSP's floor stops looking grainy (see bhDbAccum).
+                vibe::widewin::bhDbAccum(bins, n, scale, kWideBhCalDb, wideSum_.data());
+            } else {
+                for (int i = 0; i < n; i++) {
+                    const int k = (i + half) % n;
+                    const float p = (bins[k].real() * bins[k].real() + bins[k].imag() * bins[k].imag()) * scale;
+                    wideSum_[i] += 10.0f * std::log10(p + 1e-30f) + kWideCalDb;
+                }
             }
             ++wideSumN_;
             wideCpuMs_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();

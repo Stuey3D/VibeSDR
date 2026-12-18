@@ -17,7 +17,10 @@ export class InputSourceTracker {
   private src: InputSource = 'touch';
   private subs = new Set<(s: InputSource) => void>();
   get(): InputSource { return this.src; }
+  /** ★★ 12-18 told of EVERY input, the same source again included — services/jsPriority (the JS thread's class). */
+  activity: (() => void) | null = null;
   set(s: InputSource) {
+    if (this.activity) { try { this.activity(); } catch { /* */ } }
     if (s === this.src) return;
     this.src = s;
     this.subs.forEach((f) => { try { f(s); } catch { /* a listener's fault */ } });

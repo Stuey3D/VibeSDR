@@ -1671,7 +1671,7 @@ export default function DecoderPanel({
   ) : (
     <Text style={[dp.output, { color: dc.output, fontFamily: FONT }]}>
       {activeDecoder === 'transcribe'
-        ? <TranscriptText text={decoderText} linkStyle={{ color: tk.accent, fontWeight: '700' }} />
+        ? <TranscriptText text={decoderText} textColour={dc.output} linkStyle={{ color: tk.accent, fontWeight: '700' }} />
         : activeDecoder === 'rtty' && cwPlain ? plainEnglish(decoderText, { teleprinter: true })
         : decoderText}
     </Text>
@@ -2308,7 +2308,7 @@ export default function DecoderPanel({
               {/* ★ V12 TRANSCRIBE: every callsign heard is a QRZ.com link (TranscriptText — spelled-out calls replaced
                   by the call, the spoken words kept as its label). Every other text decoder draws its text as is. */}
               {activeDecoder === 'transcribe'
-                ? <TranscriptText text={decoderText} linkStyle={{ color: tk.accent, fontWeight: '700' }} />
+                ? <TranscriptText text={decoderText} textColour={dc.output} linkStyle={{ color: tk.accent, fontWeight: '700' }} />
                 : activeDecoder === 'rtty' && cwPlain ? plainEnglish(decoderText, { teleprinter: true })   // ★ EXPLAIN: RTTY's codes in plain English
                 : decoderText}
             </Text>}

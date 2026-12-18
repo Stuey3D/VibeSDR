@@ -208,6 +208,32 @@ struct LineIn { simd_float2 p; float d; float pad; };
 @property (nonatomic) BOOL specShow, peakHold;
 @property (nonatomic) double capHz;          // ★ 12-17 the FRAME RATE cap for OUR drawing (0 = none) — the wf view carries it
 @property (nonatomic) BOOL lutDirty;
+// ★★ 12-18 THE SCALE STAMPS, drawn here (wf view) — see placeStamps
+@property (nonatomic, copy) NSArray<NSDictionary *> *stamps;
+@property (nonatomic) double stampRowPt, stampBand, stampFontPt;
+@property (nonatomic, copy) NSArray<NSNumber *> *stampColor;   // RGBA 0..1
+- (void)placeStamps:(double)head frac:(double)frac quant:(double)quant;
+@end
+
+/* ★★ 12-18 THE WATERFALL's SCALE STAMPS ARE NATIVE (Stuart, M5 Pro: "still 10% S vs 4% P" on the SDR screen). After a zoom
+ *  the old scale stays on the waterfall as a stamp (ticks, labels, HH:MM:SS) and rides down with its rows — at 5 rows a
+ *  second for minutes. That was a Reanimated frame callback copying the renderer's row position into JS 120 times a second
+ *  and a Skia canvas redrawing every stamp on every frame: JS on the main thread (S-cores) the whole time a stamp showed.
+ *  Now JS hands the list over ONLY when it changes (WaterfallView: the ticks and labels laid out as before); each stamp is
+ *  drawn ONCE into a layer, as the Skia one drew it, and the renderer's own tick moves and fades the layers with the same
+ *  stampLine / stampAlpha (utils/wfStamps.ts). Nothing per frame but two layer properties, and only when they change. */
+@interface VGStamp : NSObject
+@property (nonatomic) double frame, born, lastY, lastA;
+@property (nonatomic, strong) CALayer *layer;
+@end
+@implementation VGStamp
+@end
+
+@interface VGView () {
+  BOOL _stampsDirty;
+  NSMutableArray<VGStamp *> *_stampLayers;
+  CALayer *_stampRoot;
+}
 @end
 
 @implementation VGView
@@ -233,6 +259,7 @@ struct LineIn { simd_float2 p; float d; float pad; };
   CGFloat sc = self.window ? self.window.screen.scale : UIScreen.mainScreen.scale;
   l.contentsScale = sc;
   l.drawableSize = CGSizeMake(MAX(1, self.bounds.size.width * sc), MAX(1, self.bounds.size.height * sc));
+  if (_stamps.count) _stampsDirty = YES;   // ★★ 12-18 a new width: the stamps are drawn again for it
   [[VGRenderer shared] setNeedsDraw];
 }
 - (void)didMoveToWindow {
@@ -247,6 +274,106 @@ VG_PROP(double, specTop, SpecTop) VG_PROP(double, wfTop, WfTop) VG_PROP(double, 
 VG_PROP(BOOL, specShow, SpecShow) VG_PROP(BOOL, peakHold, PeakHold)
 - (void)setStops:(NSArray<NSNumber *> *)s { _stops = [s copy]; [[VGRenderer shared] setNeedsDraw]; }
 - (void)setPeakColor:(NSArray<NSNumber *> *)s { _peakColor = [s copy]; [[VGRenderer shared] setNeedsDraw]; }
+- (void)setStamps:(NSArray<NSDictionary *> *)s { _stamps = [s copy]; _stampsDirty = YES; [[VGRenderer shared] setNeedsDraw]; }
+- (void)setStampColor:(NSArray<NSNumber *> *)c { _stampColor = [c copy]; _stampsDirty = YES; }
+- (void)setStampFontPt:(double)v { _stampFontPt = v; _stampsDirty = YES; }
+- (void)setStampBand:(double)v { _stampBand = v; _stampsDirty = YES; }
+
+static UIColor *vgColour(NSArray<NSNumber *> *c, CGFloat a) {
+  if (c.count < 3) return [UIColor colorWithWhite:1 alpha:a];
+  return [UIColor colorWithRed:c[0].doubleValue green:c[1].doubleValue blue:c[2].doubleValue alpha:a];
+}
+
+/** Draws every stamp ONCE (WaterfallView's WfStampItem, the same marks): the faint band, its top line, the ticks, each label
+ *  with a dark shadow 1 pt under it, HH:MM:SS at the left end with the frequency labels kept clear of it. */
+- (void)rebuildStamps {
+  _stampsDirty = NO;
+  for (VGStamp *st in _stampLayers) [st.layer removeFromSuperlayer];
+  [_stampLayers removeAllObjects];
+  if (!_stampLayers) _stampLayers = [NSMutableArray new];
+  const CGFloat W = self.bounds.size.width;
+  if (!_stamps.count || W <= 0) return;
+  if (!_stampRoot) {
+    _stampRoot = [CALayer layer];
+    _stampRoot.masksToBounds = YES;
+    _stampRoot.anchorPoint = CGPointZero;
+    [self.layer addSublayer:_stampRoot];
+  }
+  _stampRoot.frame = self.bounds;
+  const CGFloat band = _stampBand > 0 ? _stampBand : 13, fpt = _stampFontPt > 0 ? _stampFontPt : 9.5;
+  UIFont *font = [UIFont fontWithName:@"AtkinsonHyperlegible-Regular" size:fpt] ?: [UIFont systemFontOfSize:fpt];
+  const CGFloat sc = self.window ? self.window.screen.scale : UIScreen.mainScreen.scale;
+  const CGFloat H = band + 6, ty = 4 + fpt;   // ty: the labels' baseline (Skia's y)
+  NSDictionary *aShadow = @{ NSFontAttributeName: font, NSForegroundColorAttributeName: [UIColor colorWithWhite:0 alpha:0.95] };
+  NSDictionary *aText   = @{ NSFontAttributeName: font, NSForegroundColorAttributeName: vgColour(_stampColor, 1) };
+  UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
+  fmt.scale = sc; fmt.opaque = NO;
+  UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(W, H) format:fmt];
+  for (NSDictionary *d in _stamps) {
+    NSArray<NSNumber *> *xs = d[@"xs"]; NSArray<NSString *> *labels = d[@"labels"]; NSString *time = d[@"time"];
+    UIImage *img = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+      CGContextRef g = ctx.CGContext;
+      CGContextSetFillColorWithColor(g, [UIColor colorWithWhite:0 alpha:0.55].CGColor);
+      CGContextFillRect(g, CGRectMake(0, 0, W, band));
+      CGContextSetFillColorWithColor(g, vgColour(self->_stampColor, 0.55).CGColor);
+      CGContextFillRect(g, CGRectMake(0, 0, W, 0.75));
+      CGContextSetFillColorWithColor(g, vgColour(self->_stampColor, 0.85).CGColor);
+      for (NSNumber *x in xs) CGContextFillRect(g, CGRectMake(x.doubleValue - 0.5, 0, 1, 3.5));
+      auto draw = ^(NSString *t, CGFloat lx) {
+        const CGFloat top = ty - font.ascender;
+        [t drawAtPoint:CGPointMake(lx, top + 1) withAttributes:aShadow];
+        [t drawAtPoint:CGPointMake(lx, top) withAttributes:aText];
+      };
+      CGFloat timeEnd = 0;
+      if (time.length) { timeEnd = 3 + [time sizeWithAttributes:aText].width + 8; draw(time, 3); }
+      for (NSUInteger i = 0; i < xs.count && i < labels.count; i++) {
+        NSString *t = labels[i];
+        if (!t.length) continue;
+        const CGFloat w = [t sizeWithAttributes:aText].width;
+        const CGFloat lx = MAX(2, MIN(W - w - 2, xs[i].doubleValue - w / 2));
+        if (lx < timeEnd) continue;
+        draw(t, lx);
+      }
+    }];
+    VGStamp *st = [VGStamp new];
+    st.frame = [d[@"frame"] doubleValue]; st.born = [d[@"born"] doubleValue]; st.lastY = NAN; st.lastA = NAN;
+    CALayer *l = [CALayer layer];
+    l.anchorPoint = CGPointZero;
+    l.contents = (__bridge id)img.CGImage; l.contentsScale = sc;
+    l.bounds = CGRectMake(0, 0, W, H);
+    l.position = CGPointMake(0, -4 * band - H);
+    l.opacity = 0;
+    l.actions = @{ @"position": [NSNull null], @"opacity": [NSNull null], @"bounds": [NSNull null], @"contents": [NSNull null] };
+    [_stampRoot addSublayer:l];
+    st.layer = l;
+    [_stampLayers addObject:st];
+  }
+}
+
+/** Every renderer tick (the wf view): each stamp onto its row's top edge (wfStamps.ts stampLine, uN = 1 here) and its fade
+ *  (stampAlpha). Only a change of position or opacity touches a layer. */
+- (void)placeStamps:(double)head frac:(double)frac quant:(double)quant {
+  if (_stampsDirty) [self rebuildStamps];
+  if (!_stampLayers.count || !(_stampRowPt > 0)) return;
+  const double band = _stampBand > 0 ? _stampBand : 13, viewH = self.bounds.size.height;
+  const bool q = quant > 0.5;
+  const double R = q ? floor(frac + 0.0001) : frac;
+  bool began = false;
+  for (VGStamp *st in _stampLayers) {
+    double y = ((head - 3 - st.frame) + R + (q ? 1 : 0)) * _stampRowPt;
+    y = std::isfinite(y) ? MAX(-4 * band, MIN(viewH + band, y)) : -4 * band;
+    const double fin = MAX(0.0, MIN(1.0, (head - 1 - st.born) / 8.0));            // STAMP_FADE_IN_ROWS
+    const double fade = MAX(1.0, viewH * 0.3);                                     // STAMP_FADE_OUT_FRAC
+    const double fout = MAX(0.0, MIN(1.0, (viewH - y - band) / fade));
+    double a = fin * fout; if (!std::isfinite(a)) a = 0;
+    const double yPx = round(y * 4) / 4;   // ★ quarter points: a still row is a still layer
+    if (yPx == st.lastY && fabs(a - st.lastA) < 0.004) continue;
+    if (!began) { [CATransaction begin]; [CATransaction setDisableActions:YES]; began = true; }
+    st.layer.position = CGPointMake(0, yPx); st.layer.opacity = (float)a;
+    st.lastY = yPx; st.lastA = a;
+  }
+  if (began) [CATransaction commit];
+}
 @end
 
 /* ★★★ 12-17 (potato; 7016's Time Profiler: ~11 % of the main thread was IOGPUMetalBuffer init) A REUSED SCRATCH BUFFER.
@@ -401,6 +528,7 @@ struct VGPoolBuf { id<MTLBuffer> buf; std::atomic<bool> busy{false}; };
   if (_glide.tick(gap, ts)) _specDirty = true;
 
   VGView *wfv = [self viewFor:@"wf"], *spv = [self viewFor:@"spec"];
+  [wfv placeStamps:_pace.uHead frac:_pace.scrollFrac quant:_pace.uQuantDraw];   // ★★ 12-18 the scale stamps (native)
   WfU u = [self uniformsFor:wfv];
   const bool wfChanged = rowsNew || _needsDraw || memcmp(&u, &_lastU, sizeof u) != 0;
   if (wfv && _ring && wfChanged) { if (!cb) cb = [_queue commandBuffer]; [self drawWaterfall:wfv into:cb uniforms:u]; _lastU = u; }
@@ -624,4 +752,9 @@ RCT_EXPORT_VIEW_PROPERTY(peakColor, NSArray)
 RCT_EXPORT_VIEW_PROPERTY(specShow, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(peakHold, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(capHz, double)
+RCT_EXPORT_VIEW_PROPERTY(stamps, NSArray)
+RCT_EXPORT_VIEW_PROPERTY(stampRowPt, double)
+RCT_EXPORT_VIEW_PROPERTY(stampBand, double)
+RCT_EXPORT_VIEW_PROPERTY(stampFontPt, double)
+RCT_EXPORT_VIEW_PROPERTY(stampColor, NSArray)
 @end

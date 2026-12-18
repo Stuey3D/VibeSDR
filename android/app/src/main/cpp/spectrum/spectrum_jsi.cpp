@@ -30,6 +30,48 @@
 #if defined(__APPLE__)
 #include <pthread.h>
 #include <pthread/qos.h>
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#include <mach/thread_policy.h>
+/* ★★ 12-18 THE GARBAGE COLLECTOR's PRIORITY (Stuart: "make sure the priority fix for the js/garbage is in"). Hermes's
+ *  concurrent collector runs on its own thread, "hades", created with the JS thread's class (USER_INTERACTIVE), which
+ *  macOS puts on an M5's S-cores; it was 0.39 s of every 10 s on the SDR screen. There is no public call that sets
+ *  ANOTHER thread's class, so: the kernel's THREAD_QOS_POLICY (flavour 9 — public call, the struct is xnu's) and, if
+ *  that is refused, the public latency + throughput tiers. Returns what was done, read back, for vibesdr://dev/qos. */
+namespace {
+struct VibeThreadQos { integer_t qos_tier; integer_t tier_importance; };
+constexpr thread_policy_flavor_t kVibeThreadQosPolicy = 9;
+std::string vibeSetNamedThreadQos(const char* want, int tier) {   // tier: 3 UTILITY, 4 LEGACY, 5 USER_INITIATED, 6 USER_INTERACTIVE
+    thread_act_array_t th = nullptr; mach_msg_type_number_t n = 0;
+    if (task_threads(mach_task_self(), &th, &n) != KERN_SUCCESS) return "task_threads failed";
+    std::string out;
+    for (mach_msg_type_number_t i = 0; i < n; i++) {
+        pthread_t pt = pthread_from_mach_thread_np(th[i]);
+        char nm[64] = {0};
+        if (pt) pthread_getname_np(pt, nm, sizeof nm);
+        if (pt && std::strcmp(nm, want) == 0) {
+            VibeThreadQos q{tier, 0};
+            kern_return_t kr = thread_policy_set(th[i], kVibeThreadQosPolicy, (thread_policy_t)&q, 2);
+            VibeThreadQos rb{-1, -1}; mach_msg_type_number_t cnt = 2; boolean_t def = false;
+            kern_return_t kg = thread_policy_get(th[i], kVibeThreadQosPolicy, (thread_policy_t)&rb, &cnt, &def);
+            out += std::string(want) + ": qos kr=" + std::to_string(kr) + " now=" + (kg == KERN_SUCCESS ? std::to_string(rb.qos_tier) : "?");
+            if (kr != KERN_SUCCESS) {   // the public tiers: 1 = most responsive … 5; utility-like = 3
+                const int lt = tier >= 6 ? 1 : tier >= 5 ? 2 : 3;
+                thread_latency_qos_policy_data_t l{ lt };
+                thread_throughput_qos_policy_data_t t{ lt };
+                const kern_return_t k1 = thread_policy_set(th[i], THREAD_LATENCY_QOS_POLICY, (thread_policy_t)&l, THREAD_LATENCY_QOS_POLICY_COUNT);
+                const kern_return_t k2 = thread_policy_set(th[i], THREAD_THROUGHPUT_QOS_POLICY, (thread_policy_t)&t, THREAD_THROUGHPUT_QOS_POLICY_COUNT);
+                out += " tiers kr=" + std::to_string(k1) + "/" + std::to_string(k2);
+            }
+            out += "; ";
+        }
+    }
+    for (mach_msg_type_number_t i = 0; i < n; i++) mach_port_deallocate(mach_task_self(), th[i]);
+    vm_deallocate(mach_task_self(), (vm_address_t)th, n * sizeof(thread_act_t));
+    return out.empty() ? std::string("no thread named ") + want : out;
+}
+}  // namespace
+#endif
 #endif
 // ★ 12-17 TEST: Hermes's sampling profiler, which a release Hermes does not offer to JS (HermesInternal has no
 //   enableSamplingProfiler there) — reached through its root API. Apple only; used by the lsv_dev_jsprofile hook.
@@ -735,6 +777,9 @@ void vibeSpectrumInstall(jsi::Runtime& rt) {
                                     : k == "ut" ? QOS_CLASS_UTILITY : QOS_CLASS_UNSPECIFIED;
                 if (w == "js") pthread_set_qos_class_self_np(q == QOS_CLASS_UNSPECIFIED ? QOS_CLASS_USER_INTERACTIVE : q, 0);
                 else if (w == "eng") vibespec::gEngineQosWant.store((int)q);
+                // ★★ 12-18 the garbage collector's thread ("hades") — see vibeSetNamedThreadQos; answers what it did
+                else if (w == "gc") return jsi::String::createFromUtf8(r, vibeSetNamedThreadQos("hades",
+                    q == QOS_CLASS_UTILITY ? 3 : q == QOS_CLASS_USER_INITIATED ? 5 : 6));
             }
             return jsi::Value((double)qos_class_self());
         }));

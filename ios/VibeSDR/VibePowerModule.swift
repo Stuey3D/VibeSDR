@@ -2112,6 +2112,10 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     guard let t = pendingTune else { return }
     pendingTune = nil
     lastTuneSentAt = Date()
+    // ★ 12-18 TEST HOOK (Stuart's zoomed-out lost tune): every tune said in the system log — `log show --predicate
+    //   'eventMessage CONTAINS "[VibeTune]"'` — with whether the socket could take it (sendWsTextRaw drops it otherwise).
+    let ready = wsUsingNW ? (wsConn != nil && wsReady) : (wsTask?.state == .running)
+    NSLog("[VibeTune] send %d %@ ready=%d nw=%d", t.freq, t.mode, ready ? 1 : 0, wsUsingNW ? 1 : 0)
     sendWsJson(["type": "tune", "frequency": t.freq, "mode": t.mode])
     // Drop queued (pre-tune) audio so what you HEAR snaps to the new
     // frequency — fine-tuning SSB through a stale backlog is impossible.

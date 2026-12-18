@@ -59,6 +59,8 @@ import { crumb }            from './src/services/crumbs';
 import { initMacAudio }     from './src/services/macAudio';
 import { initChatLanguage } from './src/services/chatLangNative';
 import { loadListenerId }   from './src/services/listenerId';
+import { startJsPriority }  from './src/services/jsPriority';
+startJsPriority();   // ★★ 12-18 JS + its collector off the S-cores while idle (jsPriority.ts)
 
 // ★★ The canned chat speaks the listener's language (dialChat.ts chatLangChoice): the device's list now, the drawer's
 //    remembered pick when storage answers, the server's country when a shared dial says it. Once, at launch.

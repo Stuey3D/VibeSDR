@@ -29,6 +29,8 @@ import { appAlert } from '../components/AppAlert';
 import { NATIVE_METERS } from '../components/nativeMetersOn';
 import { GPU_METERS_OK } from '../components/native/GpuMeters';
 import { nativeMeterAvailable } from '../services/nativeMeter';
+import { tuneTraceJson } from '../services/tuneTrace';   // ★ 12-18 TEST HOOK
+import { jsPriorityState, setJsPriorityEnabled } from '../services/jsPriority';
 
 /** ★ 12-17 the one-shot test link taken from lsv_dev_open_url this launch (null = none) — see the cold-start probe. */
 let devUrl: string | null = null;
@@ -246,13 +248,22 @@ export function useDeepLinks(ready: boolean) {
         (json) => { void FileSystem.writeAsStringAsync(dir + 'renders.json', json).catch(() => {}); });
       return;
     }
+    // ★ 12-18 TEST HOOK (services/tuneTrace): the last 2 minutes of tuning → Documents/tunetrace.json at once
+    if (/^vibesdr:\/\/dev\/tunetrace\/?$/i.test(url)) {
+      const dir = FileSystem.documentDirectory ?? '';
+      if (dir) void FileSystem.writeAsStringAsync(dir + 'tunetrace.json', tuneTraceJson()).catch(() => {});
+      return;
+    }
     const qm = /^vibesdr:\/\/dev\/qos\?(.*)$/i.exec(url);
     if (qm) {
       const Q = (globalThis as unknown as { __vibeQos?: (w: string, k: string) => number }).__vibeQos;
       for (const kv of qm[1].split('&')) {
         const [k, v] = kv.split('=');
         if ((k === 'js' || k === 'eng') && v) { try { Q?.(k, v); } catch { /* */ } }
+        if (k === 'auto' && v) setJsPriorityEnabled(v !== '0');   // ★★ 12-18 jsPriority on / off for an A/B
       }
+      const dq = FileSystem.documentDirectory ?? '';
+      if (dq) void FileSystem.writeAsStringAsync(dq + 'qos.json', JSON.stringify({ ...jsPriorityState, jsNow: (() => { try { return Q?.('', ''); } catch { return null; } })() })).catch(() => {});
       return;
     }
     const now = Date.now();

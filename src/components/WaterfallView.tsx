@@ -586,7 +586,32 @@ type GpuViewProps = {
   part: 'wf' | 'spec'; style?: object; pointerEvents?: 'none';
   lut?: number[]; visibleRows?: number; rowPx?: number; colPx?: number; sharp?: number; contrast?: number; drawH?: number;
   specTop?: number; wfTop?: number; fillOpacity?: number; stops?: number[]; peakColor?: number[]; specShow?: boolean; peakHold?: boolean; capHz?: number;
+  stamps?: NativeStamp[]; stampRowPt?: number; stampBand?: number; stampFontPt?: number; stampColor?: number[];
 };
+/** ★★ 12-18 a scale stamp as the native view draws it (VibeGpuWaterfall.mm rebuildStamps): laid out here, once. */
+type NativeStamp = { id: number; frame: number; born: number; xs: number[]; labels: string[]; time: string };
+/** ★★ 12-18 THE NATIVE VIEW DRAWS THE STAMPS — a build whose VibeGpuWaterfall takes `stamps` (older ones: the Skia layer). */
+const NATIVE_STAMPS = (() => {
+  try {
+    const cfg = (UIManager as unknown as { getViewManagerConfig?: (n: string) => { NativeProps?: Record<string, unknown> } | undefined })
+      .getViewManagerConfig?.('VibeGpuWaterfall');
+    return !!cfg?.NativeProps && 'stamps' in cfg.NativeProps;
+  } catch { return false; }
+})();
+/** The marks WfStampItem draws, for the native view: the ticks (every one) and their labels ('' = none), and the time. */
+function nativeStampsOf(stamps: readonly WfStamp[], width: number, rowPt: number): NativeStamp[] {
+  if (!(width > 0) || !(rowPt > 0)) return [];
+  return stampsShown(stamps, rowPt, STAMP_BAND).map((s) => {
+    const ticks = stampTicks(s.lo, s.span, width, (sp) => {
+      const target = Math.max(4, Math.min(8, Math.floor(width / 70)));
+      let step = niceTick(sp / target);
+      while (step * width / sp < 52) step *= 2;
+      return step;
+    }, (hz) => fmtHz(hz), 52);
+    return { id: s.id, frame: s.frame, born: s.born, xs: ticks.map((t) => t.x), labels: ticks.map((t) => t.label ?? ''),
+             time: s.at ? stampTimeLabel(s.at) : '' };
+  });
+}
 const VibeGpuWaterfall = GPU_VIEW_OK ? requireNativeComponent<GpuViewProps>('VibeGpuWaterfall') : null;
 /** '#rrggbb' (or '#rgb') → [r, g, b, a] 0..1 for the native view. */
 function hexToRgbaF(hex: string, a: number): number[] {
@@ -1046,6 +1071,16 @@ function WaterfallView({
   // ── Colormap LUT + derived spectrum colours (9 stops, idx 15→235) ───────────
   const lut = useMemo(() => getColorLUT(colormap), [colormap]);
   const stampCol = useMemo(() => stampColour(needleColor, lut), [needleColor, lut]);
+  /* ★★ 12-18 NATIVE STAMPS (VibeGpuWaterfall.mm): the list goes to the GPU view, laid out once per change — no worklet,
+   *  no Skia canvas. The sink the Skia layer used to own is this state's setter while the GPU renderer draws. */
+  const [gpuStampRaw, setGpuStampRaw] = useState<WfStamp[]>([]);
+  useEffect(() => {
+    if (!(gpuOn && NATIVE_STAMPS)) return;
+    stampSink.current = setGpuStampRaw;
+    return () => { if (stampSink.current === setGpuStampRaw) stampSink.current = null; };
+  }, [gpuOn]);
+  const gpuStampList = useMemo(() => nativeStampsOf(gpuStampRaw, width, stampRowPt), [gpuStampRaw, width, stampRowPt]);
+  const gpuStampCol = useMemo(() => hexToRgbaF(stampCol, 1), [stampCol]);
   const specGradColors = useMemo(() => {
     // Sample LUT 90→235 (was 15→235): black-based palettes (Sonar etc.) are
     // near-invisible below ~idx 90, so the fill's baseline starts where the
@@ -2210,7 +2245,7 @@ function WaterfallView({
     if (uHead.value !== g[0]) uHead.value = g[0];
     if (scrollFrac.value !== g[1]) scrollFrac.value = g[1];
     if (uQuantDrawSv.value !== g[2]) uQuantDrawSv.value = g[2];
-  }, gpuOn && gpuStamps);
+  }, gpuOn && gpuStamps && !NATIVE_STAMPS);   // ★★ 12-18 the native view places its own stamps
 
   // ── Covered by an opaque full-screen overlay (useScreenCovered) ─────────────────────────────
   // ★ Cover: stop every display-rate driver (they restart on the first data frame after uncover).
@@ -3679,6 +3714,8 @@ function WaterfallView({
           <VibeGpuWaterfall part="wf" pointerEvents="none" style={{ position: 'absolute', left: 0, top: wfTop, width, height: wfH }}
                             capHz={gpuCapHz}
                             lut={gpuLut} visibleRows={shaderRows} rowPx={uRowPxV} colPx={uColPxV} drawH={wfRenderH}
+                            stamps={NATIVE_STAMPS ? gpuStampList : undefined} stampRowPt={stampRowPt} stampBand={STAMP_BAND}
+                            stampFontPt={STAMP_FONT_PT} stampColor={gpuStampCol}
                             sharp={Math.min(2.0, (wfSharpness / 10) * 1.5 * ((wfScroll === 'smooth' ? 3 : wfScroll === 'default' ? 2 : wfScroll === 'eco' ? 1.75 : 1.5) / 1.5))}
                             contrast={Math.max(-1, Math.min(1, wfContrast / 10))} />   /* ★ uSharpSv / uContrastSv's own formulas */
         )}
@@ -3713,7 +3750,7 @@ function WaterfallView({
             flickered back only while it was moved — the history all there). They were drawn in the waterfall's canvas,
             after its shader; whatever a stamp did there took the whole picture with it. Now a separate transparent canvas
             over the same rectangle, mounted only while a stamp exists: the waterfall cannot be blanked by one. */}
-        {active && texReady && (
+        {active && texReady && !(gpuOn && NATIVE_STAMPS) && (
           <StampBoundary>
             <WfStampLayer sink={stampSink} width={width} rowPt={stampRowPt} wfH={wfH} color={stampCol} top={wfTop}
                           uHead={uHead} scrollFrac={scrollFrac} uN={uNSv} uQuant={uQuantDrawSv} />
