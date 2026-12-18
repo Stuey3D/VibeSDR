@@ -8801,6 +8801,15 @@ function usrpImgHtml(st, why, model, scan) {
   return h;
 }
 /* ★★★ 12-18 the verdict, in words, from probeJson / liveJson (usrp_source.cpp). */
+/* ★★ 12-18 SAID, NOT DONE SILENTLY: the kernel's USB transfer memory, which the service raises to 256 MB (vibeserver-governor)
+ *  so a B210 at 56 MS/s keeps ~75 ms of 16-bit samples in flight. Linux only (-1 elsewhere: nothing to say). */
+function usrpUsbfsWords(mb) {
+  if (typeof mb !== "number" || mb < 0) return "";
+  const n = mb === 0 ? "no limit" : mb + " MB";
+  return `<br>USB transfer memory (Linux): <b>${n}</b>`
+    + (mb === 0 || mb >= 64 ? " &mdash; VibeServer raises Linux's 16 MB default to 256 MB at each start, so a USB 3 USRP keeps ~75 ms of samples in flight at 56 MS/s (the next boot resets it until the service starts)."
+                            : ` &mdash; <span style="color:var(--warn)">below 64 MB, so a USB 3 USRP keeps only ~18 ms in flight at 56 MS/s.</span>`);
+}
 function usrpProbeHtml(p) {
   const e = (t) => String(t == null ? "" : t).replace(/[&<>"']/g,
     c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -8811,6 +8820,7 @@ function usrpProbeHtml(p) {
     return `<div class="hint"><b>Running.</b> The driver opened it as <b>${e(p.model || "a B2xx")}</b>, serial <b>${e(p.serial || "?")}</b>`
       + ` on ${p.usbSpeed === 3 ? "USB 3" : p.usbSpeed === 2 ? "<b>USB 2</b>" : "an unknown link"}.`
       + (Object.keys(info).length ? `<br>${Object.keys(info).map((k) => `${e(k)}: <b>${e(info[k])}</b>`).join(" &middot; ")}` : "")
+      + usrpUsbfsWords(p.usbfsMb)
       + `</div>`;
   }
   const usb = Array.isArray(p.usb) ? p.usb : [], found = Array.isArray(p.found) ? p.found : [];
@@ -8840,7 +8850,7 @@ function usrpProbeHtml(p) {
     + `delete it from the list above and VibeServer's own is used.</span>`);
   for (const i of imgs) if (i.owner && /not recognised/.test(i.kind || ""))
     say.push(`<span style="color:var(--warn)"><b>${e(i.name)} is not a file VibeServer recognises</b> as an FPGA image &mdash; check it is the bitstream itself, not an archive or a web page.</span>`);
-  let h = `<div class="hint">${say.join("<br>")}</div>`;
+  let h = `<div class="hint">${say.join("<br>")}${usrpUsbfsWords(p.usbfsMb)}</div>`;
   if (p.uhdLog) h += `<details><summary class="hint">The driver's own messages</summary><pre style="white-space:pre-wrap;font-size:12px">${e(p.uhdLog)}</pre></details>`;
   return h;
 }

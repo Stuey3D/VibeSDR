@@ -374,6 +374,17 @@ std::string descString(libusb_device_handle* h, uint8_t idx) {
 }
 }  // namespace
 
+/** ★ 12-18 Linux's USB transfer memory (usbfs_memory_mb) for the Setup page's READ THIS BOARD: -1 = not Linux / unreadable. */
+static long usbfsMemoryMb() {
+#if defined(__linux__)
+    long mb = -1;
+    if (FILE* uf = std::fopen("/sys/module/usbcore/parameters/usbfs_memory_mb", "r")) { if (std::fscanf(uf, "%ld", &mb) != 1) mb = -1; std::fclose(uf); }
+    return mb;
+#else
+    return -1;
+#endif
+}
+
 std::string UsrpSource::probeJson(bool reset) {
     quietUhdLog();
     std::call_once(g_probeLoggerOnce, [] {
@@ -497,7 +508,7 @@ std::string UsrpSource::probeJson(bool reset) {
     foundJ += "]";
     std::string log;
     { std::lock_guard<std::mutex> lk(g_probeLogMtx); log.swap(g_probeLog); }
-    j += ",\"found\":" + foundJ + ",\"uhdError\":" + usrpcaps::jsonQ(uhdErr) + ",\"uhdLog\":" + usrpcaps::jsonQ(log) + "}";
+    j += ",\"found\":" + foundJ + ",\"uhdError\":" + usrpcaps::jsonQ(uhdErr) + ",\"uhdLog\":" + usrpcaps::jsonQ(log) + ",\"usbfsMb\":" + std::to_string(usbfsMemoryMb()) + "}";
     return j;
 }
 
@@ -575,7 +586,7 @@ std::string UsrpSource::liveJson() const {
             j += "}";
         } catch (const std::exception&) {}
     }
-    return j + "}";
+    return j + ",\"usbfsMb\":" + std::to_string(usbfsMemoryMb()) + "}";
 }
 
 
@@ -732,17 +743,33 @@ bool UsrpSource::open(int index, double sampleRateHz, double centreHz, int gainT
          *  hand-off itself) overflowed the radio's FIFO — an 'O', a hole, a torn DAB frame. 256 frames is ~2 MB: 9 ms at
          *  56 MS/s, 16 ms at 32 — Ettus's own advice for high rates. Costs 2 MB of RAM on a box that runs a USRP, and no
          *  latency anyone can hear (samples are only buffered when the host is late). An owner's own value is kept. */
-        if (!addr.has_key("num_recv_frames")) addr["num_recv_frames"] = "256";
+        int linkSpeed = 0;   // ★ 12-18 the link as walk() last saw it (3 = USB 3) — the frame size and count both follow it
+        for (const auto& g : walk(false)) if (g.vid == f.vid && g.pid == f.pid) linkSpeed = std::max(linkSpeed, g.speed);
+        /* ★★★ 12-18 AND MORE OF THEM ON USB 3, WHERE THE HOST ALLOWS (Stuart: "I dont want to sacrifice 16bit or 56MHz").
+         *  256 × 16360 bytes is 18 ms at 56 MS/s — a compile on the Lenovo starved the reader longer than that and the radio's
+         *  FIFO overflowed. 1024 frames = ~16 MB = ~75 ms. On Linux that needs the kernel's USB transfer memory raised
+         *  (usbfs_memory_mb, 16 MB by default and shared with every dongle) — the service's root step does it
+         *  (vibeserver-governor); if it is still below 64 MB here, the 256 stays rather than fail the stream. */
+        if (!addr.has_key("num_recv_frames")) {
+            int frames = 256;
+            if (linkSpeed >= 3) {
+#if defined(__linux__)
+                long mb = -1;
+                if (FILE* uf = std::fopen("/sys/module/usbcore/parameters/usbfs_memory_mb", "r")) { if (std::fscanf(uf, "%ld", &mb) != 1) mb = -1; std::fclose(uf); }
+                if (mb == 0 || mb >= 64) frames = 1024;
+                std::fprintf(stderr, "VibeServer: USRP USB transfer memory %ld MB (usbfs) — %d receive frames in flight\n", mb, frames);
+#else
+                frames = 1024;
+#endif
+            }
+            addr["num_recv_frames"] = std::to_string(frames);
+        }
         /* ★★★ 12-18 AND BIGGER FRAMES ON A USB 3 LINK. UHD's B200 default recv frame is 8176 bytes — ~27 000 packets a
          *  second at 56 MS/s, each unpacked and copied by UHD's transport on vibe-usrp (27 % of a core on the M5 Pro with
          *  the conversion already on the GPU, so it is the PACKETS, not the arithmetic). 16360 is the B2xx's USB 3 maximum
          *  (Ettus's own figure for high rates): half the packets, and 256 frames then hold ~4 MB = 18 ms at 56 MS/s. Only on
          *  a link already seen at USB 3 (walk), so a USB 2 board keeps UHD's default; an owner's own value is kept. */
-        if (!addr.has_key("recv_frame_size")) {
-            int sp = 0;
-            for (const auto& g : walk(false)) if (g.vid == f.vid && g.pid == f.pid) sp = std::max(sp, g.speed);
-            if (sp >= 3) addr["recv_frame_size"] = "16360";
-        }
+        if (!addr.has_key("recv_frame_size") && linkSpeed >= 3) addr["recv_frame_size"] = "16360";
         // ★★ 12-18 the frames are only half of it: the threads that resubmit them are now ranked too (raiseUsbThreads)
         std::lock_guard<std::recursive_mutex> lk(impl_->mtx);
         impl_->usrp = uhd::usrp::multi_usrp::make(addr);

@@ -22,6 +22,19 @@ if [ -r "$CONF" ] && [ ! -L "$CONF" ]; then
   V=$(sed -n 's/.*"cpuGovernor"[[:space:]]*:[[:space:]]*"\([a-z]*\)".*/\1/p' "$CONF" | head -1)
   [ -n "$V" ] && GOV="$V"
 fi
+# ★★★ 12-18 USB TRANSFER MEMORY FOR WIDEBAND RADIOS (Stuart: "I dont want to sacrifice 16bit or 56MHz"). Linux caps the
+#   memory ALL programs may keep in flight in USB transfers (usbfs_memory_mb, default 16 MB); a B210 at 56 MS/s wants ~16 MB
+#   on its own for 75 ms of slack, and every RTL dongle takes ~2–4 MB of the same pool. Ettus, Airspy, SDRplay and LimeSDR
+#   all advise raising it. Bounded (256 MB, never 0 = unlimited), only ever RAISED (an owner's own higher value or 0 is
+#   kept), a runtime setting that the next boot resets — and before the governor's own early exit, so "default" keeps it.
+USBFS=/sys/module/usbcore/parameters/usbfs_memory_mb
+if [ -w "$USBFS" ]; then
+  CUR=$(cat "$USBFS" 2>/dev/null || echo "")
+  case "$CUR" in
+    ''|*[!0-9]*) ;;
+    *) if [ "$CUR" -ne 0 ] && [ "$CUR" -lt 256 ]; then echo 256 > "$USBFS" 2>/dev/null || true; fi ;;
+  esac
+fi
 [ "$GOV" = "default" ] && exit 0          # the owner asked us to leave the system alone
 for c in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
   [ -w "$c" ] || continue
