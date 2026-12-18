@@ -2445,10 +2445,30 @@ static bool vsOwnerChoiceToken(const std::string& t) {
     }();
     return toks.count(t) > 0;
 }
+/* ★★★ 12-18 NO DEMODULATOR, NO DECODER (Stuart, the B210 set to "Only DAB": the directory card said "3 MODES — SSTV · FT8 /
+ *  FT4 · DTMF / 5-tone" and the page's DECODERS sheet offered DIGI SPOTS, SSTV, DTMF and ADV RDS). Every decoder on the dial
+ *  reads a demodulator's channel; with every demodulator blocked by the owner none of them can run, so they are reported
+ *  blocked too — in the list every client hides buttons by, and in the directory's mode list (vsTunableJson). The owner's
+ *  own ticks are untouched: unblock a demodulator and they come back. Whole-radio modes (DAB, ADS-B …) are not decoders. */
+static bool vsNoDemodulator() {
+    static const char* kDemods[] = { "wfm", "nfm", "am", "sam", "sau", "sal", "ecssu", "ecssl", "amst", "dsb",
+                                     "usb", "lsb", "cwu", "cwl", "drm", "freedv", "m17", "dvsig" };
+    for (const char* m : kDemods) if (!vsModeBlocked(m)) return false;
+    return true;
+}
+static const char* const kVsDialDecoders[] = { "rds", "rtty", "navtex", "wefax", "sstv", "ft8", "spots", "time", "dsc",
+    "sitora", "same", "selcal", "mfsk", "hell", "jtty", "ncdxf", "balloon", "tones", "vor", "sarsat", "aprs", "hfdl",
+    "cw", "psk", "ale", "paging", "lrpt", "fctlm", "orbcomm" };
+static bool vsDialDecoder(const std::string& k) {
+    for (const char* d : kVsDialDecoders) if (k == d) return true;
+    return false;
+}
 static std::string vsBlockedModesJson() {
+    const bool noDemod = vsNoDemodulator();   // ★ before the lock: vsModeBlocked takes it too
     std::lock_guard<std::mutex> lk(g_vsBlockedModesMtx);
     std::string out = "[", tok;
     bool first = true;
+    if (noDemod) for (const char* d : kVsDialDecoders) { if (!first) out += ','; out += '"'; out += d; out += '"'; first = false; }
     for (size_t i = 0; i <= g_vsBlockedModesCsv.size(); ++i) {
         const char c = i < g_vsBlockedModesCsv.size() ? g_vsBlockedModesCsv[i] : ',';
         if (c == ',' || c == ' ' || c == ';') {
@@ -56022,6 +56042,7 @@ static std::string vsTunableJson() {
     {
         /* ★★ V12 the synchronous AM family (sam … amst) is listed: a client draws those keys ONLY where this list has
          *  them, so an older VibeServer (which played "sam" as plain AM) never shows them. */
+        const bool noDemod = vsNoDemodulator();
         static const char* kOffer[] = { "wfm", "nfm", "am", "sam", "sau", "sal", "ecssu", "ecssl", "amst",
                                         "usb", "lsb", "cwu", "cwl", "dab", "adsb", "ism", "ndb", "ais", "aprs",
                                         "avdata", "hfdl",   // ★ V12 aviation (docs/v12/AVIATION.md)
@@ -56066,6 +56087,7 @@ static std::string vsTunableJson() {
             else if (k == "sondes") { if (!vsSondeWhyNot(nullptr).empty()) continue; }
             else if (k == "vormap") { if (!vsVormapReach() || !vsVormapWhyNot().empty()) continue; }
             else if (vsModeBlocked(k)) continue;
+            else if (noDemod && vsDialDecoder(k)) continue;   // ★★★ 12-18 no demodulator, no decoder (vsNoDemodulator)
             else if (vibereach::entry(k) && !vsDecoderWhyNot(k, &reach).empty()) continue;   // ★ V12 out of this radio's reach
             if (k == "rds" && vsModeBlocked("wfm")) continue;   // no FM, no RDS of any kind
             m += (first ? "\"" : ",\"") + k + "\""; first = false;
