@@ -36,6 +36,22 @@ import java.util.concurrent.TimeUnit
 class VibeSpecSocketModule(private val ctx: ReactApplicationContext) : ReactContextBaseJavaModule(ctx) {
     override fun getName() = "VibeSpecSocket"
 
+    companion object {
+        /** ★★★ 12-18 the live module, for the engine's hooks (VibeSpectrum.onEngineUi / onSqlSend) — a reload makes a new one */
+        @Volatile var current: VibeSpecSocketModule? = null
+    }
+    init {
+        current = this
+        // ★★★ 12-18 as iOS's VibeSpecSocket.mm registers at init: the engine says when to look, and reads the playout itself
+        try { VibeSpectrum.nativeSetHooks(true) } catch (_: Throwable) { /* no engine library */ }
+    }
+    override fun invalidate() {
+        if (current === this) { current = null; try { VibeSpectrum.nativeSetHooks(false) } catch (_: Throwable) {} }
+        super.invalidate()
+    }
+    fun emitEngineUi(bits: Int) = emit(-1, "engineUi") { it.putInt("bits", bits) }
+    fun emitSqlSend() = emit(-1, "sqlSend")
+
     private val sockets = ConcurrentHashMap<Int, WebSocket>()
     private val cookieHandler = ForwardingCookieHandler()
 

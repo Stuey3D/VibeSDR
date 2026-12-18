@@ -14,5 +14,5 @@ class VibeStreamPackage : ReactPackage {
     // ★★★ 12-18 the native GPU renderer (VibeGpuWaterfall.kt) — only where OpenGL ES 3.0 is; elsewhere WaterfallView
     //     finds no view manager and keeps the Skia path
     override fun createViewManagers(ctx: ReactApplicationContext): List<ViewManager<*, *>> =
-        if (VibeGpuNative.supported(ctx)) listOf(VibeGpuWaterfallManager()) else emptyList()
+        if (VibeGpuNative.supported(ctx)) listOf(VibeGpuWaterfallManager(), VibeGpuMeterManager(), VibeGpuReadoutManager()) else emptyList()
 }

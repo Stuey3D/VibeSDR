@@ -17,4 +17,13 @@ object VibeSpectrum {
     @JvmStatic external fun nativeMeterUberSignal(snr: Double, dbfs: Double)
     /** … and VibeBinaural's handle for the native binaural tracker (binaural_sink.cpp; 0 = none). */
     @JvmStatic external fun nativeRegisterBinaural(h: Long)
+
+    /** ★★★ 12-18 the engine's hooks (spectrum_jsi.cpp nativeSetHooks): "look again", auto squelch's sends, the playout. */
+    @JvmStatic external fun nativeSetHooks(on: Boolean)
+    /** Called by the C++ on an engine thread: the UI should look again (bits — av_playout_hook.h). */
+    @JvmStatic fun onEngineUi(bits: Int) { VibeSpecSocketModule.current?.emitEngineUi(bits) }
+    /** Called by the C++: the native auto squelch queued a send (__vibeSqlSendsDrain). */
+    @JvmStatic fun onSqlSend() { VibeSpecSocketModule.current?.emitSqlSend() }
+    /** Called by the C++ engine 4× a second: the audio's playout delay, ms (−1 = nothing playing). */
+    @JvmStatic fun playoutMs(): Double = try { VibeStreamService.instance?.audioPlayoutMs() ?: -1.0 } catch (_: Throwable) { -1.0 }
 }

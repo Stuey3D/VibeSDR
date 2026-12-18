@@ -67,14 +67,19 @@ object VibeGpuRenderThread {
         override fun doFrame(frameTimeNanos: Long) {
             if (!running) return
             val nowMs = frameTimeNanos / 1_000_000.0
-            val cap = VibeGpuNative.nativeCapHz()
+            // ★ the meters (VibeGpuMeters.kt) share this loop: the smaller cap, the busier mode
+            val c1 = VibeGpuNative.nativeCapHz()
+            val c2 = if (meters > 0) try { VibeGpuMeterNative.nativeCapHz() } catch (_: Throwable) { 0.0 } else 0.0
+            val cap = if (c1 > 0 && c2 > 0) min(c1, c2) else max(c1, c2)
             var hz = when (mode) { 2 -> 1000.0; 1 -> 60.0; else -> 15.0 }
             if (cap > 0) hz = min(hz, cap)
             val interval = 1000.0 / hz
             // ★ a frame is drawn when its interval has (nearly) passed — 2 ms early is fine: vsync jitter, never a skip
             if (lastTick == 0L || nowMs - lastTick / 1_000_000.0 >= interval - 2.0) {
                 lastTick = frameTimeNanos
-                val r = try { VibeGpuNative.nativeTick(nowMs) } catch (_: Throwable) { -1 }
+                val r1 = if (views > 0) try { VibeGpuNative.nativeTick(nowMs) } catch (_: Throwable) { -1 } else -1
+                val r2 = if (meters > 0) try { VibeGpuMeterNative.nativeTick(nowMs) } catch (_: Throwable) { -1 } else -1
+                val r = max(r1, r2)
                 mode = if (r < 0) 1 else r
             }
             schedule()
@@ -92,15 +97,17 @@ object VibeGpuRenderThread {
         choreo?.removeFrameCallback(frame)
         schedule()
     }
-    fun attached() = handler.post {
-        views++
-        if (!running) { running = true; mode = 2; lastTick = 0; schedule() }
-    }
+    private var meters = 0
+    private fun start() { if (!running) { running = true; mode = 2; lastTick = 0; schedule() } }
+    private fun stopIfIdle() { if (views == 0 && meters == 0 && running) { running = false; choreo?.removeFrameCallback(frame) } }
+    fun attached() = handler.post { views++; start() }
     fun detached(id: Int) = handler.post {
         VibeGpuNative.nativeRemoveView(id)
         views = max(0, views - 1)
-        if (views == 0 && running) { running = false; choreo?.removeFrameCallback(frame) }
+        stopIfIdle()
     }
+    fun attachedMeter() = handler.post { meters++; start() }
+    fun detachedMeter() = handler.post { meters = max(0, meters - 1); stopIfIdle() }
 }
 
 class VibeGpuWaterfallView(context: Context) : TextureView(context), TextureView.SurfaceTextureListener {

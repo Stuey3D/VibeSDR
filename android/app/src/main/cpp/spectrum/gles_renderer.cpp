@@ -30,6 +30,7 @@
 #include "spectrum_engine.h"
 #include "spec_socket.h"
 #include "gpu_pace.h"
+#include "gles_shared.h"
 
 #define VGLOG(...) __android_log_print(ANDROID_LOG_INFO, "VibeGPU", __VA_ARGS__)
 
@@ -321,6 +322,9 @@ public:
         return true;
     }
     bool makeCurrent(EGLSurface s) { return s != EGL_NO_SURFACE && eglMakeCurrent(dpy_, s, s, ctx_) == EGL_TRUE; }
+    EGLDisplay display() const { return dpy_; }
+    EGLConfig config() const { return cfg_; }
+    void makeAnyPublic() { makeAny(); }
 
     void setSurface(int id, ANativeWindow* win, int w, int h, double scale) {
         if (!ensureContext()) { if (win) ANativeWindow_release(win); return; }
@@ -667,6 +671,14 @@ std::shared_ptr<View> viewById(int id) {
 }
 
 }  // namespace
+
+namespace vgl {
+bool ensure() { return R().ensureContext(); }
+EGLDisplay display() { return R().display(); }
+EGLConfig config() { return R().config(); }
+bool makeCurrent(EGLSurface s) { return R().makeCurrent(s); }
+void makeAny() { R().makeAnyPublic(); }
+}
 
 // ── JNI: com.vibesdr.app.VibeGpuNative ─────────────────────────────────────────────────────────────────────────────
 // UI thread: nativeAddView, nativeProps, nativeLut, nativeStops, nativePeakColor, nativeStamps (props under the view's mx).
