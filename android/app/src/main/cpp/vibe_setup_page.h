@@ -3922,6 +3922,21 @@ function benchProfilesRender(b) {
     + (anyLocked ? "" : "<br><i>No radio here runs as a locked range now — these figures apply when one does.</i>");
   el.classList.remove("hide");
 }
+/** ★★★ 12-18 A USRP NOT RUNNING STILL GETS ITS PROVEN RATES (Stuart: "after the benchmark has confirmed the system can handle
+ *  56 MS/s, if the radio is alive and working we offer 56 without entering a bunch of starter settings only to go back").
+ *  The wide benchmark's entry for THIS serial passed only if the board delivered over USB 3 and this machine kept up, so it
+ *  proves both halves of vibe_usrp_caps.h ratesFor: the USB 3 list (to 16 MS/s) + the gated rates up to what kept up. */
+function usrpOfflineRates(serial, base) {
+  // ★ or the result a B2xx earned under its PRE-FIRMWARE serial (0000000004BE — vibe_usrp_caps.h isPreFirmwareSerial):
+  //   benchmarks before 12-18 keyed it that way, and it is the same board on the same machine.
+  const w = BENCH && BENCH.wide && (BENCH.wide[serial] || BENCH.wide["0000000004BE"]);
+  const cap = w && w.capture;
+  const gate = cap ? Math.max(cap.lockedMaxHz || 0, cap.fullMaxHz || 0) : 0;
+  if (!(w && w.usb && w.usb.ok && gate > 0)) return base;
+  const usb3 = [1000000, 2000000, 2048000, 2400000, 3200000, 4000000, 5000000, 8000000, 10000000, 12500000, 16000000];
+  const gated = [20000000, 25000000, 28000000, 30720000, 32000000, 40000000, 50000000, 56000000].filter(x => x <= gate + 0.5);
+  return usb3.concat(gated);
+}
 let BENCH_WIDE = [];        // ★ the wide radios on offer, with their rates (benchWideRadios)
 let BENCH_WIDE_LIVE = {};   // ★ serial → a running radio's own rate list (its /vibeserver/hardware)
 function benchWideRender(j) {
@@ -9479,7 +9494,8 @@ async function renderHw() {
     //   BROKEN-looking, and the driver's own list is always better than an empty box.
     if (!hw || !hw.rates || !hw.rates.length) {
       const d = DRIVER_HW[r.driver] || DRIVER_HW.rtl;
-      hw = { driver: r.driver, present: hw ? !!hw.present : false, rates: d.rates,
+      hw = { driver: r.driver, present: hw ? !!hw.present : false,
+             rates: r.driver === "usrp" ? usrpOfflineRates(r.serial, d.rates) : d.rates,
              gains: (hw && hw.gains) || [], biasT: d.biasT, rfNotch: d.rfNotch, offline: !hw };
     }
   } else {
@@ -9491,8 +9507,8 @@ async function renderHw() {
     liveCaps = hw && hw.caps && typeof hw.caps === "object" && hw.driver && hw.driver !== "none" ? hw.caps : null;
     if (!hw || !hw.rates || !hw.rates.length) {
       const d = DRIVER_HW[r.driver] || DRIVER_HW.rtl;
-      hw = { driver: r.driver, present: false, rates: d.rates, gains: [],
-             biasT: d.biasT, rfNotch: d.rfNotch, offline: true };
+      hw = { driver: r.driver, present: false, rates: r.driver === "usrp" ? usrpOfflineRates(r.serial, d.rates) : d.rates,
+             gains: [], biasT: d.biasT, rfNotch: d.rfNotch, offline: true };
     }
   }
   // ★ The band names ride along with the hardware description — one fetch, and they are the
