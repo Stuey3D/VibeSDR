@@ -4902,12 +4902,17 @@ function dabWinPaint() {
   if (sl.dataset.serial !== ser) { sl.dataset.serial = ser || ""; delete sl.dataset.touched; }
   // ★ the slider follows the centre already set (the first block whose window contains it)
   const f = parseFloat($("lockFreq").value) * 1e3;
+  // ★ Untouched, the card DESCRIBES THE CENTRE IN THE BOX (the blocks wholly inside its usable part), and the slider sits at
+  //   the window nearest it; only a move of the slider (or the best-window button) writes a new centre.
+  let w;
   if (!sl.dataset.touched && f > 0) {
-    let k = 0;
-    for (let i = 0; i < B.length; i++) { const w = dabWinFor(i, rate); if (w.centre >= f - rate * DAB_FLAT / 2) { k = i; break; } }
+    let k = 0, kd = Infinity;
+    for (let i = 0; i < B.length; i++) { const d = Math.abs(dabWinFor(i, rate).centre - f); if (d < kd) { kd = d; k = i; } }
     sl.value = String(k);
-  }
-  const w = dabWinFor(Number(sl.value) || 0, rate);
+    const half = rate * DAB_FLAT / 2;
+    const inside = B.map((b, i) => i).filter(i => B[i].hz - DAB_HALF >= f - half && B[i].hz + DAB_HALF <= f + half);
+    w = inside.length ? { i: inside[0], j: inside[inside.length - 1], centre: f } : dabWinFor(k, rate);
+  } else w = dabWinFor(Number(sl.value) || 0, rate);
   const strip = $("dabWinStrip");
   strip.innerHTML = B.map((b, k) => {
     const inW = k >= w.i && k <= w.j;
@@ -4918,7 +4923,9 @@ function dabWinPaint() {
   }).join("");
   const names = B.slice(w.i, w.j + 1).filter(b => b.name).map(b => b.b + " " + b.name);
   $("dabWinText").innerHTML = `Covers <b>${esc(B[w.i].b)} – ${esc(B[w.j].b)}</b> (${w.j - w.i + 1} blocks), centre `
-    + `<b>${(w.centre / 1e6).toFixed(3)} MHz</b>, in a gap so no multiplex sits on the centre.`
+    + `<b>${(w.centre / 1e6).toFixed(3)} MHz</b>` + (B.some(b => Math.abs(b.hz - w.centre) < DAB_HALF)
+        ? ` — <span style="color:var(--warn)">inside block ${esc(B.find(b => Math.abs(b.hz - w.centre) < DAB_HALF).b)}: the centre's DC spike sits on that multiplex</span>.`
+        : ", in a gap so no multiplex sits on the centre.")
     + (names.length ? "<br>Multiplexes found here: " + names.map(esc).join(" · ") : "");
   const known = B.some(b => b.g);
   $("dabWinBest").classList.toggle("hide", !known);
