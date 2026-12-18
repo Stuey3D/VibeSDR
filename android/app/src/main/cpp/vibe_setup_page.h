@@ -8886,7 +8886,9 @@ function usrpStartPaint(hw, r) {
          &mdash; both at the bottom of this tab.` : `A board that is not Ettus's own may need its maker's FPGA image first
          (<b>Board's own firmware / FPGA image</b>, at the bottom of this tab).`}</div>
        <div class="row"><button type="button" class="btn" id="usrpStartBtn" onclick="usrpStart()">LOAD FIRMWARE &amp; START</button>
-         <span id="usrpStartMsg" class="sub" style="margin-left:8px"></span></div>`;
+         <span id="usrpStartMsg" class="sub" style="margin-left:8px"></span></div>
+       <div class="row"><button type="button" class="ghost" onclick="$('usrpStep1File').click()">UPLOAD THE BOARD'S OWN FPGA IMAGE&hellip;</button>
+         <input type="file" id="usrpStep1File" accept=".bin,.hex" style="display:none" onchange="usrpStep1Upload(this)"></div>`;
   }
   /* ★★★ 12-18 STEP 2 — THE RECEIVER BENCHMARK, on the radio's own tab (Stuart: "move the wide benchmark to the step after the
    *  firmware load and radio start … specific to the radio as it tests the USB port too"), and CHECK USB CONNECTION. */
@@ -9027,6 +9029,20 @@ function usrpImgUpload() {
   const f = $("usrpImgFile") && $("usrpImgFile").files[0];
   if (!f) { const m = $("usrpImgMsg"); if (m) m.textContent = "Choose the file first."; return; }
   usrpImgPost(`op=put&name=${encodeURIComponent($("usrpImgName").value)}`, f);
+}
+/* ★★ 12-18 Stuart: "that load firmware needs the custom upload button" — the seller's image from Step 1 itself: the name
+ *  follows the file (.hex = firmware, else the FPGA image for this model), then the board starts with it. */
+function usrpStep1Upload(inp) {
+  const f = inp && inp.files && inp.files[0];
+  if (!f) return;
+  const name = /\.hex$/i.test(f.name) ? "usrp_b200_fw.hex"
+             : (/b200mini|b205/i.test(f.name) && USRP_IMG_NAMES.includes(f.name)) ? f.name
+             : ($("usrpImgName") ? $("usrpImgName").value : "usrp_b210_fpga.bin");
+  const m = $("usrpStartMsg"); if (m) m.textContent = `Uploading ${f.name} as ${name}…`;
+  Promise.resolve(usrpImgPost(`op=put&name=${encodeURIComponent(name)}`, f)).then(() => {
+    if (m) m.textContent = `${name} saved — press LOAD FIRMWARE & START.`;
+    inp.value = "";
+  });
 }
 function usrpImgRemove(name) { usrpImgPost(`op=remove&name=${encodeURIComponent(name)}`); }
 function usrpImgAdopt(from, name) { usrpImgPost(`op=adopt&from=${from}&name=${encodeURIComponent(name)}`); }

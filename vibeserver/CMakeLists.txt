@@ -845,8 +845,13 @@ if(_usrp_arch_ok AND _uhd AND EXISTS "${_uhd}/lib/libuhd.a")
     target_link_libraries(vibeserver_core PUBLIC "-Wl,-force_load,${_uhd}/lib/libuhd.a" ${_uhd_boost})
     set(VIBE_UHD_LINK "-Xlinker;-force_load;-Xlinker;${_uhd}/lib/libuhd.a;${_uhd_boost}" CACHE STRING "" FORCE)
   else()
+    # ★★★ 12-18 ONE TOKEN, NOT THREE: as "-Wl,--whole-archive" "libuhd.a" "-Wl,--no-whole-archive" CMake carried the
+    #  archive to the executable's link line apart from its flags, so the static registration of the B200 driver was
+    #  dropped — every x86 .deb shipped WITHOUT a USRP driver ("Loading firmware image" is not in the binary): find()
+    #  found nothing, no firmware was ever sent to a B210 clone's loader (Stuart's Lenovo, Almere). A single
+    #  comma-joined flag cannot be split or reordered.
     target_link_libraries(vibeserver_core PUBLIC
-        "-Wl,--whole-archive" "${_uhd}/lib/libuhd.a" "-Wl,--no-whole-archive" ${_uhd_boost} ${CMAKE_DL_LIBS})
+        "-Wl,--whole-archive,${_uhd}/lib/libuhd.a,--no-whole-archive" ${_uhd_boost} ${CMAKE_DL_LIBS})
   endif()
   # ★★ THE IMAGES AND THEIR LICENCES TRAVEL WITH THE PACKAGE (Linux; build-app.sh copies them into the Mac app).
   if(UNIX AND NOT APPLE)
