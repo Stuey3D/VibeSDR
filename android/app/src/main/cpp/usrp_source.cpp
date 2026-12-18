@@ -45,6 +45,10 @@
 #include <cstring>
 #include <mutex>
 #include <thread>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #if defined(VIBE_GPU_FRONT_BUILD)
 #include "vibedsp/gpu_front.h"
 #endif
@@ -70,6 +74,26 @@ double nowSecsMono() {
  *    holding one. detectRadios() runs on every setup-page refresh, so it must be the same cheap, claim-free walk the
  *    other drivers' presence code uses (radios.cpp usbBusCounts). Only open() calls find(). */
 struct Found { uint8_t bus = 0, addr = 0; uint16_t vid = 0, pid = 0; std::string serial; int speed = 0; };
+/* ★★★ 12-18 the firmware-load lock (see walkReal): its path, and whether THIS thread holds it — a listing that opens a
+ *  B2xx to read its serial while another process is downloading firmware into it can break the download, so a listing
+ *  reads no B2xx serial while somebody else holds the lock. */
+static const char* fwLockPath() {
+#if defined(__APPLE__)
+    return "/tmp/vibeserver-usrp-fw.lock";
+#else
+    return "/dev/shm/vibeserver-usrp-fw.lock";
+#endif
+}
+static thread_local bool t_fwLockHeld = false;
+static bool fwLoadInProgressElsewhere() {
+    if (t_fwLockHeld) return false;
+    const int fd = ::open(fwLockPath(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    const bool busy = ::flock(fd, LOCK_SH | LOCK_NB) != 0;
+    if (!busy) ::flock(fd, LOCK_UN);
+    ::close(fd);
+    return busy;
+}
 std::vector<Found> walk(bool readSerials) {
     std::vector<Found> out;
     libusb_context* ctx = nullptr;
@@ -87,7 +111,7 @@ std::vector<Found> walk(bool readSerials) {
         f.speed = sp >= LIBUSB_SPEED_SUPER ? 3 : sp == LIBUSB_SPEED_HIGH ? 2 : sp > 0 ? 1 : 0;
         /* ★ The serial is a string descriptor, which needs an OPEN (never a claim). An open fails on a radio another
          *   program holds on some systems — then the serial is "" and sdr_presence.h's bus count still sees it. */
-        if (readSerials && d.iSerialNumber) {
+        if (readSerials && d.iSerialNumber && !(d.idVendor == 0x2500 && fwLoadInProgressElsewhere())) {
             libusb_device_handle* h = nullptr;
             if (libusb_open(list[i], &h) == 0 && h) {
                 unsigned char buf[128] = {0};
@@ -221,7 +245,20 @@ std::vector<Found> walkReal() {
     const std::string fw = usrpcaps::resolveImage(usrpcaps::firmwareFile(), imageDirs());
     if (fw.empty()) return l;
     quietUhdLog();
-    try {
+    /* ★★★ 12-18 ONE LOADER ACROSS EVERY PROCESS (the Lenovo, Stuart's B210 clone): every radio process and the front door
+     *  walk for USRPs, and each one that saw the loader (0000000004BE) started a firmware download into it AT ONCE — seven
+     *  downloads interleaved and none finished ("still reports the generic serial", forever). Alone, the same UHD loads it
+     *  in a second and the board comes back on SuperSpeed as itself. So: a non-blocking flock on a file every process can
+     *  reach (/dev/shm on Linux — the units run PrivateTmp — /tmp on a Mac). The holder loads; the rest only wait for the
+     *  board to come back under its own serial. */
+    const int lockFd = ::open(fwLockPath(), O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+    if (lockFd >= 0) (void)::fchmod(lockFd, 0666);   // ★ every user's processes (vibeserver, an owner's own run) share it
+    const bool loader = lockFd < 0 || ::flock(lockFd, LOCK_EX | LOCK_NB) == 0;
+    // ★ not the loader: wait for the one that is (its find has UHD's own timeouts), then only look
+    if (!loader) ::flock(lockFd, LOCK_EX);
+    t_fwLockHeld = true;
+    struct Unlock { int fd; ~Unlock() { t_fwLockHeld = false; if (fd >= 0) { ::flock(fd, LOCK_UN); ::close(fd); } } } unlock{lockFd};
+    if (loader) try {
         uhd::device_addr_t hint;
         hint["type"] = "b200";
         hint["fw"] = fw;
@@ -229,7 +266,7 @@ std::vector<Found> walkReal() {
     } catch (const std::exception& e) {
         std::fprintf(stderr, "VibeServer: USRP firmware load to read its own serial: %s\n", e.what());
     } catch (...) {}
-    for (int i = 0; i < 20; i++) {   // ★ up to ~5 s for the re-enumeration
+    for (int i = 0; i < 48; i++) {   // ★ up to ~12 s for the re-enumeration (or for another process's load to finish)
         auto again = walk(true);
         if (!again.empty() && !generic(again)) {
             for (const auto& f : again) std::fprintf(stderr, "VibeServer: USRP firmware loaded — its own serial is %s\n", f.serial.c_str());
@@ -241,9 +278,9 @@ std::vector<Found> walkReal() {
     auto last = walk(true);
     if (generic(last) && !stuck) {
         stuck = true;
-        std::fprintf(stderr, "VibeServer: USRP still reports the generic serial 0000000004BE with its firmware running — the board "
-                             "is not reading its memory chip (EEPROM): unplug it for 5 s and plug it straight into a USB 3 port "
-                             "(not a hub), on its own power if it has a socket. Retrying every 10 minutes, not every 30 s.\n");
+        std::fprintf(stderr, "VibeServer: the USRP is still showing its loader (serial 0000000004BE) after our firmware was sent "
+                             "to it — unplug it for 5 s and plug it back in, on its own power if it has a socket. Retrying every "
+                             "10 minutes, not every 30 s.\n");
     }
     return last;
 }
