@@ -15,6 +15,7 @@
  */
 
 import { ttr } from '../services/tuneTrace';   // ★ 12-18 TEST HOOK
+import { jsActive } from '../services/jsPriority';
 import { setAmSyncShown } from '../services/amSyncStore';
 import { gateDiag } from '../services/gateDiag';
 import { lastCall } from '../utils/lastCall';
@@ -10322,7 +10323,14 @@ export default function SDRScreen({ route, navigation }: Props) {
           }
         }
       },
-      onStatus:     (s) => { if (!destroyed.current) setStatus(s); },
+      /* ★★★ 12-18 (Stuart's tunetrace 10:04:59): a sweep's LAST steps are held for the trailing send (SWEEP_SEND_MS), and a
+       *  status from the client in that gap carried the last SENT frequency — the readout went 630 → back to 648 for 1.1 s,
+       *  then 630 ("landed on 648 then jumped to 630"). While a step's send is still pending, the readout keeps OUR target. */
+      onStatus:     (s) => {
+        if (destroyed.current) return;
+        const sw = sweepTune.current;
+        setStatus(sw.timer && sw.hz != null && s.frequency !== sw.hz ? { ...s, frequency: sw.hz } : s);
+      },
       onSMeter:     (dbm) => { if (!destroyed.current) { owrxSmeterRef.current = dbm; if (NATIVE_METERS) meterExternal('smeter', dbm); if (isKiwi) evalKiwiSquelch(dbm); } },
       onProfiles:   (list) => { if (!destroyed.current) setProfiles(list); },
       onSdrUsage:   (m) => { if (!destroyed.current) setSdrUsage(m); },
@@ -12562,6 +12570,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, []);
 
   const onVfoDelta = useCallback((pxDelta: number, finger?: DrumFinger) => {
+    jsActive();   // ★★★ 12-18 the drum under a still-down finger — see onVfoStep
     // ★★ 12-12 the thumb on / off the drum: a drum-owned FINE stays on while it is there, ends DRUM_FINE_LIFT_MS after the lift
     if (finger?.down) { fineRun((l, n) => l.touchDown(n)); return 0; }
     if (finger?.lift) { fineRun((l, n) => l.lift(n)); return 0; }
@@ -12774,6 +12783,8 @@ export default function SDRScreen({ route, navigation }: Props) {
     { hz: null, sentAt: 0, timer: null });
 
   const onVfoStep = useCallback((dir: -1 | 1) => {
+    jsActive();   // ★★★ 12-18 Stuart: "bump up the priority of the tune controls" — a HELD key / wheel / pad is no new touch, so
+                  //   jsPriority dropped the JS thread to UTILITY 2.5 s into a sweep. Every step (any input) keeps it at full class.
     if (askGate()) return;   // ★★ ask before tuning — see askGate
     markMove();
     /* ★★★ IN DAB THE MAIN TUNING ARROWS STEP THE MULTIPLEX. Stuart, 2026-09-08: "the main tuning
@@ -17714,6 +17725,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     const scroll = emitter.addListener('VibeScroll',
                                        (e: { dx: number; dy: number; x: number; y: number }) => {
       if (overlayOpenNow()) return;      // a sheet's own scrolling wins
+      jsActive();                        // ★★★ 12-18 a wheel / trackpad is input too (it never reached inputSource) — see onVfoStep
       const a = kbActions.current;
       // Which control is the pointer over, if any?
       const inRect = (r?: { x: number; y: number; w: number; h: number }) =>
