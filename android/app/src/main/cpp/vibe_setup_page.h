@@ -8869,7 +8869,7 @@ function usrpStartPaint(hw, r) {
   const st = USRP_STARTED[r.serial];
   let h = `<div class="card" style="padding:12px 14px"><div class="sectionTitle" style="margin:0 0 6px"><b>Step 1 &mdash; start the radio</b></div>`;
   if (running) {
-    h += `<div class="hint">&#10003; <b>${e(hw.radio.model || "USRP")}</b> is running on ${link(hw.radio.usbSpeed)}, serial <b>${e(r.serial)}</b>. Everything below is read from it.</div>`;
+    h += `<div class="hint">&#10003; <b>${e(hw.radio.model || "USRP")}</b> is running on ${link(hw.radio.usb != null ? hw.radio.usb : hw.radio.usbSpeed)}, serial <b>${e(r.serial)}</b>. Everything below is read from it.</div>`;
   } else if (st && st.started) {
     h += `<div class="hint">&#10003; <b>Started:</b> USRP ${e(st.model || "B2xx")} on ${link(st.usbSpeed)}, serial <b>${e(st.serial || r.serial)}</b>`
        + ` (in ${Number(st.secs) || 0} s). Sockets: ${st.antennas && st.antennas.length ? st.antennas.map(e).join(", ") : "one"}; rates up to <b>${top(st.rates)}</b>`
@@ -8897,7 +8897,8 @@ function usrpStartPaint(hw, r) {
      *  though it claims USB3"). The radio's list stops at 16 MS/s until this very benchmark proves more (vibe_usrp_caps.h
      *  ratesFor) — offering only that list here meant the higher rates could never be measured. On USB 3 every gated rate
      *  (gatedRates: 20–56 MS/s, the AD9361's single-channel top) is offered to test. */
-    const link3 = (running ? hw.radio && hw.radio.usbSpeed : st && st.usbSpeed) >= 3;
+    // ★ the running radio's hwinfo says the link as `usb` (vibe_usrp_caps.h capsJson); Step 1's start answer as `usbSpeed`
+    const link3 = (running ? hw.radio && (hw.radio.usb != null ? hw.radio.usb : hw.radio.usbSpeed) : st && st.usbSpeed) >= 3;
     const tryRates = link3 ? [20e6, 25e6, 28e6, 30.72e6, 32e6, 40e6, 50e6, 56e6] : [];
     const rates = [...new Set([...((running ? hw.rates : st.rates) || []).map(Number), ...tryRates])]
                     .filter(x => x >= 8e6 && x <= 61.44e6).sort((a, b) => a - b);
