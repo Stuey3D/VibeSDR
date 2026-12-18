@@ -43116,6 +43116,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         { std::lock_guard<std::mutex> lk(voiceSubMtx_); had = voiceSubs_.erase(sk) > 0; }
         if (had) voiceSubsChanged();
     }
+    bool voiceAnyAsking() {
+        std::lock_guard<std::mutex> lk(voiceSubMtx_);
+        for (auto& kv : voiceSubs_) if (kv.second.on) return true;
+        return false;
+    }
     /** ≤ every 2 s from the spectrum frame: is the skimmer wanted and allowed here? */
     void voiceSkimCheck() {
         const double now = Impl::nowSecs();
@@ -43127,6 +43132,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         else if (!perClientDsp()) why = "this radio has one shared receiver";
         else if (c - sampleRate / 2 > 30.5e6) why = "the voice skimmer covers HF (0-30 MHz)";
         else if (s_listenersCached.load(std::memory_order_relaxed) <= 0) why = "nobody listening";
+        /* ★★★ 12-18 AND SOMEBODY ASKED (Stuart: "labels off … voice skimmer stops processing entirely … only activates when
+         *  the scanner is active"). A client asks while its VOICE LABELS are on or its scanner is open or running
+         *  (voiceSkimMsg on:1); with nobody asking, nothing runs — on a shared radio it keeps running for whoever does. */
+        else if (!voiceAnyAsking()) why = "no listener has voice labels on or a scan running";
         if (!voiceHub_.threadInit) voiceHub_.threadInit = [] { vibeBackgroundThread("vibe-voiceskim"); };   // ★ once, before its first start
         voiceHub_.setEnabled(!*why, why);
         static double logAt = 0;
