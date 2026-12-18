@@ -6343,7 +6343,13 @@ int main(int argc, char** argv) {
         // wrong place.
         if (!o.useUsb && err.find("port") == std::string::npos)
             std::fprintf(stderr, "Is there an rtl_tcp listening on %s:%d?\n", o.tcpHost.c_str(), o.tcpPort);
-        return 1;
+        /* ★★★ 12-18 OUT WITHOUT THE STATIC TEARDOWN. `return 1` ran every global's destructor while the detached
+         *  watchers (vibe-ft8deep, vibe-airm — they wake each minute) were still alive: on the Lenovo after a reboot the
+         *  RSP1A failed to open (its driver service not up yet), slept the backoff, returned, and vibe-ft8deep read the
+         *  benchmark hook as it was destroyed — SEGV, a core dump on every failed start. Nothing here needs a destructor:
+         *  the radio never opened. */
+        std::fflush(nullptr);
+        std::_Exit(1);
     }
     /* ★★★ THE RTL-TCP FRONT DOOR, once the radio is open (see LocalSdrShim::startRtlTcpDoor). A door that cannot open is
      *  a refusal to start, said plainly — never a server that looks up with nothing behind it. */
