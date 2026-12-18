@@ -1824,6 +1824,16 @@ static double dabQNow_() {
 }
 /** ★ The live grade: the decoder's own snapshot (its block — never the dial's, which may already be moving), judged by
  *  the BlockGrader once settled. Cheap: a struct copy under the snapshot's small lock. */
+/** ★★★ 12-18 LEARN A MULTIPLEX'S NAME WHEREVER IT DECODES (Stuart: "they should also be learnt like the RDS bookmarks so
+ *  the waterfall can display the name without a scan"). The memory was written only from the radio's own gain loop
+ *  (the VibeAGC tick) and the band scan — a USRP on its hardware AGC never runs that tick, and a locked range's per-block
+ *  decoders never touch g_dab, so the B210 learnt nothing (no dab-ensembles.txt while dab-quality.txt filled). Now the
+ *  same bar (locked, FIB rate over 0.9) on the decoder that reports: the whole-radio one (dabQualityTick) and each
+ *  locked-range multiplex (lrPartsFor). dabEnsRemember writes only on a change. */
+static void dabEnsLearn(vibedab::DabService& svc) {
+    const auto q = svc.quality();
+    if (q.locked && q.fibRate > 0.9f && q.channel >= 0) dabEnsRemember(q.channel, svc.ensembleLabel());
+}
 static void dabQualityTick() {
     if (!g_dabMode.load(std::memory_order_relaxed)) return;
     const auto q = g_dab.quality();
@@ -1832,6 +1842,7 @@ static void dabQualityTick() {
     { std::lock_guard<std::mutex> lk(g_dabQMtx);
       got = g_dabQGrader.feed(q.channel, q.locked, q.fibRate, q.merDb, q.audioIn, q.audioBad, dabQNow_(), v); }
     if (got) dabQNote(v.channel, v.q);
+    dabEnsLearn(g_dab);
 }
 static std::string dabQualityJson() {
     std::lock_guard<std::mutex> lk(g_dabQMtx);
@@ -23933,6 +23944,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (sid) { auto f = m.st.find(sid); if (f != m.st.end()) src = f->second->svc; }
         DabParts p;
         if (wait) p = src->parts(); else if (!src->partsTry(p)) return false;
+        if (m.svc) dabEnsLearn(*m.svc);   // ★★★ 12-18 the multiplex's name into the memory (dabEnsLearn)
         dabPartsFinishLr_(p);
         char b[128];
         const int cap = lrCap();
