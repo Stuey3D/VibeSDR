@@ -12461,7 +12461,9 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  this has proven itself … the CPU savings are too great to allow classic to ever be used again"). Android keeps the
    *  Skia path until its GLES / Vulkan renderer lands (docs/v12/NATIVE-GPU-RENDERER.md); an Apple binary without the view
    *  (Apple TV) falls back inside WaterfallView. */
-  const gpuRenderer = Platform.OS === 'ios';
+  // ★★★ 12-18 ANDROID TOO (Stuart: "get the android app upto the level of the iOS app using OGL/Vulkan") — OpenGL ES 3.0;
+  //     WaterfallView keeps the Skia path where the view is missing (a phone without ES 3.0, an older binary).
+  const gpuRenderer = Platform.OS === 'ios' || Platform.OS === 'android';
   const onFrameRate = useCallback((v: '10fps'|'20fps'|'30fps') => {
     setFrameRate(v);
     AsyncStorage.setItem('lsv_frame_rate', v).catch(() => {});

@@ -578,7 +578,9 @@ const WF_EFFECT = Skia.RuntimeEffect.Make(WF_SKSL);
  *  Metal where Canvas A's shader was, part "spec" the trace fill + peak where the trace canvas's paths were. Absent from a
  *  binary built before it — then the Skia path runs, whatever the switch says. */
 const GPU_VIEW_OK = (() => {
-  if (Platform.OS !== 'ios') return false;
+  // ★★★ 12-18 Android too: its OpenGL ES 3.0 port (cpp/spectrum/gles_renderer.cpp + VibeGpuWaterfallView.kt), registered
+  //     only on a phone with ES 3.0 — a phone without it has no view manager and keeps the Skia path.
+  if (Platform.OS !== 'ios' && Platform.OS !== 'android') return false;
   try { return !!(UIManager as unknown as { hasViewManagerConfig?: (n: string) => boolean }).hasViewManagerConfig?.('VibeGpuWaterfall'); }
   catch { return false; }
 })();
@@ -1002,7 +1004,7 @@ function WaterfallView({
       const g = globalThis as unknown as { __vibeSpectrumCreate?: (o?: { gpu?: boolean }) => SpectrumEngineHost };
       if (!g.__vibeSpectrumCreate) installSpectrumEngine();
       // ★★★ 12-17 the native GPU renderer — only where its view exists (an older binary: the Skia path, as before)
-      const gpu = gpuRenderer && Platform.OS === 'ios' && GPU_VIEW_OK;
+      const gpu = gpuRenderer && GPU_VIEW_OK;   // ★★★ 12-18 iOS (Metal) and Android (GLES)
       return g.__vibeSpectrumCreate ? g.__vibeSpectrumCreate({ gpu }) : null;
     } catch { return null; }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3633,11 +3635,15 @@ function WaterfallView({
       </Group>
   </>), [width, height, needle, needleStrip, edgeStrip, needleColor, needleFrost,
       wallOverlay, centerMarker, centerMarkerColor, second, secondCol, secondOpacity, mainOpacity, nominalPath, parkedHatch]);
-  const needleCanvas = useMemo(() => (Platform.OS === 'android' ? null : (
+  // ★★★ 12-18 ANDROID's merged canvases (the needle inside the waterfall's and the trace's) are its SKIA layout only: with
+  //     the GPU renderer the trace and waterfall are native views, so the needle and the static overlay get their own
+  //     canvases as on iOS (androidMerged false).
+  const androidMerged = Platform.OS === 'android' && !gpuOn;
+  const needleCanvas = useMemo(() => (androidMerged ? null : (
     <Canvas style={{ position: 'absolute', left: 0, top: 0, width, height }}>{needleEls}</Canvas>
-  )), [width, height, needleEls]);
-  const needleInWaterfall = useMemo(() => (Platform.OS === 'android'
-    ? <Group transform={[{ translateY: -wfTop }]}>{needleEls}</Group> : null), [needleEls, wfTop]);
+  )), [width, height, needleEls, androidMerged]);
+  const needleInWaterfall = useMemo(() => (androidMerged
+    ? <Group transform={[{ translateY: -wfTop }]}>{needleEls}</Group> : null), [needleEls, wfTop, androidMerged]);
 
   // Static overlay (band plan/ticks/dB lines) memoised as ELEMENTS — when the
   // component re-renders for unrelated reasons React reuses the subtree and
@@ -3719,7 +3725,8 @@ function WaterfallView({
                             sharp={Math.min(2.0, (wfSharpness / 10) * 1.5 * ((wfScroll === 'smooth' ? 3 : wfScroll === 'default' ? 2 : wfScroll === 'eco' ? 1.75 : 1.5) / 1.5))}
                             contrast={Math.max(-1, Math.min(1, wfContrast / 10))} />   /* ★ uSharpSv / uContrastSv's own formulas */
         )}
-        {active && (
+        {/* ★★ 12-18 not mounted on Android in GPU mode: it would be an empty Skia TextureView (a surface + a composite pass) */}
+        {active && !(gpuOn && Platform.OS === 'android') && (
         <Canvas style={{ position: 'absolute', left: 0, top: wfTop, width, height: wfH }}>
           {/* GPU waterfall: intensity ring + LUT sampled by the runtime
               shader; scroll/slide/sharpness/contrast are uniforms (UI-thread,
@@ -3757,7 +3764,7 @@ function WaterfallView({
           </StampBoundary>
         )}
 
-        {active && Platform.OS !== 'android' && staticOverlayCanvas}
+        {active && !androidMerged && staticOverlayCanvas}
 
         {/* Init splash — the spectrum WS takes 1-2s to deliver its first
             frame; show intent instead of a black void. texReady flips on the
