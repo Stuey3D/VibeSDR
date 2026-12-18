@@ -5220,6 +5220,15 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** ★★ KNOWN-SIGNAL LABELS (utils/knownSignals.ts — Stuart, 2026-10-30): Display settings' SIGNAL LABELS, ON by default,
    *  remembered with the rest of the display prefs on this device. */
   const [knownLabels,   setKnownLabels]   = useTrackedState(true);
+  /* ★★★ 12-18 VOICE LABELS, their own Display switch (Stuart: "people might not want the labels on and displayed, the voice
+   *  skimmer will then only be triggered when in scan mode"). Off: the server's voice skimmer is asked for only while a scan
+   *  runs (the scanner reads voiceListRef) and nothing it sends re-renders this screen — its list arrived every ~2 s with a
+   *  new confidence figure, and each one re-rendered SDRScreen and rebuilt every waterfall label (12-18 render trace). */
+  const [voiceLabels,   setVoiceLabels]   = useTrackedState(true);
+  const voiceLabelsRef = useRef(true); voiceLabelsRef.current = voiceLabels;
+  /** ★★★ 12-18 the server RUNS a voice skimmer (its list said on) — the scanner's VOICE ONLY offer, set only when it flips. */
+  const [voiceSkimAvail, setVoiceSkimAvail] = useTrackedState(false);
+  const voiceSkimAvailRef = useRef(false);
   // ★★★ b101 THE HF VOICE SKIMMER's list (services/voiceSkim.ts): the drawn copy (state) and the scanner's (refs, every message)
   const [voiceList, setVoiceList] = useTrackedState<VoiceList | null>(null);
   const voiceListRef = useRef<VoiceList | null>(null);
@@ -6050,7 +6059,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           num('specRatioFrontPortrait', setSpecRatioFrontPortrait);
           num('specRatioFrontLandscape', setSpecRatioFrontLandscape);
           bool('specShow', setSpecShow);          bool('peakHold', setPeakHold);
-          bool('knownLabels', setKnownLabels);
+          bool('knownLabels', setKnownLabels);    bool('voiceLabels', setVoiceLabels);
           bool('spatialSmooth', setSpatialSmooth);
           if (p.wfCoarse === 'auto' || p.wfCoarse === 'manual') setWfCoarse(p.wfCoarse);
           if (p.signalMode === 'snr' || p.signalMode === 'smeter' || p.signalMode === 'dbfs') setSignalMode(p.signalMode);
@@ -6073,7 +6082,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       dbMin, dbMax, colormap, specShow, specSmoothing, specFloor, visualGain,
       specPeakScale, specFillPct, peakHold, wfBrightness, wfContrast, wfSharpness,
       autoContrast, spatialSmooth, wfCoarse, vfoNeedle, vfoNeedleB, vfoIntensity, vfoFrost, bgOpacity, signalMode, step,
-      specRatioPortrait, specRatioLandscape, specRatioFrontPortrait, specRatioFrontLandscape, avgFrames, knownLabels,
+      specRatioPortrait, specRatioLandscape, specRatioFrontPortrait, specRatioFrontLandscape, avgFrames, knownLabels, voiceLabels,
       wfBrightV: WF_BRIGHT_V,   // ★★ 12-02 this blob's wfBrightness is already in the new reading (utils/wfBright.ts)
     });
     latestPrefsJson.current = json;
@@ -6087,7 +6096,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [dbMin, dbMax, colormap, specShow, specSmoothing, specFloor, visualGain,
       specPeakScale, specFillPct, peakHold, wfBrightness, wfContrast, wfSharpness,
       autoContrast, spatialSmooth, wfCoarse, vfoNeedle, vfoNeedleB, vfoIntensity, vfoFrost, bgOpacity, signalMode, step,
-      specRatioPortrait, specRatioLandscape, specRatioFrontPortrait, specRatioFrontLandscape, avgFrames, knownLabels, baseUrl]);
+      specRatioPortrait, specRatioLandscape, specRatioFrontPortrait, specRatioFrontLandscape, avgFrames, knownLabels, voiceLabels, baseUrl]);
 
   // Display-panel save row (skin parity): RESET = defaults + drop the server
   // override; THIS SERVER = per-instance override; GLOBAL = the shared blob.
@@ -6097,7 +6106,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     prefsTarget.current = 'global';
     setDbMin(-120); setDbMax(-20); setColormap('Jet');
     setSpecShow(true); setSpecSmoothing(5); setSpecFloor(0);
-    setSpecPeakScale(10); setSpecFillPct(85); setPeakHold(true); setKnownLabels(true);
+    setSpecPeakScale(10); setSpecFillPct(85); setPeakHold(true); setKnownLabels(true); setVoiceLabels(true);
     setWfBrightness(WF_BRIGHT_BASE); setWfContrast(0); setWfSharpness(5);
     setAutoContrast(5); setSpatialSmooth(true); setWfCoarse('auto');
     setVfoNeedle('#ffffff'); setVfoNeedleB(VFO_B_AUTO); setVfoIntensity(5); setVfoFrost(5); setBgOpacity(3); setSignalMode('snr'); setStep(1000);
@@ -9432,9 +9441,11 @@ export default function SDRScreen({ route, navigation }: Props) {
         const l = parseVoices(d);
         if (!l) return;
         voiceListRef.current = l;
+        if (l.on !== voiceSkimAvailRef.current) { voiceSkimAvailRef.current = l.on; setVoiceSkimAvail(l.on); }
         const key = l.on ? l.v.map((r) => `${r.id}:${r.st}:${r.conf}:${r.sb}${r.sure ? 1 : 0}:${r.on ? 1 : 0}:${Math.round(r.lo / 50)}`).join(',') : 'off';
         // ★★★ 12-17 under a full-screen map the marks wait (voiceListRef has them; the effect below shows them on its close)
-        if (key !== voiceKeyRef.current && !mapCoversRef.current) { voiceKeyRef.current = key; setVoiceList(l); }
+        // ★★★ 12-18 and only while the VOICE LABELS are shown: a scan alone reads the ref, never this screen's state
+        if (voiceLabelsRef.current && key !== voiceKeyRef.current && !mapCoversRef.current) { voiceKeyRef.current = key; setVoiceList(l); }
       },
       onScanAct: (d: unknown) => { if (!destroyed.current) scanActRef.current = parseScanAct(d); },
       onLightning: (rate, ago) => {
@@ -15929,12 +15940,12 @@ export default function SDRScreen({ route, navigation }: Props) {
   useEffect(() => {
     if (mapCovers) return;
     const l = voiceListRef.current;
-    if (!l) return;
+    if (!l || !voiceLabels) return;
     const key = l.on ? l.v.map((r) => `${r.id}:${r.st}:${r.conf}:${r.sb}${r.sure ? 1 : 0}:${r.on ? 1 : 0}:${Math.round(r.lo / 50)}`).join(',') : 'off';
     if (key !== voiceKeyRef.current) { voiceKeyRef.current = key; setVoiceList(l); }
-  }, [mapCovers]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const knownWithSkim = useMemo(() => withSkimLabels(knownWithSats, [...(spotsBandOn ? bandSkimLabels(bandSkim) : []), ...(knownLabels ? voiceMarks(voiceListRef.current ?? voiceList) : [])].sort((a, b) => a.hz - b.hz)),
-    [knownWithSats, spotsBandOn, bandSkim, knownLabels, voiceList]);
+  }, [mapCovers, voiceLabels]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const knownWithSkim = useMemo(() => withSkimLabels(knownWithSats, [...(spotsBandOn ? bandSkimLabels(bandSkim) : []), ...(voiceLabels ? voiceMarks(voiceListRef.current ?? voiceList) : [])].sort((a, b) => a.hz - b.hz)),
+    [knownWithSats, spotsBandOn, bandSkim, voiceLabels, voiceList]);
   /* ★★ b98 + THE ISM DECODER'S CHANNELS (utils/ismChannels.ts — Stuart 11-28: "the ism band could do with the frequency
    *  labels that the mini waterfall gets"): each running channel named at its frequency, brighter where a packet was decoded
    *  in the last minute — from the report's own channel list (the drawer's waterfall reads the same), only while ISM runs,
@@ -16124,6 +16135,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  runs — with the scan's range (or each tag ±3 kHz) as extra windows for the server to search beyond the amateur
    *  segments — and the channel check of a band scan's raster while it runs. A VibeServer only; others never answer. */
   const scanEngagedNow = scanner.engaged;
+  const scanPanelOpen = activeDecoder === 'scanner';
   const scanSrc = scanner.ctl.source, scanBandNow = scanner.ctl.band, scanTagsNow = scanner.ctl.tags;
   useEffect(() => {
     const c = client.current as unknown as { voiceSkim?: (m: Record<string, unknown>) => void; scanWatch?: (m: Record<string, unknown>) => void } | null;
@@ -16131,12 +16143,13 @@ export default function SDRScreen({ route, navigation }: Props) {
     const watch: [number, number][] = [];
     if (scanEngagedNow && scanSrc === 'band' && scanBandNow && scanBandNow.hiHz < 30.5e6) watch.push([scanBandNow.loHz - 3000, scanBandNow.hiHz + 3000]);
     if (scanEngagedNow && scanSrc !== 'band') for (const t of scanTagsNow.slice(0, 8)) if (t.frequency < 30.5e6) watch.push([t.frequency - 3000, t.frequency + 3000]);
-    c.voiceSkim(voiceSkimMsg(knownLabels || scanEngagedNow, { watch }));
+    // ★★★ 12-18 the VOICE LABELS switch, or a scan (running, or its panel open — its VOICE ONLY offer needs the answer)
+    c.voiceSkim(voiceSkimMsg(voiceLabels || scanEngagedNow || scanPanelOpen, { watch }));
     if (scanEngagedNow && scanSrc === 'band' && scanBandNow) {
       const [pbLo, pbHi] = scanBandPassband(scanBandNow.mode, scanBandNow.stepHz);
       c.scanWatch?.(scanWatchMsg(true, { lo: scanBandNow.loHz, hi: scanBandNow.hiHz, step: scanBandNow.stepHz, pbLo, pbHi }));
     } else c.scanWatch?.(scanWatchMsg(false));
-  }, [connected, knownLabels, scanEngagedNow, scanSrc, scanBandNow, scanTagsNow]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [connected, voiceLabels, scanEngagedNow, scanPanelOpen, scanSrc, scanBandNow, scanTagsNow]);   // eslint-disable-line react-hooks/exhaustive-deps
   scannerFeedRef.current = scanner.feed;
   scannerRecIdleRef.current = scanner.recIdle;
   useEffect(() => { setScanEngaged(scanner.engaged); }, [scanner.engaged]);
@@ -19165,7 +19178,7 @@ export default function SDRScreen({ route, navigation }: Props) {
             onTagHere: onScanTagHere, onTune: onScanTune, onBookmark: onScanBookmark, onTagFound: onScanTagFound,
             nameFor: scanNameFor,
             canRecord: !!(VibePowerModule as { startRecording?: unknown } | undefined)?.startRecording,
-            voiceSkim: !!voiceList?.on,   // ★★★ b101 VOICE ONLY offered where the server runs the voice skimmer
+            voiceSkim: voiceSkimAvail,   // ★★★ b101 VOICE ONLY offered where the server runs the voice skimmer (12-18: not from the drawn list — off with the labels)
           } : null}
           onOpenFreq={() => kbActions.current.onFreqOpen()}
           imageRef={decoderImageRef}
@@ -20323,7 +20336,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           setDbMin(-120); setDbMax(-20); setColormap('Jet');
           setStep(1000);
           setSpecShow(true); setSpecSmoothing(5); setSpecFloor(0);
-          setSpecPeakScale(10); setSpecFillPct(85); setPeakHold(true); setKnownLabels(true);
+          setSpecPeakScale(10); setSpecFillPct(85); setPeakHold(true); setKnownLabels(true); setVoiceLabels(true);
           setWfBrightness(WF_BRIGHT_BASE); setWfContrast(0); setWfSharpness(5);
           setAutoContrast(5); setSpatialSmooth(true);
           setWfCoarse('auto'); setFrameRate('20fps'); setVfoNeedle('#ffffff'); setVfoNeedleB(VFO_B_AUTO); setVfoIntensity(5); setVfoFrost(5); setBgOpacity(3);
@@ -20371,6 +20384,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         specFillPct={specFillPct}       onSpecFillPct={setSpecFillPct}
         peakHold={peakHold}             onPeakHold={setPeakHold}
         knownLabels={knownLabels}       onKnownLabels={setKnownLabels}
+        voiceLabels={voiceLabels}       onVoiceLabels={isVibeServer ? setVoiceLabels : undefined}
         frameRate={frameRate}           onFrameRate={onFrameRate}
         /* ★ LOW / ECO only where the SERVER can be asked for fewer frames (VibeServer, UberSDR, Kiwi/Web-888).
            OpenWebRX has no rate lever, so there they would save nothing (and ECO on its ~9 fps feed IS native) — hidden
