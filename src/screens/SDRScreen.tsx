@@ -4668,7 +4668,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       /* ★★ 12-12 Tune steps whatever the screen's ONE FINE state says (onVfoStep): a tenth of the step while a FINE button
        *  (vfo:fine below — held, or toggled), the FINE key, the drum's double tap or SELECT has it on. No fine by speed. */
       { id: 'tune', label: 'Tune', category: 'TUNING', kind: 'step', radio: true, keywords: 'tuning frequency dial wheel',
-        step: (n) => reps(n, F.onVfoStep) },
+        step: (n) => { ttr('ctl', { n }); reps(n, F.onVfoStep); } },   // ★ 12-18 TEST HOOK
       { id: 'tune:coarse', label: 'Tune fast (step × 10)', category: 'TUNING', kind: 'step', radio: true, step: (n) => reps(n * 10, F.onVfoStep), keywords: 'coarse' },
       /* ★★ 12-11 the web's encoder targets the app never registered — presets.ts and the wizard name tune:fine, so a mapped
        *  fine wheel did NOTHING here. Fine = a tenth of the step on its own grid (onVfoStep with kbFineRef, as Shift + , .). */
@@ -12604,6 +12604,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       const [loF, hiF] = tuneBoundsOf(c);
       const fHz = Math.max(loF, Math.min(hiF, Math.round((Math.round(cur / fs) + n) * fs)));
       if (fHz === cur) return 0;
+      userTuneSeq.current++;   // ★★★★ 12-18 a PERSON asked (drum FINE) — see onVfoStep's note (the zoomed-out dropped tune)
       c.tune(fHz);
       keepVfoAtEdge(fHz);
       setStatus((prev: SDRStatus) => ({ ...prev, frequency: fHz }));
@@ -12636,6 +12637,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     const newHz   = Math.max(loHz, Math.min(hiHz,
       stepTarget(cur, s, steps, 'round', String(c.getStatus().mode))));
     if (newHz === cur) return;
+    userTuneSeq.current++;         // ★★★★ 12-18 a PERSON asked (drum) — see onVfoStep's note (the zoomed-out dropped tune)
     c.tune(newHz);
     keepVfoAtEdge(newHz);          // same edge-follow as the keys — one behaviour
     setStatus((prev: SDRStatus) => ({ ...prev, frequency: newHz }));
@@ -12815,6 +12817,13 @@ export default function SDRScreen({ route, navigation }: Props) {
     ttr('step', { dir, s, fine, base: st.hz, live: c.getStatus().frequency, to: hz, mode: String(c.getStatus().mode) });   // ★ 12-18 TEST HOOK
     if (hz === st.hz) return;                    // already against the band edge
     st.hz = hz;
+    /* ★★★★ 12-18 THE ZOOMED-OUT TUNING BUG (Stuart's tunetrace, 09:46): a PERSON asked — and the step keys never said
+     *  so. The audio socket forwards a tune only if it is not "the server's own dial" (shouldForwardTune), judged by the
+     *  last config the server sent. ZOOMED OUT the server sends no config per tune, so that dial goes stale: stepping
+     *  648 → 639 → back to 648 (more than 1.2 s after the last send) matched the stale 648 and was DROPPED — the readout
+     *  said 648, the radio stayed on 639 until a zoom-in brought a config (vfo 639, adopted). Last night's constant
+     *  ~1.1 kHz offset is the same drop after FINE steps (648.9… → back to 648). The drag and entry paths bump this. */
+    userTuneSeq.current++;
     setStatus((prev: SDRStatus) => ({ ...prev, frequency: hz }));   // readout is immediate
 
     const flush = () => {
@@ -17645,7 +17654,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     // mid-keypress and orphans its timers (the same reason useHoldSweep does this).
     if (!kbRef.current) {
       kbRef.current = {
-        vfo:  createHoldSweep((d) => kbActions.current.onVfoStep(d),
+        vfo:  createHoldSweep((d) => { ttr('kbd', { d }); kbActions.current.onVfoStep(d); },   // ★ 12-18 TEST HOOK
                               () => kbActions.current.vfoSweepRate()),
         zoom: createHoldSweep((d) => kbActions.current.onZoomStep(d), undefined, undefined,
                               (d) => kbActions.current.onZoomSweep(d)),
@@ -17719,7 +17728,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       // Over a control, BOTH axes drive it — a wheel-only mouse and a trackpad swipe
       // must both work, and while hovering there is no second control to assign.
       const act = (dir: -1 | 1) => {
-        if (over === 'vfo')  { a.onVfoStep(dir);  return; }
+        if (over === 'vfo')  { ttr('wheel', { dir, dx: e.dx, dy: e.dy }); a.onVfoStep(dir);  return; }   // ★ 12-18 TEST HOOK
         if (over === 'zoom') { a.onZoomStep(dir); return; }
         a.onZoomStep(dir);
       };
@@ -17727,13 +17736,13 @@ export default function SDRScreen({ route, navigation }: Props) {
         const dir = (scrollAcc.y > 0 ? -1 : 1) as -1 | 1;   // scroll up = in / up-band
         scrollAcc.y -= Math.sign(scrollAcc.y) * NOTCH;
         if (over) act(dir);
-        else if (vertIsZoom) a.onZoomStep(dir); else a.onVfoStep(dir);
+        else if (vertIsZoom) a.onZoomStep(dir); else { ttr('wheel', { dir, dx: e.dx, dy: e.dy, off: 1 }); a.onVfoStep(dir); }
       }
       while (Math.abs(scrollAcc.x) >= NOTCH) {
         const dir = (scrollAcc.x > 0 ? 1 : -1) as -1 | 1;   // scroll right = up / in
         scrollAcc.x -= Math.sign(scrollAcc.x) * NOTCH;
         if (over) act(dir);
-        else if (vertIsZoom) a.onVfoStep(dir); else a.onZoomStep(dir);
+        else if (vertIsZoom) { ttr('wheel', { dir, dx: e.dx, dy: e.dy, off: 1 }); a.onVfoStep(dir); } else a.onZoomStep(dir);
       }
     });
 

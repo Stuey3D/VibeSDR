@@ -35,6 +35,7 @@
  * The behaviour, which matters as much as the look: see useHoldSweep below — UNCHANGED.
  */
 
+import { ttr } from '../services/tuneTrace';   // ★ 12-18 TEST HOOK
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ViewStyle } from 'react-native';
 import { Canvas, Path, Skia, BlurMask, Image as SkImageNode, PaintStyle, StrokeCap, StrokeJoin,
@@ -283,7 +284,7 @@ export default function TunerKeys({
   //   (useDomeKey), one per key, so a thumb rolling from one key to the other clicks each. The STEP
   //   still lands on the way DOWN and the hold timer dies the instant contact breaks — the sweep
   //   law above is untouched; DomeKey only hands us its press-in and press-out.
-  const onDown = useCallback((dir: -1 | 1) => { if (!disabled) press(dir); }, [press, disabled]);
+  const onDown = useCallback((dir: -1 | 1) => { ttr('key', { type, dir, disabled }); if (!disabled) press(dir); }, [press, disabled, type]);   // ★ 12-18 TEST HOOK: which INPUT stepped (one press, two steps 1 ms apart)
   const onUp   = useCallback(() => release(), [release]);
 
   const hasLabel = centreLabel != null || centreStrip != null;
