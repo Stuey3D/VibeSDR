@@ -7,6 +7,7 @@
 
 #if defined(VIBE_HAVE_USRP)
 #include "vibe_usrp_caps.h"
+#include "vibe_usrp_images.h"   // ★ 12-18 kindOfFile, for READ THIS BOARD
 #include "vibe_thread.h"
 #include "vibe_iq_slot_ring.h"
 #include "vibe_gain_worker.h"   // ★★★ b101 the gain written off the caller (setGainTenthDb)
@@ -18,6 +19,7 @@
 #include <uhd/types/tune_request.hpp>
 #include <uhd/usrp/multi_usrp.hpp>
 #include <uhd/utils/log.hpp>
+#include <uhd/utils/log_add.hpp>
 
 #include <libusb.h>
 
@@ -271,6 +273,179 @@ std::string UsrpSource::deviceName(int index) {
     const auto l = walkReal();
     if (index < 0 || index >= (int)l.size()) return "";
     return usrpcaps::displayName(usrpcaps::nameForUsbId(l[(size_t)index].vid, l[(size_t)index].pid), l[(size_t)index].serial);
+}
+
+/* ★★★ 12-18 READ THIS BOARD (Stuart, Almere's B210: "I only have VibeServer access"). Everything this machine can learn
+ *  about its B2xx boards WITHOUT holding one — for a radio that will not open, from the Setup page, no shell:
+ *    · what each board says on USB: its IDs, link speed, and the three descriptor strings — a Cypress FX3 bootloader
+ *      (04b4:00f3) is a board with NO firmware; 2500:0020 with the generic 0000000004BE is firmware that could not read
+ *      the board's EEPROM;
+ *    · whether something holds it (BUSY: another program; then it is left strictly alone);
+ *    · the images an open would load, and what each file is;
+ *    · UHD's own search — every line it logs while it looks (debug level, captured, not the journal) and what it
+ *      reports for each board it answers: serial, name and PRODUCT, which come from the EEPROM. A blank product is a
+ *      blank or unreadable EEPROM, and that is the thing an owner cannot see any other way.
+ *  `reset` first sends the FX3 its own reset (rescueFx3 — only when nobody holds the board), as an open does. */
+namespace {
+std::mutex g_probeLogMtx;
+std::string g_probeLog;
+std::atomic<bool> g_probeCapture{false};
+std::once_flag g_probeLoggerOnce;
+const char* sevWord(uhd::log::severity_level v) {
+    switch (v) { case uhd::log::trace: return "TRACE"; case uhd::log::debug: return "DEBUG"; case uhd::log::info: return "INFO";
+                 case uhd::log::warning: return "WARNING"; case uhd::log::error: return "ERROR"; case uhd::log::fatal: return "FATAL";
+                 default: return "?"; }
+}
+std::string descString(libusb_device_handle* h, uint8_t idx) {
+    if (!h || !idx) return "";
+    unsigned char buf[256] = {0};
+    const int k = libusb_get_string_descriptor_ascii(h, idx, buf, sizeof buf - 1);
+    return k > 0 ? std::string((const char*)buf, (size_t)k) : std::string();
+}
+}  // namespace
+
+std::string UsrpSource::probeJson(bool reset) {
+    quietUhdLog();
+    std::call_once(g_probeLoggerOnce, [] {
+        uhd::log::add_logger("vibe-probe", [](const uhd::log::logging_info& i) {
+            if (!g_probeCapture.load()) return;
+            std::lock_guard<std::mutex> lk(g_probeLogMtx);
+            if (g_probeLog.size() > 48 * 1024) return;
+            g_probeLog += std::string("[") + sevWord(i.verbosity) + "] [" + i.component + "] " + i.message + "\n";
+        });
+    });
+    std::string j = "{\"usb\":[";
+    std::string resetNote;
+    // ── 1. the bus: every B2xx, and every FX3 bootloader (a B2xx with no firmware at all) ──────────────────────────────
+    {
+        libusb_context* ctx = nullptr;
+        if (libusb_init(&ctx) == 0) {
+            libusb_device** list = nullptr;
+            const ssize_t n = libusb_get_device_list(ctx, &list);
+            bool first = true;
+            for (ssize_t i = 0; i < n; i++) {
+                libusb_device_descriptor d{};
+                if (libusb_get_device_descriptor(list[i], &d) != 0) continue;
+                const bool boot = d.idVendor == 0x04b4 && d.idProduct == 0x00f3;
+                const char* nm = usrpcaps::nameForUsbId(d.idVendor, d.idProduct);
+                if (!nm && !boot) continue;
+                const int sp = libusb_get_device_speed(list[i]);
+                const char* speed = sp >= LIBUSB_SPEED_SUPER ? "USB 3 (5 Gb/s or faster)" : sp == LIBUSB_SPEED_HIGH ? "USB 2 (480 Mb/s)"
+                                  : sp > 0 ? "USB 1 (12 Mb/s or slower)" : "unknown";
+                std::string man, prod, ser, hold;
+                libusb_device_handle* h = nullptr;
+                const int o = libusb_open(list[i], &h);
+                if (o == 0 && h) {
+                    man = descString(h, d.iManufacturer); prod = descString(h, d.iProduct); ser = descString(h, d.iSerialNumber);
+                    const int c = libusb_claim_interface(h, 0);
+                    hold = c == 0 ? "free" : c == LIBUSB_ERROR_BUSY ? "held by another program" : c == LIBUSB_ERROR_ACCESS ? "not allowed (udev rule)"
+                         : std::string("claim failed: ") + libusb_error_name(c);
+                    if (c == 0) libusb_release_interface(h, 0);
+                    libusb_close(h);
+                } else hold = o == LIBUSB_ERROR_ACCESS ? "not allowed (udev rule)" : std::string("open failed: ") + libusb_error_name(o);
+                char id[16]; std::snprintf(id, sizeof id, "%04x:%04x", d.idVendor, d.idProduct);
+                const std::string clean = usrpcaps::cleanSerial(ser);
+                const std::string state = boot ? "FX3 bootloader: no firmware loaded"
+                                        : usrpcaps::isPreFirmwareSerial(clean) ? "firmware running, but it reports the generic serial 0000000004BE"
+                                        : "firmware running";
+                if (!first) j += ',';
+                first = false;
+                j += "{\"bus\":" + std::to_string(libusb_get_bus_number(list[i])) + ",\"addr\":" + std::to_string(libusb_get_device_address(list[i]))
+                   + ",\"id\":" + usrpcaps::jsonQ(id) + ",\"name\":" + usrpcaps::jsonQ(nm ? nm : "Cypress FX3 bootloader")
+                   + ",\"speed\":" + usrpcaps::jsonQ(speed) + ",\"manufacturer\":" + usrpcaps::jsonQ(man) + ",\"product\":" + usrpcaps::jsonQ(prod)
+                   + ",\"serial\":" + usrpcaps::jsonQ(clean.empty() ? ser : clean) + ",\"held\":" + usrpcaps::jsonQ(hold)
+                   + ",\"state\":" + usrpcaps::jsonQ(state) + "}";
+            }
+            if (n >= 0) libusb_free_device_list(list, 1);
+            libusb_exit(ctx);
+        }
+    }
+    j += "]";
+    // ── 2. the optional reset — the FX3's own, only for a board nobody holds ───────────────────────────────────────────
+    if (reset) {
+        const auto l = walk(true);
+        if (l.empty()) resetNote = "no B2xx with firmware on the bus, so there was nothing to reset";
+        for (const auto& f : l) {
+            std::string why;
+            const Fx3Rescue r = rescueFx3(f, why);
+            resetNote += (resetNote.empty() ? "" : "; ") + std::string(r == Fx3Rescue::Reset ? "reset sent"
+                       : r == Fx3Rescue::Busy ? "not reset: another program holds it" : r == Fx3Rescue::NoAccess ? "not reset: not allowed"
+                       : r == Fx3Rescue::Gone ? "not reset: it had gone" : "reset failed: " + why);
+        }
+        std::this_thread::sleep_for(std::chrono::seconds(3));   // ★ the re-enumeration
+    }
+    j += ",\"reset\":" + usrpcaps::jsonQ(resetNote);
+    // ── 3. the images an open would load ────────────────────────────────────────────────────────────────────────────
+    const auto dirs = imageDirs();
+    const std::string fw = usrpcaps::resolveImage(usrpcaps::firmwareFile(), dirs);
+    j += ",\"images\":[";
+    {
+        bool first = true;
+        for (const std::string name : { std::string(usrpcaps::firmwareFile()), std::string("usrp_b210_fpga.bin"), std::string("usrp_b200_fpga.bin") }) {
+            const std::string path = usrpcaps::resolveImage(name, dirs);
+            if (!first) j += ',';
+            first = false;
+            j += "{\"name\":" + usrpcaps::jsonQ(name) + ",\"path\":" + usrpcaps::jsonQ(path)
+               + ",\"owner\":" + std::string(!path.empty() && path.rfind(usrpcaps::ownerImageDir(), 0) == 0 ? "true" : "false")
+               + ",\"kind\":" + usrpcaps::jsonQ(path.empty() ? "missing" : usrpcaps::imageKindWords(usrpimages::kindOfFile(path))) + "}";
+        }
+    }
+    j += "]";
+    // ── 4. UHD's own search, with everything it says captured ───────────────────────────────────────────────────────
+    std::string foundJ = "[";
+    std::string uhdErr;
+    const bool anyHeld = j.find("held by another program") != std::string::npos;
+    if (anyHeld) uhdErr = "not asked: another program holds a B2xx, and UHD's search could disturb it";
+    else {
+        { std::lock_guard<std::mutex> lk(g_probeLogMtx); g_probeLog.clear(); }
+        uhd::log::set_logger_level("vibe-probe", uhd::log::debug);
+        uhd::log::set_log_level(uhd::log::debug);
+        g_probeCapture = true;
+        try {
+            uhd::device_addr_t hint;
+            hint["type"] = "b200";
+            if (!fw.empty()) hint["fw"] = fw;
+            const uhd::device_addrs_t found = uhd::device::find(hint, uhd::device::USRP);
+            bool first = true;
+            for (const auto& a : found) {
+                if (!first) foundJ += ',';
+                first = false;
+                foundJ += "{";
+                bool f2 = true;
+                for (const auto& k : a.keys()) {
+                    if (!f2) foundJ += ',';
+                    f2 = false;
+                    foundJ += usrpcaps::jsonQ(k) + ":" + usrpcaps::jsonQ(a[k]);
+                }
+                foundJ += "}";
+            }
+        } catch (const std::exception& e) { uhdErr = e.what(); } catch (...) { uhdErr = "unknown error"; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));   // ★ UHD logs from its own thread
+        g_probeCapture = false;
+        uhd::log::set_log_level(uhd::log::info);
+    }
+    foundJ += "]";
+    std::string log;
+    { std::lock_guard<std::mutex> lk(g_probeLogMtx); log.swap(g_probeLog); }
+    j += ",\"found\":" + foundJ + ",\"uhdError\":" + usrpcaps::jsonQ(uhdErr) + ",\"uhdLog\":" + usrpcaps::jsonQ(log) + "}";
+    return j;
+}
+
+/* ★★★ 12-18 READ THIS BOARD on a RUNNING radio: what the open radio says (the EEPROM's fields as UHD read them). */
+std::string UsrpSource::liveJson() const {
+    std::string j = "{\"running\":true,\"model\":" + usrpcaps::jsonQ(model_) + ",\"serial\":" + usrpcaps::jsonQ(serial_)
+                  + ",\"usbSpeed\":" + std::to_string(usbSpeed_);
+    std::lock_guard<std::recursive_mutex> lk(impl_->mtx);
+    if (impl_->usrp) {
+        try {
+            const auto info = impl_->usrp->get_usrp_rx_info(impl_->port.chan);
+            j += ",\"info\":{";
+            bool first = true;
+            for (const auto& k : info.keys()) { if (!first) j += ','; first = false; j += usrpcaps::jsonQ(k) + ":" + usrpcaps::jsonQ(info[k]); }
+            j += "}";
+        } catch (const std::exception&) {}
+    }
+    return j + "}";
 }
 
 bool UsrpSource::open(int index, double sampleRateHz, double centreHz, int gainTenthDb, std::string& err) {

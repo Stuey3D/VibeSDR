@@ -8675,7 +8675,69 @@ function usrpImgHtml(st, why, model, scan) {
            + `</div>`).join("");
   }
   h += `<div class="hint" id="usrpImgMsg"></div>`;
+  /* ★★★ 12-18 READ THIS BOARD — what the board itself says, for an owner (or a helper) with only this page. */
+  h += `<div class="sectionTitle" style="margin-top:14px"><b>Read this board</b></div>
+    <div class="hint">What the board says on USB, whether anything is holding it, which images an open would load, and
+      what the USRP driver reads from the board's memory chip (its serial and whether it is a B200 or a B210) &mdash; with
+      the driver's own messages. Nothing is written to the board.</div>
+    <div class="row"><button type="button" class="btn" onclick="usrpProbe(false)">READ THIS BOARD</button>
+      <button type="button" class="btn" onclick="usrpProbe(true)">Reset it, then read</button></div>
+    <div id="usrpProbeOut"></div>`;
   return h;
+}
+/* ★★★ 12-18 the verdict, in words, from probeJson / liveJson (usrp_source.cpp). */
+function usrpProbeHtml(p) {
+  const e = (t) => String(t == null ? "" : t).replace(/[&<>"']/g,
+    c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  if (!p) return `<div class="hint" style="color:var(--warn)">No answer from the server.</div>`;
+  if (p.error) return `<div class="hint" style="color:var(--warn)">${e(p.error)}</div>`;
+  if (p.running) {
+    const info = p.info || {};
+    return `<div class="hint"><b>Running.</b> The driver opened it as <b>${e(p.model || "a B2xx")}</b>, serial <b>${e(p.serial || "?")}</b>`
+      + ` on ${p.usbSpeed === 3 ? "USB 3" : p.usbSpeed === 2 ? "<b>USB 2</b>" : "an unknown link"}.`
+      + (Object.keys(info).length ? `<br>${Object.keys(info).map((k) => `${e(k)}: <b>${e(info[k])}</b>`).join(" &middot; ")}` : "")
+      + `</div>`;
+  }
+  const usb = Array.isArray(p.usb) ? p.usb : [], found = Array.isArray(p.found) ? p.found : [];
+  const say = [];
+  if (!usb.length) say.push("<b>No B2xx on USB at all.</b> It is unplugged, has no power, or its cable or hub has failed &mdash; it needs someone at the machine.");
+  for (const u of usb) {
+    say.push(`<b>${e(u.name)}</b> (${e(u.id)}) on ${e(u.speed)}: ${e(u.state)}; ${e(u.held)}.`
+      + (u.serial ? ` USB serial <b>${e(u.serial)}</b>.` : "")
+      + (u.manufacturer || u.product ? ` Calls itself &ldquo;${e([u.manufacturer, u.product].filter(Boolean).join(" "))}&rdquo;.` : ""));
+    if (/USB 2/.test(u.speed || "")) say.push("It is on <b>USB 2</b>: rates stop at 8 MS/s, and a USB 2 hub may not give a B210 enough power. A blue USB 3 port, straight on the machine, is better.");
+  }
+  if (p.reset) say.push("Reset: " + e(p.reset) + ".");
+  if (p.uhdError && !found.length) say.push("The driver's search: " + e(p.uhdError));
+  else if (!found.length && usb.length) say.push("<b>The driver could not talk to the board</b> although it is on USB. Its messages below say why; if they say nothing, the board needs unplugging for five seconds (a warm reboot keeps it powered).");
+  for (const f of found) {
+    const prod = f.product || "", ser = f.serial || "";
+    if (!prod) say.push(`<b>The board answered, but its memory chip names no product</b> (serial &ldquo;${e(ser)}&rdquo;) &mdash; the chip is blank or unreadable, so the driver cannot tell a B200 from a B210 or pick its FPGA image.`);
+    else say.push(`The board's memory chip says: <b>${e(prod)}</b>, serial <b>${e(ser || "none")}</b>${f.name ? ", name &ldquo;" + e(f.name) + "&rdquo;" : ""}.`
+      + (ser === "0000000004BE" || !ser ? " That serial is the generic one, so the chip has no serial of its own." : ""));
+  }
+  const imgs = Array.isArray(p.images) ? p.images : [];
+  if (imgs.length) say.push("An open would load: " + imgs.map((i) => `${e(i.name)} &mdash; ${i.path ? (i.owner ? "<b>the board's own</b>, " : "VibeServer's, ") + e(i.kind) : "<b>missing</b>"}`).join("; ") + ".");
+  let h = `<div class="hint">${say.join("<br>")}</div>`;
+  if (p.uhdLog) h += `<details><summary class="hint">The driver's own messages</summary><pre style="white-space:pre-wrap;font-size:12px">${e(p.uhdLog)}</pre></details>`;
+  return h;
+}
+async function usrpProbe(reset) {
+  const out = $("usrpProbeOut");
+  if (!out) return;
+  if (reset && !confirm("Reset the board's USB chip, then read it? Only a board nothing is using is reset; listeners on this radio are not affected because it is not running.")) return;
+  out.innerHTML = `<div class="hint">Reading the board${reset ? " after a reset" : ""}&hellip; up to 20 s.</div>`;
+  try {
+    const q = await authQueryFor(HW_PREFIX);
+    const res = await fetch(`${HW_PREFIX}/vibeserver/usrp-images?probe=1${reset ? "&reset=1" : ""}&${q}`, {cache:"no-store"});
+    if (res.status === 401) throw new Error("the server did not accept the admin password");
+    const body = await res.text();
+    let j = null;
+    try { j = JSON.parse(body); } catch (e) { throw new Error("this server does not read boards yet (it needs the next VibeServer update)"); }
+    out.innerHTML = usrpProbeHtml(j.probe);
+  } catch (e) {
+    out.innerHTML = `<div class="hint" style="color:var(--warn)">Could not read the board: ${String(e.message || e)}</div>`;
+  }
 }
 let USRP_IMG_SCAN = null;
 async function usrpImgLoad(scan) {

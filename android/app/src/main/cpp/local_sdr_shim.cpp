@@ -34516,6 +34516,18 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              *    (?scan=1), never at open; each B2xx file compared with the copy we ship. */
             const std::string shipped = vibe::UsrpSource::shippedImageDir();
             if (!isPost) {
+                /* ★★★ 12-18 READ THIS BOARD (vibe::UsrpSource::probeJson) — the running radio answers for itself; a radio
+                 *     that is not running is read by the door, which holds nothing (Almere's B210: Setup access only). */
+                if (qparam("probe") == "1") {
+                    std::string pj;
+                    if (usrp && usrp->isOpen()) pj = usrp->liveJson();
+                    else {
+                        LOGI("USRP: READ THIS BOARD%s, asked by %s", qparam("reset") == "1" ? " (with a reset first)" : "", ip.c_str());
+                        pj = vibe::UsrpSource::probeJson(qparam("reset") == "1");
+                    }
+                    reply(200, "OK", listing(",\"probe\":" + pj));
+                    return;
+                }
                 if (qparam("scan") == "1") {
                     const auto sd = vibe::usrpimages::systemDirs();
                     reply(200, "OK", listing(vibe::usrpimages::scanJson(sd, vibe::usrpimages::scanSystem(sd, shipped))));

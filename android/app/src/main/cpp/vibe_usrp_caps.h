@@ -53,7 +53,9 @@ inline const char* nameForUsbId(uint16_t vid, uint16_t pid) {
  *  leading run of the characters a config serial may hold ([A-Za-z0-9._:-], vsconfig::validSerial) — cut at the first
  *  other one, so "31A0B7C ?" is "31A0B7C" everywhere (the Setup page, the config, matching the radio when it opens). */
 /** ★★★ 12-18 the serial a B2xx gives BEFORE its firmware is loaded — generic, the same on every board (usrp_source.cpp
- *  walkReal). Never a radio's name: it stands for "a B2xx whose real serial we have not read yet". */
+ *  walkReal). Never a radio's name: it stands for "a B2xx whose real serial we have not read yet".
+ *  ★★ AND THE SERIAL OF A BOARD WHOSE FIRMWARE CANNOT READ ITS EEPROM (Almere's B210 12-18: 2500:0020, firmware running,
+ *     still 0000000004BE) — READ THIS BOARD (UsrpSource::probeJson) tells the two apart for the owner. */
 inline bool isPreFirmwareSerial(const std::string& s) { return s == "0000000004BE"; }
 inline std::string cleanSerial(const std::string& raw) {
     std::string out;

@@ -6316,7 +6316,7 @@ int main(int argc, char** argv) {
             ++failN;
             if (FILE* ff = std::fopen(failFile.c_str(), "w")) { std::fprintf(ff, "%d\n%s\n", failN, reason.c_str()); std::fclose(ff); }
         }
-        if (failN <= 1 || reason != lastReason || failN % 20 == 0)
+        if (failN <= 1 || reason != lastReason || failN % 5 == 0)   // ★ 12-18 was 20: Almere's journal had rotated past the reason by attempt 2834
             std::fprintf(stderr, "VibeServer: failed to start — %s%s\n", reason.c_str(),
                          failN > 1 ? (" (attempt " + std::to_string(failN) + ")").c_str() : "");
         else

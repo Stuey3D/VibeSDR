@@ -65,6 +65,12 @@ public:
     /** ★ V12: the folder holding the images the package ships ("" if the install is broken) — what an owner's or a
      *  system file is compared against. */
     static std::string shippedImageDir();
+    /** ★★★ 12-18 READ THIS BOARD — every B2xx on the bus as it is NOW (descriptor strings, link, who holds it), the images
+     *  an open would load, and UHD's own search with its log captured (the EEPROM's serial/product). `reset`: the FX3's
+     *  own reset first (never to a held board). JSON. Never claims a board beyond a release-at-once probe. */
+    static std::string probeJson(bool reset);
+    /** The open radio's own account (model, serial, UHD's rx info) — READ THIS BOARD while it runs. */
+    std::string liveJson() const;
 
     bool open(int index, double sampleRateHz, double centreHz, int gainTenthDb, std::string& err);
     void close();
@@ -163,6 +169,8 @@ public:
     static std::string deviceName(int) { return ""; }
     static std::string deviceSerial(int) { return ""; }
     static std::string shippedImageDir() { return ""; }
+    static std::string probeJson(bool) { return "{\"error\":\"this VibeServer build has no USRP support\"}"; }
+    std::string liveJson() const { return "{}"; }
     bool open(int, double, double, int, std::string& err) { err = "this VibeServer build has no USRP support"; return false; }
     void close() {}
     bool isOpen() const { return false; }
