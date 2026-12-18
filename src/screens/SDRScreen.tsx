@@ -14,6 +14,9 @@
  *   └── AudioPlayer           (renderless; plays Opus stream)
  */
 
+import { setAmSyncShown } from '../services/amSyncStore';
+import { gateDiag } from '../services/gateDiag';
+import { lastCall } from '../utils/lastCall';
 import { NATIVE_METERS } from '../components/nativeMetersOn';
 import { useFaceplateSettings } from '../contexts/FaceplateContext';
 import { meterConfig, meterReset, meterExternal, meterRead, meterStep, type MeterCfg, drainSqlSends, autoSqlReset, binauralConfig, binauralStereo } from '../services/nativeMeter';
@@ -825,6 +828,25 @@ function appendDecoderText(prev: string, add: string): string {
 /** ★★ V12 DAB ONLY — the reason, when Back is pressed with EXIT DAB gone (the web page's DAB_ONLY_WHY, the same words). */
 export const DAB_ONLY_WHY = 'This receiver is DAB only \u2014 its owner has set it up for DAB listeners.';
 
+/** ★★★ 12-17 a datalink message's list row — made once per message (the message objects are kept: the log's own, and the
+ *  live feed's) */
+const msgRowMemo = new WeakMap<object, TrackRow>();
+function msgRowOf(m: LiveMsg, hm: (t: number) => string): TrackRow {
+  const hit = msgRowMemo.get(m);
+  if (hit) return hit;
+  const r: TrackRow = { key: `m:${m.id}`, colour: AV_SRC.find((x) => x.name === m.src.split(' + ')[0])?.colour ?? '#9fb0c2', flag: '', name: m.who,
+    second: [m.label, m.labelName, m.src, m.text ?? ''].filter(Boolean).join(' · '), sp: '', trend: 0 as const, range: '', brg: '', noPos: false, age: hm(m.t), em: false,
+    ...(m.snr != null && m.snrMode ? { snr: m.snr, snrMode: m.snrMode } : {}) };
+  msgRowMemo.set(m, r);
+  return r;
+}
+/* ★★★ 12-17 THE SHIP / NAVTEX / AIR & SEA COMPOSERS' HELPERS — measured (allocProbe, dev/alloc) and, where the helper is a
+ *  pure builder of a report that is replaced per fetch, REMEMBERED (lastCall): the same report objects give back the same
+ *  items and rows, instead of all of them made anew on every compose (29 MB/s with the map open, 7024). */
+const __P = (() => {
+  const wrap = <F extends (...a: any[]) => any>(_n: string, f: F): F => f;   // ★ the names were dev/alloc's (12-17); the memos (lastCall) stay   // eslint-disable-line @typescript-eslint/no-explicit-any
+  return { avHave: wrap('avHave', avHave), avHavePos: wrap('avHavePos', avHavePos), avMerge: wrap('avMerge', lastCall(avMerge)), avNowRule: wrap('avNowRule', lastCall(avNowRule)), avSnrByKey: wrap('avSnrByKey', avSnrByKey), coastItems: wrap('coastItems', lastCall(coastItems)), coastRows: wrap('coastRows', lastCall(coastRows)), coastShipIndex: wrap('coastShipIndex', lastCall(coastShipIndex)), coastShipRows: wrap('coastShipRows', lastCall(coastShipRows)), dscInRange: wrap('dscInRange', lastCall(dscInRange)), dscPinItems: wrap('dscPinItems', lastCall(dscPinItems)), dscPinRows: wrap('dscPinRows', lastCall(dscPinRows)), dscPinsFromCalls: wrap('dscPinsFromCalls', lastCall(dscPinsFromCalls)), dscPinsMerge: wrap('dscPinsMerge', lastCall(dscPinsMerge)), liveChrome: wrap('liveChrome', liveChrome), livePresent: wrap('livePresent', livePresent), msgFeedUpdate: wrap('msgFeedUpdate', msgFeedUpdate), navItems: wrap('navItems', lastCall(navItems)), navListRows: wrap('navListRows', lastCall(navListRows)), navMetItems: wrap('navMetItems', navMetItems), navMetListed: wrap('navMetListed', navMetListed), navMetStatus: wrap('navMetStatus', navMetStatus), navMetVisible: wrap('navMetVisible', navMetVisible), navStatus: wrap('navStatus', lastCall(navStatus)), navWarnItems: wrap('navWarnItems', navWarnItems), navWarnStatus: wrap('navWarnStatus', navWarnStatus), navWarnVisible: wrap('navWarnVisible', navWarnVisible), ndbHeardScoped: wrap('ndbHeardScoped', ndbHeardScoped), ndbRows: wrap('ndbRows', ndbRows), seaAreasFor: wrap('seaAreasFor', lastCall(seaAreasFor)), seaCompose: wrap('seaCompose', lastCall(seaCompose)), seaPlaceMet: wrap('seaPlaceMet', seaPlaceMet), secList: wrap('secList', secList), shipItems: wrap('shipItems', shipItems), shipLayersPresent: wrap('shipLayersPresent', shipLayersPresent), shipRows: wrap('shipRows', shipRows), shipShips: wrap('shipShips', shipShips) };
+})();
 export default function SDRScreen({ route, navigation }: Props) {
   renderTraceBegin();   // ★ 12-17 renderTrace: which state re-renders this screen
   const { baseUrl, instanceName, password } = route.params;
@@ -1716,7 +1738,19 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** ★★★ ADAPTIVE NR (Stuart 12-02): the slider is the maximum, the server backs off from it while the station is strong.
    *  VibeServer only (the server measures the channel SNR it follows). `hwNrLive` = the slider % in use, for the badge. */
   const [hwNrAuto,      setHwNrAuto]      = useTrackedState(false);
-  const [hwNrLive,      setHwNrLive]      = useTrackedState(-1);
+  const [, keepNrLiveSlot] = useTrackedState(-1);   // ★ 12-17 slot kept so the render trace's numbering holds
+  void keepNrLiveSlot;
+  /* ★★ 12-17 (potato) THE BADGE's LIVE LEVEL IS NOT SCREEN STATE: every Adaptive step re-rendered the whole SDR screen only
+   *  to run the badge effect below. It is a ref now, and a change writes the badge straight away (setNrBadgeText — the
+   *  badge's own bus); the effect still rewrites it when the slider / Adaptive / server NR change. */
+  const hwNrLiveRef = useRef(-1);
+  const nrBadgeInputsRef = useRef({ serverNr: false, level: 0, adaptive: false });
+  const setHwNrLive = useCallback((v: number) => {
+    if (v === hwNrLiveRef.current) return;
+    hwNrLiveRef.current = v;
+    const b = nrBadgeInputsRef.current;
+    setNrBadgeText(nrBadgeText({ serverNr: b.serverNr, level: b.level, adaptive: b.adaptive, live: v }));
+  }, []);
   const hwNrAutoRef = useRef(false);
   const [hwNotch,       setHwNotch]       = useTrackedState(false);  // auto notch — LOCAL (shim)
   /* ★★★ b101 VFO A's NR + auto notch ON A REMOTE VIBESERVER, as the web does (onDspState + its connect restore): the server's
@@ -3472,7 +3506,8 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  done. Both from the server only; reset with the connection. */
   const [autoBwModes, setAutoBwModes] = useTrackedState<string[]>([]);
   const [bwAutoState, setBwAutoState] = useTrackedState<BwAutoState | null>(null);
-  const [amSyncState, setAmSyncState] = useTrackedState<AmSyncState | null>(null);
+  const [, keepAmSyncSlot] = useTrackedState<AmSyncState | null>(null);   // ★ 12-17 moved to amSyncStore.ts; slot kept so the render trace's numbering holds
+  void keepAmSyncSlot;
   const [drmState, setDrmState] = useTrackedState<DrmState | null>(null);
   /** ★★ V12 THE DRM CONSTELLATION (2026-11-12): the server's last drm_iq and when it came — sent only while the DRM Signal
    *  pane asks (onDrmSignalPane); never from an older server, whose pane then has no picture. */
@@ -4436,6 +4471,8 @@ export default function SDRScreen({ route, navigation }: Props) {
     bandwidthLow: -3000, bandwidthHigh: 3000,
     binCount: 1024, binBandwidth: 0, centerHz: 0, bwHz: 0,
   });
+  const statusSeenRef = useRef<SDRStatus | null>(null);   // ★ 12-17 the status as last rendered (onSpectrum asks it first)
+  statusSeenRef.current = status;
   /* ★★★ 12-12 AN SDR's BROADCAST FM → G on the phone, as the web (main.ts bcastFm = mode WFM && !DAB && !TEF →
    *  audio.setWfmStereo → ClientNrWant.wfm). The server never flags these frames kStereoOk (an older app would run its
    *  linked NR on them), so the pump is told: two ears the server neither NR'd nor notched run G on 3.1 + 1.6·sig.snr.
@@ -5226,6 +5263,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** The server's own top waterfall rate (the link controller's uncapped top rung; 0 = not known) — the live numbers on
    *  the Waterfall Speed buttons are worked out from it. */
   const [wfNativeFps, setWfNativeFps] = useTrackedState(0);
+  const wfNativeFpsRef = useRef(0); wfNativeFpsRef.current = wfNativeFps;
   // Smooth tune: 120Hz interpolated scroll while interacting; discrete row
   // steps + ~30fps spectrum tween once settled (ProMotion idles → battery).
   const [smoothTune,    setSmoothTune]    = useTrackedState(true);
@@ -5441,8 +5479,9 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  Adaptive the slider's own value ("in manual mode for NR just show the static number"); a SERVER's own NR (UberSDR's
    *  server-side DSP, a Kiwi's noise filters) — the server mark then NR ("a small server icon then NR"). */
   useEffect(() => {
-    setNrBadgeText(nrBadgeText({ serverNr: serverNrOn, level: hwNrLevel, adaptive: hwNrAuto, live: hwNrLive }));
-  }, [serverNrOn, hwNrAuto, hwNrLevel, hwNrLive]);
+    nrBadgeInputsRef.current = { serverNr: serverNrOn, level: hwNrLevel, adaptive: hwNrAuto };
+    setNrBadgeText(nrBadgeText({ serverNr: serverNrOn, level: hwNrLevel, adaptive: hwNrAuto, live: hwNrLiveRef.current }));
+  }, [serverNrOn, hwNrAuto, hwNrLevel]);
   // ★★ b101 ELECTRIC NOTCH's EN badge: on, and in a mode it acts in (the AM family, SSB)
   useEffect(() => {
     setEnBadge(mainsKnown && mainsOn && !digiMode && (isAmFamily(status.mode) || status.mode === 'usb' || status.mode === 'lsb'));
@@ -5608,6 +5647,11 @@ export default function SDRScreen({ route, navigation }: Props) {
   });
   // On-device FT8 spots map (Local/Kiwi) + its no-GPS city-picker fallback.
   const [localMapOpen, setLocalMapOpen]   = useTrackedState(false);
+  /* ★★★ 12-17 A FULL-SCREEN MAP COVERS THE SPECTRUM (7025 dev/renders, the Air & Sea map open: 25 screen renders in 20 s,
+   *  10 of them the voice skimmer's list — ~12 MB each with the map's panel under them). While a map covers it, what only
+   *  the spectrum draws waits (the voice marks: onVoices keeps the list in its ref); the map's close brings it up to date. */
+  const mapCovers = shownMap !== null || localMapOpen;
+  const mapCoversRef = useRef(mapCovers); mapCoversRef.current = mapCovers;
   const [cityPickerOpen, setCityPickerOpen] = useTrackedState(false);
 
   // Admin pages (skin menu Admin section) — in-app browser overlay
@@ -9370,7 +9414,8 @@ export default function SDRScreen({ route, navigation }: Props) {
         if (!l) return;
         voiceListRef.current = l;
         const key = l.on ? l.v.map((r) => `${r.id}:${r.st}:${r.conf}:${r.sb}${r.sure ? 1 : 0}:${r.on ? 1 : 0}:${Math.round(r.lo / 50)}`).join(',') : 'off';
-        if (key !== voiceKeyRef.current) { voiceKeyRef.current = key; setVoiceList(l); }
+        // ★★★ 12-17 under a full-screen map the marks wait (voiceListRef has them; the effect below shows them on its close)
+        if (key !== voiceKeyRef.current && !mapCoversRef.current) { voiceKeyRef.current = key; setVoiceList(l); }
       },
       onScanAct: (d: unknown) => { if (!destroyed.current) scanActRef.current = parseScanAct(d); },
       onLightning: (rate, ago) => {
@@ -9605,7 +9650,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       onAmSync: (a) => {
         if (destroyed.current) return;
         const next = isAmFamily(client.current?.getStatus().mode) ? a : null;
-        setAmSyncState((cur) => (amSyncSameShown(cur, next) ? cur : next));   // ★ 12-17 no screen re-render when nothing shown moved
+        setAmSyncShown(next);   // ★★ 12-17 a store (amSyncStore.ts): its two readers redraw, never this screen
       },
       // ★ V12 FreeDV — a report after leaving FreeDV is a ghost (as onDrm)
       onFreeDv: (f) => { if (!destroyed.current && client.current?.getStatus().mode === 'freedv') setFreedvState(f); },
@@ -9893,7 +9938,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         settlingRef.current = settling;
         // ★ V12: the server's own rate, for the Waterfall Speed buttons' live numbers (an hwinfo ceiling can move it).
         { const nf = (client.current as unknown as { wfNativeFps?: number } | null)?.wfNativeFps;
-          if (typeof nf === 'number') setWfNativeFps(nf); }
+          if (typeof nf === 'number' && nf !== wfNativeFpsRef.current) setWfNativeFps(nf); }   // ★ 12-17 React not asked when unchanged
         // Spectrum (from the client) + audio (counted here) = what the LINK is
         // actually carrying, which is the only figure worth showing.
         const audioKb = audioBytes.current / 1024;
@@ -10801,9 +10846,12 @@ export default function SDRScreen({ route, navigation }: Props) {
             // ★★★ 12-17 NATIVE METERS: the meter (frame-peak fallback included), auto squelch and binaural read the bins
             //     natively on the socket thread — none of them needs the bins here
             const want = (!NATIVE_METERS && (!sigOk || sqlAutoRef.current || (sqlBAutoRef.current && !!abInfoRef.current?.on) || binauralRef.current))
-              || !!scannerFeedRef.current || activeDecRef.current === 'scanner'
+              || (!!scannerFeedRef.current && !!scannerCtlRef.current?.running()) || activeDecRef.current === 'scanner'   // ★ 12-17 the feed is ALWAYS set (scanner.feed); only a RUNNING scan reads the bins (as the frame's own use, below)
               || watchProvider.isActive || !!mapWfSink.current || exportWantsRef.current();
             ad.setWantBins(want);
+            if (want) gateDiag({ wantBy: [scannerFeedRef.current && scannerCtlRef.current?.running() ? 'scannerFeed' : '', activeDecRef.current === 'scanner' ? 'scannerDec' : '',
+              watchProvider.isActive ? 'watch' : '', mapWfSink.current ? 'mapDrawer' : '', exportWantsRef.current() ? 'export' : '',
+              !NATIVE_METERS ? 'jsMeters' : ''].filter(Boolean).join(',') });
           }
         }
         const hasBins = newBins.length > 0;
@@ -10849,14 +10897,18 @@ export default function SDRScreen({ route, navigation }: Props) {
         // exact comparison leaked ~3-5 full-tree renders/s while settled
         // (render-counter diagnostic 2026-06-11). Sub-2Hz wobble is invisible
         // at any usable span; real changes pass untouched.
-        setStatus((prev: SDRStatus) =>
+        /* ★★ 12-17 (potato) ASKED BEFORE React is: a functional setState that returns `prev` still RUNS this whole screen
+         *  once before React bails out — one full SDRScreen pass per frame that reached here (7015's trace: 37 renders in
+         *  20 s with ~16 real changes). The committed status is mirrored (statusSeenRef); when the frame matches it, React
+         *  is not called at all. Any doubt (no mirror yet) goes through the updater exactly as before. */
+        const sameStatus = (prev: SDRStatus) =>
           Math.abs(prev.centerHz - s.centerHz) < 2 &&
           Math.abs(prev.bwHz - s.bwHz) < 2 &&
           prev.frequency === s.frequency && prev.mode === s.mode &&
           prev.bandwidthLow === s.bandwidthLow && prev.bandwidthHigh === s.bandwidthHigh &&
           prev.binCount === s.binCount &&
-          Math.abs(prev.binBandwidth - s.binBandwidth) < 1e-6
-            ? prev : s);
+          Math.abs(prev.binBandwidth - s.binBandwidth) < 1e-6;
+        if (!statusSeenRef.current || !sameStatus(statusSeenRef.current)) setStatus((prev: SDRStatus) => (sameStatus(prev) ? prev : s));
         // ── Derive signal level + SNR from bins ────────────────────────────
         // Full data rate (~10Hz) — updates only re-render the two meter leaf
         // widgets via the bus, so there's no need to throttle anymore.
@@ -13018,7 +13070,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     c.setMode(m); // client mirrors the server's per-mode bandwidth defaults
     setStatus({ ...c.getStatus() });
     if (m !== 'wfm' && m !== 'amst') setFmStereo(false);  // stereo icon only applies to WFM (and V12 AM stereo)
-    if (!isAmFamily(m)) setAmSyncState(null);
+    if (!isAmFamily(m)) setAmSyncShown(null);
     setBwAutoState(null);   // ★★ V12 the new mode's AUTO edges come from the server (bwauto) within a second
     autoBwOut.reset();      // ★★ b101 AUTO is the CURRENT mode's switch on the server: the next press is sent, whatever went before
     // OWRX image decoders (SSTV/Fax) ride on top of the analog carrier — sync the
@@ -14448,11 +14500,11 @@ export default function SDRScreen({ route, navigation }: Props) {
     const now = navWarnRepS?.now ?? navMetRepS?.now ?? navReportS?.now ?? Math.floor(Date.now() / 1000);
     const rx = trkRx ?? navReportS?.rx ?? null;
     const live = aisOn ? aisReportS : null;
-    const vessels = shipShips(live, shipStoreS);
-    const pins = dscInRange(dscPinsMerge(dscPinsFromCalls(dscCalls), dscGalS), now);
-    const nearAreas = seaAreasFor(rx, navMetRepS).length;
+    const vessels = __P.shipShips(live, shipStoreS);
+    const pins = __P.dscInRange(__P.dscPinsMerge(__P.dscPinsFromCalls(dscCalls), dscGalS), now);
+    const nearAreas = __P.seaAreasFor(rx, navMetRepS).length;
     const coast = coastRep && !coastRep.off ? coastRep : null;   // ★★ V12 11-30 the DSC coast stations heard
-    const present = shipLayersPresent({ ships: vessels.length, dsc: pins.length, coast: coast?.stations.length ?? 0, stations: navReportS?.stations.length ?? 0,
+    const present = __P.shipLayersPresent({ ships: vessels.length, dsc: pins.length, coast: coast?.stations.length ?? 0, stations: navReportS?.stations.length ?? 0,
       warnings: navWarnRepS ? navWarnRepS.list.length + navWarnRepS.pending : 0, weather: navMetRepS?.areas.length ?? 0, aisMode: aisOn,
       areas: nearAreas }, focus);
     // ★★ beta96 SEA AREAS on every server: on by default near the coast, off inland, the listener's choice once made
@@ -14460,19 +14512,19 @@ export default function SDRScreen({ route, navigation }: Props) {
     const on = (id: ShipLayerId) => shipOn(id, present, eff);
     const many = present.length > 1;   // ★★★ 12-14 the list mixes layers: each under its heading
     // ★ the SEA AREAS (services/seaAreas.ts — the web's shipCompose draws the same): outlines + names; the tint is WEATHER's
-    const sea = on('areas') ? seaCompose(rx, navMetRepS, on('weather'), 'app', shipView).items : [];   // ★ beta95 the areas in view
+    const sea = on('areas') ? __P.seaCompose(rx, navMetRepS, on('weather'), 'app', shipView).items : [];   // ★ beta95 the areas in view
     const extra = liveView && live ? vessels.filter((v) => !live.vessels.some((x) => x.mmsi === v.mmsi)) : vessels;
     return {
       present, on, now, layers: eff,
-      items: [...sea, ...(on('ships') ? shipItems(extra, rx) : []), ...(on('dsc') ? dscPinItems(pins, rx, now, 'app') : []),
-              ...(on('coast') ? coastItems(coast, rx, coast?.now || now, 'app') : [])],
+      items: [...sea, ...(on('ships') ? __P.shipItems(extra, rx) : []), ...(on('dsc') ? __P.dscPinItems(pins, rx, now, 'app') : []),
+              ...(on('coast') ? __P.coastItems(coast, rx, coast?.now || now, 'app') : [])],
       /* ★★★ 12-14 SECTION HEADINGS where the list mixes layers (the web's shipCompose `sec`, listSections.ts): each layer's
        *  rows under its name, an empty layer's words under it; one layer alone = its rows only (the list's empty words) */
-      rows: [...(on('ships') ? (liveView ? secList(many, SEC_WORDS.shipsStore, shipRows(extra, rx, coastShipIndex(coast)))
-                                         : secList(many, SEC_WORDS.ships, shipRows(extra, rx, coastShipIndex(coast)), 'No ship in this time \u2014 ships come from AIS (a listener in AIS mode, or a background AIS profile).')) : []),
-             ...(on('dsc') ? secList(many, SEC_WORDS.dsc, dscPinRows(pins, rx, now), DSC_SHIP_EMPTY) : []),
-             ...(on('coast') ? [...secList(many, SEC_WORDS.coast, coastRows(coast, rx, coast?.now || now), COAST_EMPTY),
-                                ...secList(many, SEC_WORDS.coastShips, coastShipRows(coast, coast?.now || now)),
+      rows: [...(on('ships') ? (liveView ? __P.secList(many, SEC_WORDS.shipsStore, __P.shipRows(extra, rx, __P.coastShipIndex(coast)))
+                                         : __P.secList(many, SEC_WORDS.ships, __P.shipRows(extra, rx, __P.coastShipIndex(coast)), 'No ship in this time \u2014 ships come from AIS (a listener in AIS mode, or a background AIS profile).')) : []),
+             ...(on('dsc') ? __P.secList(many, SEC_WORDS.dsc, __P.dscPinRows(pins, rx, now), DSC_SHIP_EMPTY) : []),
+             ...(on('coast') ? [...secList(many, SEC_WORDS.coast, __P.coastRows(coast, rx, coast?.now || now), COAST_EMPTY),
+                                ...secList(many, SEC_WORDS.coastShips, __P.coastShipRows(coast, coast?.now || now)),
                                 ...(coast && coast.ships.length < coast.shipsAll ? [secRow(shownOfWords(coast.ships.length, coast.shipsAll, 'ships'), 'note')] : [])] : [])],
       many,
       status: [on('ships') && !liveView ? shipStatus(vessels, shipStoreS, live) : '', on('dsc') ? dscStatus(pins) : '', on('coast') ? coastStatus(coast) : ''].filter(Boolean).join(' · '),
@@ -14487,7 +14539,7 @@ export default function SDRScreen({ route, navigation }: Props) {
                       listed: ReturnType<typeof navMetListed>, now: number, many: boolean): TrackRow[] => {
     const ago = (sec: number) => (sec < 3600 ? `${Math.round(sec / 60)} min` : sec < 86400 ? `${Math.round(sec / 3600)} h` : `${Math.round(sec / 86400)} d`);
     return [
-      ...(navL.stations ? secList(many, SEC_WORDS.navst, navListRows(navReportS), NAV_EMPTY) : []),
+      ...(navL.stations ? __P.secList(many, SEC_WORDS.navst, __P.navListRows(navReportS), NAV_EMPTY) : []),
       ...secList(many, SEC_WORDS.weather, listed.slice().sort((a, b) => Number(a.stale) - Number(b.stale) || Number(navFcGale(b.fc[0])) - Number(navFcGale(a.fc[0])) || b.fc[0].t - a.fc[0].t).map((a) => ({
         key: a.key, colour: a.stale ? '#9aa6b2' : navFcGale(a.fc[0]) ? '#ff6b5a' : '#5d8fb8', flag: '', name: a.name, second: navMetRowWords(a), sp: '', trend: 0 as const,
         range: '', brg: '', noPos: a.stale, age: ago(Math.max(0, now - a.fc[0].t)), em: false }))),
@@ -14502,17 +14554,17 @@ export default function SDRScreen({ route, navigation }: Props) {
     const sc = shipCompose(shipFocus, false);
     const navL = { stations: sc.on('stations'), warnings: sc.on('warnings'), weather: sc.on('weather') };
     const now = sc.now;
-    const warns = navL.warnings ? navWarnVisible(navWarnRepS, navRange) : [];
-    const areas = navL.weather ? seaPlaceMet(navMetVisible(navMetRepS, navRange)) : [];   // ★ the arrow inside its area's outline
+    const warns = navL.warnings ? __P.navWarnVisible(navWarnRepS, navRange) : [];
+    const areas = navL.weather ? __P.seaPlaceMet(__P.navMetVisible(navMetRepS, navRange)) : [];   // ★ the arrow inside its area's outline
     // ★ the list keeps a sea area whose newest forecast is over a day old — as "no current forecast", never its old conditions
-    const listed = navL.weather ? navMetListed(navMetRepS) : [];
+    const listed = navL.weather ? __P.navMetListed(navMetRepS) : [];
     const rows = [...sc.rows, ...navTabRows(navL, warns, listed, now, sc.many)];   // ★★★ 12-14 shared with AIS mode's map (navTabRows)
     const building = navBuilding(navWarnRepS);
     return {
-      items: [...sc.items, ...(navL.stations ? navItems(navReportS) : []), ...navMetItems(areas, now, 'app'), ...navWarnItems(warns, now, 'app')],
+      items: [...sc.items, ...(navL.stations ? __P.navItems(navReportS) : []), ...navMetItems(areas, now, 'app'), ...navWarnItems(warns, now, 'app')],
       shipRows: sc.rows, navRows: rows.slice(sc.rows.length), present: sc.present,   // ★ beta96 the AIR & SEA map's SHIPS / NAVTEX tabs
       rows, empty: shipFocus === 'dsc' ? DSC_SHIP_EMPTY : shipFocus === 'ships' ? AIS_EMPTY : NAV_EMPTY, focus: shipKey,
-      status: [sc.status, navL.stations ? navStatus(navReportS) : '', navL.warnings ? navWarnStatus(navWarnRepS, navRange) : '', navL.weather ? navMetStatus(navMetRepS, navRange) : '', building].filter(Boolean).join(' · '),
+      status: [sc.status, navL.stations ? __P.navStatus(navReportS) : '', navL.warnings ? __P.navWarnStatus(navWarnRepS, navRange) : '', navL.weather ? __P.navMetStatus(navMetRepS, navRange) : '', building].filter(Boolean).join(' · '),
       note: building,
       trail: () => Promise.resolve([] as [number, number][]),
       ranges: NAV_RANGES, range: navRange, rangeHint: NAV_RANGE_HINT,
@@ -14530,7 +14582,12 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [navReportS, navWarnRepS, navMetRepS, navRange, shipLayers, shipFocus, shipKey, shipStoreS, dscGalS, dscCalls, coastRep, aisReportS, aisOn, trkRx?.lat, trkRx?.lon, connectBase, radioAuthSuffix, txTarget, shipView]);   // eslint-disable-line react-hooks/exhaustive-deps
   /* ★★ V12 2026-11-02 AIS mode's map IS the SHIPPING MAP: its live ships exactly as before (EXIT AIS), and — where this
    *  server has them — the stored ships it is not hearing now, DSC and the NAVTEX layers, with the time filter. */
-  const aisShipTrk = useMemo(() => {
+  /* ★★★ 12-17 AIS MODE's MAP IS MADE ONLY WHILE IT CAN BE SEEN (7023 dev/alloc, the Air & Sea map open: this was made again
+   *  with every ship / NAVTEX report — 12 MB a time — for a map that was not open). Its two readers: AIS mode's own map
+   *  (shownMap 'ais') and the Air & Sea map in AIS view. Otherwise the last one is kept, unchanged. */
+  const aisShipNeeded = aisViewOpen || shownMap === 'ais';
+  const aisShipLast = useRef<ReturnType<typeof aisShipMake> | null>(null);
+  const aisShipMake = () => {
     if (IS_APPLE_TV) return aisTrk;
     const sc = shipCompose('ships', true);
     const shipsOn = sc.on('ships');
@@ -14538,16 +14595,16 @@ export default function SDRScreen({ route, navigation }: Props) {
     const now = sc.now;
     /* ★★★ 12-14 AIS mode's NAVTEX tab = the shipping map's (the web's): the stations, the weather and every warning, under
      *  their headings, and the stations' / "building" words; the live ships under SHIPS — HEARD NOW */
-    const navRowsA = navTabRows(navL, navL.warnings ? navWarnVisible(navWarnRepS, navRange) : [], navL.weather ? navMetListed(navMetRepS) : [], now, sc.many);
-    const liveRows = shipsOn ? secList(sc.many, SEC_WORDS.shipsNow, aisTrk.rows) : [];
+    const navRowsA = navTabRows(navL, navL.warnings ? __P.navWarnVisible(navWarnRepS, navRange) : [], navL.weather ? __P.navMetListed(navMetRepS) : [], now, sc.many);
+    const liveRows = shipsOn ? __P.secList(sc.many, SEC_WORDS.shipsNow, aisTrk.rows) : [];
     const building = navBuilding(navWarnRepS);
     return {
       ...aisTrk,
-      items: [...(shipsOn ? aisTrk.items : []), ...sc.items, ...(navL.stations ? navItems(navReportS) : []),
-              ...(navL.weather ? navMetItems(seaPlaceMet(navMetVisible(navMetRepS, navRange)), now, 'app') : []), ...(navL.warnings ? navWarnItems(navWarnVisible(navWarnRepS, navRange), now, 'app') : [])],
+      items: [...(shipsOn ? aisTrk.items : []), ...sc.items, ...(navL.stations ? __P.navItems(navReportS) : []),
+              ...(navL.weather ? __P.navMetItems(__P.seaPlaceMet(__P.navMetVisible(navMetRepS, navRange)), now, 'app') : []), ...(navL.warnings ? __P.navWarnItems(__P.navWarnVisible(navWarnRepS, navRange), now, 'app') : [])],
       rows: [...liveRows, ...sc.rows, ...navRowsA],
       shipRows: [...liveRows, ...sc.rows], navRows: navRowsA, present: sc.present,   // ★ beta96 the tabs
-      status: [aisTrk.status, sc.status, navL.stations ? navStatus(navReportS) : '', navL.warnings ? navWarnStatus(navWarnRepS, navRange) : '', navL.weather ? navMetStatus(navMetRepS, navRange) : '', building].filter(Boolean).join(' · '),
+      status: [aisTrk.status, sc.status, navL.stations ? __P.navStatus(navReportS) : '', navL.warnings ? __P.navWarnStatus(navWarnRepS, navRange) : '', navL.weather ? __P.navMetStatus(navMetRepS, navRange) : '', building].filter(Boolean).join(' · '),
       note: building,
       ranges: NAV_RANGES, range: navRange, rangeHint: NAV_RANGE_HINT,
       onRange: (id: string) => { setNavRange(id); AsyncStorage.setItem('lsv_nav_map_range', id).catch(() => {}); },
@@ -14555,7 +14612,11 @@ export default function SDRScreen({ route, navigation }: Props) {
       trail: (key: string) => (key.startsWith('s:') ? Promise.resolve(shipStoreS?.pts.get(Number(key.slice(2))) ?? []) : aisTrk.trail(key)),
       cardText: navTrk.cardText, translateTo: txTarget,
     };
-  }, [aisTrk, navTrk, navReportS, navWarnRepS, navMetRepS, navRange, shipLayers, shipStoreS, dscGalS, dscCalls, coastRep, trkRx?.lat, trkRx?.lon, txTarget, shipView]);   // eslint-disable-line react-hooks/exhaustive-deps
+  };
+  const aisShipTrk = useMemo(() => {
+    if (!aisShipNeeded && aisShipLast.current) return aisShipLast.current;
+    return (aisShipLast.current = aisShipMake());
+  }, [aisShipNeeded, aisTrk, navTrk, navReportS, navWarnRepS, navMetRepS, navRange, shipLayers, shipStoreS, dscGalS, dscCalls, coastRep, trkRx?.lat, trkRx?.lon, txTarget, shipView]);   // eslint-disable-line react-hooks/exhaustive-deps
   /** ★ Open the SHIPPING MAP with `focus` first, on `key` (a DSC call pressed). */
   const openShipMap = useCallback((focus: ShipFocus, key = '', fromGallery = false) => {
     /* ★★★ b100 THE CARD'S OWN LAYER IS ON (the web's navMapOpen — Stuart 11-29: "DSC's MAP opened an empty map"): opening from a
@@ -14700,7 +14761,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const airSeaTrk = useMemo(() => {
     if (!airSeaUp) return null;
     const screenMode = airSeaMode === 'ais' || airSeaMode === 'adsb' || airSeaMode === 'sondes' || airSeaMode === 'vormap' || airSeaMode === 'ndb';
-    const chrome = liveChrome('airsea', airSeaMode, onlyModeHere === airSeaMode && screenMode);
+    const chrome = __P.liveChrome('airsea', airSeaMode, onlyModeHere === airSeaMode && screenMode);
     const live = chrome.live;
     // ★ the app's DATALINK map is its box's (the mode carries on): CLOSE MAP; AIS / ADS-B / SONDES / VOR MAP's map is the mode (EXIT …)
     // ★★★ beta96 a map-locked radio: LEAVE SERVER (mapExit.mapExitKey) — there is no radio screen behind this map
@@ -14727,45 +14788,45 @@ export default function SDRScreen({ route, navigation }: Props) {
     const nowStored = Math.floor(Date.now() / 1000);
     // ★ stage 8 NDB while it runs: its beacons are the beacon layer's (NdbLiveList's body, the NAVAIDS tab)
     const ndbLive = airSeaMode === 'ndb';
-    const ndbN = ndbLive && ndbReportS ? ndbRows(ndbReportS).length : 0;
+    const ndbN = ndbLive && ndbReportS ? __P.ndbRows(ndbReportS).length : 0;
     if (ndbLive) have.ndb = Math.max(1, ndbN);
     /* ★★ V12 12-12 else the NDB beacons this server has HEARD (ndb-heard.json — the gallery's day cards, background decoding
      *  too), faded by age; never while the live layer is on this map (a beacon is never drawn twice) */
-    const ndbMemR = ndbLive ? null : ndbHeardScoped(ndbHeardRep, asSc.t0);
+    const ndbMemR = ndbLive ? null : __P.ndbHeardScoped(ndbHeardRep, asSc.t0);
     const ndbMemN = ndbHeardCount(ndbMemR), ndbMem = ndbMemN > 0;
     if (ndbMem) have.ndb = ndbMemN;
     const aviationAny = (av.planes?.length ?? 0) > 0 || live.layers.some((l) => avLayerOf(l) != null || l === 'vor' || l === 'ndb') || vmMem || ndbMem;
-    const present = livePresent('airsea', have, live, aviationAny ? ['airports'] : []).filter((id) => have[id] || live.layers.includes(id) || id === 'airports');
+    const present = __P.livePresent('airsea', have, live, aviationAny ? ['airports'] : []).filter((id) => have[id] || live.layers.includes(id) || id === 'airports');
     const navWin = present.some((id) => shipLayerOf(id) != null && id !== 'areas') || (ndbMem && present.includes('ndb'));   // ★ the time window is drawn (maritime, or the heard NDBs)
     // ★★★ beta96 SHOW's counts (the web's asRender `have`): what each layer holds now, through the scope
-    const avPlanesNow = avNowRule(avMerge(avOn ? avReportS : null, avSharedS), avSharedS).planes;
-    const avhN = avHave(avPlanesNow, avSharedS?.stations ?? []);
+    const avPlanesNow = __P.avNowRule(__P.avMerge(avOn ? avReportS : null, avSharedS), avSharedS).planes;
+    const avhN = __P.avHave(avPlanesNow, avSharedS?.stations ?? []);
     /* ★★★ beta97 hotfix (Stuart: ✈ 28 with nothing drawn — none had a position) how many of each layer the map can DRAW */
-    const avhP = avHavePos(avPlanesNow);
+    const avhP = __P.avHavePos(avPlanesNow);
     const adsbPosN = adsbLiveHere && adsbReportS ? (adsbReportS.aircraft as unknown as Array<{ lat?: unknown; lon?: unknown }>).filter((a) => a.lat != null && a.lon != null).length : undefined;
     const showPos: Partial<Record<LiveLayerId, number>> = { adsb: adsbLiveHere ? adsbPosN : avhP.adsb, acars: avhP.acars, vdl2: avhP.vdl2, hfdl: avhP.hfdl, adsc: avhP.adsc };
     const nowN = navWarnRepS?.now ?? navMetRepS?.now ?? navReportS?.now ?? Math.floor(Date.now() / 1000);
     const showN: Partial<Record<LiveLayerId, number>> = {
       adsb: adsbLiveHere ? (adsbReportS?.aircraft.length ?? 0) : avhN.adsb, acars: avhN.acars, vdl2: avhN.vdl2, hfdl: avhN.hfdl, adsc: avhN.adsc, hfdlst: avhN.stations,
-      ships: shipShips(aisOn ? aisReportS : null, shipStoreS).length, dsc: dscInRange(dscPinsMerge(dscPinsFromCalls(dscCalls), dscGalS), nowN).length, dscst: coastRep?.stations.length ?? 0,
+      ships: __P.shipShips(aisOn ? aisReportS : null, shipStoreS).length, dsc: __P.dscInRange(__P.dscPinsMerge(__P.dscPinsFromCalls(dscCalls), dscGalS), nowN).length, dscst: coastRep?.stations.length ?? 0,
       navst: navReportS?.stations.length ?? 0, warnings: navWarnRepS ? navWarnRepS.list.length : 0, weather: navMetRepS?.areas.length ?? 0,
       vor: have.vor, sondes: have.sondes, ndb: ndbLive ? ndbN : ndbMem ? ndbMemN : undefined };
     const toggled: Record<string, boolean> = {};
     // ★ beta96 SEA AREAS: on by default only near a coast (b96-fixes) AND with something maritime here (ONE-MAP.md) —
     //   the listener's own choice once made (areasSet) always wins, as the web's asRender
     const seaHere = present.some((id) => id !== 'areas' && shipLayerOf(id) != null);
-    const effShip = shipLayers.areasSet ? shipLayers : { ...shipLayers, areas: seaHere && seaAreasFor(trkRx ?? navReportS?.rx ?? null, navMetRepS).length > 0 };
+    const effShip = shipLayers.areasSet ? shipLayers : { ...shipLayers, areas: seaHere && __P.seaAreasFor(trkRx ?? navReportS?.rx ?? null, navMetRepS).length > 0 };
     for (const id of present) {
       const a = avLayerOf(id), sh = shipLayerOf(id);
       toggled[id] = a ? avLayers[a] !== false : sh ? effShip[sh] !== false : id === 'ndb' ? ndbChip : id === 'sondetracks' ? sdTracksChip : true;
     }
     const on = (id: LiveLayerId) => present.includes(id) && toggled[id] !== false;
     // ── MESSAGES: every aircraft's last message as it changes (the owner's text only where the server sent it) ──
-    const planesAll = avNowRule(avMerge(avOn ? avReportS : null, avSharedS), avSharedS).planes;
+    const planesAll = __P.avNowRule(__P.avMerge(avOn ? avReportS : null, avSharedS), avSharedS).planes;
     const bodies = new Map<string, string>();
     if (avOn && avReportS) for (const a of avReportS.aircraft) if (a.text) { const k = a.icao || a.reg || a.flight; if (k) bodies.set(k, a.text); }
-    const snrs = avSnrByKey(avOn && avReportS ? avReportS.aircraft : null);   // ★ beta96 each message's SNR chip
-    asMsgs.current = msgFeedUpdate(asMsgs.current, asMsgSeen.current, planesAll.map((p) => ({ key: `a:${p.key}`, who: p.flight || p.reg || p.icao || 'aircraft',
+    const snrs = __P.avSnrByKey(avOn && avReportS ? avReportS.aircraft : null);   // ★ beta96 each message's SNR chip
+    asMsgs.current = __P.msgFeedUpdate(asMsgs.current, asMsgSeen.current, planesAll.map((p) => ({ key: `a:${p.key}`, who: p.flight || p.reg || p.icao || 'aircraft',
       src: p.src.join(' + ') || p.posSrc || '', n: p.n, age: p.age, label: p.label, labelName: p.labelName,
       text: bodies.get(p.icao || '') ?? bodies.get(p.reg || '') ?? bodies.get(p.flight || ''),
       ...(snrs.get(p.icao || '') ?? snrs.get(p.reg || '') ?? snrs.get(p.flight || '') ?? {}) })), Date.now());
@@ -14790,9 +14851,9 @@ export default function SDRScreen({ route, navigation }: Props) {
     const msgCount = logOk && LS.v2 && (!keyNow || useKey) ? avLogCount(stShown, msgsAll.length) : msgsAll.length;
     const msgEnd = logOk ? avLogEndWords({ drawn: msgs.length, held: msgsAll.length, st: stShown, ceiling: avLogCeil }) : '';
     const hm = (t: number) => { const d = new Date(t * 1000); return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
-    const msgRows: TrackRow[] = msgs.map((m) => ({ key: `m:${m.id}`, colour: AV_SRC.find((x) => x.name === m.src.split(' + ')[0])?.colour ?? '#9fb0c2', flag: '', name: m.who,
-      second: [m.label, m.labelName, m.src, m.text ?? ''].filter(Boolean).join(' · '), sp: '', trend: 0 as const, range: '', brg: '', noPos: false, age: hm(m.t), em: false,
-      ...(m.snr != null && m.snrMode ? { snr: m.snr, snrMode: m.snrMode } : {}) }));
+    /* ★★★ 12-17 the MESSAGES rows only while that tab is shown, each message's row made once (msgRowOf — every held message
+     *  was turned into a fresh row on each compose, whichever tab was open: megabytes a second with the map open) */
+    const msgRows = (): TrackRow[] => msgs.map((m) => msgRowOf(m, hm));
     /* ── ★★★ stage 6 ADS-B LIVE: the report's own aircraft (raw rows, so the card has the squawk, the emergency, the climb)
      *    as `adsb:<hex>` items, and they WIN over the shared table's row for the same aircraft (the web's asRender) ── */
     const liveHex = new Set<string>();
@@ -14843,7 +14904,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     const vorFixW = vmLive ? vorFixLine(vmReportS) : '';
     const navaidRows = vmLive ? [...(vorFixW ? [secRow(vorFixW, 'note')] : []), ...vorRows]
       : [...secList(true, SEC_WORDS.ndbHeard, ndbMemRows), ...secList(true, SEC_WORDS.vorMem, vorRows)];
-    const rows = tab === 'aircraft' ? acRows : tab === 'messages' ? msgRows : tab === 'ships' ? shipRows
+    const rows = tab === 'aircraft' ? acRows : tab === 'messages' ? msgRows() : tab === 'ships' ? shipRows
       : tab === 'navaids' ? navaidRows : tab === 'sondes' ? sondeRowsA : navRows;
     const msgWho = asMsgKey ? ((msgsAll.find((m) => m.key === asMsgKey) ?? asMsgs.current.find((m) => m.key === asMsgKey))?.who ?? asMsgKey.replace(/^a:/, '')) : '';
     // ★★★ 11-30 the tab's TRUE count (the page bar's total; the tab says the same) and the end words (MESSAGES: why it stops)
@@ -15799,6 +15860,14 @@ export default function SDRScreen({ route, navigation }: Props) {
     }, 5000);
     return () => clearInterval(t);
   }, [voiceList]);
+  // ★★★ 12-17 a map put away: the voice list as it is now (it was kept in voiceListRef while the map covered the spectrum)
+  useEffect(() => {
+    if (mapCovers) return;
+    const l = voiceListRef.current;
+    if (!l) return;
+    const key = l.on ? l.v.map((r) => `${r.id}:${r.st}:${r.conf}:${r.sb}${r.sure ? 1 : 0}:${r.on ? 1 : 0}:${Math.round(r.lo / 50)}`).join(',') : 'off';
+    if (key !== voiceKeyRef.current) { voiceKeyRef.current = key; setVoiceList(l); }
+  }, [mapCovers]);   // eslint-disable-line react-hooks/exhaustive-deps
   const knownWithSkim = useMemo(() => withSkimLabels(knownWithSats, [...(spotsBandOn ? bandSkimLabels(bandSkim) : []), ...(knownLabels ? voiceMarks(voiceListRef.current ?? voiceList) : [])].sort((a, b) => a.hz - b.hz)),
     [knownWithSats, spotsBandOn, bandSkim, knownLabels, voiceList]);
   /* ★★ b98 + THE ISM DECODER'S CHANNELS (utils/ismChannels.ts — Stuart 11-28: "the ism band could do with the frequency
@@ -19452,7 +19521,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           sharedDial={sharedDialProp}
           airChannel={airChannelNow}
           satDop={satDopplerBadge(satRo)}
-          amSync={dabOn ? null : amSyncState}   /* ★★ b101 the supplemental line's SYNC +5HZ (deckSupplement); ★ 12-12 never over DAB — the web's 1cd5d03f0 (DSB picked by accident, back to DAB: "DSB SEARCHING" sat in the frequency box) */
+          amSyncFromStore amSyncOff={dabOn}   /* ★★ b101 the supplemental line's SYNC +5HZ (deckSupplement); ★ 12-12 never over DAB — the web's 1cd5d03f0 (DSB picked by accident, back to DAB: "DSB SEARCHING" sat in the frequency box) */
           /* ★ Nixie's FIXED tube row (faceplates §7): a network radio is HF (MAX_HZ 30 MHz, 8 tubes); a
            *  local radio tunes to 2 GHz (10 tubes). A property of the radio, never of the frequency. */
           tubeLayout={isLocal ? 'wide' : 'hf'}
@@ -20973,7 +21042,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         fmAutoBw={fmAutoBw} onFmAutoBw={vibeFmDsp && !icom && fmReach ? askWrap(onAutoBwPress) : undefined}
         /* ★★ V12 the AM SYNC line — what the carrier lock and auto bandwidth are doing right now. Its switch MOVED to the
          *  AUTO key by the passband sliders (ModeSelector `autoBw`). */
-        amSyncLine={amSyncReadout(amSyncState, status.mode)}
+        amSyncMode={status.mode}
         fmCeq={fmCeq} onFmCeq={vibeFmDsp && !icom && fmReach ? askWrap(onFmCeq) : undefined}
         fmNb={fmNb}   onFmNb={vibeFmDsp && !icom && fmReach ? askWrap(onFmNb) : undefined}
         /* ★★★ 12-14 the audio menu's NOISE BLANKER is never run on WFM: the pipeline blanks broadcast FM with the Broadcast FM

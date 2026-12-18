@@ -97,6 +97,7 @@ const ins = { left: 0, right: 0, bottom: 34 };
 eq(snapPillPlace({ mapW: 400, mapH: 800, listW: 0, listH: 0, insets: ins }), { bottom: 34, left: 10, right: 52 }, 'no LIST: the foot, in the safe area, clear of the zoom stack');
 eq(snapPillPlace({ mapW: 400, mapH: 800, listW: 400, listH: 300, insets: ins }), { bottom: 318, left: 10, right: 52 }, 'a drawer across the foot: above it');
 eq(snapPillPlace({ mapW: 1400, mapH: 800, listW: 420, listH: 700, insets: ins }), { bottom: 34, left: 430, right: 52 }, 'a side-column LIST: beside it, at the foot (never mid-screen)');
+eq(snapPillPlace({ mapW: 1190, mapH: 1400, listW: 620, listH: 300, insets: ins }), { bottom: 34, left: 630, right: 52 }, '12-17 a drawer LIST with room beside it (the Mac window): at the foot beside it, as the web');
 ok(snapStored(null) && snapStored('1') && !snapStored('0'), 'AUTO follows by default, remembered');
 ok(AUTO_FOLLOW_LABEL === 'AUTO \u00b7 follow latest' && /export const AUTO_FOLLOW_LABEL = 'AUTO \\u00b7 follow latest';/.test(readFileSync('src/components/MapChrome.tsx', 'utf8')), 'AUTO\'s label = the UberSDR HFDL map\'s, app and web');
 

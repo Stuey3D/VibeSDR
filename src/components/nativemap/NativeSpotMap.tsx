@@ -19,7 +19,7 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { PixelRatio, Platform, StyleSheet, Text, View } from 'react-native';
 import { Camera, Images, Map as MLMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
-import { Src, Lyr } from './mlSource';
+import { Src, Lyr, geoJsonOf } from './mlSource';
 import { probeRender } from '../../mapkit/mapProbe';
 import { useMapAway } from './useMapAway';
 import { nightRing } from '../../mapkit/nativeMapStyle';
@@ -475,7 +475,7 @@ const NativeSpotMap = forwardRef<NativeSpotHandle, NativeSpotProps>(function Nat
   if (!style) return <View style={StyleSheet.absoluteFill} />;
   return (
     <View style={StyleSheet.absoluteFill} onLayout={(e) => { size.current = { w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height }; if (view.current) { view.current.w = size.current.w; view.current.h = size.current.h; } }}>
-      <MLMap ref={mapRef} style={StyleSheet.absoluteFill} mapStyle={style} attribution={false} logo={false} compass={false} touchRotate={false} touchPitch={false}
+      <MLMap ref={mapRef} style={StyleSheet.absoluteFill} mapStyle={geoJsonOf(style)} attribution={false} logo={false} compass={false} touchRotate={false} touchPitch={false}
         onDidFailLoadingMap={() => p.onFail('map failed to load')}
         onDidFinishLoadingMap={() => { startCheck(); setTimeout(() => pr.current.onReady?.(), 0); mapRef.current?.getViewState().then((vs) => onRegion({ center: vs.center, zoom: vs.zoom }, true), () => {}); }}
         onRegionIsChanging={(e) => onRegion(e, false)}

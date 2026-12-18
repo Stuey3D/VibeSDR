@@ -292,8 +292,27 @@ export function rxSvg(): string { return adsb().shared.RX_SVG; }
  *  CSS — a rotation (rotate(Xdeg) → icon-rotate, so 360 headings are ONE image), an opacity (the faded wrappers) and the
  *  DX halo's drop-shadow colour. `key` names the image: identical markup = one image, however many items use it. */
 export interface IconSpec { key: string; svg: string | null; box: string | null; w: number; h: number; rot: number; op: number; halo: string | null }
+/* ★★★ 12-17 READ ONCE PER ICON (dev/alloc, the Air & Sea map open: every item's icon HTML was matched, rewritten and hashed
+ * on every build — the map's build made ~7 MB a time). By the icon object first (an item kept as it was), else by its
+ * markup (the same icon on a remade item); the markup cache is bounded. IconSpec is never changed by its readers. */
+const iconByObj = new WeakMap<object, IconSpec | null>();
+const iconByHtml = new Map<string, IconSpec | null>();
 export function iconSpec(ic: { html: string; w: number; h: number } | undefined): IconSpec | null {
-  if (!ic || !ic.html || !(ic.w > 1) || !(ic.h > 1)) return null;
+  if (!ic) return null;
+  const o = iconByObj.get(ic);
+  if (o !== undefined) return o;
+  const k = `${ic.w}x${ic.h}|${ic.html}`;
+  let sp = iconByHtml.get(k);
+  if (sp === undefined) {
+    sp = iconSpecMake(ic);
+    if (iconByHtml.size >= 4000) iconByHtml.clear();
+    iconByHtml.set(k, sp);
+  }
+  iconByObj.set(ic, sp);
+  return sp;
+}
+function iconSpecMake(ic: { html: string; w: number; h: number }): IconSpec | null {
+  if (!ic.html || !(ic.w > 1) || !(ic.h > 1)) return null;
   let html = ic.html.trim(), rot = 0, op = 1, halo: string | null = null;
   for (let guard = 0; guard < 4; guard++) {
     const m = html.match(/^<(div|span)\s+style="([^"]*)">([\s\S]*)<\/\1>$/);
@@ -612,16 +631,55 @@ export function airSeaLegend(rangeAll: boolean, rangeShown: boolean): Array<Reco
   return out;
 }
 
+/** ★★★ 12-17 A SHAPE'S FINGERPRINT AS NUMBERS, NOT TEXT (Stuart's Mac, 7021, Air & Sea + SNAP: the app grew to 2.8 GB;
+ *  Hermes ALLOCATED 2.85 GB in 68 s — 42 MB/s — and ran ~35 collections a second). fcSig wrote every non-point geometry
+ *  out whole with JSON.stringify — ~900 sea-area outlines, trails and arcs on every data batch — megabyte strings that
+ *  Hermes keeps outside its heap and frees only on a full sweep. Now: two 32-bit hashes over every coordinate (to 1e-7°,
+ *  finer than any pixel) plus the count — no string per point, and the same verdict: equal shapes, equal fingerprint.
+ *  Walked every time (no memo by object: a trail's coordinates may grow in place). */
+export function geomSig(g: unknown): string {
+  if (g == null || typeof g !== 'object') return String(g);
+  let h1 = 0x811c9dc5 | 0, h2 = 0x01000193 | 0, n = 0;
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) { h1 = Math.imul(h1 ^ 0x5b, 16777619); for (let i = 0; i < v.length; i++) walk(v[i]); h2 = Math.imul(h2 ^ 0x5d, 2246822519); return; }
+    if (typeof v === 'number') {
+      const x = Math.round(v * 1e7) | 0, y = Math.floor(v * 1e7 / 4294967296) | 0;
+      h1 = Math.imul(h1 ^ x, 16777619); h1 = Math.imul(h1 ^ y, 16777619);
+      h2 = Math.imul(h2 ^ (x >>> 16 | x << 16), 2246822519) + y | 0; h2 = h2 ^ (h2 >>> 13);
+      n++; return;
+    }
+    if (v && typeof v === 'object') { for (const k in v as Record<string, unknown>) { const t = k.length ? k.charCodeAt(0) * 31 + k.length : 0; h1 = Math.imul(h1 ^ t, 16777619); walk((v as Record<string, unknown>)[k]); } return; }
+    if (typeof v === 'string') { for (let i = 0; i < v.length; i++) h1 = Math.imul(h1 ^ v.charCodeAt(i), 16777619); return; }
+    h1 = Math.imul(h1 ^ (v ? 1 : 2), 16777619);
+  };
+  walk(g);
+  return (h1 >>> 0).toString(36) + '.' + (h2 >>> 0).toString(36) + '.' + n;
+}
+
 /** ★★★ 12-14 a layer's drawing as a string: each feature's id, place (Points to the quantum q degrees — half a pixel at the
  *  zoom; other geometry whole) and every property (numbers to 0.1). Equal strings = MapLibre would draw the same. */
 export function fcSig(fc: { features: Array<{ id?: unknown; geometry: any; properties: any }> }, q: number): string {
-  const parts: string[] = [];
+  /* ★★★ 12-17 THE SAME VERDICT, NO TEXT (7027 dev/alloc: the items' fingerprint made 2.1 MB of strings per build, 19 builds
+   *  in 30 s). Every part that went into the string now goes into two 32-bit hashes, character by character and number by
+   *  number — the id, a point's place to the quantum, every property (numbers to 0.1, arrays joined, the rest as text), in
+   *  order — plus the feature count. Equal drawings give equal results, as before; a change anywhere changes them. */
+  let h1 = 0x811c9dc5 | 0, h2 = 0x01000193 | 0;
+  const ch = (c: number) => { h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2 ^ c, 2246822519) + 0x9e37 | 0; };
+  const str = (x: string) => { for (let i = 0; i < x.length; i++) ch(x.charCodeAt(i)); ch(0xfffe); };
+  const num = (x: number) => { const a = x | 0, b = Math.floor(x / 4294967296) | 0; ch(a); ch(b); ch(Number.isFinite(x) ? 1 : 2); };
   for (const f of fc.features) {
     const g = f.geometry;
-    let s = String(f.id ?? '') + ':' + (g && g.type === 'Point' ? Math.round(g.coordinates[0] / q) + ',' + Math.round(g.coordinates[1] / q) : JSON.stringify(g));
+    str(String(f.id ?? ''));
+    if (g && g.type === 'Point') { num(Math.round(g.coordinates[0] / q)); num(Math.round(g.coordinates[1] / q)); }
+    else str(geomSig(g));
     const p = f.properties;
-    if (p) for (const k in p) { const v = p[k]; s += '|' + k + '=' + (typeof v === 'number' ? Math.round(v * 10) : Array.isArray(v) ? v.join(',') : String(v)); }
-    parts.push(s);
+    if (p) for (const k in p) {
+      str(k); const v = p[k];
+      if (typeof v === 'number') num(Math.round(v * 10));
+      else if (Array.isArray(v)) { for (const e of v) str(String(e)); ch(0xfffd); }
+      else str(String(v));
+    }
+    ch(0xfffc);
   }
-  return parts.join(';');
+  return (h1 >>> 0).toString(36) + '.' + (h2 >>> 0).toString(36) + '.' + fc.features.length;
 }

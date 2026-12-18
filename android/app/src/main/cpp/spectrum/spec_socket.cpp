@@ -101,6 +101,7 @@ void SpecSocketSink::readConfig(const std::string& json) {
 }
 
 bool SpecSocketSink::onText(const char* utf8, size_t len) {
+    gateCount(6);
     // ★★★ 12-17 the meter's `sig`, parsed on this thread (VibeServerWsClient._handleSpectrumMessage's twin, meter_core)
     if (vibe_) {
         SigMsg m;
@@ -123,6 +124,7 @@ bool SpecSocketSink::onText(const char* utf8, size_t len) {
 bool SpecSocketSink::onBinary(const uint8_t* p, size_t len) {
     nBytes_.fetch_add(len, std::memory_order_relaxed);
     if (SpecDecoder::isGzip(p, len)) {
+        gateCount(7);
         readConfig(gunzip(p, len));
         SockItem it; it.kind = SockItem::kBinary; it.bytes.assign(p, p + len);   // the JS still parses and handles it
         return push(std::move(it));
@@ -130,6 +132,7 @@ bool SpecSocketSink::onBinary(const uint8_t* p, size_t len) {
     double freq = 0;
     const SpecDecoder::Result r = dec_.feed(p, len, freq);
     if (r == SpecDecoder::kWide) {
+        gateCount(8);
         // ★★ V12 the full-capture row: straight to the engine's layer (wf_wide.h), on this thread, at its arrival. NOT queued
         //    for JS — the JS path would hand it to the engine again; its bytes are already in the link meter's count.
         std::shared_ptr<SpectrumEngine> e;
@@ -138,6 +141,7 @@ bool SpecSocketSink::onBinary(const uint8_t* p, size_t len) {
         return false;
     }
     if (r == SpecDecoder::kSpectrum) {
+        gateCount(9);
         const bool deviant = feedEngine(dec_.bins(), freq);
         nFrames_.fetch_add(1, std::memory_order_relaxed);
         const double arr = (double)std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -171,6 +175,7 @@ bool SpecSocketSink::onBinary(const uint8_t* p, size_t len) {
         it.atMs = arr;
         return push(std::move(it));
     }
+    gateCount(10);
     // A fault or an ignored frame: give the JS the raw bytes so it counts (or ignores) it exactly as before.
     SockItem it; it.kind = SockItem::kBinary; it.bytes.assign(p, p + len);
     return push(std::move(it));
@@ -219,10 +224,10 @@ bool SpecSocketSink::feedEngine(const std::vector<float>& bins, double freq) {
 
 // ★ 12-17 why frames crossed into JS (process-wide, every gated socket): 0 want bins · 1 view in flight · 2 geometry changed
 //   · 3 first frames · 4 the 1 s heartbeat · 5 held back (did NOT cross). vibesdr://dev/gate reads them (__vibeSpecGateStats).
-static std::atomic<uint32_t> gGateWhy[6];
+static std::atomic<uint32_t> gGateWhy[11];   // + 6 text · 7 gzip · 8 wide · 9 spectrum (gate or not) · 10 other binary
 void gateCount(int why) { gGateWhy[why].fetch_add(1, std::memory_order_relaxed); }
-void gateStats(uint32_t out[6], bool reset) {
-    for (int i = 0; i < 6; i++) out[i] = reset ? gGateWhy[i].exchange(0, std::memory_order_relaxed) : gGateWhy[i].load(std::memory_order_relaxed);
+void gateStats(uint32_t out[11], bool reset) {
+    for (int i = 0; i < 11; i++) out[i] = reset ? gGateWhy[i].exchange(0, std::memory_order_relaxed) : gGateWhy[i].load(std::memory_order_relaxed);
 }
 
 SpecSocketSink::LinkStats SpecSocketSink::linkStats() {

@@ -194,9 +194,13 @@ export function hfdlStationAt(name: string, stations: ReadonlyArray<{ name: stri
 
 /** ★ The pill's place at the foot (the UberSDR map's rule, 12-15): above a drawer LIST across the foot, beside a LIST that
  *  is a column (taller than half the map), inside the safe area, clear of the zoom stack on the right. */
+export const SNAP_PILL_BESIDE = 300;
 export function snapPillPlace(o: { mapW: number; mapH: number; listW: number; listH: number; insets: { left: number; right: number; bottom: number } }):
     { bottom: number; left: number; right: number } {
-  const col = o.listH > 0 && o.mapH > 0 && o.listH > o.mapH * 0.5;
+  /* ★★ 12-17 (Stuart, the Mac app beside Edge: "in a weird looking place in the app and looks right on the web") — a LIST
+   *  that leaves room beside it (≥ SNAP_PILL_BESIDE px of map to its right) keeps the pill at the FOOT, beside the list, as
+   *  the web's place() does for a list that does not span the map; only a list across the foot lifts it above. */
+  const col = o.listH > 0 && o.mapH > 0 && (o.listH > o.mapH * 0.5 || o.mapW - o.insets.left - o.listW >= SNAP_PILL_BESIDE);
   const bottom = o.listH > 0 && !col ? o.listH + 18 : Math.max(10, o.insets.bottom);
   const left = col ? Math.max(10 + o.insets.left, o.insets.left + o.listW + 10) : Math.max(10, o.insets.left);
   return { bottom, left, right: 52 + o.insets.right };

@@ -17,7 +17,7 @@ import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, use
 import { PixelRatio, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Camera, Images, Map as MLMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
-import { Src, Lyr } from './mlSource';
+import { Src, Lyr, geoJsonOf } from './mlSource';
 import { probeRender } from '../../mapkit/mapProbe';
 import { useMapAway } from './useMapAway';
 import { SnapHome } from '../../mapkit/mapSnap';
@@ -37,7 +37,7 @@ import { BASE_ICONS, useBasemapStyle } from './basemap';
 import { AutoFit } from './autoFit';
 import PopCardView, { type CardArea } from './PopCardView';
 import type { NativeTrackHandle } from './NativeTrackMap';
-import { GLOW_FADE, useGlowBreath } from './SnapMarks';
+import { GLOW_FADE, useGlowBreath, PULSE_OK, PulseGlows, PulseRings, useSnapLit } from './SnapMarks';
 
 export type NativeHfdlHandle = NativeTrackHandle;
 export interface NativeHfdlProps {
@@ -174,38 +174,48 @@ const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function Nat
   useEffect(() => { const t = setInterval(() => setNight(nightFcOf()), 60_000); return () => clearInterval(t); }, []);
 
   // ── THE GLOW's breath (the page's 1.2 s pulse) and the RINGS on arrival (×3, 1.4 s) — only where the tier animates ──
+  const lit = useSnapLit(latest ? `${latest.key}|${(latest as { t?: unknown }).t ?? ''}|${latest.gsid ?? ''}` : '');   // ★★★ 12-17 the marks time out (SnapMarks useSnapLit)
   const glowFc = useMemo(() => {
     const f: GeoJSON.Feature[] = [];
+    if (!lit) return { type: 'FeatureCollection', features: f } as GeoJSON.FeatureCollection;
     const a = latest ? ac.find((x) => x.key === latest.key) : null;
     if (a) f.push({ type: 'Feature', properties: { c: `rgb(${AC_TONES[acToneIx(a.lastSeen)].rgb})` }, geometry: { type: 'Point', coordinates: [a.lon, a.lat] } });
     const g = latest?.gsid != null ? gs.find((x) => x.id === latest.gsid) : null;
     if (g) f.push({ type: 'Feature', properties: { c: `rgb(${GS_TONES[gsToneIx(g.sig)].rgb})`, gs: 1 }, geometry: { type: 'Point', coordinates: [g.lon, g.lat] } });
     return { type: 'FeatureCollection', features: f } as GeoJSON.FeatureCollection;
-  }, [latest?.key, latest?.gsid, ac, gs]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [lit, latest?.key, latest?.gsid, ac, gs]);   // eslint-disable-line react-hooks/exhaustive-deps
   // ★★ 12-15 the glow's breath stops while the app is in the background (MapLibre draws nothing there)
   // ★★★ 12-17 the breath is MapLibre's own fade, flipped every 0.6 s (SnapMarks useGlowBreath) — no longer a 10 Hz JS clock
   const [awayV, setAwayV] = useState(0);
   const away = useMapAway(() => setAwayV((x) => x + 1));
-  const breath = useGlowBreath(p.tier.animate && glowFc.features.length > 0 && !away.current, undefined, 0);   // awayV re-renders on leave/return
+  const breath = useGlowBreath(!PULSE_OK && p.tier.animate && glowFc.features.length > 0 && !away.current, undefined, 0);   // awayV re-renders on leave/return
+  /* ★★★ 12-17 THE RINGS ARE MAPLIBRE'S TRANSITION (SnapMarks' twin, Stuart 12-17 "could old code be the cause"): a 66 ms
+   *  setInterval set a new radius / opacity 15 times a second through MapLibre RN — each a render + a style across the
+   *  bridge (the heap creep with the map open). Now per pulse: 'a' small and bright, no transition; then 'b' (ph 1)
+   *  large and clear, MapLibre drawing the 1.4 s grow-and-fade itself. Same 13 → 39 px, 0.8 → 0, three times. */
   const [rings, setRings] = useState<{ fc: GeoJSON.FeatureCollection; ph: number } | null>(null);
-  const ringIv = useRef<ReturnType<typeof setInterval> | null>(null);
+  const ringIv = useRef<ReturnType<typeof setTimeout>[] | null>(null);
+  const ringSeq = useRef(0);
+  const [pRings, setPRings] = useState<{ fc: GeoJSON.FeatureCollection; seq: number } | null>(null);
   const startRings = (acKey: string, gsid: string | null) => {
-    if (ringIv.current) { clearInterval(ringIv.current); ringIv.current = null; }
+    if (ringIv.current) { ringIv.current.forEach(clearTimeout); ringIv.current = null; }
     if (!pr.current.tier.animate) { setRings(null); return; }
     const a = acNow.current.find((x) => x.key === acKey), g = gsid != null ? gsNow.current.find((x) => x.id === gsid) : null;
     const f: GeoJSON.Feature[] = [];
     if (a) f.push({ type: 'Feature', properties: { c: `rgba(${AC_TONES[acToneIx(a.lastSeen)].rgb},0.85)` }, geometry: { type: 'Point', coordinates: [a.lon, a.lat] } });
     if (g) f.push({ type: 'Feature', properties: { c: `rgba(${GS_TONES[gsToneIx(g.sig)].rgb},0.85)` }, geometry: { type: 'Point', coordinates: [g.lon, g.lat] } });
     if (!f.length) return;
-    const fcR = { type: 'FeatureCollection', features: f } as GeoJSON.FeatureCollection, t0 = Date.now();
-    setRings({ fc: fcR, ph: 0 });
-    ringIv.current = setInterval(() => {
-      const e = (Date.now() - t0) / 1400;
-      if (e >= 3) { if (ringIv.current) clearInterval(ringIv.current); ringIv.current = null; setRings(null); return; }
-      setRings({ fc: fcR, ph: e % 1 });
-    }, 66);
+    const fcR = { type: 'FeatureCollection', features: f } as GeoJSON.FeatureCollection;
+    if (PULSE_OK) { ringSeq.current++; setPRings({ fc: fcR, seq: ringSeq.current }); return; }   // ★★★ 12-17 Core Animation rings (VibePulse)
+    const ts: ReturnType<typeof setTimeout>[] = [];
+    for (let i = 0; i < 3; i++) {
+      ts.push(setTimeout(() => setRings({ fc: fcR, ph: 0 }), i * 1400));
+      ts.push(setTimeout(() => setRings({ fc: fcR, ph: 1 }), i * 1400 + 34));
+    }
+    ts.push(setTimeout(() => { ringIv.current = null; setRings(null); }, 3 * 1400));
+    ringIv.current = ts;
   };
-  useEffect(() => () => { if (ringIv.current) clearInterval(ringIv.current); }, []);
+  useEffect(() => () => { if (ringIv.current) ringIv.current.forEach(clearTimeout); }, []);
   const acNow = useRef(ac); acNow.current = ac;
   const gsNow = useRef(gs); gsNow.current = gs;
 
@@ -348,9 +358,10 @@ const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function Nat
   const pillBottom = foot.h > 0 && !listCol ? foot.h + 18 : Math.max(10, ins.bottom);
   const pillLeft = listCol ? Math.max(10 + ins.left, foot.x + 10) : Math.max(10, ins.left);
   const ringR = rings ? 13 + rings.ph * 26 : 0, ringO = rings ? 0.8 * (1 - rings.ph) : 0;
+  const ringT = rings?.ph === 1 ? { duration: 1400 - 34, delay: 0 } : { duration: 0, delay: 0 };
   return (
     <View style={StyleSheet.absoluteFill} onLayout={(e) => { size.current = { w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height }; if (view.current) { view.current.w = size.current.w; view.current.h = size.current.h; } }}>
-      <MLMap ref={mapRef} style={StyleSheet.absoluteFill} mapStyle={style} attribution={false} logo={false} compass={false} touchRotate={false} touchPitch={false}
+      <MLMap ref={mapRef} style={StyleSheet.absoluteFill} mapStyle={geoJsonOf(style)} attribution={false} logo={false} compass={false} touchRotate={false} touchPitch={false}
         onDidFailLoadingMap={() => p.onFail('map failed to load')}
         onDidFinishLoadingMap={() => { startCheck(); setTimeout(() => pr.current.onReady?.(), 0); mapRef.current?.getViewState().then((vs) => onRegion({ center: vs.center, zoom: vs.zoom }, true), () => {}); }}
         onRegionIsChanging={(e) => onRegion(e, false)}
@@ -362,7 +373,9 @@ const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function Nat
         <Src id="vs-night" data={night}>
           <Lyr id="vs-night" type="fill" beforeId={firstSymbol} paint={{ 'fill-color': '#000', 'fill-opacity': 0.28, 'fill-antialias': false }} />
         </Src>
-        <Src id="hf-glow" data={p.tier.animate ? glowFc : EMPTY_FC}>
+        {PULSE_OK && <PulseGlows fc={p.tier.animate ? glowFc : EMPTY_FC} animate={p.tier.animate && !away.current} idp="hf" />}
+        {PULSE_OK && <PulseRings fc={pRings?.fc ?? null} seq={pRings?.seq ?? 0} animate={p.tier.animate} idp="hf" />}
+        <Src id="hf-glow" data={p.tier.animate && !PULSE_OK ? glowFc : EMPTY_FC}>
           <Lyr id="hf-glow" type="circle" paint={{ 'circle-radius': ['case', ['has', 'gs'], 30, 26] as any, 'circle-color': ['get', 'c'], 'circle-blur': 0.8, 'circle-opacity': 0.35 + 0.5 * breath, 'circle-opacity-transition': GLOW_FADE, 'circle-translate': [0, 0] }} />
         </Src>
         {/* ★★ 12-16 the TARGET RING, on every tier (SnapMarks' — "very difficult to see what the zoom is trying to highlight") */}
@@ -377,7 +390,7 @@ const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function Nat
           <Lyr id="hf-ac" type="symbol" layout={{ 'icon-image': ['get', 'img'], 'icon-rotate': ['get', 'rot'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-sort-key': ['get', 'z'] }} />
         </Src>
         <Src id="hf-rings" data={rings?.fc ?? EMPTY_FC}>
-          <Lyr id="hf-rings" type="circle" paint={{ 'circle-radius': ringR, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': ['get', 'c'], 'circle-stroke-width': 2, 'circle-stroke-opacity': ringO }} />
+          <Lyr id="hf-rings" type="circle" paint={{ 'circle-radius': ringR, 'circle-radius-transition': ringT, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': ['get', 'c'], 'circle-stroke-width': 2, 'circle-stroke-opacity': ringO, 'circle-stroke-opacity-transition': ringT }} />
         </Src>
         <Src id="hf-rx" data={rxFc}>
           <Lyr id="hf-rx" type="symbol" layout={{ 'icon-image': 'rx', 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'icon-ignore-placement': true }} />

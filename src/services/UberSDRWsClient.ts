@@ -46,6 +46,7 @@
 //     delta: uint16 changeCount, then changeCount × {uint16 index, float32 value}
 //   8-bit variants: same layout but values are uint8 (0..255 mapped to dBFS range)
 
+import { gateDiag } from './gateDiag';
 import 'react-native-get-random-values'; // polyfill for crypto.getRandomValues
 import { ungzipToStringCapped } from '../utils/boundedInflate';   // ★ capped: a gzip bomb is dropped, not inflated
 import { VibePowerModule } from '../components/AudioPlayer';
@@ -1268,6 +1269,8 @@ export abstract class UberSDRWsClient {
     ws.binaryType = 'arraybuffer';
     this.spectrumWs = ws;
     if (this.frameGate) (ws as unknown as { setGate?: (g: boolean) => void }).setGate?.(true);   // ★ 12-17 every socket
+    gateDiag({ uber: true, opened: true, frameGateAtOpen: this.frameGate, wsKind: typeof (ws as unknown as { setGate?: unknown }).setGate === 'function' ? 'native' : 'plain',
+               gatedAfter: !!(ws as unknown as { isGated?: boolean }).isGated });
 
     // Per-socket, NOT per-client: lastFrameAt carries across reopens, so it can't
     // answer "has THIS socket ever delivered anything?" — which is the question
@@ -1706,6 +1709,7 @@ export abstract class UberSDRWsClient {
   private nativeLinkStalls = 0;
   setFrameGate(on: boolean) {
     this.frameGate = on;
+    gateDiag({ uber: true, setFrameGate: on, wsAtSet: this.spectrumWs ? (typeof (this.spectrumWs as unknown as { setGate?: unknown }).setGate === 'function' ? 'native' : 'plain') : 'none' });
     (this.spectrumWs as unknown as { setGate?: (g: boolean) => void } | null)?.setGate?.(on);
   }
   private _gatedWs(): { linkStats(): NativeLinkStats | undefined; clearGaps(): void } | null {

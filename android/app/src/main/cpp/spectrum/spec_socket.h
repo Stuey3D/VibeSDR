@@ -115,6 +115,6 @@ std::shared_ptr<SpectrumEngine> currentEngine();
 
 /** ★ 12-17 the frame gate's reasons (spec_socket.cpp): 0 want · 1 in flight · 2 changed · 3 startup · 4 heartbeat · 5 held. */
 void gateCount(int why);
-void gateStats(uint32_t out[6], bool reset);
+void gateStats(uint32_t out[11], bool reset);   // + 6 text · 7 gzip · 8 wide · 9 spectrum · 10 other binary
 
 }  // namespace vibespec

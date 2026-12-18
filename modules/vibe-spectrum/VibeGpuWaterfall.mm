@@ -22,6 +22,8 @@
 #include "gpu_pace.h"
 #include "vibe_signpost.h"   // ★ 12-17 Instruments marks
 #include <memory>
+#include <atomic>
+#include <cstring>
 #include <vector>
 
 using vibespec::SpectrumEngine;
@@ -247,7 +249,15 @@ VG_PROP(BOOL, specShow, SpecShow) VG_PROP(BOOL, peakHold, PeakHold)
 - (void)setPeakColor:(NSArray<NSNumber *> *)s { _peakColor = [s copy]; [[VGRenderer shared] setNeedsDraw]; }
 @end
 
+/* ★★★ 12-17 (potato; 7016's Time Profiler: ~11 % of the main thread was IOGPUMetalBuffer init) A REUSED SCRATCH BUFFER.
+ *  upload: and drawSpec: asked the driver for a fresh MTLBuffer on every frame (rows, the spectrum fill strip, the peak line)
+ *  and dropped it. Now each comes from a small pool: a buffer is lent to ONE command buffer and returns to the pool when
+ *  that command buffer has COMPLETED on the GPU (addCompletedHandler) — never rewritten while the GPU may read it. Same bytes,
+ *  same draws; only where they live changes. Sizes round up (≥ 64 KB, powers of two) so a view resize does not re-allocate. */
+struct VGPoolBuf { id<MTLBuffer> buf; std::atomic<bool> busy{false}; };
+
 @implementation VGRenderer {
+  std::vector<std::shared_ptr<VGPoolBuf>> _pool;
   id<MTLCommandQueue> _queue;
   id<MTLRenderPipelineState> _wfPipe, _fillPipe, _linePipe;
   id<MTLTexture> _ring, _lutTex;
@@ -413,6 +423,26 @@ VG_PROP(BOOL, specShow, SpecShow) VG_PROP(BOOL, peakHold, PeakHold)
   [self paceLink:busy];
 }
 
+- (id<MTLBuffer>)scratch:(size_t)bytes for:(id<MTLCommandBuffer>)cb {
+  std::shared_ptr<VGPoolBuf> pick;
+  for (auto& p : _pool)
+    if (!p->busy.load(std::memory_order_acquire) && p->buf.length >= bytes) { pick = p; break; }
+  if (!pick) {
+    size_t cap = 65536; while (cap < bytes) cap <<= 1;
+    pick = std::make_shared<VGPoolBuf>();
+    pick->buf = [_device newBufferWithLength:cap options:MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined];
+    if (!pick->buf) return nil;
+    if (_pool.size() >= 24) {   // a burst (many views, big resizes): drop an idle one rather than grow without end
+      for (size_t i = 0; i < _pool.size(); i++) if (!_pool[i]->busy.load(std::memory_order_acquire)) { _pool.erase(_pool.begin() + i); break; }
+    }
+    _pool.push_back(pick);
+  }
+  pick->busy.store(true, std::memory_order_release);
+  std::shared_ptr<VGPoolBuf> keep = pick;
+  [cb addCompletedHandler:^(id<MTLCommandBuffer>) { keep->busy.store(false, std::memory_order_release); }];
+  return pick->buf;
+}
+
 - (void)upload:(id<MTLCommandBuffer>)cb {
   const int W = _upd.w, H = _upd.rows + _upd.motionRows;
   if (!_upd.full && (!_ring || _ringW != W || _ringH != H)) return;   // a delta for a texture we do not have: wait for a whole one
@@ -425,7 +455,8 @@ VG_PROP(BOOL, specShow, SpecShow) VG_PROP(BOOL, peakHold, PeakHold)
   }
   const size_t bytes = _upd.full ? (size_t)W * H : _upd.bytes.size() + _upd.motion.size();
   if (!bytes) return;
-  id<MTLBuffer> st = [_device newBufferWithLength:bytes options:MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined];
+  id<MTLBuffer> st = [self scratch:bytes for:cb];
+  if (!st) return;
   uint8_t *p = (uint8_t *)st.contents;
   id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
   if (_upd.full) {
@@ -534,9 +565,12 @@ VG_PROP(BOOL, specShow, SpecShow) VG_PROP(BOOL, peakHold, PeakHold)
     [e setRenderPipelineState:_fillPipe];
     [e setVertexBytes:&su length:sizeof su atIndex:1];
     [e setFragmentBytes:&su length:sizeof su atIndex:0];
-    id<MTLBuffer> vb = [_device newBufferWithBytes:s.data() length:s.size() * sizeof(simd_float2) options:MTLResourceStorageModeShared];
-    [e setVertexBuffer:vb offset:0 atIndex:0];
-    [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:s.size()];
+    id<MTLBuffer> vb = [self scratch:s.size() * sizeof(simd_float2) for:cb];
+    if (vb) std::memcpy(vb.contents, s.data(), s.size() * sizeof(simd_float2));
+    if (vb) {
+      [e setVertexBuffer:vb offset:0 atIndex:0];
+      [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:s.size()];
+    }
   }
   if (v.specShow && v.peakHold && !_specHidden && _peak.size() >= 4) {
     // The peak line: each point pushed out ±R along its averaged normal, d = the signed distance the fragment sees.
@@ -555,9 +589,12 @@ VG_PROP(BOOL, specShow, SpecShow) VG_PROP(BOOL, peakHold, PeakHold)
     [e setRenderPipelineState:_linePipe];
     [e setVertexBytes:&su length:sizeof su atIndex:1];
     [e setFragmentBytes:&su length:sizeof su atIndex:0];
-    id<MTLBuffer> vb = [_device newBufferWithBytes:s.data() length:s.size() * sizeof(LineIn) options:MTLResourceStorageModeShared];
-    [e setVertexBuffer:vb offset:0 atIndex:0];
-    [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:s.size()];
+    id<MTLBuffer> vb = [self scratch:s.size() * sizeof(LineIn) for:cb];
+    if (vb) std::memcpy(vb.contents, s.data(), s.size() * sizeof(LineIn));
+    if (vb) {
+      [e setVertexBuffer:vb offset:0 atIndex:0];
+      [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:s.size()];
+    }
   }
   [e endEncoding];
   [cb presentDrawable:dr];

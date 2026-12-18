@@ -78,7 +78,7 @@ export function trackKindCfg(kind: TrackKind): TrackKindCfg {
     profile: PROFILE[kind] ?? 'spots',
     labelZoomGL: glZoom(LABEL_Z[kind] ?? 11),
     focusZoomGL: glZoom(FOCUS_Z[kind] ?? 10),
-    clusters: !legacy,
+    clusters: true,   // ★★★ 12-17 Air & Sea too (Stuart: "still no clustering happening in the app" — the web's Air & Sea clusters: main.ts asViewOpts cluster/clusterZoom 8); its other legacy gates stand
     clusterOf: kind === 'ism' ? () => 'i' : (it) => (it && it._cl ? String(it._cl) : ''),
     clusterZoomGL: glZoom(8),
     clusterPx: kind === 'ism' ? 18 : 30,

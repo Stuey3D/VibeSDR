@@ -15,6 +15,7 @@
  *   Landscape: scale = clamp(0.58, W/926, 1.45)  → 568dp = 0.61
  */
 
+import { useAmSyncShown } from '../services/amSyncStore';
 import React, {
   useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState,
 } from 'react';
@@ -726,6 +727,9 @@ export interface ControlsBarProps {
   satDop?: SatDopBadge | null;
   /** ★★ b101 the AM-sync family's carrier lock (amSync.ts) — the supplemental line's SYNC +5HZ while a sync mode runs. */
   amSync?: AmSyncState | null;
+  /** ★★ 12-17 read the lock from amSyncStore (SDRScreen) instead of `amSync`; `amSyncOff` = none (DAB). */
+  amSyncFromStore?: boolean;
+  amSyncOff?: boolean;
   /** ★ The Nixie display's FIXED tube row for this radio (§7): `hf` network radios (8 tubes),
    *  `wide` a local radio to 2 GHz (10), `fm` the FM tuner screen (3 + bulb + 3). Never per frequency. */
   tubeLayout?: NixieLayout;
@@ -3598,7 +3602,9 @@ function ControlsBar({
   adminMode,
   airChannel = null,
   satDop = null,
-  amSync = null,
+  amSync: amSyncProp = null,
+  amSyncFromStore = false,
+  amSyncOff = false,
   tubeLayout = 'hf',
 }: ControlsBarProps) {
   // ★★★ Entering a receiver is where the faceplate is really drawn: on trial from this first render
@@ -3647,6 +3653,8 @@ function ControlsBar({
   }, [airChannel, chanMain]);
   /* ★★ b101 THE SUPPLEMENTAL LINE (deckSupplement: sat > sync > air). The sync line is keyed on what it DRAWS, so a
    *  report that changes nothing on screen (q, the edges) does not re-render the deck. */
+  const amSyncLive = useAmSyncShown();
+  const amSync = amSyncFromStore ? (amSyncOff ? null : amSyncLive) : amSyncProp;
   const syncSup   = syncSupplement(amSync, String(mode), isAmSync(String(mode)));
   const syncKey   = syncSup?.text ?? '';
   const supplement = useMemo(() => deckSupplement({ sat: satDop, sync: syncSup, airTag }),

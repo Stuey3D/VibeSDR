@@ -17,6 +17,10 @@
 #include <map>
 #include <mutex>
 #include <jsi/jsi.h>
+#include <algorithm>
+#if __has_include(<jsi/instrumentation.h>)
+#  include <jsi/instrumentation.h>   // ★ 12-17 the heap snapshot (dev/heap)
+#endif
 #include <react-native-skia/VibeExport.h>
 #include <cmath>
 #include <cstdio>
@@ -472,11 +476,12 @@ void vibeSpectrumInstall(jsi::Runtime& rt) {
     rt.global().setProperty(rt, "__vibeSpecGateStats", jsi::Function::createFromHostFunction(
         rt, jsi::PropNameID::forAscii(rt, "__vibeSpecGateStats"), 1,
         [](jsi::Runtime& r, const jsi::Value&, const jsi::Value* a, size_t c) -> jsi::Value {
-            uint32_t v[6];
+            uint32_t v[11];
             vibespec::gateStats(v, c >= 1 && a[0].isBool() && a[0].getBool());
-            static const char* kN[] = {"want", "inFlight", "changed", "startup", "heartbeat", "held"};
+            static const char* kN[] = {"want", "inFlight", "changed", "startup", "heartbeat", "held",
+                                       "rxText", "rxGzip", "rxWide", "rxSpectrum", "rxOther"};
             jsi::Object o(r);
-            for (int i = 0; i < 6; i++) o.setProperty(r, kN[i], (double)v[i]);
+            for (int i = 0; i < 11; i++) o.setProperty(r, kN[i], (double)v[i]);
             return o;
         }));
     // ── ★★★ 12-17 THE NATIVE SIGNAL METER (meter_core.h) — JS pushes settings when the USER changes something, never per frame ──
@@ -698,6 +703,21 @@ void vibeSpectrumInstall(jsi::Runtime& rt) {
                 api->dumpSampledTraceToFile(a[1].asString(r).utf8(r));
                 api->disableSamplingProfiler();
                 return jsi::Value(true);
+            }
+            // ★ 12-17 the Air & Sea + SNAP heap creep: a HEAP SNAPSHOT (Chrome .heapsnapshot) — what JS is holding, by name
+            if (cmd == "heap" && c >= 2 && a[1].isString()) {
+                try { r.instrumentation().collectGarbage("vibe heap snapshot"); r.instrumentation().createSnapshotToFile(a[1].asString(r).utf8(r)); }
+                catch (...) { return jsi::Value(false); }
+                return jsi::Value(true);
+            }
+            if (cmd == "alloc") {   // ★ 12-17 Hermes's running total of bytes allocated (allocProbe.ts)
+                const auto h = r.instrumentation().getHeapInfo(false);
+                const auto it = h.find("hermes_totalAllocatedBytes");
+                return it == h.end() ? jsi::Value(-1) : jsi::Value((double)it->second);
+            }
+            if (cmd == "stats") {   // the heap's own figures (bytes) — cheap, no file
+                return jsi::String::createFromUtf8(r, r.instrumentation().getRecordedGCStats() + "\n" + [&] {
+                    std::string o; for (auto& kv : r.instrumentation().getHeapInfo(false)) o += kv.first + "=" + std::to_string(kv.second) + "\n"; return o; }());
             }
             return jsi::Value(false);
         }));

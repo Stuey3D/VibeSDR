@@ -21,7 +21,7 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { PixelRatio, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Camera, Images, Map as MLMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
-import { Src, Lyr } from './mlSource';
+import { Src, Lyr, geoJsonOf } from './mlSource';
 import { probeRender } from '../../mapkit/mapProbe';
 import { useMapAway } from './useMapAway';
 import type { TrackItem } from '../../services/tracks';
@@ -287,7 +287,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
     //   layer's rule, the items' names by the tracklayer's (its own pass, from Leaflet zoom 3), each as the WebView does
     // ★★★ 12-15 (not Air & Sea) a settled move places the names and the clusters again at once — the clock may not build
     //   again for seconds zoomed out, and a cluster must split as soon as the zoom has changed
-    if (v && (now - lastLabelAt.current >= 500 || (!cfg.legacy && forceLabels.current))) {
+    if (v && (now - lastLabelAt.current >= 500 || ((!cfg.legacy || cfg.clusters) && forceLabels.current))) {
       lastLabelAt.current = now; forceLabels.current = false;
       const M = adsb().maths;
       const acs = prefs.labels || isAc(selRef.current)
@@ -296,12 +296,12 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
           return { key: s.key, lat: w.lat, lon: w.lon, lines: [l.name, l.alt], sel: s.key === selRef.current, em: !!M.emergencyOf(s.a) };
         }) : [];
       acLabelled.current = placeAcLabels(v, acs, q.rx, acLabelled.current, q.tier.labels, cities.current);
-      if (cfg.legacy) {
+      if (cfg.legacy && !cfg.clusters) {   // ★★★ 12-17 Air & Sea clusters now (trackKinds clusters) — the declutter below
         itemLabelled.current = z >= cfg.labelZoomGL ? placeItemLabels(v, it.drawn, selRef.current, q.rx, cities.current) : new Map(
           selRef.current ? [[selRef.current, 'r' as const]] : []);
       } else {
         /* ★★★ 12-15 THE TRACK LAYER's OWN DECLUTTER (tracklayer declutter): the clusters (ISM's nodes at 18 pt, the NAVTEX
-         *  warnings, the met pills at every zoom), an icon hidden below its _mz no obstacle and nameless, the names, then the
+         *  warnings, the met pills at every zoom, an icon hidden below its _mz no obstacle and nameless, the names, then the
          *  yielding pills last — trackFeatures.ts declutterTrack */
         const selK = selRef.current, byKey = new Map(b.items.map((i) => [i.key, i as TrackItem & { _cl?: unknown; _y?: unknown; _mz?: number }]));
         const din = it.drawn.map((d) => {
@@ -340,7 +340,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
     for (const f of it.fc.features) { const pp = f.properties as any; if (pp.sel && pp.img) pp.img = pp.img + '-s'; }
     // ★★★ 12-15 the gathered and the given-way are not drawn; the standing marker carries the count (.vtl-cl)
     let cl: any = EMPTY_FC;
-    if (!cfg.legacy && decl.current) {
+    if ((!cfg.legacy || cfg.clusters) && decl.current) {
       const dc = decl.current, selK = selRef.current;
       if (dc.hidden.size) it.fc.features = it.fc.features.filter((f) => { const k = (f.properties as any).k; return k === selK || !dc.hidden.has(k); });
       if (dc.heads.size) {
@@ -437,16 +437,26 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
   const shapesLast = useRef<{ sig: string; v: ReturnType<typeof shapeFeatures> } | null>(null);
   /* ★★ 12-15 the shapes only see the zoom through their minZoom (shapeFeatures): they are made again when the zoom crosses
    *  one, not after every settled pan — 900 sea areas cost ~4 ms of building + signature on each (bench_native_maps.ts) */
-  const shapeMinZ = useMemo(() => [...new Set(rest.map((i) => Number((i._sh as { minZoom?: unknown } | undefined)?.minZoom)).filter((z) => Number.isFinite(z)))], [rest]);
+  /* ★★★ 12-17 THE SHAPES FROM THEIR OWN ITEMS ONLY (7021, Air & Sea: ~900 sea areas made again and fingerprinted on EVERY
+   *  data batch — any ship or aircraft moving changed `rest` — ~7 MB of garbage a batch, 42 MB/s). shapeFeatures reads only
+   *  the items that carry a shape (their key and _sh): the same list (same keys, same _sh objects) = the same array, and
+   *  the memo below does not run at all. */
+  const shapeItemsPrev = useRef<TrackItem[]>([]);
+  const shapeItems = useMemo(() => {
+    const r = rest.filter((i) => i._sh && typeof i._sh === 'object'), o = shapeItemsPrev.current;
+    if (r.length === o.length && r.every((x, i) => x === o[i] || (x.key === o[i].key && x._sh === o[i]._sh))) return o;
+    shapeItemsPrev.current = r; return r;
+  }, [rest]);
+  const shapeMinZ = useMemo(() => [...new Set(shapeItems.map((i) => Number((i._sh as { minZoom?: unknown } | undefined)?.minZoom)).filter((z) => Number.isFinite(z)))], [shapeItems]);
   const shapeZoomKey = shapeMinZ.filter((mz) => (view.current?.zoom ?? 3) < mz - 1).join(',');
   const shapes = useMemo(() => {
-    const v = shapeFeatures(rest, sel, view.current?.zoom ?? 3);
+    const v = shapeFeatures(shapeItems, sel, view.current?.zoom ?? 3);
     const sig = fcSig(v.fills, 1e-6) + '|' + fcSig(v.lines, 1e-6) + '|' + fcSig(v.points, 1e-6);
     const last = shapesLast.current;
     if (last && last.sig === sig) return last.v;
     shapesLast.current = { sig, v };
     return v;
-  }, [rest, sel, shapeZoomKey]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [shapeItems, sel, shapeZoomKey]);   // eslint-disable-line react-hooks/exhaustive-deps
   // ★★ 12-14 kept when unchanged, like the shapes (see the night's note): rebuilt per data batch, sent only on a change
   const keepSame = <T extends { features: any[] },>(ref: { current: { sig: string; v: T } | null }, v: T): T => {
     const sig = fcSig(v, 1e-6), last = ref.current;
@@ -632,7 +642,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
    *  the one carrying the count frames it and its members instead of opening a card; anything else is chosen. */
   const activate = (k: string | null) => {
     const v = view.current, dc = decl.current;
-    if (k && v && !cfg.legacy && dc) {
+    if (k && v && (!cfg.legacy || cfg.clusters) && dc) {
       const it = restRef.current.find((i) => i.key === k) as (TrackItem & { _cl?: unknown }) | undefined;
       const g = it ? cfg.clusterOf(it) : '';
       if (clusterZoomsIn(v, k, dc.heads, g, cfg.clusterZoomGL, cfg.clusterAlways)) {
@@ -895,7 +905,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
     if (isAc(selRef.current)) placePop();   // ★ the card rides the camera with its aircraft
     else if (selRef.current) placeItem();    // ★★ 12-14 and an item's, where it is anchored (a wide map)
     if (done) {
-      if (!cfg.legacy) forceLabels.current = true;
+      if (!cfg.legacy || cfg.clusters) forceLabels.current = true;
       build();   // ★★ 12-14 a settled move draws at once (the view's own aircraft / items — zoomed in they are kept to it)
       setViewTick((x) => x + 1); tell();
       setTimeout(readCities, 250);
@@ -907,7 +917,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
   if (!style) return <View style={StyleSheet.absoluteFill} />;
   return (
     <View style={StyleSheet.absoluteFill} onLayout={(e) => { size.current = { w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height }; if (view.current) { view.current.w = size.current.w; view.current.h = size.current.h; } }}>
-      <MLMap ref={mapRef} style={StyleSheet.absoluteFill} mapStyle={style} attribution={false} logo={false} compass={false}
+      <MLMap ref={mapRef} style={StyleSheet.absoluteFill} mapStyle={geoJsonOf(style)} attribution={false} logo={false} compass={false}
         touchRotate={false} touchPitch={false}
         onDidFailLoadingMap={() => p.onFail('map failed to load')}
         onDidFinishLoadingMap={() => { startCheck(); setTimeout(() => pr.current.onReady?.(), 0); mapRef.current?.getViewState().then((vs) => onRegion({ center: vs.center, zoom: vs.zoom }, true), () => {}); }}
@@ -1000,7 +1010,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
             paint={{ 'text-color': '#e8eef5', 'text-halo-color': '#000', 'text-halo-width': 1.4 }} />
         </Src>
         {/* ★★★ 12-15 the gathered markers' counts (.vtl-cl) — over the icons */}
-        {!cfg.legacy && (
+        {(!cfg.legacy || cfg.clusters) && (
           <Src id="nm-items-cl" data={frame?.cl ?? EMPTY_FC}>
             <Lyr id="nm-items-cl" type="symbol"
               layout={{ 'icon-image': ['get', 'img'], 'icon-offset': ['array', 'number', 2, ['get', 'off']] as any, 'icon-allow-overlap': true, 'icon-ignore-placement': true,

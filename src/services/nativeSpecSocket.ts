@@ -107,6 +107,7 @@ export class NativeSpecSocket {
         case 'pending': this.drain(); break;
         case 'open':
           this.readyState = this.OPEN;
+          this.applyNative();   // ★★★ 12-17 the sink exists now — anything said before it did was dropped
           this.onopen?.({});
           break;
         case 'closed':
@@ -169,13 +170,26 @@ export class NativeSpecSocket {
     g.__vibeSpecSockForwardSig?.(this.id, !on);
   }
   get isGated(): boolean { return this.gated && !this.done; }
+  /** ★★★ 12-17 (7012's counter: 191 frames decoded natively in 20 s, the gate never ran) the native SINK is made by the
+   *  module's connect — an async bridge call — so setGate / setWantBins said right after the constructor (as the clients
+   *  do) reached a sink that did not exist yet and were silently dropped: every frame, its bins and every `sig` text still
+   *  went to JS (700 / 701 = 699). Said again here, once the socket is open (the sink is created before the connection). */
+  private applyNative() {
+    if (this.done) return;
+    if (!this.wantBins) g.__vibeSpecSockWantBins?.(this.id, false);
+    if (this.gated) { g.__vibeSpecSockGate?.(this.id, true); g.__vibeSpecSockForwardSig?.(this.id, false); }
+    const m = this.lastMirror;
+    if (m) g.__vibeSpecSockMirror?.(this.id, m[0], m[1], m[2], m[3]);
+  }
   /** The link's gap statistics by arrival (undefined once closed / on an older binary). */
   linkStats(): NativeLinkStats | undefined { return this.done ? undefined : g.__vibeSpecSockLink?.(this.id); }
   /** Forget the gap history (a legit rate change / reconnect is not a stall). */
   clearGaps() { if (!this.done) g.__vibeSpecSockLink?.(this.id, true); }
 
   /** The client's view state, for the native side's frame geometry (see _emitSpectrum). */
+  private lastMirror: [boolean, number, number, boolean] | null = null;
   mirror(inFlight: boolean, centerHz: number, binBw: number, shared: boolean) {
+    this.lastMirror = [inFlight, centerHz, binBw, shared];
     if (!this.done) g.__vibeSpecSockMirror?.(this.id, inFlight, centerHz, binBw, shared);
   }
 

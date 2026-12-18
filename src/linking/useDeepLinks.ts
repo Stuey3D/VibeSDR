@@ -11,6 +11,7 @@
  * paths) are de-duped within a short window.
  */
 
+import { allocProbeRun } from '../services/allocProbe';
 import { useEffect, useRef } from 'react';
 import { Linking, NativeModules, ToastAndroid, Platform, Settings } from 'react-native';
 import { CommonActions } from '@react-navigation/native';
@@ -25,6 +26,9 @@ import { parseSdrUrl } from './SdrLinkHandler';
 import { markDeepLinkActive, markInitialLinkChecked } from './deepLinkState';
 import { parseUrlStrict, SERVER_SCHEMES } from '../utils/safeUrl';
 import { appAlert } from '../components/AppAlert';
+import { NATIVE_METERS } from '../components/nativeMetersOn';
+import { GPU_METERS_OK } from '../components/native/GpuMeters';
+import { nativeMeterAvailable } from '../services/nativeMeter';
 
 /** ★ 12-17 the one-shot test link taken from lsv_dev_open_url this launch (null = none) — see the cold-start probe. */
 let devUrl: string | null = null;
@@ -108,6 +112,18 @@ function runJsProfile(delaySec: number, seconds: number): void {
   }, Math.max(0, delaySec) * 1000);
 }
 
+/** ★ 12-17 TEST HOOK: vibesdr://dev/heap — a Hermes HEAP SNAPSHOT (after a full GC) to Documents/heap-<n>.heapsnapshot,
+ *  plus the heap's figures to heap-<n>.txt. Two of them minutes apart show what the Air & Sea + SNAP creep is keeping. */
+let heapSnapN = 0;
+function runHeapSnap(): void {
+  const dir = decodeURIComponent((FileSystem.documentDirectory ?? '').replace(/^file:\/\//, ''));
+  const P = (globalThis as unknown as { __vibeJsProfile?: (cmd: string, path?: string) => unknown }).__vibeJsProfile;
+  if (!dir || !P) return;
+  const n = ++heapSnapN;
+  try { const st = P('stats'); if (typeof st === 'string') void FileSystem.writeAsStringAsync('file://' + dir + `heap-${n}.txt`, st); } catch { /* */ }
+  try { P('heap', dir + `heap-${n}.heapsnapshot`); } catch { /* */ }
+}
+
 export function useDeepLinks(ready: boolean) {
   const pending    = useRef<string | null>(null);
   const lastUrl    = useRef<string>('');
@@ -178,6 +194,14 @@ export function useDeepLinks(ready: boolean) {
 
   const handle = (url: string | null) => {
     if (!url || !/^(vibesdr|sdr):\/\//i.test(url)) return;
+    if (/^vibesdr:\/\/dev\/heap$/i.test(url)) { runHeapSnap(); return; }   // ★ 12-17 TEST HOOK (runHeapSnap)
+    // ★ 12-17 TEST HOOK (allocProbe.ts): who allocates, N seconds → Documents/alloc.json
+    const al = /^vibesdr:\/\/dev\/alloc(?:\?s=(\d+))?$/i.exec(url);
+    if (al) {
+      const dir = FileSystem.documentDirectory ?? '';
+      allocProbeRun(Math.max(5, Math.min(120, Number(al[1]) || 30)), (o) => { if (dir) void FileSystem.writeAsStringAsync(dir + 'alloc.json', JSON.stringify(o, null, 1)); });
+      return;
+    }
     // ★ 12-17 TEST HOOK (runJsProfile): profile the JS now, no navigation, no prompt.
     const jp = /^vibesdr:\/\/dev\/jsprofile(?:\?s=(\d+))?$/i.exec(url);
     if (jp) { runJsProfile(0, Number(jp[1]) || 20); return; }
@@ -206,7 +230,13 @@ export function useDeepLinks(ready: boolean) {
       if (!G || !dir) return;
       const secs = Math.max(1, Math.min(120, Number(gm[1]) || 20));
       G(true);
-      setTimeout(() => { void FileSystem.writeAsStringAsync(dir + 'gate.json', JSON.stringify({ seconds: secs, ...G(true) })).catch(() => {}); }, secs * 1000);
+      // ★ 12-17 (701: every count 0 — the gate never ran) WHY: the switch's three parts and what the clients did with it
+      const diag = (): Record<string, unknown> => {
+        let off: unknown = null; try { off = Settings.get('VibeNativeMetersOff') ?? null; } catch { /* none */ }
+        return { nativeMeters: NATIVE_METERS, gpuMetersOk: GPU_METERS_OK, nativeMeterAvailable: nativeMeterAvailable(), settingsOff: off,
+                 clients: (globalThis as unknown as { __vibeGateDiag?: unknown }).__vibeGateDiag ?? null };
+      };
+      setTimeout(() => { void FileSystem.writeAsStringAsync(dir + 'gate.json', JSON.stringify({ seconds: secs, ...G(true), ...diag() })).catch(() => {}); }, secs * 1000);
       return;
     }
     const rm = /^vibesdr:\/\/dev\/renders(?:\?s=(\d+))?$/i.exec(url);

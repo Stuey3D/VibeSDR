@@ -26841,7 +26841,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     long tefUsnKhz_ = -1;                ///< b103: the channel tefUsnSnr_ was averaged on
     int tefUsnN_ = 0;                    ///< b103: readings since the retune
     std::atomic<float> tefUsnAvg_{-1.0f};   ///< b103: the USN averaged (%), -1 = none yet — what the stereo light judges by
-    std::atomic<bool> tefQuiet_{false};  ///< FM at full quieting (≥ 45 dBf): Adaptive NR stands aside
+    std::atomic<bool> tefQuiet_{false};  ///< FM at full quieting (≥ 40 dBf AND ultrasonic noise ≤ 3 %, 12-17): Adaptive NR stands aside
     // ★★ Setup's level test on a RUNNING TEF (tef-audiotest): the next `tapWant_` stereo frames of its live input.
     std::mutex tapMtx_;
     std::vector<int16_t> tap_;
@@ -26992,7 +26992,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 snr = st.fm && !narrow ? 0.5 * (snr + tefUsnSnr_) : std::min(snr, tefUsnSnr_);
             }
             tefSnrDb_.store((float)std::max(0.0, std::min(60.0, snr)), std::memory_order_relaxed);
-            tefQuiet_.store(st.fm && st.level >= hi, std::memory_order_relaxed);
+            /* ★★★ 12-17 FULL QUIETING NEEDS THE NOISE TO AGREE (Stuart: a TEF at 40+ dBf, SNR 30, multipath / ultrasonic noise
+             *  ~10 % — audible stereo hiss, Adaptive at NR00; forcing NR on cleared it; his own TEF at 38 dBf, USN 5 % ran NR29):
+             *  "no point in disabling it if strong stations still have hiss". The level alone was a cliff (39.9 dBf ≈ NR29, 40.0
+             *  nothing). Now Adaptive stands aside only when the level is there AND the receiver's averaged ultrasonic noise
+             *  (tefUsnAvg_, ~4 s) is ≤ kTefQuietUsnPct; every other station stays on the curve above (that one ≈ NR30). An
+             *  unknown USN (none yet on this channel) keeps the level rule. */
+            constexpr float kTefQuietUsnPct = 3.0f;
+            const float usnAvg = tefUsnAvg_.load(std::memory_order_relaxed);
+            tefQuiet_.store(st.fm && st.level >= hi && (usnAvg < 0.0f || usnAvg <= kTefQuietUsnPct), std::memory_order_relaxed);
         }
         // ★★ The page's FM keys (iMS, cEQ, AUTO BW, de-emphasis, stereo) read hwinfo: it goes to everyone when the receiver's
         //    own state of those five changes (NOT on AUTO's moving bandwidth, which changes many times a second).

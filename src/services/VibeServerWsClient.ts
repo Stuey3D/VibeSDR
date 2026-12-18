@@ -53,6 +53,7 @@
 //     delta: uint16 changeCount, then changeCount × {uint16 index, float32 value}
 //   8-bit variants: same layout but values are uint8 (0..255 mapped to dBFS range)
 
+import { gateDiag } from './gateDiag';
 import { dabAgcFrom } from '../utils/dabAgc';   // ★★★ b101 the RTL DAB AGC's SIGNAL row
 import { gapLogOn, jsMark, jsTimed } from '../utils/frameGapLog';
 import type { ShareOut } from './chatShare';
@@ -2118,6 +2119,8 @@ export abstract class VibeServerWsClient {
     ws.binaryType = 'arraybuffer';
     this.spectrumWs = ws;
     if (this.frameGate) (ws as unknown as { setGate?: (g: boolean) => void }).setGate?.(true);   // ★ 12-17 every socket
+    gateDiag({ opened: true, frameGateAtOpen: this.frameGate, wsKind: typeof (ws as unknown as { setGate?: unknown }).setGate === 'function' ? 'native' : 'plain',
+               gatedAfter: !!(ws as unknown as { isGated?: boolean }).isGated });
 
     // Per-socket, NOT per-client: lastFrameAt carries across reopens, so it can't
     // answer "has THIS socket ever delivered anything?" — which is the question
@@ -2613,6 +2616,7 @@ export abstract class VibeServerWsClient {
   private nativeLinkStalls = 0;
   setFrameGate(on: boolean) {
     this.frameGate = on;
+    gateDiag({ setFrameGate: on, wsAtSet: this.spectrumWs ? (typeof (this.spectrumWs as unknown as { setGate?: unknown }).setGate === 'function' ? 'native' : 'plain') : 'none' });
     (this.spectrumWs as unknown as { setGate?: (g: boolean) => void } | null)?.setGate?.(on);
   }
   private _gatedWs(): { linkStats(): NativeLinkStats | undefined; clearGaps(): void } | null {

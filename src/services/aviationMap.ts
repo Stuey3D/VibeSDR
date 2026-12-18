@@ -15,7 +15,8 @@
 //    AIRPORTS is always there (the basemap always has them). One layer alone draws no toggle row.
 //  · ⚖ Flight data only (address, registration, flight, position, altitude, airports, the label's name) — never a message
 //    body: the table never holds one (the owner's opt-in body stays on the DATALINK list and MESSAGES — the owner's socket, or every listener's when public).
-import { esc, rangeBearing, compass8, ago, heardAgo, type LatLon } from './trackBasics';   // ★★ 12-13 not tracks.ts' code (the map's): trackBasics.ts
+import { esc, rangeBearing, compass8, ago, heardAgo, type LatLon } from './trackBasics';
+import { lastCall } from '../utils/lastCall';   // ★★ 12-13 not tracks.ts' code (the map's): trackBasics.ts
 import type { TrackItem, TrackRow } from './tracks';
 import { avFix, avRoute, type AvAircraft, type AvReport } from './aviation';
 import { radiosOf } from './mapScope';
@@ -215,7 +216,9 @@ export function avFixBetter(a: { posSrc?: string; posAge?: number }, b: { posSrc
 /** ★★ ONE AIRCRAFT ONCE: the live report's rows (this radio, now) and the shared table's (every radio), joined by ICAO
  *  address, else registration, else flight — the live row's fields win, the table adds the sources the other radios heard
  *  and a newer position. Newest first. */
-export function avMerge(live: AvReport | null, shared: SharedAircraft | null): AvPlane[] {
+/** ★★★ 12-17 the same report objects → the same merge (lastCall): avShown and the map's composers asked for it 4× a compose */
+export const avMerge = lastCall(avMergeMake);
+function avMergeMake(live: AvReport | null, shared: SharedAircraft | null): AvPlane[] {
   const out: AvPlane[] = live ? live.aircraft.map(planeFromLive) : [];
   const byIcao = new Map<string, AvPlane>(), byReg = new Map<string, AvPlane>(), byFlt = new Map<string, AvPlane>();
   const index = (p: AvPlane) => { if (p.icao) byIcao.set(p.icao, p); if (p.reg) byReg.set(regKey(p.reg), p); if (p.flight) byFlt.set(fltKey(p.flight), p); };
@@ -416,16 +419,45 @@ export function avPlaneSnap(p: AvPlane, stations: readonly AvStation[] = [], now
   const via = hfdlViaStation(p.via);
   return { kind: 'hfdl', t: now - Math.max(0, p.posAge ?? 0) * 1000, cs: avName(p), ...(via ? { via } : {}), gs: hfdlStationAt(via, stations), rgb: SNAP_HFDL_RGB };
 }
+/* ★★★ 12-17 PER AIRCRAFT, ONLY WHAT CHANGED (Stuart: "hfdl only has 150 aircraft … how bad will it be with 400"). Every
+ * compose made every aircraft's item anew — its icon, its whole HTML card, the ADS-B layer's rows, the spoken line:
+ * ~28 KB each, ~4 MB for 150, once a second or more. Now an aircraft's item is kept while everything it shows is the same:
+ * its fields (all but the ages) and its ages AS SHOWN (the card's "heard … ago" words, faded or not) — so the card never
+ * shows an age it would not have shown. The rank (its fix's age, the declutter's order) is always current: a kept item
+ * goes out as a shallow copy carrying it. Cost now: one signature per aircraft, the work only for those that changed. */
+const AGE_KEYS = new Set(['age', 'srcAge', 'posAge', 'adsbWas', 'first']);   // ★ `first` (THIS SESSION's scope) ticks every report and is drawn nowhere
+const avItemMemo = new Map<string, { sig: string; it: TrackItem }>();
+function avItemSig(p: AvPlane, ctx: string): string {
+  return ctx + '|' + JSON.stringify(p, (k, v) => (AGE_KEYS.has(k) ? undefined : v)) + '|' + heardLine(p)
+    + '|' + (p.posAge != null ? heardAgo(p.posAge) : '') + '|' + (avFaded(p) ? 1 : 0);
+}
 export function avPlaneItems(planes: AvPlane[], rx: LatLon | null, wrap: 'web' | 'app' = 'web', stations: readonly AvStation[] = []): TrackItem[] {
   const now = Date.now();
-  return planes.filter((p) => p.lat != null && p.lon != null).slice(0, clientMapRows()).map((p) => ({
+  const ctx = `${wrap}|${rx ? `${rx.lat},${rx.lon}` : ''}|${stations.map((s) => `${s.id}:${s.lat},${s.lon}`).join(';')}`;
+  const seen = new Set<string>();
+  const out = planes.filter((p) => p.lat != null && p.lon != null).slice(0, clientMapRows()).map((p) => {
+    const sig = avItemSig(p, ctx), m = avItemMemo.get(p.key);
+    seen.add(p.key);
+    const rk = 5e11 - Math.min(p.posAge ?? 1e6, 1e6);
+    if (m && m.sig === sig) return (m.it as { _rk?: number })._rk === rk ? m.it : { ...m.it, _rk: rk } as TrackItem;
+    const it = avPlaneItemMake(p, rx, wrap, stations, now);
+    avItemMemo.set(p.key, { sig, it });
+    return it;
+  });
+  if (avItemMemo.size > seen.size * 2 + 64) for (const k of avItemMemo.keys()) if (!seen.has(k)) avItemMemo.delete(k);
+  return out;
+}
+function avPlaneItemMake(p: AvPlane, rx: LatLon | null, wrap: 'web' | 'app', stations: readonly AvStation[], now: number): TrackItem {
+  {
+    return ({
     key: `a:${p.key}`, lat: p.lat as number, lon: p.lon as number, _ic: avPlaneIcon(p), _lb: avName(p), _cd: avPlaneCard(p, rx, wrap),
     _adsb: avPlaneAdsb(p),   // ★ beta90 the ADS-B layer draws it (TrackView aircraft:true / the app's aviation page)
     ...(p.posSrc === 'HFDL' ? { _snap: avPlaneSnap(p, stations, now) } : {}),   // ★★★ 12-15 SNAP follows HFDL positions
     // ★ the declutter: a fresh fix's name above a faded one's; stations and airports' names yield to aircraft
     _rk: 5e11 - Math.min(p.posAge ?? 1e6, 1e6),
     _aria: `${avName(p)}: heard on ${p.src.join(', ')}${p.lastSeen ? `; its ADS-B position was last seen at ${p.lastSeen} UTC` : ''}. Press Enter for the card.`,
-  } as TrackItem));
+  } as TrackItem);
+  }
 }
 export function avPlaneRows(planes: AvPlane[], rx: LatLon | null): TrackRow[] {
   return planes.slice(0, clientMapRows()).map((p) => {
@@ -539,6 +571,7 @@ export function avCompose(live: AvReport | null, shared: SharedAircraft | null, 
   const items: TrackItem[] = [...avPlaneItems(shown, rx, wrap, stations)];
   if (avOn('stations', present, layers)) items.push(...avStationItems(stations, wrap));
   const note = avAdsbNote(planes, shared?.adsb, adsbGone, focus);
-  return { planes: shown, items, rows: avPlaneRows(shown, rx), status: avMapStatus(shown, note), present, toggles: avToggles(present), profile: avProfile(present, layers),
+  const rows = avPlaneRows(shown, rx);
+  return { planes: shown, items, rows, status: avMapStatus(shown, note), present, toggles: avToggles(present), profile: avProfile(present, layers),
            credit: avShowsData(shown) };
 }

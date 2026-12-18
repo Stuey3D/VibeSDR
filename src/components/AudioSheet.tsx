@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useAmSyncShown } from '../services/amSyncStore';
+import { amSyncReadout } from '../services/amSync';
 import { NATIVE_METERS } from './nativeMetersOn';
 import { useNativeMeterValues } from '../hooks/useNativeMeterValues';
 import { RECORD_BUFFER_CHOICES, type RecordBufferSeconds } from '../services/recordBuffer';
@@ -757,6 +759,8 @@ export interface AudioSheetProps {
   fmAutoBw?: boolean;  onFmAutoBw?: (on: boolean) => void;
   /** ★★ V12 `amSyncLine` = what the AM family's carrier lock and auto bandwidth are doing (amSyncReadout), or empty. */
   amSyncLine?: string;
+  /** ★★ 12-17 the mode for the line read from amSyncStore (SDRScreen) — given, it wins over `amSyncLine`. */
+  amSyncMode?: string;
   fmCeq?: boolean;  onFmCeq?: (on: boolean) => void;
   fmNb?: boolean;   onFmNb?: (on: boolean) => void;
 
@@ -803,12 +807,14 @@ export default function AudioSheet({
   binauralAm = false, onBinauralAm, binauralIq = false, onBinauralIq, vfoStereo = true, onVfoStereo, vfoMonoOut = false, vfoABOn = false, vfoRows,
   dualStereo = true, onDualStereo, dualMuted = false, onDualMute,
   deemph = 50e-6, onDeemph, stereo = true, onStereo,
-  onFmWspOff, fmIms, onFmIms, fmCeq, onFmCeq, fmNb, onFmNb, fmAutoBw, onFmAutoBw, amSyncLine,
+  onFmWspOff, fmIms, onFmIms, fmCeq, onFmCeq, fmNb, onFmNb, fmAutoBw, onFmAutoBw, amSyncLine: amSyncLineProp, amSyncMode,
   rawAudio = false, onRawAudio, iq = null, onIqOut, iqLocal = false,
   onOwrxSquelch, onOwrxSquelchAuto, onOwrxNr, owrxDspDefaults, visualGain = 0,
   serverDspEnabled = false, serverDspFilter = '', serverDspParams = {},
   dspFilters = [], dspError = null, onServerDsp, onServerDspFilter, onServerDspParam, askLocked = false, digitalNote,
 }: AudioSheetProps) {
+  const amSyncStored = useAmSyncShown();   // ★★ 12-17 amSyncStore.ts
+  const amSyncLine = amSyncMode !== undefined ? amSyncReadout(amSyncStored, amSyncMode) : amSyncLineProp;
   const askDim = askLocked ? { opacity: 0.35 } : null;   // ★ ask before tuning — see the prop
   const dspB = vfoRows?.dspB;   // ★★★ beta93 VFO B's own NR / notch / blanker set (absent = one set, as before)
   const st = usePopupStyles(makeSt);

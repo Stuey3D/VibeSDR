@@ -115,9 +115,23 @@ export function seaCard(a: SeaArea, sev: 0 | 1 | 2, hasFc: boolean, wrap: 'web' 
 }
 /** ★ The items for the SEA AREAS layer. `fcBy`: the current (not stale) forecast per area id — the WEATHER layer's;
  *  pass an empty map when WEATHER is off (no tint, every name shown). */
+/* ★★★ 12-17 THE SAME AREA, THE SAME ITEM (Stuart's Mac, Air & Sea: the app allocated 42 MB/s). The ship layers are composed
+ * again on every ship batch, and this made all ~900 areas anew each time — a card's HTML, a name icon and a shape object
+ * apiece — so the map saw 900 "changed" shapes and rebuilt + fingerprinted them all. An area's item depends only on the
+ * area, its severity, whether it has a forecast and the wrap: kept per area object while those hold. */
+const seaItemMemo = new WeakMap<SeaArea, { k: string; it: any }>();
 export function seaAreaItems(areas: SeaArea[], fcBy: Map<string, SeaFc>, wrap: 'web' | 'app' = 'web'): any[] {
   return areas.map((a) => {
-    const f = fcBy.get(a.id) ?? null, sev = seaSeverity(f);
+    const f0 = fcBy.get(a.id) ?? null, sev0 = seaSeverity(f0), k = `${sev0}|${f0 ? 1 : 0}|${wrap}`;
+    const m = seaItemMemo.get(a);
+    if (m && m.k === k) return m.it;
+    const it = seaAreaItem(a, f0, sev0, wrap);
+    seaItemMemo.set(a, { k, it });
+    return it;
+  });
+}
+function seaAreaItem(a: SeaArea, f: SeaFc | null, sev: 0 | 1 | 2, wrap: 'web' | 'app'): any {
+  {
     const col = sev === 2 ? SEA_COLOURS.red : sev === 1 ? SEA_COLOURS.amber : SEA_COLOURS.line;
     const ic = f ? { html: '', w: 1, h: 1 } : seaNameIcon(a);   // ★ a forecast's own label names the area
     return {
@@ -130,7 +144,7 @@ export function seaAreaItems(areas: SeaArea[], fcBy: Map<string, SeaFc>, wrap: '
       // ★ the NAME first ("Dogger sea area"): a forecast's marker says "Sea area Dogger: …" — the two never read alike
       _aria: `${a.name} sea area${sev === 2 ? ': gale in force' : sev === 1 ? ': near gale' : ''}. Press Enter for the card.`,
     };
-  });
+  }
 }
 /** ★ The tinted areas take the forecast's arrow to their own label point (inside the outline, as drawn) — the met table's
  *  hand-placed point for the UK sits where its outline did not exist yet. */

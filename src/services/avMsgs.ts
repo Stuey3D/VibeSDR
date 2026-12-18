@@ -105,7 +105,17 @@ export function avMsgInWindow<M extends { t: number } = AvMsg>(list: M[], window
 export function avMsgKey(m: AvMsg): string { return `a:${m.icao || m.reg || m.flight || ''}`; }
 
 /** As the list's existing rows (liveMaps LiveMsg): who, the source, the label and its words, the body where sent. */
+/* ★★★ 12-17 once per message: the log's messages are kept between pages, and the map turned every one of them into a new
+ *  LiveMsg on each compose (dev/alloc, the Air & Sea map open). The same message object gives back the same LiveMsg. */
+const toLiveMemo = new WeakMap<AvMsg, LiveMsg>();
 export function avMsgToLive(m: AvMsg): LiveMsg {
+  const hit = toLiveMemo.get(m);
+  if (hit) return hit;
+  const r = avMsgToLiveMake(m);
+  toLiveMemo.set(m, r);
+  return r;
+}
+function avMsgToLiveMake(m: AvMsg): LiveMsg {
   return { id: `log#${m.id}`, key: avMsgKey(m), t: Math.round(m.t), who: m.flight || m.reg || m.icao || 'aircraft', src: m.src,
            label: m.label, labelName: m.name ?? '', ...(m.text ? { text: m.text } : {}), ...(m.snr != null && m.snrMode ? { snr: m.snr, snrMode: m.snrMode } : {}) };
 }
