@@ -3932,7 +3932,10 @@ function usrpOfflineRates(serial, base) {
   const w = BENCH && BENCH.wide && (BENCH.wide[serial] || BENCH.wide["0000000004BE"]);
   const cap = w && w.capture;
   const gate = cap ? Math.max(cap.lockedMaxHz || 0, cap.fullMaxHz || 0) : 0;
-  if (!(w && w.usb && w.usb.ok && gate > 0)) return base;
+  // ★ the USB half proved it (ok), or could not run because the radio was not on air yet (notRun — the front door measured
+  //   the CPU half; the link is checked once it runs, and the radio's own list then replaces this one). A FAILED bus = no.
+  const usbOk = w && w.usb && (w.usb.ok || w.usb.notRun);
+  if (!(usbOk && gate > 0)) return base;
   const usb3 = [1000000, 2000000, 2048000, 2400000, 3200000, 4000000, 5000000, 8000000, 10000000, 12500000, 16000000];
   const gated = [20000000, 25000000, 28000000, 30720000, 32000000, 40000000, 50000000, 56000000].filter(x => x <= gate + 0.5);
   return usb3.concat(gated);

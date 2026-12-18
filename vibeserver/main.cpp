@@ -3828,7 +3828,12 @@ int main(int argc, char** argv) {
                 if (!(wideHz >= 1e6 && wideHz <= 61.44e6)) { err = "that is not a rate this radio offers"; return ""; }
                 const bool mine = !g_amFrontDoor.load()
                                && (g_myRadioSerial.empty() ? wsc.radios.size() == 1 : (g_myRadioSerial == r.serial));
-                if (!mine) {
+                /* ★★★ 12-18 A RADIO NOT ON AIR YET IS MEASURED BY THE FRONT DOOR (Stuart, a fresh B210 — and the RX888 before
+                 *  it: "that radio runs in its own process" when no process ran it, so a new radio could not be benchmarked
+                 *  until it was set up at a guessed rate, and set up properly only after). Nothing holds it, so the CPU half runs
+                 *  here; the USB half needs the radio streaming and is checked when it goes on air (ratesFor's USB 3 rule). */
+                const bool notOnAir = g_amFrontDoor.load() && !(r.enabled && r.configured);
+                if (!mine && !notOnAir) {
                     err = "that radio runs in its own process — ask /r/" + vsconfig::radioId(r.serial) + "/vibeserver/benchmark";
                     return "";
                 }
@@ -3897,7 +3902,7 @@ int main(int argc, char** argv) {
                         vibe::benchStep("");
                         usb = std::string("{\"ok\":false,\"notRun\":\"") + (stub > 0 ? "test stub"
                                                                                : held ? "this radio cannot be taken off the air for the test"
-                                                                               : "the radio was not running, so the USB bus could not be tested") + "\"}";
+                                                                               : "the radio is not on air yet, so its USB link is checked when it goes on air") + "\"}";
                     }
                     entry = vibe::benchprof::jsonWithTop(entry, "usb", usb);
                     const std::string key = r.serial.empty() ? "radio" + std::to_string(wideIdx) : r.serial;
