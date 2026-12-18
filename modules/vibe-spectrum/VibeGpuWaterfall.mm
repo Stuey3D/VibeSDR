@@ -758,3 +758,130 @@ RCT_EXPORT_VIEW_PROPERTY(stampBand, double)
 RCT_EXPORT_VIEW_PROPERTY(stampFontPt, double)
 RCT_EXPORT_VIEW_PROPERTY(stampColor, NSArray)
 @end
+
+/* ── ★★★ 12-18 THE SIGNAL LABELS, NATIVE (<VibeGpuLabels items=… fontFamily=…/>, WaterfallView labelItems) ──────────────
+ *  Stuart: "put all labels on the GPU like I thought they were". The RN <Text> boxes cost text layout and shaping on the
+ *  main thread at every pan step and every voice-list change. Here: one CALayer per item, kept by its key and only moved
+ *  when its place changes; a box is drawn ONCE into an image (cached by its look — text, colours, size, scale) and reused
+ *  until it looks different. Composited by the GPU; nothing per frame. The same marks as WaterfallView's RN fallback:
+ *  box rgba(0,0,0,0.62), 9-pt bold text centred, 3-pt padding, DX lines slanted (skewX −12°), the tuned label's dark
+ *  halo (0,1) r2, a DAB grade bar along the foot, ticks and span bars as plain coloured layers. */
+@interface VLView : UIView
+@property (nonatomic, copy) NSArray<NSDictionary *> *items;
+@property (nonatomic, copy) NSString *fontFamily;
+@end
+@implementation VLView {
+  NSMutableDictionary<NSString *, CALayer *> *_layers;
+  NSMutableDictionary<NSString *, NSString *> *_looks;
+}
+static NSCache<NSString *, UIImage *> *vlCache(void) {
+  static NSCache *c; static dispatch_once_t once;
+  dispatch_once(&once, ^{ c = [NSCache new]; c.countLimit = 400; });
+  return c;
+}
+static UIColor *vlCol(NSNumber *n) {
+  const uint32_t v = (uint32_t)n.unsignedLongLongValue;
+  return [UIColor colorWithRed:((v >> 16) & 255) / 255.0 green:((v >> 8) & 255) / 255.0 blue:(v & 255) / 255.0 alpha:((v >> 24) & 255) / 255.0];
+}
+- (instancetype)initWithFrame:(CGRect)f {
+  if ((self = [super initWithFrame:f])) {
+    self.userInteractionEnabled = NO; self.backgroundColor = UIColor.clearColor;
+    _layers = [NSMutableDictionary new]; _looks = [NSMutableDictionary new];
+  }
+  return self;
+}
+- (void)setItems:(NSArray<NSDictionary *> *)items { _items = [items copy]; [self apply]; }
+- (void)setFontFamily:(NSString *)f { _fontFamily = [f copy]; [_looks removeAllObjects]; [self apply]; }
+- (void)didMoveToWindow { [super didMoveToWindow]; if (self.window) { [_looks removeAllObjects]; [self apply]; } }
+- (UIFont *)boldFont {
+  UIFont *f = nil;
+  if (!_fontFamily.length || [_fontFamily rangeOfString:@"Atkinson"].location != NSNotFound) f = [UIFont fontWithName:@"AtkinsonHyperlegible-Bold" size:9];
+  else f = [UIFont fontWithName:_fontFamily size:9];
+  if (f && ![_fontFamily rangeOfString:@"Atkinson"].length && _fontFamily.length) {
+    UIFontDescriptor *d = [f.fontDescriptor fontDescriptorWithSymbolicTraits:UIFontDescriptorTraitBold];
+    if (d) f = [UIFont fontWithDescriptor:d size:9];
+  }
+  return f ?: [UIFont boldSystemFontOfSize:9];
+}
+- (UIImage *)boxImage:(NSDictionary *)it look:(NSString *)look scale:(CGFloat)sc {
+  UIImage *img = [vlCache() objectForKey:look];
+  if (img) return img;
+  const CGFloat W = MAX(1, [it[@"w"] doubleValue]), H = MAX(1, [it[@"h"] doubleValue]);
+  NSArray<NSDictionary *> *lines = it[@"lines"];
+  const CGFloat lh = [it[@"lh"] doubleValue];
+  UIFont *font = [self boldFont];
+  UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
+  fmt.scale = sc; fmt.opaque = NO;
+  UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(W, H) format:fmt];
+  img = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+    CGContextRef g = ctx.CGContext;
+    CGContextSetFillColorWithColor(g, vlCol(it[@"bg"]).CGColor);
+    CGContextFillRect(g, CGRectMake(0, 0, W, H));
+    if (it[@"bar"]) { CGContextSetFillColorWithColor(g, vlCol(it[@"bar"]).CGColor); CGContextFillRect(g, CGRectMake(0, H - 2, W, 2)); }
+    const CGFloat rowH = lh > 0 ? lh : ceil(font.lineHeight);
+    const CGFloat y0 = (H - rowH * lines.count) / 2;   // justifyContent: center
+    for (NSUInteger li = 0; li < lines.count; li++) {
+      NSDictionary *L = lines[li];
+      NSString *t = L[@"s"] ?: @"";
+      NSDictionary *at = @{ NSFontAttributeName: font, NSForegroundColorAttributeName: vlCol(L[@"c"]) };
+      const CGSize ts = [t sizeWithAttributes:at];
+      const CGFloat tx = MAX(3, (W - ts.width) / 2);   // alignItems: center, inside the 3-pt padding
+      const CGFloat ty = y0 + rowH * li + (rowH - font.lineHeight) / 2;
+      CGContextSaveGState(g);
+      CGContextClipToRect(g, CGRectMake(0, 0, W, H));
+      if ([L[@"sk"] boolValue]) {   // skewX(−12deg) about the line's centre, as RN's transform
+        const CGFloat cx = tx + ts.width / 2, cy = ty + font.lineHeight / 2;
+        CGContextTranslateCTM(g, cx, cy);
+        CGContextConcatCTM(g, CGAffineTransformMake(1, 0, tan(-12.0 * M_PI / 180.0), 1, 0, 0));
+        CGContextTranslateCTM(g, -cx, -cy);
+      }
+      if ([L[@"sh"] boolValue]) CGContextSetShadowWithColor(g, CGSizeMake(0, 1), 2, [UIColor colorWithWhite:0 alpha:0.95].CGColor);
+      [t drawAtPoint:CGPointMake(tx, ty) withAttributes:at];
+      CGContextRestoreGState(g);
+    }
+  }];
+  [vlCache() setObject:img forKey:look];
+  return img;
+}
+- (void)apply {
+  if (!self.window) return;
+  const CGFloat sc = self.window.screen.scale;
+  NSMutableSet<NSString *> *seen = [NSMutableSet new];
+  [CATransaction begin]; [CATransaction setDisableActions:YES];
+  for (NSDictionary *it in _items) {
+    NSString *k = it[@"k"]; if (!k) continue;
+    [seen addObject:k];
+    CALayer *L = _layers[k];
+    if (!L) { L = [CALayer layer]; L.anchorPoint = CGPointZero; L.contentsScale = sc; [self.layer addSublayer:L]; _layers[k] = L; }
+    const CGRect fr = CGRectMake([it[@"x"] doubleValue], [it[@"y"] doubleValue], [it[@"w"] doubleValue], [it[@"h"] doubleValue]);
+    if (!CGRectEqualToRect(L.frame, fr)) L.frame = fr;
+    NSString *look;
+    if ([it[@"t"] isEqualToString:@"r"]) {
+      look = [NSString stringWithFormat:@"r%@:%@", it[@"c"], it[@"o"]];
+      if (![_looks[k] isEqualToString:look]) { L.contents = nil; L.backgroundColor = vlCol(it[@"c"]).CGColor; L.opacity = [it[@"o"] floatValue]; _looks[k] = look; }
+    } else {
+      NSMutableString *m = [NSMutableString stringWithFormat:@"b%@|%.1fx%.1f|%@|%@|%@|%.0f|%@|", it[@"bg"], fr.size.width, fr.size.height, it[@"lh"], it[@"bar"] ?: @"", sc, _fontFamily ?: @""];
+      for (NSDictionary *li in it[@"lines"]) [m appendFormat:@"%@\x1f%@%@%@\x1e", li[@"s"], li[@"c"], li[@"sk"] ?: @"", li[@"sh"] ?: @""];
+      look = m;
+      if (![_looks[k] isEqualToString:look]) {
+        L.backgroundColor = nil; L.opacity = 1; L.contentsScale = sc;
+        L.contents = (__bridge id)[self boxImage:it look:look scale:sc].CGImage;
+        _looks[k] = look;
+      }
+    }
+    L.zPosition = [it[@"t"] isEqualToString:@"r"] ? 0 : 1;   // every tick and bar under every box
+  }
+  for (NSString *k in _layers.allKeys) if (![seen containsObject:k]) { [_layers[k] removeFromSuperlayer]; [_layers removeObjectForKey:k]; [_looks removeObjectForKey:k]; }
+  [CATransaction commit];
+}
+@end
+
+@interface VibeGpuLabelsManager : RCTViewManager
+@end
+@implementation VibeGpuLabelsManager
+RCT_EXPORT_MODULE(VibeGpuLabels)
+- (UIView *)view { return [[VLView alloc] initWithFrame:CGRectZero]; }
++ (BOOL)requiresMainQueueSetup { return YES; }
+RCT_EXPORT_VIEW_PROPERTY(items, NSArray)
+RCT_EXPORT_VIEW_PROPERTY(fontFamily, NSString)
+@end

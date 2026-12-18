@@ -49,7 +49,7 @@ import { audioPlayoutMs } from '../utils/audioPlayout';
 import { noteFault } from '../services/faultLog';
 import { installSpectrumEngine, onEngineUi } from '../services/nativeSpecSocket';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, AppState, Easing, Image as RNImage, NativeModules, PixelRatio, Platform, StyleSheet, Text, UIManager, View, requireNativeComponent, type PointerEvent as RNPointerEvent } from 'react-native';
+import { Animated, AppState, Easing, Image as RNImage, NativeModules, PixelRatio, Platform, StyleSheet, Text, UIManager, View, processColor, requireNativeComponent, type PointerEvent as RNPointerEvent } from 'react-native';
 import {
   Canvas,
   Fill,
@@ -615,6 +615,26 @@ function nativeStampsOf(stamps: readonly WfStamp[], width: number, rowPt: number
   });
 }
 const VibeGpuWaterfall = GPU_VIEW_OK ? requireNativeComponent<GpuViewProps>('VibeGpuWaterfall') : null;
+/* ★★★ 12-18 THE SIGNAL LABELS ARE DRAWN NATIVELY (Stuart: "put all labels on the GPU like I thought they were" — every pan
+ *  step re-laid out and re-drew dozens of RN <Text> boxes; on a slow phone RN text is among the dearest things the app does,
+ *  and the voice list re-rendered them every ~2 s). Laid out here exactly as before; the boxes, ticks and span bars go to
+ *  VibeGpuLabels as plain data (only when it changed), which draws each box ONCE into an image (cached by its look) and
+ *  moves layers. Colours as processColor ints (0xAARRGGBB). A build without it: the RN views, as before. */
+type LabelLine = { s: string; c: number; sk?: 1; sh?: 1 };
+type LabelItem =
+  | { k: string; t: 'r'; x: number; y: number; w: number; h: number; c: number; o: number }
+  | { k: string; t: 'b'; x: number; y: number; w: number; h: number; bg: number; lh: number; lines: LabelLine[]; bar?: number };
+type GpuLabelsProps = { style?: object; pointerEvents?: 'none'; items?: LabelItem[]; fontFamily?: string };
+const NATIVE_LABELS = (() => {
+  try {
+    const cfg = (UIManager as unknown as { getViewManagerConfig?: (n: string) => { NativeProps?: Record<string, unknown> } | undefined })
+      .getViewManagerConfig?.('VibeGpuLabels');
+    return !!cfg?.NativeProps && 'items' in cfg.NativeProps;
+  } catch { return false; }
+})();
+const VibeGpuLabels = NATIVE_LABELS ? requireNativeComponent<GpuLabelsProps>('VibeGpuLabels') : null;
+/** A CSS colour → 0xAARRGGBB for the native label layer. */
+function colInt(c: string): number { const v = processColor(c); return typeof v === 'number' ? v >>> 0 : 0xffffffff; }
 /** '#rrggbb' (or '#rgb') → [r, g, b, a] 0..1 for the native view. */
 function hexToRgbaF(hex: string, a: number): number[] {
   let h = (hex || '#ffffff').replace('#', '');
@@ -3692,6 +3712,73 @@ function WaterfallView({
     </Canvas>
   ), [width, height, wfTop, staticOverlayEls]);
 
+  /* ★★★ 12-18 THE SIGNAL LABELS AS DATA for the native layer (VibeGpuLabels) — the same marks, places and colours as the RN
+   *  views below draw on a build without it (keep the two in step). Kept as the same array while nothing in it changed. */
+  const labelItemsJson = (() => {
+    if (!VibeGpuLabels || !knownPlaced) return '';
+    const items: LabelItem[] = [];
+    const base = colInt(KNOWN_LABEL_COLOUR);
+    const tickCol = (s: KnownSignal, hi: boolean, dabTick: boolean): number => {
+      let c = base;
+      if (isDxLabel(s) && dabTick) c = colInt(DX_LABEL_COLOUR);
+      if (isSatLabel(s)) c = colInt(SAT_LABEL_COLOUR);
+      if (s.sat?.guess) c = colInt(SAT_GUESS_COLOUR);
+      if (isSkimLabel(s) || isVoiceLabel(s) || isIsmLabel(s)) c = colInt(knownLabelColour(s));
+      if (hi) c = colInt(stampCol);
+      return c;
+    };
+    knownPlaced.forEach((p, i) => {
+      const s = p.sig;
+      const bx0 = s.lo != null ? Math.max(0, hzToX(s.lo)) : 0, bx1 = s.hi != null ? Math.min(width, hzToX(s.hi)) : 0;
+      if (knownStems) {
+        const st = knownStems.get(p);
+        if (!st) return;
+        items.push({ k: 'kt' + i, t: 'r', x: st.x, y: Math.min(st.y0, st.y1), w: 1, h: Math.max(1, Math.abs(st.y1 - st.y0)), c: tickCol(s, false, true), o: 0.8 });
+        if (bx1 - bx0 >= 3 && specShow && specH > 40) {
+          let c = base; if (isSatLabel(s)) c = colInt(SAT_LABEL_COLOUR); if (s.sat?.guess) c = colInt(SAT_GUESS_COLOUR); if (isIsmLabel(s)) c = colInt(knownLabelColour(s));
+          items.push({ k: 'kb' + i, t: 'r', x: bx0, y: wfTop - 2, w: bx1 - bx0, h: 2, c, o: 0.55 });
+        }
+      } else {
+        const top = rowTop(p.row + (p.span ?? 1) - 1);
+        const tickBot = specShow && specH > 40 ? wfTop : rowTop(p.row) + 13;
+        const hi = i === tunedHi || (isDabBlockSignal(s) && !!s.dabCurrent);
+        items.push({ k: 'kt' + i, t: 'r', x: Math.round(p.x), y: top, w: 1, h: Math.max(1, tickBot - top), c: tickCol(s, hi, !isDabBlockSignal(s)), o: hi ? 1 : 0.8 });
+        if (bx1 - bx0 >= 3) {
+          let c = base; if (isSatLabel(s)) c = colInt(SAT_LABEL_COLOUR); if (s.sat?.guess) c = colInt(SAT_GUESS_COLOUR);
+          items.push({ k: 'kb' + i, t: 'r', x: bx0, y: tickBot - 2, w: bx1 - bx0, h: 2, c, o: 0.55 });
+        }
+      }
+    });
+    knownPlaced.forEach((p, i) => {
+      if (i === vfoIdx) return;
+      const span = Math.max(1, p.span ?? 1);
+      const s = p.sig;
+      const dab = isDabBlockSignal(s) ? s : null;
+      const hi = i === tunedHi || !!dab?.dabCurrent;
+      const dx = isDxLabel(s);
+      const line = (t: string, li: number, multi: boolean): LabelLine => {
+        let c = base; let sk = false;
+        if (dx && (!dab || li >= 1)) { c = colInt(DX_LABEL_COLOUR); sk = true; }
+        if (!multi && isSatLabel(s)) c = colInt(SAT_LABEL_COLOUR);
+        if (!multi && s.sat?.guess) c = colInt(SAT_GUESS_COLOUR);
+        if (!multi && (isSkimLabel(s) || isVoiceLabel(s))) c = colInt(knownLabelColour(s));
+        if (isIsmLabel(s)) c = colInt(knownLabelColour(s));
+        if (hi) c = colInt(stampCol);
+        const l: LabelLine = { s: t, c };
+        if (sk) l.sk = 1;
+        if (hi) l.sh = 1;
+        return l;
+      };
+      const lines = p.lines ? p.lines.map((t, li) => line(t, li, true)) : [line(s.label, 0, false)];
+      const it: LabelItem = { k: 'ks' + i, t: 'b', x: p.lx, y: rowTop(p.row + span - 1), w: p.w, h: dab ? 13 + 14 * (span - 1) : 13,
+                              bg: colInt(KNOWN_LABEL_BOX), lh: p.lines ? 14 : 0, lines };
+      if (dab?.grade) it.bar = colInt(DAB_GRADE_COLOUR[dab.grade.g]);
+      items.push(it);
+    });
+    return JSON.stringify(items);
+  })();
+  const labelItems = useMemo(() => (labelItemsJson ? JSON.parse(labelItemsJson) as LabelItem[] : []), [labelItemsJson]);
+
   // ── Render ──────────────────────────────────────────────────────────────────
   // Canvas 1 (bottom): waterfall texture only — the ONLY thing the 120Hz
   // Reanimated scroll repaints. Canvas 2 (top): everything else, repainted at
@@ -3887,7 +3974,11 @@ function WaterfallView({
             box on the waterfall when the spectrum is hidden), a bar along a digital mode's span, and the decoder's name on
             RF CENTRE's dark box in a fixed pale lilac — never the VFO colour, which LISTEN uses on the same row. */}
         {/* ★ the ticks and span bars first, every box after — an upper row's tall tick never crosses another's text */}
-        {knownPlaced && knownStems && knownPlaced.map((p, i) => {
+        {/* ★★★ 12-18 drawn natively where the build can (labelItems) — the RN ticks, bars and text below only without it */}
+        {VibeGpuLabels && knownPlaced && (
+          <VibeGpuLabels style={StyleSheet.absoluteFill} pointerEvents="none" items={labelItems} fontFamily={fontFamily} />
+        )}
+        {!VibeGpuLabels && knownPlaced && knownStems && knownPlaced.map((p, i) => {
           const st = knownStems.get(p);
           if (!st) return null;
           const s = p.sig;
@@ -3902,7 +3993,7 @@ function WaterfallView({
             </React.Fragment>
           );
         })}
-        {knownPlaced && !knownStems && knownPlaced.map((p, i) => {
+        {!VibeGpuLabels && knownPlaced && !knownStems && knownPlaced.map((p, i) => {
           const top = rowTop(p.row + (p.span ?? 1) - 1);   // ★ a two-line DAB box's top
           const tickBot = specShow && specH > 40 ? wfTop : rowTop(p.row) + 13;
           const s = p.sig;
@@ -3945,7 +4036,10 @@ function WaterfallView({
                     accessibilityHint={tapLabel ? (dab ? 'Goes to this multiplex' : s.dec ? 'Tunes to it and opens its decoder' : 'Tunes to it') : undefined}
                     onAccessibilityTap={tapLabel}
                     ref={tapLabel ? screenNavRef('known' + i, tapLabel) : undefined}
-                    style={[styles.knownBox, { left: p.lx, top, width: p.w, alignItems: 'center' }, dab && { height: 13 + 14 * (span - 1) }]}>
+                    style={VibeGpuLabels
+                      ? { position: 'absolute', left: p.lx, top, width: p.w, height: dab ? 13 + 14 * (span - 1) : 13 }   // ★★★ 12-18 a11y/nav stand-in only
+                      : [styles.knownBox, { left: p.lx, top, width: p.w, alignItems: 'center' }, dab && { height: 13 + 14 * (span - 1) }]}>
+                {!VibeGpuLabels && (<>
                 {/* ★★ a DAB block's box is laid out CENTRED on its own block (dabBlockBoxX) at the estimated width — so it is drawn
                     at that width with the text centred, or an estimate wider than the text would shift it right again. A named
                     block is TWO lines, the block over its name ("taller instead of wider", dabBlockView.ts). */}
@@ -3958,6 +4052,7 @@ function WaterfallView({
                 )) : (
                   <Text numberOfLines={1} style={[styles.knownText, { fontFamily }, dxLine(0) && styles.knownDxText, isSatLabel(s) && styles.knownSatText, s.sat?.guess && styles.knownSatGuessText, (isSkimLabel(s) || isVoiceLabel(s)) && { color: knownLabelColour(s) }, isIsmLabel(s) && { color: knownLabelColour(s) }, hi && [styles.knownHiText, { color: stampCol }]]}>{s.label}</Text>
                 )}
+                </>)}
               </View>
             </React.Fragment>
           );
