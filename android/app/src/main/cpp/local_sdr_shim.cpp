@@ -13122,7 +13122,13 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // ★ THIS IS THE LOCKED-CENTRE MODE, and vsSharedDial() is exactly its complement: a pinned
         //   window gives every listener their own VFO, an unpinned one gives them all the same
         //   dial. Two settings, two modes, no third flag to keep in step.
-        return g_vsLockedCentre.load() > 0.0 && g_vsMaxUsers.load() > 1;
+        if (g_vsLockedCentre.load() <= 0.0) return false;
+        if (g_vsMaxUsers.load() > 1) return true;
+        /* ★ 12-18 TRIED AND REVERTED: forcing this path for ONE listener on a wide locked range, to reach the GPU
+         *  (channelizer + DAB bank). On the B210 at 56 MS/s one listener then had a VFO outside the window (13B), a zoom row
+         *  at 182 MHz and the app's dial stuck at the capture centre — the per-listener path at maxUsers 1 is untested
+         *  ground. The GPU goes INTO the one-listener pipeline instead. */
+        return false;
     }
 
     /** Narrowest channel that still carries this mode, as a power of two dividing fftSize.
