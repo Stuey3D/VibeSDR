@@ -22,6 +22,19 @@
 #include <uhd/utils/log_add.hpp>
 
 #include <libusb.h>
+#if defined(__APPLE__)
+#include <libproc.h>
+#include <mach/mach.h>
+#include <mach/thread_policy.h>
+#include <mach/mach_time.h>
+#include <unistd.h>
+#elif defined(__linux__)
+#include <dirent.h>
+#include <sys/resource.h>
+#endif
+#include <cerrno>
+#include <vector>
+#include <string>
 
 #include <algorithm>
 #include <cmath>
@@ -524,7 +537,89 @@ std::string UsrpSource::liveJson() const {
     return j + "}";
 }
 
+
+/* ★★★ 12-18 UHD's AND libusb's OWN USB THREADS ON THE IQ RUNG (Stuart: "when you hammer the CPU the B210 loses USB samples
+ *  — not the CPU reported as overloaded but the USB samples"; Almere had the same). Our recv thread was already real-time
+ *  (vibeIqThread, pri 97) — but the threads that actually resubmit the USB transfers are not ours: libusb's macOS event
+ *  thread ("org.libusb.device-hotplug": the transfer completions arrive on its run loop) and UHD's libusb event loop
+ *  (unnamed). Both sat at the default priority (31) — level with every compiler of a build — so under load the transfers
+ *  waited, the B210's FIFO filled, and samples were lost while our own threads looked idle. Measured on the M5 Pro 12-18:
+ *  hotplug 90 s of CPU, the unnamed loop 154 s, both pri 31.
+ *  ★ Which threads: those that appeared between open() and the stream starting (UHD's), plus libusb's by name; never one
+ *    of ours (named vibe-*), never a thread already ranked. Linux: the same rung as vibeIqThread (vibeprio::kNet). */
+namespace {
+#if defined(__APPLE__)
+std::vector<uint64_t> threadIds() {
+    std::vector<uint64_t> out;
+    thread_act_array_t th = nullptr; mach_msg_type_number_t n = 0;
+    if (task_threads(mach_task_self(), &th, &n) != KERN_SUCCESS) return out;
+    for (mach_msg_type_number_t i = 0; i < n; i++) {
+        thread_identifier_info_data_t id{}; mach_msg_type_number_t c = THREAD_IDENTIFIER_INFO_COUNT;
+        if (thread_info(th[i], THREAD_IDENTIFIER_INFO, (thread_info_t)&id, &c) == KERN_SUCCESS) out.push_back(id.thread_id);
+        mach_port_deallocate(mach_task_self(), th[i]);
+    }
+    vm_deallocate(mach_task_self(), (vm_address_t)th, n * sizeof(thread_act_t));
+    return out;
+}
+void raiseUsbThreads(const std::vector<uint64_t>& before) {
+    thread_act_array_t th = nullptr; mach_msg_type_number_t n = 0;
+    if (task_threads(mach_task_self(), &th, &n) != KERN_SUCCESS) return;
+    mach_timebase_info_data_t tb{}; mach_timebase_info(&tb);
+    const auto abs = [&](double ms) { return uint32_t(ms * 1e6 * double(tb.denom) / double(tb.numer ? tb.numer : 1)); };
+    int raised = 0;
+    for (mach_msg_type_number_t i = 0; i < n; i++) {
+        thread_identifier_info_data_t id{}; mach_msg_type_number_t c = THREAD_IDENTIFIER_INFO_COUNT;
+        if (thread_info(th[i], THREAD_IDENTIFIER_INFO, (thread_info_t)&id, &c) == KERN_SUCCESS) {
+            proc_threadinfo ti{};
+            std::string name;
+            if (proc_pidinfo(getpid(), PROC_PIDTHREADINFO, id.thread_handle, &ti, sizeof ti) > 0) name = ti.pth_name;
+            const bool isNew = std::find(before.begin(), before.end(), id.thread_id) == before.end();
+            const bool libusb = name.rfind("org.libusb", 0) == 0;
+            if ((libusb || (isNew && name.empty())) && name.rfind("vibe", 0) != 0) {
+                thread_time_constraint_policy_data_t cur{}; mach_msg_type_number_t k = THREAD_TIME_CONSTRAINT_POLICY_COUNT; boolean_t def = TRUE;
+                const bool already = thread_policy_get(th[i], THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&cur, &k, &def) == KERN_SUCCESS && !def;
+                if (!already) {
+                    thread_time_constraint_policy_data_t p{}; p.period = 0; p.computation = abs(10.0); p.constraint = abs(20.0); p.preemptible = TRUE;
+                    if (thread_policy_set(th[i], THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&p, THREAD_TIME_CONSTRAINT_POLICY_COUNT) == KERN_SUCCESS) raised++;
+                }
+            }
+        }
+        mach_port_deallocate(mach_task_self(), th[i]);
+    }
+    vm_deallocate(mach_task_self(), (vm_address_t)th, n * sizeof(thread_act_t));
+    if (raised) std::fprintf(stderr, "VibeServer: USRP: %d USB thread(s) of UHD/libusb put on the IQ rung (real-time)\n", raised);
+}
+#elif defined(__linux__)
+std::vector<uint64_t> threadIds() {
+    std::vector<uint64_t> out;
+    if (DIR* d = opendir("/proc/self/task")) { while (dirent* e = readdir(d)) if (e->d_name[0] != '.') out.push_back(std::strtoull(e->d_name, nullptr, 10)); closedir(d); }
+    return out;
+}
+void raiseUsbThreads(const std::vector<uint64_t>& before) {
+    int raised = 0;
+    for (uint64_t tid : threadIds()) {
+        char path[64]; std::snprintf(path, sizeof path, "/proc/self/task/%llu/comm", (unsigned long long)tid);
+        std::string name;
+        if (FILE* f = std::fopen(path, "r")) { char b[32] = {0}; if (std::fgets(b, sizeof b, f)) name = b; std::fclose(f); }
+        while (!name.empty() && (name.back() == '\n' || name.back() == ' ')) name.pop_back();
+        if (name.rfind("vibe", 0) == 0) continue;
+        const bool isNew = std::find(before.begin(), before.end(), tid) == before.end();
+        if (!isNew && name.rfind("libusb", 0) != 0) continue;
+        errno = 0;
+        const int cur = getpriority(PRIO_PROCESS, (id_t)tid);
+        if (errno == 0 && cur <= vibeprio::kNet) continue;
+        if (setpriority(PRIO_PROCESS, (id_t)tid, vibeprio::kNet) == 0) raised++;
+    }
+    if (raised) std::fprintf(stderr, "VibeServer: USRP: %d USB thread(s) of UHD/libusb put on the IQ rung (nice %d)\n", raised, vibeprio::kNet);
+}
+#else
+std::vector<uint64_t> threadIds() { return {}; }
+void raiseUsbThreads(const std::vector<uint64_t>&) {}
+#endif
+}  // namespace
+
 bool UsrpSource::open(int index, double sampleRateHz, double centreHz, int gainTenthDb, std::string& err) {
+    threadsBefore_ = threadIds();
     close();
     quietUhdLog();
     const auto l = walkReal();
@@ -597,6 +692,7 @@ bool UsrpSource::open(int index, double sampleRateHz, double centreHz, int gainT
          *  56 MS/s, 16 ms at 32 — Ettus's own advice for high rates. Costs 2 MB of RAM on a box that runs a USRP, and no
          *  latency anyone can hear (samples are only buffered when the host is late). An owner's own value is kept. */
         if (!addr.has_key("num_recv_frames")) addr["num_recv_frames"] = "256";
+        // ★★ 12-18 the frames are only half of it: the threads that resubmit them are now ranked too (raiseUsbThreads)
         std::lock_guard<std::recursive_mutex> lk(impl_->mtx);
         impl_->usrp = uhd::usrp::multi_usrp::make(addr);
         auto& u = *impl_->usrp;
@@ -735,6 +831,7 @@ bool UsrpSource::start(std::string& err) {
             impl_->rx->issue_stream_cmd(cmd);
         } catch (const std::exception& e) { impl_->run.store(false); err = std::string("USRP start: ") + e.what(); return false; }
     }
+    raiseUsbThreads(threadsBefore_);   // ★★★ 12-18 UHD/libusb USB threads on the IQ rung — see raiseUsbThreads
     impl_->thr = std::thread([this] {
         /* ★★★ THE IQ RUNG — the same one every other radio's USB thread takes (vibeIqThread): above spectrum and
          *     decoders, below audio and the network (Network > Audio > Spectrum > Decoders). */

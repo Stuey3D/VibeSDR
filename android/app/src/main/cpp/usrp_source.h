@@ -143,6 +143,7 @@ public:
     void fillOptionView(usrpcaps::CapsView& c) const;
 
 private:
+    std::vector<uint64_t> threadsBefore_;   // ★ 12-18 the threads before open() — raiseUsbThreads finds UHD's by difference
     bool rebuildStream(std::string& err);   // (re)make the RX streamer for the current channel
     void applyOptionsLocked(bool atOpen);   // ★ caller holds impl_->mtx and the radio is made
     struct Impl;
