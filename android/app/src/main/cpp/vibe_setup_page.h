@@ -4865,9 +4865,13 @@ function coverage() {
 
 /* ★★★ 12-18 THE DAB WINDOW — the Band III blocks (with this machine's grades and multiplex names, sdr-change "dabblocks"),
  *  a slider for the first block, and the centre worked out so that it sits in a GAP (the DC spike never on a multiplex).
- *  The usable part of a capture is ±42 % of the rate (vibe_dab_wide / dabPlanFor kFlat); a block is ±768 kHz. */
+ *  ★★★ 12-19 A block is offered WHOLLY INSIDE the capture (vibe_dab_wide.h kFlat 0.5 with its ±800 kHz half-block; Stuart,
+ *  Almere: "leave it fully open no walls but put a red shading on the edges") — blocks past ±42 % (DAB_EDGE) are named here
+ *  as EDGE blocks, which may come through weaker; listeners see the same zone shaded red. A block is ±768 kHz. */
 let DAB_BLOCKS = null, dabWinBusy = false;
-const DAB_HALF = 768000, DAB_FLAT = 0.84;
+const DAB_HALF = 768000, DAB_EDGE = 0.42;
+/** The width a window may fill: the server's rule (±800 kHz wholly inside) in this card's ±768 kHz blocks. */
+const dabUse = rate => rate - 2 * (800000 - DAB_HALF);
 async function dabWinLoad() {
   if (DAB_BLOCKS || dabWinBusy) return;
   dabWinBusy = true;
@@ -4881,7 +4885,7 @@ async function dabWinLoad() {
 }
 /** The blocks a window starting at block `i` can hold at `rate`, and the centre for it (in a gap). */
 function dabWinFor(i, rate) {
-  const B = DAB_BLOCKS, use = rate * DAB_FLAT;
+  const B = DAB_BLOCKS, use = dabUse(rate);
   let j = i;
   while (j + 1 < B.length && (B[j + 1].hz + DAB_HALF) - (B[i].hz - DAB_HALF) <= use) j++;
   const lo = B[i].hz - DAB_HALF, hi = B[j].hz + DAB_HALF, mid = (lo + hi) / 2;
@@ -4907,7 +4911,7 @@ function dabWinPaint() {
   if (!box) return;
   const isDab = $("singlePick") && $("singlePick").value === "dab";
   const rate = parseFloat($("rate") && $("rate").value) || 0;
-  const show = isDab && rate * DAB_FLAT >= 2 * (2 * DAB_HALF) && curRadio >= 0;
+  const show = isDab && dabUse(rate) >= 2 * (2 * DAB_HALF) && curRadio >= 0;
   box.classList.toggle("hide", !show || !DAB_BLOCKS);
   if (!show) return;
   if (!DAB_BLOCKS) { dabWinLoad(); return; }
@@ -4924,7 +4928,7 @@ function dabWinPaint() {
     let k = 0, kd = Infinity;
     for (let i = 0; i < B.length; i++) { const d = Math.abs(dabWinFor(i, rate).centre - f); if (d < kd) { kd = d; k = i; } }
     sl.value = String(k);
-    const half = rate * DAB_FLAT / 2;
+    const half = dabUse(rate) / 2;
     const inside = B.map((b, i) => i).filter(i => B[i].hz - DAB_HALF >= f - half && B[i].hz + DAB_HALF <= f + half);
     w = inside.length ? { i: inside[0], j: inside[inside.length - 1], centre: f } : dabWinFor(k, rate);
   } else w = dabWinFor(Number(sl.value) || 0, rate);
@@ -4941,7 +4945,11 @@ function dabWinPaint() {
     + `<b>${(w.centre / 1e6).toFixed(3)} MHz</b>` + (B.some(b => Math.abs(b.hz - w.centre) < DAB_HALF)
         ? ` — <span style="color:var(--warn)">inside block ${esc(B.find(b => Math.abs(b.hz - w.centre) < DAB_HALF).b)}: the centre's DC spike sits on that multiplex</span>.`
         : ", in a gap so no multiplex sits on the centre.")
-    + (names.length ? "<br>Multiplexes found here: " + names.map(esc).join(" · ") : "");
+    + (names.length ? "<br>Multiplexes found here: " + names.map(esc).join(" · ") : "")
+    + (() => {   // ★ 12-19 the blocks in the red edge zones (past ±42 %): offered, but may be weaker
+        const edge = B.slice(w.i, w.j + 1).filter(b => Math.abs(b.hz - w.centre) + DAB_HALF > rate * DAB_EDGE).map(b => b.b);
+        return edge.length ? `<br><span style="color:#ff8a7d">Near the edge of the capture (shaded red for listeners) — may come through weaker: ${edge.map(esc).join(", ")}</span>` : "";
+      })();
   const known = B.some(b => b.g);
   $("dabWinBest").classList.toggle("hide", !known);
   $("dabWinScanHint").textContent = known ? ""
@@ -6683,11 +6691,11 @@ function dabLandHwCan() {
   if (r.mode === "locked" && parseInt($("users").value || "1", 10) > 1) can = DAB_DECODER && r.driver !== "airspyhf" && dabLandWideRange();
   return can && dabLandBlocks().length > 0;
 }
-/** The locked range holds at least two whole DAB blocks at ≥ 4 MS/s (vibe_dab_wide.h: blocksIn / eligible — kFlat 0.48, 12-19). */
+/** The locked range holds at least two whole DAB blocks at ≥ 4 MS/s (vibe_dab_wide.h: blocksIn / eligible — kFlat 0.5: wholly inside, 12-19). */
 function dabLandWideRange() {
   const f = parseFloat($("lockFreq").value) * 1e3, rate = parseFloat($("rate").value);
   if (!(f > 0) || !(rate >= 4e6 - 1000)) return false;
-  return dabLandBlocks().filter(b => b && b.hz > 0 && Math.abs(b.hz - f) + 800e3 <= 0.48 * rate).length >= 2;
+  return dabLandBlocks().filter(b => b && b.hz > 0 && Math.abs(b.hz - f) + 800e3 <= 0.5 * rate).length >= 2;
 }
 function plainLandingWords() {
   const k = parseFloat($("landingFreq").value || "0");

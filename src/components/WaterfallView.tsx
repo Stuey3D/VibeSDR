@@ -357,6 +357,8 @@ export interface WaterfallViewProps {
   /** ★★★ 12-18 the walls' words when they frame the DAB range of a wide locked range (SDRScreen dabRange); else LOWER / UPPER LIMIT. */
   wallLoLabel?: string;
   wallHiLabel?: string;
+  /** ★★★ 12-19 DAB on a wide capture: the red EDGE ZONES (dabEdgeZones) — reachable, may be weaker; the web's _drawEdgeZones. */
+  edgeZones?: { loA: number; loB: number; hiA: number; hiB: number } | null;
   panHiHz?:   number;
   showWalls?: boolean;            // true only when unlocked
   /** Secondary RF-centre marker (local IQ only; fed in Phase 2). */
@@ -798,7 +800,7 @@ function WaterfallView({
   bgImageUrl = null, bgOpacity = 0, stationId = null, onStationIdHeight, stationIdRight = 6, stationIdLeft,
   stationIdFadeMs, stationIdWake, stationIdMinTop, storms = null,
   smoothTune = true, wfBoost: wfBoostOn = true, gpuRenderer = false, lastInteractAt,
-  panLoHz, panHiHz, showWalls = false, wallLoLabel, wallHiLabel,
+  panLoHz, panHiHz, showWalls = false, wallLoLabel, wallHiLabel, edgeZones,
   centerMarkerHz, showCenterMarker = false, showNeedleReadout, centerMarkerColor = '#36c5f0', dcSpikeHz = 0, knownSignals = null, orbOverlay = null,
   onKnownTap, deckOcclusion = null, dabBlocks = null, onDabBlockTap,
   ptrFreqOn = false, ptrUnit = 'khz', ptrTarget, ptrBookmark, onMouseSeen,
@@ -3087,6 +3089,16 @@ function WaterfallView({
     if (typeof panHiHz === 'number') { const x = hzToX(panHiHz); if (x >= 0 && x <= width) out.hiX = x; }
     return (out.loX === null && out.hiX === null) ? null : out;
   }, [showWalls, panLoHz, panHiHz, hzToX, width, bwHz]);
+  // ★★★ 12-19 the red edge zones on screen: [x0, x1] per side, null when off screen or none
+  const edgeOverlay = useMemo(() => {
+    if (!edgeZones || !(bwHz > 0)) return null;
+    const span = (a: number, b: number) => {
+      const x0 = Math.max(0, hzToX(a)), x1 = Math.min(width, hzToX(b));
+      return x1 > x0 ? { x0, x1 } : null;
+    };
+    const lo = span(edgeZones.loA, edgeZones.loB), hi = span(edgeZones.hiA, edgeZones.hiB);
+    return lo || hi ? { lo, hi } : null;
+  }, [edgeZones, hzToX, width, bwHz]);
 
   // RF-centre marker — thin dashed line drawn as short segments (no new Skia
   // imports); only meaningful on local IQ once Phase 2 feeds centerMarkerHz.
@@ -3607,6 +3619,10 @@ function WaterfallView({
                    width={edgeStrip.w} height={edgeStrip.h} fit="fill" />
       )}
 
+      {/* ── ★★★ 12-19 DAB edge zones: a red tint where a block may come through weaker (no wall — it is reachable) ── */}
+      {edgeOverlay?.lo && <Rect x={edgeOverlay.lo.x0} y={BAND_H} width={edgeOverlay.lo.x1 - edgeOverlay.lo.x0} height={height - BAND_H} color="rgba(255,70,60,0.18)" />}
+      {edgeOverlay?.hi && <Rect x={edgeOverlay.hi.x0} y={BAND_H} width={edgeOverlay.hi.x1 - edgeOverlay.hi.x0} height={height - BAND_H} color="rgba(255,70,60,0.18)" />}
+
       {/* ── Boundary walls (unlocked pan limits) — solid edge line + a
              low-alpha frosted fill over the dead zone beyond it ── */}
       {wallOverlay?.loX != null && (<>
@@ -3635,7 +3651,7 @@ function WaterfallView({
       )}
       </Group>
   </>), [width, height, needle, needleStrip, edgeStrip, needleColor, needleFrost,
-      wallOverlay, centerMarker, centerMarkerColor, second, secondCol, secondOpacity, mainOpacity, nominalPath, parkedHatch]);
+      wallOverlay, edgeOverlay, centerMarker, centerMarkerColor, second, secondCol, secondOpacity, mainOpacity, nominalPath, parkedHatch]);
   const needleCanvas = useMemo(() => (Platform.OS === 'android' ? null : (
     <Canvas style={{ position: 'absolute', left: 0, top: 0, width, height }}>{needleEls}</Canvas>
   )), [width, height, needleEls]);
@@ -3964,6 +3980,15 @@ function WaterfallView({
         {/* ★ 12-14 (Stuart's screenshot, the Air at 0–32.4 MHz): UPPER LIMIT was drawn across the station ID
             ("RX888 MkII" + place line) — both sit at the spectrum's top right. A limit label whose 130 px box meets the
             ID's measured box slides left to end just before it (limitLeft). */}
+        {/* ★★★ 12-19 the edge zones' words, centred on each zone when it is wide enough to hold them */}
+        {[edgeOverlay?.lo, edgeOverlay?.hi].map((z, k) => z && z.x1 - z.x0 > 70 ? (
+          <Text key={'edge' + k} pointerEvents="none"
+                style={[styles.tickLabel, {
+                  fontFamily, color: 'rgba(255,140,125,0.95)',
+                  left: (z.x0 + z.x1) / 2 - 60, top: specTop + LIMIT_TOP_OFF,
+                  width: 120, textAlign: 'center', fontSize: 9,
+                }]}>EDGE · MAY BE WEAKER</Text>
+        ) : null)}
         {wallOverlay?.loX != null && (
           <Text pointerEvents="none"
                 style={[styles.tickLabel, {

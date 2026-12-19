@@ -143,7 +143,7 @@ import { DabBlockStepper, DabAskGuard, liveStationAfterDab, dabExitAction } from
 import { hopKeysMode, hopVfoKeys, HOP_SWEEP_PER_SEC, ismHopIndex, ismHopStrip, spotsHopIndex, spotsHopNext, spotsHopStrip, dabHopStrip } from '../services/hopKeys';
 import { DAB_SEARCHING, DabQualityMeter, dabWithPlayback, type DabQuality } from '../utils/dabQuality';
 import { DAB_GAIN_FRESH_MS, dabGainLine, dabLabelWithGain, parseDabGain, withDabGain, type DabGainStage } from '../utils/dabGainStage';   // ★★ 12-12
-import { DAB_BLOCKS, dabBlockIndex, dabBlockInCapture, dabRangeEdges } from '../services/dabBlocks';
+import { DAB_BLOCKS, dabBlockIndex, dabBlockInCapture, dabEdgeZones } from '../services/dabBlocks';
 /** The block names the DAB keys show (hopKeys.ts dabHopStrip) — built once. */
 const DAB_BLOCK_NAMES: readonly string[] = DAB_BLOCKS.map((b) => b.name);
 import { resolveVibeAdminAuth, verifyVibePin, resolveRadioAuth, withReadAuth } from '../services/vibeAuth';
@@ -5117,8 +5117,10 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  the allowed DAB range") — the web's updateViewOverlays, parity: the outer edges of the first and last blocks the server
    *  cuts from this capture (dabRangeEdges = vibe_dab_wide.h), labelled with those blocks. The capture from the `dab` reports. */
   const dabRfC = dabState?.rfCentreHz || dabRfRef.current.c, dabRfR = dabState?.rfRateHz || dabRfRef.current.r;
-  const dabRange = useMemo(() => (dabOn ? dabRangeEdges(dabRfC, dabRfR) : null), [dabOn, dabRfC, dabRfR]);
-  const wallsShown = dabRange ? { loHz: dabRange.lo, hiHz: dabRange.hi } : walls;
+  /* ★★★ 12-19 …AND THEN NO WALLS (Stuart, Almere's B210: "leave it fully open no walls but put a red shading on the edges
+   *  which warn of potential for weaker signal") — the web's dabEdgeZones, parity. The pan limits stay the capture's. */
+  const dabEdges = useMemo(() => (dabOn ? dabEdgeZones(dabRfC, dabRfR) : null), [dabOn, dabRfC, dabRfR]);
+  const wallsShown = walls;
 
   // VFO has panned outside the visible span → show the floating recentre button.
   // (No toast hint — the floating button itself is the affordance; VTS pop-ups
@@ -18938,9 +18940,8 @@ export default function SDRScreen({ route, navigation }: Props) {
         specFrac={specFrac}
         panLoHz={wallsShown?.loHz}
         panHiHz={wallsShown?.hiHz}
-        showWalls={!!wallsShown}
-        wallLoLabel={dabRange ? `DAB ${dabRange.first}: ${(dabRange.lo / 1e6).toFixed(3)}M` : undefined}
-        wallHiLabel={dabRange ? `DAB ${dabRange.last}: ${(dabRange.hi / 1e6).toFixed(3)}M` : undefined}
+        showWalls={!!wallsShown && !dabEdges}
+        edgeZones={dabEdges}
         // RF-centre marker = the dongle/RF centre (derived to mirror the shim).
         // Sits at the display centre until the dongle locks; then the view pans
         // on across the captured band and the marker slides off to the side.

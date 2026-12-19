@@ -42,18 +42,35 @@ export const DAB_PTY: string[] = [
   'Folk', 'Documentary',
 ];
 
+/** ★★★ 12-19 NO WALLS IN DAB ON A WIDE CAPTURE (Stuart, Almere's B210: Paul's multiplexes run 5A…12D = 55.7 MHz of a 56 MHz
+ *  capture — "leave it fully open no walls but put a red shading on the edges which warn of potential for weaker signal").
+ *  Every block WHOLLY inside the capture is offered (DAB_USABLE, = vibe_dab_wide.h kFlat); the outer part, past DAB_FLAT
+ *  (the old 42 % — inside every radio's anti-alias roll-off), is shaded red: a block there may come through weaker, or
+ *  with what folds back from beyond the edge. Its own MER says how it really fares. */
+export const DAB_USABLE = 0.5;
+export const DAB_FLAT = 0.42;
+
 /** ★★★ 12-18 Is block centre `hz` wholly inside a capture at `rfCentreHz` / `rfRateHz` (the `dab` report's
  *  diagnostics)? Then changing to it moves nothing on the radio (the server cuts the block out in software). THE SERVER'S
- *  OWN RULE (vibe_dab_wide.h blocksIn: half a block 800 kHz, the flat 48 % each side of centre, 12-19) — so the blocks drawn and
+ *  OWN RULE (vibe_dab_wide.h blocksIn: half a block 800 kHz, WHOLLY INSIDE the capture — 50 % each side of centre, 12-19) — so the blocks drawn and
  *  stepped to are exactly the ones the server offers. Unknown capture, or below 4 MS/s = false. */
 export function dabBlockInCapture(hz: number, rfCentreHz?: number, rfRateHz?: number): boolean {
   if (!(rfCentreHz && rfCentreHz > 0 && rfRateHz && rfRateHz >= 4e6 - 1000)) return false;
-  return Math.abs(hz - rfCentreHz) + 800e3 <= rfRateHz * 0.48;   // ★ 12-19 was 0.42 — vibe_dab_wide.h kFlat
+  return Math.abs(hz - rfCentreHz) + 800e3 <= rfRateHz * DAB_USABLE;   // ★ 12-19 was 0.42 — vibe_dab_wide.h kFlat
 }
 
 /** ★★★ 12-18 THE DAB RANGE OF A WIDE CAPTURE (Stuart: "we need to put the boundaries to frame the allowed DAB range"): from
  *  the lower edge of the first block inside it to the upper edge of the last (768 kHz = half the 1.536 MHz ensemble), or
  *  null when fewer than two blocks fit (not a wide range — the ordinary walls stand). Web walls and the app's alike. */
+/** ★★★ 12-19 The red EDGE ZONES of a wide capture (DAB_FLAT → DAB_USABLE each side), or null when it is not a wide range
+ *  (fewer than two blocks fit — the ordinary walls stand). Web and app draw the same. */
+export function dabEdgeZones(rfCentreHz?: number, rfRateHz?: number): { loA: number; loB: number; hiA: number; hiB: number } | null {
+  if (!(rfCentreHz && rfCentreHz > 0 && rfRateHz && rfRateHz >= 4e6 - 1000)) return null;
+  if (DAB_BLOCKS.filter(b => dabBlockInCapture(b.hz, rfCentreHz, rfRateHz)).length < 2) return null;
+  return { loA: rfCentreHz - rfRateHz * DAB_USABLE, loB: rfCentreHz - rfRateHz * DAB_FLAT,
+           hiA: rfCentreHz + rfRateHz * DAB_FLAT, hiB: rfCentreHz + rfRateHz * DAB_USABLE };
+}
+
 export function dabRangeEdges(rfCentreHz?: number, rfRateHz?: number): { lo: number; hi: number; first: string; last: string } | null {
   const inside = DAB_BLOCKS.filter(b => dabBlockInCapture(b.hz, rfCentreHz, rfRateHz));
   if (inside.length < 2) return null;

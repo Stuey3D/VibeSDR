@@ -315,6 +315,9 @@ export class Waterfall {
   wallHiHz: number | null = null;
   /** ★★★ 12-18 the walls' words when they frame something other than the capture — the DAB range of a wide locked range
    *  ("DAB 7B 189.872M"); null = LOWER / UPPER LIMIT with the frequency (the capture's edges). */
+  /** ★★★ 12-19 DAB on a wide capture: the red EDGE ZONES [loA,loB] and [hiA,hiB] (dabEdgeZones) — reachable, but a block
+   *  there may come through weaker (Stuart: "no walls but put a red shading on the edges"). null = none. */
+  edgeZones: { loA: number; loB: number; hiA: number; hiB: number } | null = null;
   wallLoLabel: string | null = null;
   wallHiLabel: string | null = null;
   rfCenterHz: number | null = null;
@@ -1824,7 +1827,27 @@ export class Waterfall {
    * drag stop dead for no visible reason. So when a pan gets clamped we flash the
    * edge of the screen on that side instead: same information, no clutter.
    */
+  private _drawEdgeZones(ctx: CanvasRenderingContext2D, W: number, H: number) {
+    const z = this.edgeZones;
+    if (!z) return;
+    const dpr = renderDpr();
+    ctx.save();
+    for (const [a, b, lo] of [[z.loA, z.loB, true], [z.hiA, z.hiB, false]] as const) {
+      const xa = Math.max(0, this.hzToX(a, W)), xb = Math.min(W, this.hzToX(b, W));
+      if (!(xb > xa)) continue;
+      // ★ deepest at the capture's edge, fading in toward the flat part
+      const g = ctx.createLinearGradient(lo ? xa : xb, 0, lo ? xb : xa, 0);
+      g.addColorStop(0, 'rgba(255,70,60,0.30)');
+      g.addColorStop(1, 'rgba(255,70,60,0.06)');
+      ctx.fillStyle = g;
+      ctx.fillRect(xa, 0, xb - xa, H);
+      if (xb - xa > 60 * dpr) this.markerLabel(ctx, (xa + xb) / 2, W, H - 24 * dpr, 'EDGE · MAY BE WEAKER', 'rgba(255,140,125,0.95)');
+    }
+    ctx.restore();
+  }
+
   private _drawWalls(ctx: CanvasRenderingContext2D, W: number, H: number) {
+    this._drawEdgeZones(ctx, W, H);
     if (this.wallLoHz == null && this.wallHiHz == null) return;
     ctx.save();
 

@@ -221,7 +221,7 @@ import { serverZoneAt } from '../../../src/utils/serverZone';   // ★ the recei
 import { buildBookmarkHoverIndex, bookmarkAt, newBookmarkHit, type BookmarkHoverIndex } from '../../../src/utils/bookmarkHover';
 import { dabServiceStereo, dabLicensedTail, dabTxSpecsTail } from '../../../src/services/dabTypes';
 import { DabBlockStepper, DabAskGuard, DAB_STEP_SETTLE_MS } from '../../../src/services/dabStepper';
-import { dabBlockInCapture, dabRangeEdges } from '../../../src/services/dabBlocks';
+import { dabBlockInCapture, dabEdgeZones } from '../../../src/services/dabBlocks';
 import { hopStrip, ismHopIndex, ismHopStrip, spotsHopIndex, spotsHopStrip, spotsShortName, type HopStrip } from '../../../src/services/hopKeys';
 import { parseDabScan, parseFmScan, dabScanKey, dabUnscannedLine, dabScanMayTune, scanLockLine, SCAN_LOCK_FLIP_MS, dabScanRows, dabScanLine, dabScanOthersLine, dabScanQuality, dabScanCount, dabScanMHz, dabScanToggle,
          type DabScanState } from '../../../src/services/dabBandScan';
@@ -14522,7 +14522,7 @@ function updateViewOverlays() {
    *  window (not the listener's to move); the server sends no dcHz for a radio without a real spike. */
   wf.dcSpikeHz = (!spec.followVfo && !hwLockedCentre && !srvShared && !srvSharedDial && hwDcHz > 0) ? hwDcHz : null;
   if (spec.followVfo && !hwLockedCentre) {
-    wf.wallLoHz = wf.wallHiHz = wf.rfCenterHz = null;   // free-running dongle: nothing fixed to show
+    wf.wallLoHz = wf.wallHiHz = wf.rfCenterHz = null; wf.edgeZones = null;   // free-running dongle: nothing fixed to show
     return;
   }
   // ★★★ THE RF CENTRE IS THE RADIO'S, NOT THE VIEW'S. spec.rfCenterHz() is derived from the
@@ -14558,12 +14558,12 @@ function updateViewOverlays() {
    *  the allowed DAB range"): the outer edges of the first and last blocks the server will cut from this capture
    *  (dabRangeEdges = vibe_dab_wide.h's rule), not the capture's ±Fs/2 — at 56 MS/s those sat 2–3 MHz further out, over
    *  blocks the arrows never reach. The capture comes from the `dab` reports (dabRfCentreHz/RateHz). */
-  const dr = dabOn ? dabRangeEdges(dabRfCentreHz, dabRfRateHz) : null;
-  if (dr) {
-    wf.wallLoHz = dr.lo; wf.wallHiHz = dr.hi;
-    wf.wallLoLabel = `DAB ${dr.first} ${(dr.lo / 1e6).toFixed(3)}M`;
-    wf.wallHiLabel = `DAB ${dr.last} ${(dr.hi / 1e6).toFixed(3)}M`;
-  }
+  /* ★★★ 12-19 …AND THEN NO WALLS AT ALL (Stuart, Almere's B210 — Paul's multiplexes fill 55.7 of the 56 MHz: "leave it
+   *  fully open no walls but put a red shading on the edges which warn of potential for weaker signal"). Every block wholly
+   *  inside the capture is reachable; the outer part (past ±42 %) is shaded red. */
+  const ez = dabOn ? dabEdgeZones(dabRfCentreHz, dabRfRateHz) : null;
+  wf.edgeZones = ez;
+  if (ez) wf.wallLoHz = wf.wallHiHz = null;
   wf.captureLoHz = null;   // the walls now do this job; no second bracket
   wf.captureHiHz = null;
 }

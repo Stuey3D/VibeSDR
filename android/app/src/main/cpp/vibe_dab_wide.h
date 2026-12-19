@@ -29,13 +29,13 @@ static constexpr double kMinRateHz = 4000000.0;
 static constexpr double kHalfBlockHz = 800000.0;
 /** The flat part of a capture, as a fraction of the rate either side of the centre — the same figure the wide whole-radio
  *  plan uses (Impl::dabPlanFor), inside every radio's own anti-alias roll-off. */
-static constexpr double kFlat = 0.48;
-/* ★★ 12-19 WAS 0.42 (Stuart, Almere's B210 at 56 MS/s centred 202.080: NPO on 12C — one of his strongest multiplexes —
- *  sat outside the walls though plainly on screen: "I would remove the blocks"). 0.48 offers every block whose edges keep
- *  ~2 MHz from the capture's edge — at 202.080: 5B…12C, was 5D…12N. The last ~0.2 MHz stays out: past it a block takes
- *  what folds back from beyond the edge (13A lands on 12D) and two signals would decode as one. An edge block that is
- *  weaker is shown by its own MER, not hidden. The whole-radio plan (dabPlanFor) keeps 0.42 — there a block outside
- *  simply moves the radio to it. */
+static constexpr double kFlat = 0.5;
+/* ★★★ 12-19 WHOLLY INSIDE THE CAPTURE (Stuart, Almere's B210 at 56 MS/s: Paul's multiplexes run 5A…12D, 55.7 MHz of the
+ *  56 — "leave it fully open no walls but put a red shading on the edges which warn of potential for weaker signal").
+ *  Was 0.42 (12-18) — NPO on 12C walled off though plainly on screen and clean to the eye. Every block whose ±800 kHz
+ *  fits the capture is offered; the clients shade the part past 0.42 red (src/services/dabBlocks.ts dabEdgeZones) and the
+ *  block's own MER says how it fares there. The whole-radio plan (dabPlanFor) keeps 0.42 — there a block outside simply
+ *  moves the radio to it. */
 
 /** The Band III blocks wholly inside a capture centred on `centreHz` (the PHYSICAL centre) at `rateHz`, lowest first. */
 inline std::vector<int> blocksIn(double centreHz, double rateHz) {
