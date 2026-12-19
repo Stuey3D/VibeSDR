@@ -2547,6 +2547,16 @@ static std::atomic<double> g_vsLockedCentre{0.0};
 /** ★★★ V12 DAB Phase 2: this radio is a wide locked range now (Impl::dabLrEligible, refreshed by vibe-dsp) — listeners may
  *  each be in DAB on any block inside it. The client capability (`dab` in vibeserver.json) reads it. */
 static std::atomic<bool>   g_dabLrNow{false};
+/** ★★ 12-19 WHY NO DAB SCAN, IN WORDS THAT ARE TRUE (Stuart, Almere's B210 at 56 MS/s: the admin page said "this radio cannot
+ *  reach a DAB multiplex at 2.048 MS/s" — of a radio decoding 32 of them). A wide locked range is not whole-radio DAB: the
+ *  radio may not move, so the scans that retune it block by block cannot run — and need not, since every multiplex inside it
+ *  is decoded on demand and learned as listeners visit it. */
+static const char* vsDabWideWhy() {
+    return g_dabLrNow.load(std::memory_order_relaxed)
+        ? "this radio is locked to a wide range: listeners reach every multiplex inside it without moving it, and the "
+          "stations are learned as they listen \xe2\x80\x94 a scan that retunes the radio cannot run here"
+        : "this radio cannot reach a DAB multiplex at 2.048 MS/s with its current settings";
+}
 // Channel method: false = Direct (per-client DDC), true = Shared (fast convolution). Startup only.
 static std::atomic<bool>   g_vsSharedChannels{false};
 // Zoom spectrum on/off. It SUPPRESSES the wide path while active, so it needs an off switch.
@@ -22675,7 +22685,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (vsModeBlocked("dab")) return fail("DAB is blocked on this radio");
         if (!vsDabCapable()) return fail(!vsDabDecoderAvailable()
             ? "this server was built without a DAB+ audio decoder, so it cannot do DAB"
-            : "this radio cannot reach a DAB multiplex at 2.048 MS/s with its current settings");
+            : vsDabWideWhy());
         resumeCaptureIdle();
         if (radioReleased.load()) return fail("another program on this server has the radio just now");
         LOGI("[DAB] quick station scan: block %s (up to %.0f s)", vibedab::kBandIII[idx].name, maxSec);
@@ -22834,7 +22844,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (useTef()) return "a TEF6686 tunes FM and AM \xe2\x80\x94 it has no DAB";
         if (!vsDabCapable()) return !vsDabDecoderAvailable()
             ? "this server was built without a DAB+ audio decoder, so it cannot do DAB"
-            : "this radio cannot reach a DAB multiplex at 2.048 MS/s with its current settings";
+            : vsDabWideWhy();
         if (sock && vsMulti() && !adminNow(sock))
             return "Scanning is only offered on a single-listener radio. This one is shared, and a scan would move the "
                    "dial for everybody on it \xe2\x80\x94 its owner can scan from the setup page.";
