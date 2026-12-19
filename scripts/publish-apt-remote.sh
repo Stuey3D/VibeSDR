@@ -56,7 +56,8 @@ while [ $# -gt 0 ]; do
     --test-rev) shift; TEST_REV="$1" ;;
     --arch)     shift; ARCHES="${1//,/ }" ;;
     --suite)    shift; SUITE="${1:-}" ;;
-    *) echo "usage: $0 [--dry-run] [--test-rev 0~tag] [--arch 'amd64 arm64 armhf i386'] [--suite stable|beta]"; exit 1 ;;
+    --prebuilt) PREBUILT_ONLY=1 ;;   # ★ 12-19 publish the .debs already in vibeserver/build/prebuilt (tested on a server) — no build
+    *) echo "usage: $0 [--dry-run] [--test-rev 0~tag] [--arch 'amd64 arm64 armhf i386'] [--suite stable|beta] [--prebuilt]"; exit 1 ;;
   esac
   shift
 done
@@ -175,6 +176,7 @@ fi
 # ── 2. build: x86 on the Lenovo, ARM here — one call per distinct revision (normally one for all four) ──
 REVS=""
 for A in $ARCHES; do r="$(getver "$A")"; r="${r##*-}"; case " $REVS " in *" $r "*) ;; *) REVS="$REVS $r";; esac; done
+[ -z "${PREBUILT_ONLY:-}" ] || { echo "==> --prebuilt: no build; every package must already be in vibeserver/build/prebuilt"; REVS=""; }
 for r in $REVS; do
   as=""; for A in $ARCHES; do v="$(getver "$A")"; [ "${v##*-}" = "$r" ] && as="$as $A"; done
   echo "==> building revision $r for:$as"

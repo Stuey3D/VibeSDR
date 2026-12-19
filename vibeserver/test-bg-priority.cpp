@@ -362,6 +362,9 @@ static void backSeat() {
         ok(r.busyHeld() == 6 && r.heldForTest() == 6 && r.busyDrops() - b0 == 0 && r.droppedSamples() - d0 == 0,
            "★★★ b94: those chunks were HELD, not dropped (" + std::to_string(r.busyHeld()) + " held, " + std::to_string(r.busyDrops() - b0)
            + " dropped, " + std::to_string(r.droppedSamples() - d0) + " samples lost)");
+        // ★ 12-19 the worker was blocked on that lock: let it take its turn first. Feeding in the same instant raced it — it
+        //   won now and then, the chunk was (rightly) held for the next one, and this read as a failure.
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
         r.feedIq(blk.data(), (int)blk.size());
         ok(r.heldForTest() == 0, "...and handed over with the next chunk once the queue is free");
         ok(waitFor([&] { return r.queuedForTest() == 0; }, 3000) && r.droppedSamples() - d0 == 0, "...and taken as normal, nothing lost");
