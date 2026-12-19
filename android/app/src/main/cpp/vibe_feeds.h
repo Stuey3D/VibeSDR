@@ -184,24 +184,20 @@ private:
         if (f && !l.empty()) f(l);
     }
     int openSock(std::string& err) {
-        int fd = ::socket(AF_INET6, SOCK_STREAM, 0);
+        // ★★★ 12-19 THE RADIOS' OWN ADS-B IS IPv4 LOOPBACK: they connect to 127.0.0.1 (setAdsbIngest). This bound [::1] wherever
+        //     IPv6 exists, so from beta96 no server with a front door ever sent its OWN aircraft to a flight tracker — the site
+        //     showed a connected, silent station (Paul, Almere). scripts/test-server-adsb-own-feed.mjs.
+        int fd = loop_ ? -1 : ::socket(AF_INET6, SOCK_STREAM, 0);
         const bool v6 = fd >= 0;
         if (v6) { int off = 0; setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof off); }
         else fd = ::socket(AF_INET, SOCK_STREAM, 0);
         if (fd < 0) { err = std::strerror(errno); return -1; }
         int one = 1; setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
         int rc;
-        if (v6) { sockaddr_in6 a{}; a.sin6_family = AF_INET6; a.sin6_addr = loop_ ? in6addr_loopback : in6addr_any; a.sin6_port = htons(uint16_t(port_));
+        if (v6) { sockaddr_in6 a{}; a.sin6_family = AF_INET6; a.sin6_addr = in6addr_any; a.sin6_port = htons(uint16_t(port_));
                   rc = ::bind(fd, (sockaddr*)&a, sizeof a); }
         else    { sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(loop_ ? INADDR_LOOPBACK : INADDR_ANY); a.sin_port = htons(uint16_t(port_));
                   rc = ::bind(fd, (sockaddr*)&a, sizeof a); }
-        if (rc != 0 && v6 && loop_) {   // ★ no IPv6 loopback on this box: plain 127.0.0.1
-            ::close(fd); fd = ::socket(AF_INET, SOCK_STREAM, 0);
-            if (fd < 0) { err = std::strerror(errno); return -1; }
-            setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-            sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); a.sin_port = htons(uint16_t(port_));
-            rc = ::bind(fd, (sockaddr*)&a, sizeof a);
-        }
         if (rc != 0 || ::listen(fd, 4) != 0) {
             err = errno == EADDRINUSE ? "port " + std::to_string(port_) + " is in use by another program" : std::string(std::strerror(errno));
             ::close(fd); return -1;

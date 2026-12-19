@@ -394,6 +394,7 @@ private:
                 if (seen_.size() >= 50000) seen_.clear();
             }
             seen_[k] = Seen{now, input};
+            if (input) lastInput_ = now;   // ★ from another process or receiver (0 = this process's own decoder)
         }
         std::vector<uint8_t>& P = own ? pending_ : pendingF_;
         std::vector<uint8_t>& PR = own ? pendingR_ : pendingFR_;
@@ -619,7 +620,7 @@ private:
             const double now = mono();
             std::shared_ptr<const std::vector<uint8_t>> chunk, chunkR, chunkF, chunkFR;
             uint32_t chunkMsgs = 0, chunkRMsgs = 0, chunkFMsgs = 0, chunkFRMsgs = 0;
-            bool active; double lastActive; std::vector<std::string> inHosts;
+            bool active; double lastActive, lastIn; std::vector<std::string> inHosts;
             {
                 std::lock_guard<std::mutex> lk(mtx_);
                 if (!run_) break;
@@ -667,7 +668,7 @@ private:
                 //   door's loopback ingest — so they keep the push links up like a running decoder (with the grace)
                 if (chunk || chunkF) lastActive_ = now;
                 active = active_.load(std::memory_order_relaxed);
-                lastActive = lastActive_;
+                lastActive = lastActive_; lastIn = lastInput_;
                 inHosts = inputHosts_;
             }
             auto isInput = [&](const std::string& h) {
@@ -742,7 +743,10 @@ private:
             // a link with something queued is written at once (not only when poll says writable next time round)
             for (auto& r : readers) if (r.fd >= 0 && !r.q.empty() && !flush(r)) closeFd(r.fd);
             for (auto& p : pushes) if (p.st == Link::Up && p.fd >= 0 && !p.q.empty() && !flush(p)) failPush(p, now2, t);
-            if (now2 - lastStatus >= 0.5) { lastStatus = now2; publish(c, readers, pushes, active, now2); }
+            if (now2 - lastStatus >= 0.5) { lastStatus = now2; 
+                // ★ 12-19 at the front door the decoder is another process: replies arriving ARE ADS-B running (the line said
+                //   "ADS-B is not running" under a working feed)
+                publish(c, readers, pushes, active || (c.any() && lastIn > 0 && now2 - lastIn < 10), now2); }
         }
         // stopped: close everything
         closeFd(listenFd_);
@@ -822,6 +826,7 @@ private:
     // network-thread state
     int listenFd_ = -1, listenPort_ = 0; double listenRetryAt_ = 0; std::string listenErr_;
     uint64_t refused_ = 0; std::string lastRefused_;
+    double lastInput_ = 0;   // mono(): the last reply that came from a feed source / a radio process
     std::mt19937 rng_{std::random_device{}()};
 };
 
