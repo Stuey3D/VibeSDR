@@ -186,12 +186,14 @@ build_remote() {   # build_remote <arch>
     -f $DF -t $IMAGE . >/dev/null" || return 1
   echo "==> [$A] build + package, revision $REV"
   NAME="vibe-build-$A$SUF"
-  RJOBS="${VIBE_REMOTE_JOBS:-8}"   # ★ 12-18 Stuart: "just crank the builds at max pace" — the B210 stutters during a build; accepted
+  RJOBS="${VIBE_REMOTE_JOBS:-4}"   # ★★ 12-19 Stuart: "its got 4 cores 8 threads just use 4 for builds that leave 4 for VibeSDR" (was 8)
+  # ★ Two WHOLE cores (2 and 3: threads 2,3,6,7), not any four threads: a build sharing a core with the B210 still cost it samples
+  RCPUS="${VIBE_REMOTE_CPUS:-2,3,6,7}"
   ENVS="-e JOBS=$RJOBS -e VIBE_PGO=$(printf %q "$PGO") -e VIBE_EXTRA_CFLAGS=$(printf %q "${VIBE_EXTRA_CFLAGS:-}")"
   ENVS="$ENVS -e VIBE_X86_32_FLAGS=$(printf %q "${VIBE_X86_32_FLAGS:-}")"
   rsh "docker rm -f $NAME >/dev/null 2>&1 || true
        rm -rf ~/$RO && mkdir -p ~/$RO && \
-       docker run --rm --name $NAME --platform $PLAT --cpus $RJOBS \
+       docker run --rm --name $NAME --platform $PLAT --cpus $RJOBS --cpuset-cpus $RCPUS \
          -v \$HOME/$RSRC:/work/VibeSDR:ro -v \$HOME/$RO:/out $PGOMNT $ENVS \
          $IMAGE nice -n ${VIBE_REMOTE_NICE:-0} bash /work/VibeSDR/vibeserver/linux/build-deb.sh $A $(printf %q "$REV") /out" || return 1
   if [ "$PGO" = generate ]; then
