@@ -79,6 +79,7 @@ static uint32_t g_qf = 0;
 static VkPhysicalDeviceProperties g_props{};
 static VkPhysicalDeviceMemoryProperties g_mem{};
 static bool g_uma = false;             // one memory both sides use (integrated GPU) → no copies
+static bool g_splitAll = false;        // ★ VIBE_GPU_SPLIT=1: copies even on a shared-memory GPU (A/B: bulk copies vs snooped access)
 static std::mutex g_qm;                // vkQueueSubmit on one queue from several threads must be serialised
 
 static std::string stateFile(const char* name) {
@@ -240,6 +241,7 @@ static bool initVulkan() {
         const VkMemoryPropertyFlags need = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
         if ((f & need) == need && g_props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) g_uma = true;
     }
+    if (const char* e = std::getenv("VIBE_GPU_SPLIT")) g_splitAll = std::atoi(e) == 1;
     if (!simple(g_pS16, spv::s16f, sizeof spv::s16f, 2) || !simple(g_pR2c, spv::r2c, sizeof spv::r2c, 3)
         || !simple(g_pStats, spv::stats, sizeof spv::stats, 2) || !simple(g_pBhdb, spv::bhdb, sizeof spv::bhdb, 2)) {
         GLOG("pipeline creation failed"); return false;
@@ -312,8 +314,11 @@ static bool mkBuf(Buf& B, VkDeviceSize n, bool host) {
 /** A buffer both sides use: one mapping on a shared-memory GPU; a mapped CPU copy + a VRAM copy on a discrete one. */
 struct Dual {
     Buf h, d; bool split = false;
-    bool make(VkDeviceSize n, bool cpuSide = true) {
-        split = !g_uma;
+    /** cpuSide false = the GPU's own scratch: VRAM / un-snooped device memory, never mapped (faster on an integrated GPU
+     *  too — CPU-coherent memory is snooped through the CPU's cache on every GPU access). forceSplit = a CPU copy AND a
+     *  device copy even on a shared-memory GPU (data uploaded once, read often: the twiddles, the taps). */
+    bool make(VkDeviceSize n, bool cpuSide = true, bool forceSplit = false) {
+        split = !g_uma || !cpuSide || forceSplit || g_splitAll;
         if (!split) return mkBuf(h, n, true);
         return (!cpuSide || mkBuf(h, n, true)) && mkBuf(d, n, false);
     }
@@ -325,12 +330,30 @@ struct Dual {
 // ── one submission context per user (each used from one thread) ─────────────────────────────────────────────────
 static double nowMs() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
+/* ★★★ 12-19 THE GPU MUST KEEP UP, OR STEP ASIDE (the Lenovo's first live run: the Iris Xe, ingest + FFT on one engine at
+ *  a low clock, kept the B210's DSP thread waiting ~117 % of real time — "IQ overrun", ~30 % of the IQ dropped). Each
+ *  stage watches the share of real time its thread spends waiting on the GPU in 10-s windows: over kBusyMax two windows
+ *  running = this GPU is too slow for this radio → fail() → the CPU path (the channelizer brings its workers back). */
+constexpr double kBusyMax = 0.60;
 struct Meter {
     const char* name; int n = 0; double wallMs = 0, wallMax = 0, t0 = 0;
+    double wWall = 0, wT0 = 0; int wOver = 0;
     void add(double wall) {
         ++n; wallMs += wall; wallMax = std::max(wallMax, wall);
         const double now = nowMs() / 1e3;
         if (t0 == 0) t0 = now;
+        if (wT0 == 0) wT0 = now;
+        wWall += wall;
+        if (now - wT0 >= 10.0) {
+            const double busy = wWall / 1e3 / (now - wT0);
+            wOver = busy > kBusyMax ? wOver + 1 : 0;
+            if (wOver >= 2) {
+                char m[128]; std::snprintf(m, sizeof m, "%s: waiting on the GPU %.0f %% of real time (over %.0f %% twice) — too slow for this radio",
+                                           name, 100.0 * busy, 100.0 * kBusyMax);
+                fail(m);
+            }
+            wWall = 0; wT0 = now;
+        }
         if (now - t0 >= 60.0) {
             GLOG("%s: %d submissions in %.0f s, submit→done mean %.2f ms max %.2f ms (%.1f %% of the time waiting on the GPU)",
                  name, n, now - t0, wallMs / n, wallMax, 100.0 * wallMs / 1e3 / (now - t0));
@@ -471,6 +494,10 @@ private:
     Meter meter_{"usrp ingest"};
 };
 std::unique_ptr<S16> makeS16() {
+    /* ★★ 12-19 NOT ON LINUX unless asked (VIBE_GPU_S16=1): int16 → float is ~0.15 ms of CPU per 5-ms hand-off (≈3 % of a
+     *  core), but on the Lenovo's Iris Xe it was a 1.1–1.3 ms submission on the same engine as the FFTs, delaying them —
+     *  measured cost far above its saving. The Metal path keeps it (Apple's unified memory makes it free there). */
+    { const char* e = std::getenv("VIBE_GPU_S16"); if (!(e && std::atoi(e) == 1)) return nullptr; }
     if (!init()) return nullptr;
     std::unique_ptr<S16Impl> r(new S16Impl);
     if (!r->setup()) { fail("S16 setup"); return nullptr; }
@@ -493,7 +520,7 @@ public:
         if (L_ - 1 > kHist) return false;
         if (!ctx_.setup(2)) return false;
         sR_ = ctx_.set(g_pR2c.dsl); sS_ = ctx_.set(g_pStats.dsl);
-        if (!sR_ || !sS_ || !g_.make((VkDeviceSize)g.size() * 4)) return false;
+        if (!sR_ || !sS_ || !g_.make((VkDeviceSize)g.size() * 4, true, true)) return false;
         std::memcpy(g_.cpu(), g.data(), g.size() * 4);
         if (g_.split) { ctx_.begin(); ctx_.up(g_, (VkDeviceSize)g.size() * 4); ctx_.barrier(); if (!ctx_.submitWait("half-band taps", meter_)) return false; }
         return grow(262144 / 2 + 8);
@@ -577,7 +604,7 @@ public:
         if (!sA_ || !sB_ || !sD_) return false;
         std::vector<float> tw((size_t)2 * N);
         for (int j = 0; j < N; ++j) { const double a = -2.0 * M_PI * j / N; tw[2 * j] = (float)std::cos(a); tw[2 * j + 1] = (float)std::sin(a); }
-        if (!tw_.make((VkDeviceSize)tw.size() * 4)) return false;
+        if (!tw_.make((VkDeviceSize)tw.size() * 4, true, true)) return false;
         std::memcpy(tw_.cpu(), tw.data(), tw.size() * 4);
         if (tw_.split) { ctx_.begin(); ctx_.up(tw_, (VkDeviceSize)tw.size() * 4); ctx_.barrier(); if (!ctx_.submitWait("FFT twiddles", meter_)) return false; }
         return true;
