@@ -2895,7 +2895,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       const radioSig = rxc ? { ...(radio as any), rx888: Object.fromEntries(Object.entries(rxc).filter(([k]) => !RX_LIVE.includes(k))) } : radio;
       applyRx888Status(rxc ?? null);   // ★ the live AGC readout — every hwinfo, before the structural check
       rx888LiveGain(rxc ?? null);      // ★★★ b101 …and the chip and the slider follow the loop's real gain
-      usrpLiveGain(radio ?? null, gains, gainNow);   // ★★ 12-19 the same for a USRP under VibeAGC
+      vibeLiveGain(radio ?? null, gains, agc, gainNow);   // ★★ 12-19 the same for a USRP or an RTL-SDR under VibeAGC
       syncRadioToggles(radio ?? null); // ★★★ b101 every switch shows the RADIO's state, so a refused press snaps back
       const hwSig = JSON.stringify([gains, rates, locked, maxFps, forceIdle, radioSig ?? null,
                                     lockedCentre, gainCap, agcLocked]);
@@ -2919,7 +2919,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       // pinned sample rate. Never leave a switch on screen that we would silently ignore.
       applyRateOptions();
       populateHw();
-      usrpLiveGain(radio ?? null, gains, gainNow);   // ★ 12-19 the rebuild redrew the figure without its · AGC
+      vibeLiveGain(radio ?? null, gains, agc, gainNow);   // ★ 12-19 the rebuild redrew the figure without its · AGC
     },
     // ★★★ THE DONGLE'S PROTECTION, SAID OUT LOUD. The RSP gets a hardware overload flag and shows
     //     a lamp; the RTL has no flag, so we measure it — and because we also ACT on it, the chip
@@ -4164,16 +4164,19 @@ function rx888LiveGain(rx: any): void {
   chip.classList.add('set', 'easing');
 }
 
-/** ★★ 12-19 A USRP UNDER VibeAGC: the slider stands where the loop has the gain, on every hwinfo (Stuart's B210: slider 76 dB,
- *  radio 40). A gain move changes no structure, so populateHw does not run for one and the slider kept its first figure.
- *  Only while VibeAGC runs — a hand-set gain is the listener's, and is never moved under the finger. */
-function usrpLiveGain(caps: import('./spectrum').RadioCaps | null, gains: number[], gainNow?: number): void {
-  if (caps?.driver !== 'usrp' || !caps.vibeAgc || !caps.agcOn || typeof gainNow !== 'number' || gainNow < 0 || !gains.length) return;
-  const g = document.getElementById('gain') as HTMLInputElement | null;
-  if (!g) return;
+/** ★★ 12-19 A USRP OR AN RTL-SDR UNDER VibeAGC: the slider stands where the loop has the gain, on every hwinfo (Stuart's
+ *  B210: slider 76 dB, radio 40; "make the rtl match too"). A gain move changes no structure, so populateHw does not run
+ *  for one and the slider kept its first figure. Only while VibeAGC runs — a hand-set gain is the listener's, never moved
+ *  under the finger; when the loop stops, the figure it stopped at loses its "· AGC" once and is theirs. */
+function vibeLiveGain(caps: import('./spectrum').RadioCaps | null, gains: number[], agc?: boolean, gainNow?: number): void {
+  const d = caps?.driver;
+  if ((d !== 'usrp' && d !== 'rtl') || typeof gainNow !== 'number' || gainNow < 0 || !gains.length) return;
+  const runs = d === 'usrp' ? !!caps!.vibeAgc && !!caps!.agcOn : agc === true;
+  const g = document.getElementById('gain') as HTMLInputElement | null, val = document.getElementById('gainVal');
+  if (!g || (!runs && !/· AGC$/.test(val?.textContent || ''))) return;
   const idx = String(nearestGainIdx(gainNow));
   if (g.value !== idx) g.value = idx;
-  setText(document.getElementById('gainVal'), `${(gainNow / 10).toFixed(1)} dB · AGC`);
+  setText(val, `${(gainNow / 10).toFixed(1)} dB${runs ? ' · AGC' : ''}`);
 }
 
 /** ★★★ b101 THE SWITCHES FOLLOW THE RADIO ON EVERY hwinfo, not only when its structure changes (Stuart 12-03: a refused
@@ -22248,7 +22251,8 @@ function buildMenu() {
     gainAuto.classList.toggle('on', on);
     $<HTMLInputElement>('gain').disabled = on;
     if (on) spec!.setHwGain(0, true);
-    else spec!.setHwGain(hwGains[Number($<HTMLInputElement>('gain').value)] ?? 0, false);
+    // ★★ 12-19 OFF keeps the gain the radio is at NOW (Stuart: "make the rtl match too"), as on the B210
+    else spec!.setHwGain(hwGainNow >= 0 ? hwGainNow : hwGains[Number($<HTMLInputElement>('gain').value)] ?? 0, false);
   };
 
   // ── Audio (server-side DSP in the shim) ──────────────────────────────────

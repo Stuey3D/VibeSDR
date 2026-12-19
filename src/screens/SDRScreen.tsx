@@ -2299,8 +2299,12 @@ export default function SDRScreen({ route, navigation }: Props) {
 
   const onHwAuto = useCallback((auto: boolean) => {
     setHwAutoGain(auto);
+    /* ★★ 12-19 OFF KEEPS THE GAIN THE RADIO IS AT NOW (Stuart, the B210, then "make the rtl match too"): the phone's own dongle
+     *  went back to its saved manual gain, a jump from the figure on the slider. From the ref: the state is gated. */
+    const g = !auto && gainNowRef.current >= 0 ? gainNowRef.current : hwGain;
+    if (g !== hwGain) setHwGain(g);
     const rc = hwClient();
-    if (rc) rc.setHwGain?.(hwGain, auto); else LocalHw?.setGain?.(auto ? -1 : hwGain);
+    if (rc) rc.setHwGain?.(g, auto); else LocalHw?.setGain?.(auto ? -1 : g);
   }, [LocalHw, hwGain, hwClient]);
   // Gain reaches the dongle as a USB CONTROL TRANSFER, on the same bus carrying the
   // bulk IQ stream — so a slider drag firing one per step (~10 in 200ms) elbows the

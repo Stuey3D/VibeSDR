@@ -104,17 +104,29 @@ const html = read('web/client/index.html');
   const V = { driver: 'usrp', hwAgc: true, agcOn: true, vibeAgc: true };
   // the slider on each hwinfo
   const main = read('web/client/src/main.ts');
-  const live = main.match(/function usrpLiveGain\([\s\S]*?\n}\n/), idxFn = main.match(/function nearestGainIdx\([\s\S]*?\n}\n/);
-  ok(!!live && !!idxFn && (main.match(/usrpLiveGain\(radio/g) || []).length === 2, 'web: the slider follows on every hwinfo, and after a rebuild');
-  const slide = (caps, gainNow) => {
-    const g = { value: '76', max: '76' }, val = { textContent: '76.0 dB' }, gains = Array.from({ length: 77 }, (_, i) => i * 10);
-    new Function('document', 'setText', 'hwGains', 'caps', 'gains', 'gainNow', `${ts.transpile(idxFn[0] + live[0], { target: ts.ScriptTarget.ES2022 })}\nusrpLiveGain(caps, gains, gainNow);`)(
-      { getElementById: (id) => (id === 'gain' ? g : val) }, (el, t) => { el.textContent = t; }, gains, caps, gains, gainNow);
+  const live = main.match(/function vibeLiveGain\([\s\S]*?\n}\n/), idxFn = main.match(/function nearestGainIdx\([\s\S]*?\n}\n/);
+  ok(!!live && !!idxFn && (main.match(/vibeLiveGain\(radio/g) || []).length === 2, 'web: the slider follows on every hwinfo, and after a rebuild');
+  const slide = (caps, gainNow, agc, was = '76.0 dB') => {
+    const g = { value: '76', max: '76' }, val = { textContent: was }, gains = Array.from({ length: 77 }, (_, i) => i * 10);
+    new Function('document', 'setText', 'hwGains', 'caps', 'gains', 'agc', 'gainNow', `${ts.transpile(idxFn[0] + live[0], { target: ts.ScriptTarget.ES2022 })}\nvibeLiveGain(caps, gains, agc, gainNow);`)(
+      { getElementById: (id) => (id === 'gain' ? g : val) }, (el, t) => { el.textContent = t; }, gains, caps, gains, agc, gainNow);
     return `${g.value}|${val.textContent}`;
   };
   ok(slide(V, 400) === '40|40.0 dB · AGC', 'web: VibeAGC at 40: the slider stands at 40, not 76');
   ok(slide({ ...V, agcOn: false }, 400) === '76|76.0 dB', 'web: a hand-set slider is never moved under the finger');
   ok(slide({ ...V, vibeAgc: false }, -1) === '76|76.0 dB', 'web: an older server reports no figure: nothing is claimed');
+  ok(slide({ driver: 'rtl' }, 290, true) === '29|29.0 dB · AGC', 'web: an RTL-SDR under VibeAGC: the slider follows too');
+  ok(slide({ driver: 'rtl' }, 290, false) === '76|76.0 dB', 'web: an RTL-SDR by hand: the slider is left alone');
+  ok(slide({ driver: 'rtl' }, 290, false, '30.0 dB · AGC') === '29|29.0 dB', 'web: AGC just went off: the figure it stopped at, without "AGC"');
+  ok(slide({ driver: 'sdrplay' }, 290, true) === '76|76.0 dB', 'web: other radios are not touched');
+  {  // the RTL's own AUTO button, pressed
+    const oc = main.match(/gainAuto\.onclick = \(\) => \{[\s\S]*?\n  \};/);
+    const sent = [], cls = new Set(['on']), gainAuto = { classList: { contains: (c) => cls.has(c), toggle: (c, on) => { on ? cls.add(c) : cls.delete(c); } } };
+    new Function('gainAuto', 'spec', 'hwGains', 'hwGainNow', 'hwAgcLocked', '$', ts.transpile(oc?.[0] ?? '', { target: ts.ScriptTarget.ES2022 }))(
+      gainAuto, { setHwGain: (g, auto) => sent.push([g, auto]) }, [0, 100, 496], 290, false, () => ({ value: '2', disabled: true }));
+    gainAuto.onclick();
+    ok(JSON.stringify(sent) === '[[290,false]]', `web: an RTL-SDR's AGC off keeps 29.0 dB, not the slider's 49.6 (sent ${JSON.stringify(sent)})`);
+  }
   const off = press(V, 400, 76);
   ok(off.sent.length === 1 && off.sent[0][0] === 400 && off.sent[0][1] === false, `web: AGC off keeps the radio's 40.0 dB, not the slider's 76 (sent ${JSON.stringify(off.sent)})`);
   ok(off.name === 'VibeAGC', 'web: a USRP under VibeAGC names it');
