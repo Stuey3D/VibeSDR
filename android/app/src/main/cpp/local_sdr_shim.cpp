@@ -43916,8 +43916,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         /* ★★★ pipelined (Channelizer::feed: the DSP thread works while the GPU does, the blocks one feed late):
                          *  the GPU need only keep up. The probe now refills its input each time (honest: Iris Xe ~0.2 ms a
                          *  block ≈ 46 % at 56 MS/s); paced at the live rate on the Lenovo: the DSP thread 12 % of real time
-                         *  in feed(), every feed on time — synchronous: 98 %, falling behind (the live failure). 60 %. */
-                        if (load > (b->pipelined() ? 0.60 : 0.15)) {
+                         *  in feed(), every feed on time — synchronous: 98 %, falling behind (the live failure).
+                         *  80 %: live at 56 MS/s the probe read 56 % and the thread then waited 2.3–3.2 % of real time, no IQ
+                         *  hole in 11 min; 60 % would refuse it on a busy start. The watchdog stays behind it. */
+                        if (load > (b->pipelined() ? 0.80 : 0.15)) {
                             char m[160]; std::snprintf(m, sizeof m, "too slow for %.1f MS/s: the forward FFT would take %.0f %% of real time (%.3f ms a block)",
                                                        sampleRate / 1e6, 100.0 * load, b->msPerBlock());
                             b.reset(); vibedsp::gpufront::fail(m);
