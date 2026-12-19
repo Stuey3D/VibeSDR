@@ -1,0 +1,3 @@
+Khronos Vulkan-Headers v1.3.275 (https://github.com/KhronosGroup/Vulkan-Headers), Apache-2.0 OR MIT.
+Only the C headers vibedsp/gpu_front_vk.cpp needs (vulkan_core.h + what it includes). The loader is dlopen()ed at run time
+(libvulkan.so.1), so the package has no Vulkan dependency.

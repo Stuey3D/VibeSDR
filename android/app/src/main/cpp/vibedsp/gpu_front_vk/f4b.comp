@@ -1,0 +1,11 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#include "fft.glsl"
+void main() {
+  const uint k1 = gl_WorkGroupID.x, b = gl_WorkGroupID.y, t = gl_LocalInvocationID.x;
+  for (uint e = t; e < p.N2; e += p.N2 / 2u) s[brev(e, p.log2)] = src.v[b * p.N + k1 * p.N2 + e];
+  barrier();
+  tgfft(p.N2, t);
+  for (uint k2 = t; k2 < p.N2; k2 += p.N2 / 2u) dst.v[b * p.N + k1 + p.N1 * k2] = s[k2];
+}

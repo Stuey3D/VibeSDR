@@ -1,0 +1,24 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// the gain loop's Stats: one partial per thread (`per` pairs each), summed on the CPU — exact integers.
+// ★ Σx² is carried as two 32-bit words (lo + carry) — no shaderInt64 needed.
+layout(local_size_x = 64) in;
+#include "common.glsl"
+layout(std430, set = 0, binding = 0) readonly buffer In { uint w[]; } src;
+struct Part { int sum; uint sqlo; uint sqhi; uint clips; int peak; uint pad; };
+layout(std430, set = 0, binding = 1) writeonly buffer Out { Part o[]; } dst;
+layout(push_constant) uniform P { uint nPairs; uint hist; uint rnd; uint per; } p;
+int derand(int x) { uint u = uint(x) & 0xFFFFu; if ((u & 1u) != 0u) u ^= 0xFFFEu; return bitfieldExtract(int(u), 0, 16); }
+void main() {
+  const uint t = gl_GlobalInvocationID.x; const uint p0 = t * p.per; if (p0 >= p.nPairs) return;
+  const uint p1 = min(p0 + p.per, p.nPairs);
+  int sm = 0; uint lo = 0u, hi = 0u, cl = 0u; int pk = 0;
+  for (uint j = 2u * (p.hist + p0); j < 2u * (p.hist + p1); ++j) {
+    int x = s16at(src.w[j >> 1], j & 1u); if (p.rnd != 0u) x = derand(x);
+    cl += (x > 32766 || x < -32767) ? 1u : 0u;
+    pk = max(pk, abs(x));
+    sm += x;
+    uint c; lo = uaddCarry(lo, uint(x * x), c); hi += c;
+  }
+  dst.o[t] = Part(sm, lo, hi, cl, pk, 0u);
+}

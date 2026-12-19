@@ -29,6 +29,14 @@
 #include <string>
 #include <vector>
 using namespace vibedsp;
+// ★ 12-19 Linux too (the Vulkan path): pthread_setname_np takes the thread there, and a name of ≤ 15 characters
+static void tname(const char* n) {
+#if defined(__APPLE__)
+    pthread_setname_np(n);
+#else
+    char b[16]; std::snprintf(b, sizeof b, "%s", n); pthread_setname_np(pthread_self(), b);
+#endif
+}
 namespace rx = vibe::rx888dsp;
 
 static double db(double e, double p) { return 20.0 * std::log10(std::max(e, 1e-30) / std::max(p, 1e-30)); }
@@ -50,10 +58,10 @@ static int pace(bool gpu, double secs) {
     std::mutex m; std::condition_variable cv; std::deque<std::vector<cf32>> q; bool done = false;
     long long blocks = 0;
     std::thread dsp([&] {
-        pthread_setname_np("vibe-dsp");
+        tname("vibe-dsp");
         Channelizer ch(32768);
         if (gpu) ch.setBatchFft(gpufront::makeBatchFft(32768));
-        else ch.setParallel(3, [](int i, void*) { char nm[16]; std::snprintf(nm, sizeof nm, "vibe-dsp-fft%d", i); pthread_setname_np(nm); }, nullptr);
+        else ch.setParallel(3, [](int i, void*) { char nm[16]; std::snprintf(nm, sizeof nm, "vibe-dsp-fft%d", i); tname(nm); }, nullptr);
         for (;;) {
             std::vector<cf32> v;
             { std::unique_lock<std::mutex> lk(m); cv.wait(lk, [&] { return !q.empty() || done; }); if (q.empty()) break; v = std::move(q.front()); q.pop_front(); }
@@ -61,10 +69,10 @@ static int pace(bool gpu, double secs) {
         }
     });
     std::thread conv([&] {
-        pthread_setname_np("vibe-rx888");
+        tname("vibe-rx888");
         rx::RealToComplex r2c; std::unique_ptr<gpufront::R2C> gr;
         if (gpu) gr = gpufront::makeR2C();
-        else r2c.setThreads(3, [](int i, void*) { char nm[16]; std::snprintf(nm, sizeof nm, "vibe-rx888-w%d", i); pthread_setname_np(nm); }, nullptr);
+        else r2c.setThreads(3, [](int i, void*) { char nm[16]; std::snprintf(nm, sizeof nm, "vibe-rx888-w%d", i); tname(nm); }, nullptr);
         std::vector<float> out((size_t)xfer + 64); rx::Stats st;
         const auto t0 = std::chrono::steady_clock::now();
         const double per = xfer / 64.8e6;

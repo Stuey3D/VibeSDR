@@ -1633,6 +1633,22 @@ if(APPLE AND NOT IOS)
   target_compile_options(test-gpu-front PRIVATE -O2)
   target_link_libraries(test-gpu-front PRIVATE vibedsp "-framework Metal" "-framework Foundation")
 endif()
+# ── ★★★ 12-19 THE GPU FRONT END ON VULKAN (Linux): gpu_front.mm's kernels in SPIR-V (vibedsp/gpu_front_vk.cpp). libvulkan is
+#    dlopen()ed at run time — no build or package dependency; the headers are vendored (vibedsp/third_party/vulkan). Run-time
+#    switch VIBE_GPU_FRONT=0/1 or /etc/vibeserver/gpu-front.off|.on; default ON on x86-64, OFF on ARM until measured there. ──
+option(VIBE_GPU_FRONT_VK "Vulkan compute GPU front end (Linux)" ON)
+if(UNIX AND NOT APPLE AND NOT ANDROID AND VIBE_GPU_FRONT_VK)
+  target_sources(vibeserver_core PRIVATE "${CPP_DIR}/vibedsp/gpu_front_vk.cpp")
+  target_compile_definitions(vibeserver_core PUBLIC VIBE_GPU_FRONT_BUILD=1)
+  target_link_libraries(vibeserver_core PUBLIC ${CMAKE_DL_LIBS})
+  # the correctness gate, the Mac's own test (it is plain C++): GPU vs CPU half-band, bins and channels (≤ −100 dB)
+  add_executable(test-gpu-front "${CMAKE_CURRENT_SOURCE_DIR}/test-gpu-front.mm" "${CPP_DIR}/vibedsp/gpu_front_vk.cpp")
+  set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/test-gpu-front.mm" PROPERTIES LANGUAGE CXX COMPILE_OPTIONS "-xc++")
+  target_include_directories(test-gpu-front PRIVATE "${CPP_DIR}")
+  target_compile_definitions(test-gpu-front PRIVATE VIBE_GPU_FRONT_BUILD=1)
+  target_compile_options(test-gpu-front PRIVATE -O2)
+  target_link_libraries(test-gpu-front PRIVATE vibedsp ${CMAKE_DL_LIBS} pthread)
+endif()
 if(APPLE)
   # libusb on macOS talks to IOKit; these are system frameworks, nothing to ship.
   target_link_libraries(vibeserver_core PUBLIC

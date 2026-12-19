@@ -1,0 +1,13 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// ★★★ the USRP's sc16 → fc32 (UHD's own scale, 1/32768) — exact: every int16 is a float, the scale a power of two
+layout(local_size_x = 256) in;
+#include "common.glsl"
+layout(std430, set = 0, binding = 0) readonly buffer In { uint w[]; } src;
+layout(std430, set = 0, binding = 1) writeonly buffer Out { vec2 v[]; } dst;
+layout(push_constant) uniform P { uint n; } p;
+void main() {
+  const uint i = gl_GlobalInvocationID.x; if (i >= p.n) return;
+  const uint w = src.w[i];
+  dst.v[i] = vec2(float(s16at(w, 0u)), float(s16at(w, 1u))) * (1.0 / 32768.0);
+}

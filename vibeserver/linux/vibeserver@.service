@@ -78,6 +78,13 @@ DeviceAllow=char-ttyACM rw
 # ★★ The Pi's firmware mailbox, read-only — see vibeserver.service. Keep the two in step.
 DeviceAllow=/dev/vcio r
 DeviceAllow=/dev/vcio_gencmd r
+# ★★★ 12-19 THE GPU FRONT END (vibedsp/gpu_front_vk.cpp, Vulkan compute): the B210/RX888 ingest and the channelizer's
+#    FFTs run on the GPU. Intel/AMD = /dev/dri/renderD* (group `render`, added by postinst); NVIDIA = /dev/nvidia*.
+#    A machine without the node: systemd notes the unknown name and carries on; the server falls back to the CPU.
+DeviceAllow=char-drm rw
+DeviceAllow=char-nvidia rw
+DeviceAllow=char-nvidiactl rw
+DeviceAllow=char-nvidia-uvm rw
 
 # ── Further hardening (2026-10-03 security pass) ─────────────────────────────────────────────
 # ★ The same set, for the same reasons, as vibeserver.service — every directive is explained there.

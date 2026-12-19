@@ -1,0 +1,19 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// the RX888 half-band (vibe_rx888_dsp.h: derand → ×(±1/32768) fs/4 sign → symmetric FIR), as gpu_front.mm's r2c
+layout(local_size_x = 256) in;
+#include "common.glsl"
+layout(std430, set = 0, binding = 0) readonly buffer In { uint w[]; } src;      // int16 pairs (a, b) = one word
+layout(std430, set = 0, binding = 1) readonly buffer G { float g[]; } taps;
+layout(std430, set = 0, binding = 2) writeonly buffer Out { vec2 v[]; } dst;
+layout(push_constant) uniform P { uint nOut; uint L; uint D; uint hist; uint pair0par; uint rnd; } p;
+int derand(int x) { uint u = uint(x) & 0xFFFFu; if ((u & 1u) != 0u) u ^= 0xFFFEu; return bitfieldExtract(int(u), 0, 16); }
+float ev(uint j) { int a = s16at(src.w[j], 0u); if (p.rnd != 0u) a = derand(a); const float s = (((p.pair0par + j) & 1u) != 0u) ? -1.0 / 32768.0 : 1.0 / 32768.0; return float(a) * s; }
+float od(uint j) { int b = s16at(src.w[j], 1u); if (p.rnd != 0u) b = derand(b); const float s = (((p.pair0par + j) & 1u) != 0u) ? -1.0 / 32768.0 : 1.0 / 32768.0; return float(b) * -s; }
+void main() {
+  const uint m = gl_GlobalInvocationID.x; if (m >= p.nOut) return;
+  const uint P = p.hist + m; const uint H = p.L / 2u;
+  float acc = 0.0;
+  for (uint k = 0u; k < H; ++k) { const float s = ev(P - p.L + 1u + k) + ev(P - k); precise float t = taps.g[k] * s; acc = acc + t; }
+  dst.v[m] = vec2(acc, od(P - p.D));
+}

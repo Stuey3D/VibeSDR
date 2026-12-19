@@ -1,0 +1,15 @@
+#version 450
+// ★★ the WIDE ROW of every block: 4-term Blackman-Harris in frequency (vibe_wide_window.h bhPower, the same taps and
+//    order), |Y|²·scale → dB + cal, written FFTSHIFTED (out index (k + N/2) mod N). N is a power of two.
+layout(local_size_x = 256) in;
+layout(std430, set = 0, binding = 0) readonly buffer In { vec2 v[]; } spec;
+layout(std430, set = 0, binding = 1) writeonly buffer Out { float v[]; } db;
+layout(push_constant) uniform P { uint N; uint B; float scale; float cal; } p;
+void main() {
+  const uint k = gl_GlobalInvocationID.x, b = gl_WorkGroupID.y; if (k >= p.N || b >= p.B) return;
+  const uint M = p.N - 1u, o = b * p.N;
+  const float c0 = 0.35875, c1 = -0.48829 * 0.5, c2 = 0.14128 * 0.5, c3 = -0.01168 * 0.5;
+  const vec2 y = c0 * spec.v[o + k] + c1 * (spec.v[o + ((k - 1u) & M)] + spec.v[o + ((k + 1u) & M)])
+               + c2 * (spec.v[o + ((k - 2u) & M)] + spec.v[o + ((k + 2u) & M)]) + c3 * (spec.v[o + ((k - 3u) & M)] + spec.v[o + ((k + 3u) & M)]);
+  db.v[o + ((k + p.N / 2u) & M)] = 10.0 * log(dot(y, y) * p.scale + 1e-30) * 0.43429448190325176 + p.cal;
+}

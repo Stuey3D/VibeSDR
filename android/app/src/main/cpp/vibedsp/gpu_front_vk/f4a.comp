@@ -1,0 +1,12 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#include "fft.glsl"
+// pass 1: workgroup (n2, block b); the overlap-save window is read straight from lin (block b starts at b·hop)
+void main() {
+  const uint n2 = gl_WorkGroupID.x, b = gl_WorkGroupID.y, t = gl_LocalInvocationID.x;
+  for (uint e = t; e < p.N1; e += p.N1 / 2u) s[brev(e, p.log1)] = src.v[b * p.hop + p.N2 * e + n2];
+  barrier();
+  tgfft(p.N1, t);
+  for (uint k1 = t; k1 < p.N1; k1 += p.N1 / 2u) dst.v[b * p.N + k1 * p.N2 + n2] = cmul(s[k1], tw.v[(n2 * k1) & (p.N - 1u)]);
+}

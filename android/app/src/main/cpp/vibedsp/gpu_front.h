@@ -10,6 +10,9 @@
 // ★★ With it on, the CPU workers it replaces are NOT created (rx888 converter slices, vibe-dsp-fftN), so their cores idle.
 // ★★ Any Metal failure (no device, pipeline, command-buffer error, a command buffer hung for 2 s, or 5 over kTimeoutMs in a minute) = the CPU
 //    path from then on, for both stages, logged once. The wait is a blocking semaphore (completion handler), never a spin.
+// ★★★ 12-19 AND ON LINUX THROUGH VULKAN COMPUTE (gpu_front_vk.cpp): the same interface, the same kernels in SPIR-V, any GPU
+//    with a Vulkan 1.1 compute queue (Intel/AMD integrated preferred — shared memory, no copies; a discrete card copies over
+//    PCIe). Lenovo 12-19: ingest CPU 96 % → 28 % (Iris Xe) / 22 % (GTX 1650, but +19 W at P0); every check within −106 dB.
 #pragma once
 #include <cstdint>
 #include <memory>

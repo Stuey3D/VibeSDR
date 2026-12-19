@@ -59,6 +59,11 @@ case "$1" in
     #  ★ Idempotent (adduser on an existing member is a no-op), and only where the group exists —
     #    every Debian has it; a box without it has no /dev/vcio either, and the server falls back.
     #  ★ Takes effect when the service next starts; the upgrade path below restarts it.
+    # ★★★ 12-19 AND `render` — /dev/dri/renderD128 (root:render 0660) is how the GPU front end reaches an Intel/AMD GPU
+    #     through Vulkan (vibedsp/gpu_front_vk.cpp). Without it the server quietly stays on the CPU.
+    if getent group render >/dev/null; then
+      adduser vibeserver render >/dev/null 2>&1 || usermod -a -G render vibeserver >/dev/null 2>&1 || true
+    fi
     if getent group video >/dev/null; then
       adduser vibeserver video >/dev/null 2>&1 || usermod -a -G video vibeserver >/dev/null 2>&1 || true
     fi
