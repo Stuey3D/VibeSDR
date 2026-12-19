@@ -43,6 +43,35 @@ void Channelizer::feed(const cf32* in, int n,
     /* ★★ rx888-multicore: two or more blocks in this feed → their FFTs side by side (setParallel), then the callbacks in
      *  order. Block j's window is lin_[j·hop, j·hop + n_) — [the carried overlap + partial][this input] laid end to end is
      *  exactly the sequence of windows the loop below assembles one at a time. */
+    /* ★★★ 12-19 PIPELINED offload (BatchFft::pipelined — Vulkan): this feed's windows go to the GPU, and the PREVIOUS
+     *  feed's spectra come back while it works — the blocks one feed late, in order. The carry is taken from the slot at
+     *  once (the CPU only reads it; the GPU only reads it). A failure loses the feed in flight and this one (~10 ms, logged
+     *  by the backend) and the CPU takes over from the next feed. */
+    //  ★ one block is enough here (not two, as below): a feed the CPU took instead would overtake the one in flight
+    if (batch_ && batch_->pipelined() && n > 0 && (have_ + n) / hop >= 1) {
+        const int k = (have_ + n) / hop;
+        const size_t lead = (size_t)(ov + have_), total = lead + (size_t)n;
+        cf32* L = batch_->lin(total);
+        if (L) {
+            std::memcpy(L, hist_.data(), lead * sizeof(cf32));
+            std::memcpy(L + lead, in, (size_t)n * sizeof(cf32));
+            if (batch_->submit(n_, hop, k)) {
+                const size_t used = (size_t)k * (size_t)hop;
+                have_ = (int)(total - used - (size_t)ov);
+                std::memcpy(hist_.data(), L + used, (size_t)(ov + have_) * sizeof(cf32));
+                int kp = 0; const float* D = nullptr;
+                const cf32* S = batch_->collect(kp, D);
+                if (kp > 0 && !S) { batch_.reset(); return; }
+                for (int j = 0; j < kp; ++j) {
+                    blockRowDb_ = D ? D + (size_t)j * (size_t)n_ : nullptr;
+                    onBlock(S + (size_t)j * (size_t)n_, n_); ++blocks_;
+                }
+                blockRowDb_ = nullptr;
+                return;
+            }
+        }
+        batch_.reset();   // lin/submit failed: this feed on the CPU below (hist_/have_ untouched)
+    }
     if (batch_ && n > 0 && (have_ + n) / hop >= 2) {   // ★ gpu-front-proto: the k windows on the offload (see setBatchFft)
         const int k = (have_ + n) / hop;
         const size_t lead = (size_t)(ov + have_), total = lead + (size_t)n;

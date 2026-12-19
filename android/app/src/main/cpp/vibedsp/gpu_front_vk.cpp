@@ -425,15 +425,23 @@ public:
     /** End, submit, block (no spin) until done. Same rules as the Metal path: late = a strike; hung / error / 5 strikes a
      *  minute = fail(). false = failed. */
     bool submitWait(const char* what, Meter& m) {
+        const double t0 = nowMs();
+        return submit(what) && wait(what, m, t0);
+    }
+    /** End and submit — returns at once (★★★ 12-19 the pipelined FFT); wait() later. */
+    bool submit(const char* what) {
         vk.vkEndCommandBuffer(cb_);
         vk.vkResetFences(g_dev, 1, &fence_);
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         si.commandBufferCount = 1; si.pCommandBuffers = &cb_;
-        const double t0 = nowMs();
         VkResult r;
         { std::lock_guard<std::mutex> lk(g_qm); r = vk.vkQueueSubmit(g_q, 1, &si, fence_); }
         if (r != VK_SUCCESS) { char e[96]; std::snprintf(e, sizeof e, "%s: vkQueueSubmit error %d", what, (int)r); fail(e); return false; }
-        r = vk.vkWaitForFences(g_dev, 1, &fence_, VK_TRUE, (uint64_t)kTimeoutMs * 1000000ull);
+        return true;
+    }
+    /** Block (no spin) until the last submit() is done; the meter counts from `t0` (the time this thread began waiting). */
+    bool wait(const char* what, Meter& m, double t0) {
+        VkResult r = vk.vkWaitForFences(g_dev, 1, &fence_, VK_TRUE, (uint64_t)kTimeoutMs * 1000000ull);
         if (r == VK_TIMEOUT) {
             r = vk.vkWaitForFences(g_dev, 1, &fence_, VK_TRUE, (uint64_t)kHangMs * 1000000ull);
             if (r == VK_TIMEOUT) { char e[96]; std::snprintf(e, sizeof e, "%s: not done in %d ms (hung)", what, kTimeoutMs + kHangMs); fail(e); return false; }
@@ -603,94 +611,144 @@ public:
         if (N2 % cA_ || N1 % cB_) return false;
         const uint32_t sa[2] = {cA_ * N1 / 2, cA_}, sb[2] = {cB_ * N2 / 2, cB_};
         pA_ = pipeline(g_mF4a, g_plFft, sa); pB_ = pipeline(g_mF4b, g_plFft, sb);
-        if (!pA_ || !pB_ || !ctx_.setup(3)) return false;
-        sA_ = ctx_.set(g_dslFft); sB_ = ctx_.set(g_dslFft); sD_ = ctx_.set(g_pBhdb.dsl);
-        if (!sA_ || !sB_ || !sD_) return false;
+        if (!pA_ || !pB_) return false;
+        for (Slot& S : slot_) {
+            if (!S.ctx.setup(3)) return false;
+            S.sA = S.ctx.set(g_dslFft); S.sB = S.ctx.set(g_dslFft); S.sD = S.ctx.set(g_pBhdb.dsl);
+            if (!S.sA || !S.sB || !S.sD) return false;
+        }
         std::vector<float> tw((size_t)2 * N);
         for (int j = 0; j < N; ++j) { const double a = -2.0 * M_PI * j / N; tw[2 * j] = (float)std::cos(a); tw[2 * j + 1] = (float)std::sin(a); }
         if (!tw_.make((VkDeviceSize)tw.size() * 4, true, true)) return false;
         std::memcpy(tw_.cpu(), tw.data(), tw.size() * 4);
-        if (tw_.split) { ctx_.begin(); ctx_.up(tw_, (VkDeviceSize)tw.size() * 4); ctx_.barrier(); if (!ctx_.submitWait("FFT twiddles", meter_)) return false; }
+        Slot& S0 = slot_[0];
+        S0.ctx.begin(); S0.ctx.up(tw_, (VkDeviceSize)tw.size() * 4); S0.ctx.barrier();
+        if (!S0.ctx.submitWait("FFT twiddles", meter_)) return false;
         return probe();
     }
     double msPerBlock() const override { return msPerBlock_; }
+
+    /* ★★★ 12-19 pipelined unless VIBE_GPU_PIPELINE=0 (the synchronous run() stays for the DAB bank and the probe) */
+    bool pipelined() const override { static const bool on = [] { const char* e = std::getenv("VIBE_GPU_PIPELINE"); return !(e && e[0] == '0'); }(); return on; }
+
     cf32* lin(size_t samples) override {
         if (g_failed.load(std::memory_order_relaxed)) return nullptr;
-        if (samples > linCap_) {
-            linCap_ = samples + samples / 4;
-            if (!lin_.make((VkDeviceSize)linCap_ * 8)) { fail("FFT input buffer"); return nullptr; }
-            rebind();
+        Slot& S = slot_[cur_];
+        if (S.busy && !finish(S)) return nullptr;   // ★ never happens in the channelizer's order; safe if it does
+        if (samples > S.linCap) {
+            S.linCap = samples + samples / 4;
+            if (!S.lin.make((VkDeviceSize)S.linCap * 8)) { fail("FFT input buffer"); return nullptr; }
+            rebind(S);
         }
-        return (cf32*)lin_.cpu();
+        return (cf32*)S.lin.cpu();
     }
+    /** the synchronous form (the DAB bank, the probe): submit lin()'s slot and wait for it */
     const cf32* run(int n, int hop, int k) override {
-        if (g_failed.load(std::memory_order_relaxed) || n != N_ || k <= 0 || !lin_.cpu()) return nullptr;
+        const int me = cur_;
+        if (!submit(n, hop, k)) return nullptr;
+        Slot& S = slot_[me];
+        if (!finish(S)) return nullptr;
+        S.taken = true;
+        dbValid_ = S.dbOn; dbSlot_ = me;
+        return (const cf32*)S.spec.cpu();
+    }
+    bool submit(int n, int hop, int k) override {
+        Slot& S = slot_[cur_];
+        if (g_failed.load(std::memory_order_relaxed) || n != N_ || k <= 0 || !S.lin.cpu() || S.busy) return false;
         const size_t used = (size_t)(k - 1) * (size_t)hop + (size_t)n;
-        if (used > linCap_) return nullptr;
-        if (k > kCap_) {
-            kCap_ = k;
-            if (!tmp_.make((VkDeviceSize)k * N_ * 8, false) || !spec_.make((VkDeviceSize)k * N_ * 8)) { fail("FFT buffers"); return nullptr; }
-            dbOk_ = db_.make((VkDeviceSize)k * N_ * 4);   // false = the CPU draws the row
-            rebind();
+        if (used > S.linCap) return false;
+        if (k > S.kCap) {
+            S.kCap = k;
+            if (!S.tmp.make((VkDeviceSize)k * N_ * 8, false) || !S.spec.make((VkDeviceSize)k * N_ * 8)) { fail("FFT buffers"); return false; }
+            S.dbOk = S.db.make((VkDeviceSize)k * N_ * 4);   // false = the CPU draws the row
+            rebind(S);
         }
         const uint32_t N1 = 1u << lg1_, N2 = 1u << lg2_;
-        ctx_.begin();
-        ctx_.up(lin_, (VkDeviceSize)used * 8); if (lin_.split) ctx_.barrier();
+        S.ctx.begin();
+        S.ctx.up(S.lin, (VkDeviceSize)used * 8); if (S.lin.split) S.ctx.barrier();
         F4P fp{(uint32_t)N_, N1, N2, (uint32_t)lg1_, (uint32_t)lg2_, (uint32_t)hop, (uint32_t)k};
-        ctx_.dispatch(g_pBhdb, g_plFft, pA_, sA_, &fp, sizeof fp, N2 / cA_, (uint32_t)k);
-        ctx_.barrier();
-        ctx_.dispatch(g_pBhdb, g_plFft, pB_, sB_, &fp, sizeof fp, N1 / cB_, (uint32_t)k);
-        ctx_.barrier();
-        const bool db = dbOn_ && dbOk_;
-        if (db) {
+        S.ctx.dispatch(g_pBhdb, g_plFft, pA_, S.sA, &fp, sizeof fp, N2 / cA_, (uint32_t)k);
+        S.ctx.barrier();
+        S.ctx.dispatch(g_pBhdb, g_plFft, pB_, S.sB, &fp, sizeof fp, N1 / cB_, (uint32_t)k);
+        S.ctx.barrier();
+        S.dbOn = dbOn_ && S.dbOk;
+        if (S.dbOn) {
             BhP bp{(uint32_t)N_, (uint32_t)k, dbScale_, dbCal_};
-            ctx_.dispatch(g_pBhdb, g_pBhdb.pl, g_pBhdb.p, sD_, &bp, sizeof bp, (uint32_t)((N_ + 255) / 256), (uint32_t)k);
-            ctx_.barrier();
+            S.ctx.dispatch(g_pBhdb, g_pBhdb.pl, g_pBhdb.p, S.sD, &bp, sizeof bp, (uint32_t)((N_ + 255) / 256), (uint32_t)k);
+            S.ctx.barrier();
         }
-        ctx_.down(spec_, (VkDeviceSize)k * N_ * 8);
-        if (db) ctx_.down(db_, (VkDeviceSize)k * N_ * 4);
-        if (spec_.split) ctx_.barrier();
+        S.ctx.down(S.spec, (VkDeviceSize)k * N_ * 8);
+        if (S.dbOn) S.ctx.down(S.db, (VkDeviceSize)k * N_ * 4);
+        if (S.spec.split) S.ctx.barrier();
+        if (!S.ctx.submit("forward FFT")) return false;
+        S.busy = true; S.k = k; S.taken = false;
         dbValid_ = false;
-        if (!ctx_.submitWait("forward FFT", meter_)) return nullptr;
-        dbValid_ = db;
-        const cf32* s = (const cf32*)spec_.cpu();
-        if (!checked_ && !selfCheck((const cf32*)lin_.cpu(), s)) return nullptr;
-        return s;
+        prev_ = cur_; cur_ ^= 1; ++submitted_;
+        return true;
+    }
+    const cf32* collect(int& k, const float*& db) override {
+        k = 0; db = nullptr;
+        if (submitted_ < 2) return nullptr;       // the first submission: nothing earlier to hand back yet
+        Slot& S = slot_[cur_];                     // = the one before the last submit (two slots alternate)
+        if (S.taken) return nullptr;
+        k = S.k;
+        if (!finish(S)) return nullptr;
+        S.taken = true;
+        db = S.dbOn ? (const float*)S.db.cpu() : nullptr;
+        return (const cf32*)S.spec.cpu();
     }
     void setRowDb(bool on, float scale, float calDb) override { dbOn_ = on; dbScale_ = scale; dbCal_ = calDb; }
-    const float* rowDb() const override { return dbValid_ ? (const float*)db_.cpu() : nullptr; }
+    const float* rowDb() const override { return dbValid_ ? (const float*)slot_[dbSlot_].db.cpu() : nullptr; }
 private:
+    struct Slot {
+        Ctx ctx; VkDescriptorSet sA = VK_NULL_HANDLE, sB = VK_NULL_HANDLE, sD = VK_NULL_HANDLE;
+        Dual lin, tmp, spec, db;
+        size_t linCap = 0; int kCap = 0, k = 0;
+        bool busy = false, taken = true, dbOk = false, dbOn = false, checked = false;
+    };
+    /** wait for a slot's submission (the meter counts only the time this thread is held up) + the first-use self-check */
+    bool finish(Slot& S) {
+        if (!S.busy) return true;
+        if (!S.ctx.wait("forward FFT", meter_, nowMs())) return false;
+        S.busy = false;
+        if (!S.checked && !selfCheck(S, (const cf32*)S.lin.cpu(), (const cf32*)S.spec.cpu())) return false;
+        return true;
+    }
     /** ★★ 12-19 THE PROBE: 16 blocks (hop N·3/4) with the wide row on, 2 warm-up + 6 timed submissions → ms a block. The
      *  Lenovo's Iris Xe at 56 MS/s (B210): the live cost was ~74 % of real time — dropped IQ for the 20 s the watchdog
      *  took; with this the server never starts a GPU that cannot keep up (local_sdr_shim compares it with its rate). */
     bool probe() {
         const int k = 16, hop = N_ - N_ / 4;
-        cf32* l = lin((size_t)(k - 1) * hop + N_);
-        if (!l) return false;
-        for (size_t i = 0; i < (size_t)(k - 1) * hop + N_; ++i) l[i] = cf32((float)(i % 97) * 1e-3f, (float)(i % 31) * 1e-3f);
-        const bool db = dbOn_; dbOn_ = true; const bool chk = checked_; checked_ = true;
-        double best = 1e9;
-        for (int r = 0; r < 8; ++r) {
+        const bool db = dbOn_; dbOn_ = true;
+        for (Slot& S : slot_) S.checked = true;
+        double best = 1e9; bool ok = true;
+        for (int r = 0; r < 8 && ok; ++r) {
+            cf32* l = lin((size_t)(k - 1) * hop + N_);
+            if (!l) { ok = false; break; }
+            for (size_t i = 0; i < (size_t)(k - 1) * hop + N_; ++i) l[i] = cf32((float)(i % 97) * 1e-3f, (float)(i % 31) * 1e-3f);
             const double t0 = nowMs();
-            if (!run(N_, hop, k)) { dbOn_ = db; checked_ = chk; return false; }
-            if (r >= 2) best = std::min(best, nowMs() - t0);
+            if (!run(N_, hop, k)) ok = false;
+            else if (r >= 2) best = std::min(best, nowMs() - t0);
         }
-        dbOn_ = db; checked_ = chk; dbValid_ = false;
+        dbOn_ = db; dbValid_ = false;
+        for (Slot& S : slot_) { S.checked = false; S.taken = true; }
+        submitted_ = 0;
+        if (!ok) return false;
         msPerBlock_ = best / k;
-        GLOG("forward FFT %d: %.3f ms a block on this GPU (%.0f blocks a second at most)", N_, msPerBlock_, 1000.0 / msPerBlock_);
+        GLOG("forward FFT %d: %.3f ms a block on this GPU (%.0f blocks a second at most)%s", N_, msPerBlock_, 1000.0 / msPerBlock_,
+             pipelined() ? ", pipelined" : "");
         return true;
     }
-    double msPerBlock_ = 0.0;
-    void rebind() {
-        if (lin_.gpu() && tmp_.gpu()) Ctx::bind(sA_, {lin_.gpu(), tmp_.gpu(), tw_.gpu()});
-        if (tmp_.gpu() && spec_.gpu()) Ctx::bind(sB_, {tmp_.gpu(), spec_.gpu(), tw_.gpu()});
-        if (spec_.gpu() && dbOk_) Ctx::bind(sD_, {spec_.gpu(), db_.gpu()});
+    void rebind(Slot& S) {
+        if (S.lin.gpu() && S.tmp.gpu()) Ctx::bind(S.sA, {S.lin.gpu(), S.tmp.gpu(), tw_.gpu()});
+        if (S.tmp.gpu() && S.spec.gpu()) Ctx::bind(S.sB, {S.tmp.gpu(), S.spec.gpu(), tw_.gpu()});
+        if (S.spec.gpu() && S.dbOk) Ctx::bind(S.sD, {S.spec.gpu(), S.db.gpu()});
     }
-    /** ★ once: block 0's spectrum against a direct DFT (double precision) at probe bins — a wrong GPU is never used */
-    bool selfCheck(const cf32* x, const cf32* X) {
-        checked_ = true;
+    /** ★ once a slot: block 0's spectrum against a direct DFT (double precision) at probe bins — a wrong GPU is never used */
+    bool selfCheck(Slot& S, const cf32* x, const cf32* X) {
         double e = 0; for (int i = 0; i < N_; ++i) e += (double)std::norm(std::complex<double>(x[i].real(), x[i].imag()));
-        if (e <= 0) { checked_ = false; return true; }   // silence proves nothing — try the next block
+        if (e <= 0) return true;   // silence proves nothing — check the next one
+        S.checked = true;
         const int probes[] = {0, 1, 7, N_ / 3, N_ / 2, N_ - 1};
         double worst = 0;
         for (int k : probes) {
@@ -702,20 +760,21 @@ private:
             const std::complex<double> g(X[k].real(), X[k].imag());
             worst = std::max(worst, std::norm(g - acc));
         }
-        // relative to the block's energy (Parseval: Σ|X|² = N·Σ|x|²) per bin — float FFT error sits far below −80 dB
-        const double rel = 10.0 * std::log10(worst / (e * N_ / N_) + 1e-300);
+        // relative to the block's mean bin energy (Parseval: Σ|X|² = N·Σ|x|², so a bin averages Σ|x|²)
+        const double rel = 10.0 * std::log10(worst / e + 1e-300);
         if (rel > -60.0) { char m[96]; std::snprintf(m, sizeof m, "FFT self-check (GPU ≠ CPU by %.1f dB)", rel); fail(m); return false; }
         GLOG("forward FFT %d: self-check against a direct DFT %.0f dB (pass)", N_, rel);
         return true;
     }
-    int N_ = 0, lg1_ = 0, lg2_ = 0, kCap_ = 0;
+    int N_ = 0, lg1_ = 0, lg2_ = 0;
     uint32_t cA_ = 1, cB_ = 1;
-    size_t linCap_ = 0;
     VkPipeline pA_ = VK_NULL_HANDLE, pB_ = VK_NULL_HANDLE;
-    Ctx ctx_; VkDescriptorSet sA_ = VK_NULL_HANDLE, sB_ = VK_NULL_HANDLE, sD_ = VK_NULL_HANDLE;
-    Dual tw_, lin_, tmp_, spec_, db_;
-    bool dbOn_ = false, dbValid_ = false, dbOk_ = false, checked_ = false;
+    Slot slot_[2];
+    int cur_ = 0, prev_ = 0, dbSlot_ = 0; uint64_t submitted_ = 0;
+    Dual tw_;
+    bool dbOn_ = false, dbValid_ = false;
     float dbScale_ = 1.0f, dbCal_ = 0.0f;
+    double msPerBlock_ = 0.0;
     Meter meter_{"forward FFT"};
 };
 

@@ -202,7 +202,9 @@ int main(int argc, char** argv) {
                 if ((t & 4095) == 0) for (auto& x : st) x.ph /= std::abs(x.ph);
                 buf[i] = s;
             }
-            blocks.clear(); outs.clear();
+            // ★★ 12-19 a PIPELINED offload (Vulkan) hands back the PREVIOUS feed's blocks: its reference is the CPU's last feed
+            static std::vector<std::vector<cf32>> pB; static std::vector<std::vector<std::vector<cf32>>> pO;
+            pB.swap(blocks); pO.swap(outs); blocks.clear(); outs.clear();
             cc.feed(buf.data(), chunk, [&](const cf32* b, int n) {
                 blocks.emplace_back(b, b + n);
                 outs.emplace_back(ch.size());
@@ -211,14 +213,16 @@ int main(int argc, char** argv) {
                 std::fwrite(outs.back()[0].data(), sizeof(cf32), outs.back()[0].size(), fc);
             });
             size_t j = 0;
+            const bool pipe = cg.batchPipelined();
+            const auto& RB = pipe ? pB : blocks; const auto& RO = pipe ? pO : outs;
             cg.feed(buf.data(), chunk, [&](const cf32* b, int n) {
-                if (j < blocks.size()) for (int k = 0; k < n; ++k) { eb = std::max(eb, (double)std::abs(b[k] - blocks[j][k])); pb = std::max(pb, (double)std::abs(blocks[j][k])); }
+                if (j < RB.size()) for (int k = 0; k < n; ++k) { eb = std::max(eb, (double)std::abs(b[k] - RB[j][k])); pb = std::max(pb, (double)std::abs(RB[j][k])); }
                 if (const float* rd = cg.blockRowDb()) {
-                    if (j < blocks.size()) {
+                    if (j < RB.size()) {
                         // ★ judged down to 10 dB under this block's noise floor (its median): below that the window has
                         //   cancelled nearly everything and the last bit of float rounding is all a dB figure can show
                         static std::vector<float> cpuRow; cpuRow.resize((size_t)n);
-                        for (int i = 0; i < n; ++i) cpuRow[(size_t)i] = 10.0f * std::log10(vibe::widewin::bhPower(blocks[j].data(), n, (i + n / 2) % n) * wScale + 1e-30f) + wCal;
+                        for (int i = 0; i < n; ++i) cpuRow[(size_t)i] = 10.0f * std::log10(vibe::widewin::bhPower(RB[j].data(), n, (i + n / 2) % n) * wScale + 1e-30f) + wCal;
                         std::vector<float> srt(cpuRow); std::nth_element(srt.begin(), srt.begin() + n / 2, srt.end());
                         const float judgeFrom = srt[(size_t)n / 2] - 10.0f;
                         for (int i = 0; i < n; ++i) {   // the row is fftshifted: row index i = bin (i + n/2) mod n
@@ -235,12 +239,12 @@ int main(int argc, char** argv) {
                 for (size_t c = 0; c < ch.size(); ++c) {
                     const int k = cg.extract(b, ch[c].centre, ch[c].bins, tmp.data(), xg[c], cg.blockIndex(), ch[c].taperDiv);
                     if (c == 0) std::fwrite(tmp.data(), sizeof(cf32), (size_t)k, fg);
-                    if (j < outs.size()) for (int i = 0; i < k && i < (int)outs[j][c].size(); ++i) {
-                        ee[c] = std::max(ee[c], (double)std::abs(tmp[(size_t)i] - outs[j][c][(size_t)i])); pp[c] = std::max(pp[c], (double)std::abs(outs[j][c][(size_t)i])); }
+                    if (j < RO.size()) for (int i = 0; i < k && i < (int)RO[j][c].size(); ++i) {
+                        ee[c] = std::max(ee[c], (double)std::abs(tmp[(size_t)i] - RO[j][c][(size_t)i])); pp[c] = std::max(pp[c], (double)std::abs(RO[j][c][(size_t)i])); }
                 }
                 ++j; ++nBlocks;
             });
-            if (j != blocks.size()) { std::printf("block count mismatch\n"); g_ok = false; }
+            if (j != RB.size()) { std::printf("block count mismatch\n"); g_ok = false; }
         }
         std::fclose(fc); std::fclose(fg);
         std::printf("B. channelizer, MW band, %.1f s, %lld blocks (GPU FFT %s)\n", secs, nBlocks, cg.hasBatchFft() ? "on throughout" : "DROPPED");

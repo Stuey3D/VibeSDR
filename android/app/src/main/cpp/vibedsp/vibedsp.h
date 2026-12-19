@@ -188,9 +188,18 @@ public:
          *  was made — 0 = not measured (the Metal path: proven on every Apple GPU it runs on). The caller compares it with
          *  the blocks a second its rate needs and does not hand the work to a GPU that cannot keep up. */
         virtual double msPerBlock() const { return 0.0; }
+        /** ★★★ 12-19 PIPELINED (Vulkan): the DSP thread never waits on the GPU while the GPU works. submit(n, hop, k)
+         *  starts the transforms of lin()'s windows and returns at once; collect(k, db) then hands back the PREVIOUS
+         *  submission's spectra (k blocks, `db` its wide-row dB or nullptr), waiting only if the GPU is still on them —
+         *  k = 0: nothing was pending; nullptr with k > 0: failed. So the blocks come out one feed late (~5 ms), in order.
+         *  Two slots: lin() after collect() is never the buffer the GPU is reading. */
+        virtual bool pipelined() const { return false; }
+        virtual bool submit(int /*n*/, int /*hop*/, int /*k*/) { return false; }
+        virtual const cf32* collect(int& k, const float*& db) { k = 0; db = nullptr; return nullptr; }
     };
     void setBatchFft(std::unique_ptr<BatchFft> b) { batch_ = std::move(b); }
     bool hasBatchFft() const { return (bool)batch_; }
+    bool batchPipelined() const { return batch_ && batch_->pipelined(); }   // ★★ 12-19 its blocks come out one feed late
     /** ★★ 12-16 the offload's wide-row dB for the block onBlock() is being handed right now (see BatchFft::setRowDb);
      *  nullptr when this block came off the CPU or the offload does not offer it — the caller computes it then. */
     const float* blockRowDb() const { return blockRowDb_; }
