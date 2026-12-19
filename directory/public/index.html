@@ -1633,7 +1633,9 @@ function radioLine(r, s) {
   if (hfNote) bits.push(`<b class="rcHf">${hfNote}</b>`);
   bits.push(esc(kind));
   if (restricted && !(lo > 0) && !named.length) bits.push('restricted range');
-  if (s && s.limitMin > 0) bits.push(`${s.limitMin} minute limit`);
+  // ★★ 12-19 the RADIO's own limit (0 = none); the machine's only from a server too old to say it per radio.
+  const limit = Number.isFinite(r.limitMin) ? r.limitMin : Number(s && s.limitMin) || 0;
+  if (limit > 0) bits.push(`${limit} minute limit`);
 
   // ★★★ OCCUPANCY IS SAID OR IT IS NOT SHOWN. This filled a missing count with ZERO, so the
   //     directory announced FREE about a receiver whose own landing page read "FULL · FREE IN
