@@ -6683,11 +6683,11 @@ function dabLandHwCan() {
   if (r.mode === "locked" && parseInt($("users").value || "1", 10) > 1) can = DAB_DECODER && r.driver !== "airspyhf" && dabLandWideRange();
   return can && dabLandBlocks().length > 0;
 }
-/** The locked range holds at least two whole DAB blocks at ≥ 4 MS/s (vibe_dab_wide.h: blocksIn / eligible — kFlat 0.42). */
+/** The locked range holds at least two whole DAB blocks at ≥ 4 MS/s (vibe_dab_wide.h: blocksIn / eligible — kFlat 0.48, 12-19). */
 function dabLandWideRange() {
   const f = parseFloat($("lockFreq").value) * 1e3, rate = parseFloat($("rate").value);
   if (!(f > 0) || !(rate >= 4e6 - 1000)) return false;
-  return dabLandBlocks().filter(b => b && b.hz > 0 && Math.abs(b.hz - f) + 800e3 <= 0.42 * rate).length >= 2;
+  return dabLandBlocks().filter(b => b && b.hz > 0 && Math.abs(b.hz - f) + 800e3 <= 0.48 * rate).length >= 2;
 }
 function plainLandingWords() {
   const k = parseFloat($("landingFreq").value || "0");

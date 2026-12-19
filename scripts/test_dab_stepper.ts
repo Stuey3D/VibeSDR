@@ -311,8 +311,12 @@ eq('EXIT on a box left open out of DAB only closes it — never enters', dabExit
   eq('a 2.048 MS/s single block: never instant', dabBlockInCapture(225648e3, 225648e3, 2.048e6), false);
   const { dabRangeEdges } = await import('../src/services/dabBlocks.ts');
   const r = dabRangeEdges(211818e3, 56e6);   // Stuart's B210 12-18: locked 56 MS/s, the capture's centre at 211.818 MHz
-  eq('the B210 range runs 7B…13C (vibe_dab_wide.h blocksIn: 800 kHz half-block, 42 % flat)', r && [r.first, r.last], ['7B', '13C']);
-  eq('…its walls at the outer edges of those blocks', r && [r.lo, r.hi], [190640e3 - 768e3, 234208e3 + 768e3]);
+  eq('the B210 range runs 6D…13E (vibe_dab_wide.h blocksIn: 800 kHz half-block, 48 % flat since 12-19)', r && [r.first, r.last], ['6D', '13E']);
+  eq('…its walls at the outer edges of those blocks', r && [r.lo, r.hi], [187072e3 - 768e3, 237488e3 + 768e3]);
+  // ★ 12-19 Almere's B210 (56 MS/s at 202.080): NPO on 12C is IN (was walled off at 0.42); 12D and 5A stay out — 13A folds onto 12D
+  const a = dabRangeEdges(202080e3, 56e6);
+  eq('Almere: 5B…12C — NPO (12C) reachable', a && [a.first, a.last], ['5B', '12C']);
+  eq('Almere: 12D stays out (0.2 MHz from the edge)', dabBlockInCapture(229072e3, 202080e3, 56e6), false);
   eq('a single-block capture has no DAB range', dabRangeEdges(225648e3, 2.048e6), null);
 }
 

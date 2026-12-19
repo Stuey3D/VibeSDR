@@ -44,11 +44,11 @@ export const DAB_PTY: string[] = [
 
 /** ★★★ 12-18 Is block centre `hz` wholly inside a capture at `rfCentreHz` / `rfRateHz` (the `dab` report's
  *  diagnostics)? Then changing to it moves nothing on the radio (the server cuts the block out in software). THE SERVER'S
- *  OWN RULE (vibe_dab_wide.h blocksIn: half a block 800 kHz, the flat 42 % each side of centre) — so the blocks drawn and
+ *  OWN RULE (vibe_dab_wide.h blocksIn: half a block 800 kHz, the flat 48 % each side of centre, 12-19) — so the blocks drawn and
  *  stepped to are exactly the ones the server offers. Unknown capture, or below 4 MS/s = false. */
 export function dabBlockInCapture(hz: number, rfCentreHz?: number, rfRateHz?: number): boolean {
   if (!(rfCentreHz && rfCentreHz > 0 && rfRateHz && rfRateHz >= 4e6 - 1000)) return false;
-  return Math.abs(hz - rfCentreHz) + 800e3 <= rfRateHz * 0.42;
+  return Math.abs(hz - rfCentreHz) + 800e3 <= rfRateHz * 0.48;   // ★ 12-19 was 0.42 — vibe_dab_wide.h kFlat
 }
 
 /** ★★★ 12-18 THE DAB RANGE OF A WIDE CAPTURE (Stuart: "we need to put the boundaries to frame the allowed DAB range"): from
