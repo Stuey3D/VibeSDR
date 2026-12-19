@@ -322,6 +322,8 @@ struct UsrpSource::Impl {
     std::atomic<bool>           vagc{false}, vagcReset{false};
     vibeusrpagc::Loop           vloop;
     float                       vPk = 0; uint64_t vRails = 0, vTotal = 0; double vWinAt = 0; unsigned vBufN = 0;
+    double                      vLogAt = 0;        // ★ 12-19 one status line a minute: a loop that holds still says so
+    double                      vLogPk = -200;     // the loudest window peak (dBFS) since the last one
     // ★★★ b101 the gain writes' own thread (vibe_gain_worker.h) — LAST, so it is joined before anything it touches goes
     vibe::GainWorker            gain{"vibe-usrp-gain"};
 };
@@ -1138,6 +1140,13 @@ void UsrpSource::vagcWindow() {
     if (now - impl_->vWinAt < vibeusrpagc::kWinS || impl_->vTotal == 0) return;
     const double pkDb = impl_->vPk > 0 ? 20.0 * std::log10(impl_->vPk) : -99.0;
     const double rf = double(impl_->vRails) / double(impl_->vTotal);
+    impl_->vLogPk = std::max(impl_->vLogPk, pkDb);
+    if (impl_->vLogAt == 0) impl_->vLogAt = now;
+    if (now - impl_->vLogAt >= 60.0) {
+        std::fprintf(stderr, "VibeServer: USRP VibeAGC: holding %.0f dB (loudest peak in the last minute %.1f dBFS; it steps above "
+                             "-4 or under -16, or on clipping)\n", gainTenth_.load() / 10.0, impl_->vLogPk);
+        impl_->vLogAt = now; impl_->vLogPk = -200;
+    }
     impl_->vPk = 0; impl_->vRails = impl_->vTotal = 0; impl_->vWinAt = now;
     if (gains_.empty()) return;
     const int cur = gainTenth_.load();
