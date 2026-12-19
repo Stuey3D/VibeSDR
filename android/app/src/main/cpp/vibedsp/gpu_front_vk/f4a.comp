@@ -2,11 +2,14 @@
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
 #include "fft.glsl"
-// pass 1: workgroup (n2, block b); the overlap-save window is read straight from lin (block b starts at b·hop)
+// pass 1: workgroup (columns n2₀…n2₀+C−1, block b); the overlap-save window read straight from lin (block b at b·hop)
 void main() {
-  const uint n2 = gl_WorkGroupID.x, b = gl_WorkGroupID.y, t = gl_LocalInvocationID.x;
-  for (uint e = t; e < p.N1; e += p.N1 / 2u) s[brev(e, p.log1)] = src.v[b * p.hop + p.N2 * e + n2];
+  const uint n20 = gl_WorkGroupID.x * C, b = gl_WorkGroupID.y, t = gl_LocalInvocationID.x, T = gl_WorkGroupSize.x;
+  for (uint q = t; q < C * p.N1; q += T) { const uint c = q % C, e = q / C; s[c * p.N1 + brev(e, p.log1)] = src.v[b * p.hop + p.N2 * e + n20 + c]; }
   barrier();
   tgfft(p.N1, t);
-  for (uint k1 = t; k1 < p.N1; k1 += p.N1 / 2u) dst.v[b * p.N + k1 * p.N2 + n2] = cmul(s[k1], tw.v[(n2 * k1) & (p.N - 1u)]);
+  for (uint q = t; q < C * p.N1; q += T) {
+    const uint c = q % C, k1 = q / C, n2 = n20 + c;
+    dst.v[b * p.N + k1 * p.N2 + n2] = cmul(s[c * p.N1 + k1], tw.v[(n2 * k1) & (p.N - 1u)]);
+  }
 }

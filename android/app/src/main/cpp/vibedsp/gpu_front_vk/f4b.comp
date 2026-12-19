@@ -2,10 +2,11 @@
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
 #include "fft.glsl"
+// pass 2: workgroup (rows k1₀…k1₀+C−1, block b): rows read along their length, the bins written C consecutive at a time
 void main() {
-  const uint k1 = gl_WorkGroupID.x, b = gl_WorkGroupID.y, t = gl_LocalInvocationID.x;
-  for (uint e = t; e < p.N2; e += p.N2 / 2u) s[brev(e, p.log2)] = src.v[b * p.N + k1 * p.N2 + e];
+  const uint k10 = gl_WorkGroupID.x * C, b = gl_WorkGroupID.y, t = gl_LocalInvocationID.x, T = gl_WorkGroupSize.x;
+  for (uint q = t; q < C * p.N2; q += T) { const uint e = q % p.N2, c = q / p.N2; s[c * p.N2 + brev(e, p.log2)] = src.v[b * p.N + (k10 + c) * p.N2 + e]; }
   barrier();
   tgfft(p.N2, t);
-  for (uint k2 = t; k2 < p.N2; k2 += p.N2 / 2u) dst.v[b * p.N + k1 + p.N1 * k2] = s[k2];
+  for (uint q = t; q < C * p.N2; q += T) { const uint c = q % C, k2 = q / C; dst.v[b * p.N + k10 + c + p.N1 * k2] = s[c * p.N2 + k2]; }
 }

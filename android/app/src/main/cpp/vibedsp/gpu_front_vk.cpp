@@ -144,9 +144,9 @@ static bool layout(int nb, VkDescriptorSetLayout& dsl, VkPipelineLayout& pl) {
     pci.setLayoutCount = 1; pci.pSetLayouts = &dsl; pci.pushConstantRangeCount = 1; pci.pPushConstantRanges = &pr;
     return vk.vkCreatePipelineLayout(g_dev, &pci, nullptr, &pl) == VK_SUCCESS;
 }
-static VkPipeline pipeline(VkShaderModule m, VkPipelineLayout pl, const uint32_t* spec /* local size, or null */) {
-    VkSpecializationMapEntry me{0, 0, 4};
-    VkSpecializationInfo si{1, &me, 4, spec};
+static VkPipeline pipeline(VkShaderModule m, VkPipelineLayout pl, const uint32_t* spec /* {local size, C}, or null */) {
+    VkSpecializationMapEntry me[2] = {{0, 0, 4}, {1, 4, 4}};
+    VkSpecializationInfo si{2, me, 8, spec};
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "main", spec ? &si : nullptr};
     ci.layout = pl;
@@ -597,8 +597,12 @@ public:
         N_ = N; int lg = 0; while ((1 << lg) < N) ++lg;
         if ((1 << lg) != N || lg < 10 || lg > 20) return false;
         lg1_ = lg / 2; lg2_ = lg - lg1_;
-        const uint32_t h1 = (1u << lg1_) / 2, h2 = (1u << lg2_) / 2;
-        pA_ = pipeline(g_mF4a, g_plFft, &h1); pB_ = pipeline(g_mF4b, g_plFft, &h2);
+        // ★★ C columns (rows) a workgroup: C·R ≤ 1024 (the shared array), ≤ 8 (a 64-byte line), threads C·R/2 ≤ 512
+        const uint32_t N1 = 1u << lg1_, N2 = 1u << lg2_;
+        cA_ = std::max(1u, std::min(8u, 1024u / N1)); cB_ = std::max(1u, std::min(8u, 1024u / N2));
+        if (N2 % cA_ || N1 % cB_) return false;
+        const uint32_t sa[2] = {cA_ * N1 / 2, cA_}, sb[2] = {cB_ * N2 / 2, cB_};
+        pA_ = pipeline(g_mF4a, g_plFft, sa); pB_ = pipeline(g_mF4b, g_plFft, sb);
         if (!pA_ || !pB_ || !ctx_.setup(3)) return false;
         sA_ = ctx_.set(g_dslFft); sB_ = ctx_.set(g_dslFft); sD_ = ctx_.set(g_pBhdb.dsl);
         if (!sA_ || !sB_ || !sD_) return false;
@@ -632,9 +636,9 @@ public:
         ctx_.begin();
         ctx_.up(lin_, (VkDeviceSize)used * 8); if (lin_.split) ctx_.barrier();
         F4P fp{(uint32_t)N_, N1, N2, (uint32_t)lg1_, (uint32_t)lg2_, (uint32_t)hop, (uint32_t)k};
-        ctx_.dispatch(g_pBhdb, g_plFft, pA_, sA_, &fp, sizeof fp, N2, (uint32_t)k);
+        ctx_.dispatch(g_pBhdb, g_plFft, pA_, sA_, &fp, sizeof fp, N2 / cA_, (uint32_t)k);
         ctx_.barrier();
-        ctx_.dispatch(g_pBhdb, g_plFft, pB_, sB_, &fp, sizeof fp, N1, (uint32_t)k);
+        ctx_.dispatch(g_pBhdb, g_plFft, pB_, sB_, &fp, sizeof fp, N1 / cB_, (uint32_t)k);
         ctx_.barrier();
         const bool db = dbOn_ && dbOk_;
         if (db) {
@@ -683,6 +687,7 @@ private:
         return true;
     }
     int N_ = 0, lg1_ = 0, lg2_ = 0, kCap_ = 0;
+    uint32_t cA_ = 1, cB_ = 1;
     size_t linCap_ = 0;
     VkPipeline pA_ = VK_NULL_HANDLE, pB_ = VK_NULL_HANDLE;
     Ctx ctx_; VkDescriptorSet sA_ = VK_NULL_HANDLE, sB_ = VK_NULL_HANDLE, sD_ = VK_NULL_HANDLE;
