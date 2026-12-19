@@ -428,7 +428,12 @@ private:
         if (app == kXpadDlsStart) {
             pend_.assign(d, d + n);
             pendLen_ = pend_.size() >= 1 ? size_t(pend_[0] & 0x0F) + 1 + 2 + 2 : 0;
-            if (pend_.size() >= 1 && (pend_[0] & 0x10)) pendLen_ = 2 + 2;   // a command group has no text
+            /* ★★★ 12-19 A COMMAND GROUP'S LENGTH DEPENDS ON THE COMMAND. "Clear display" (1) is prefix + CRC, 4 bytes;
+             *  DL Plus (2) carries prefix[1] bits 3..0, plus one, bytes of tags between them. All of them were cut at 4,
+             *  so every DL Plus group failed its CRC — a quarter of Almere 8B's text groups "bad" with no audio unit
+             *  lost — and no station's artist / title tags ever arrived off the air. (A sub-field is never under 3 bytes.) */
+            if (pend_.size() >= 2 && (pend_[0] & 0x10))
+                pendLen_ = (pend_[0] & 0x0F) == 2 ? size_t(pend_[1] & 0x0F) + 1 + 2 + 2 : 2 + 2;
             dlsBytes_ += uint32_t(n);
             flush();
         } else if (app == kXpadDlsCont) {

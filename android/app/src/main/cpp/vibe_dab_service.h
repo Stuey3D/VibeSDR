@@ -1056,6 +1056,14 @@ public:
         return false;
     }
     void setSlideDir(const std::string& dir) { std::lock_guard<std::mutex> lk(m_); slideDir_ = dir; }
+    /** ★★★ 12-19 The picture stores of the radio's own decoder, for a wide range's per-multiplex decoders (LrMux): they were
+     *  opened without either folder, so no slide was kept and no carousel logo cached on a B210 (Almere). Call on a new one. */
+    void shareStoresFrom(DabService& o) {
+        std::string c, s;
+        { std::lock_guard<std::mutex> lk(o.m_); c = o.cacheDir_; s = o.slideDir_; }
+        std::lock_guard<std::mutex> lk(m_);
+        cacheDir_ = c; slideDir_ = s;
+    }
 
     /** The kept slideshow image for one service, from memory or from the disk store. */
     bool serviceSlide(uint32_t sid, Slide& out) {

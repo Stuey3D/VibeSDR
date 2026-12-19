@@ -155,6 +155,24 @@ try {
   const svc11A = (B.dab()?.services || []).filter((s) => !s.isData && s.sid);
   ok(svc11A.length >= 10, `11A's list arrived (${svc11A.length} services)`);
 
+  /* ★★★ 12-19 PICTURES ON A WIDE RANGE (Almere's B210, 8B: "1 images, 0 bad" and a broken image). Each multiplex has its own
+   *  decoder here; the picture URLs asked the radio's idle one and answered 404, and the decoders had no slide folder. None of
+   *  these multiplexes sends a slideshow, so a KEPT slide is put in the store under 11A's ids: served = folder and route. */
+  console.log('── the pictures of a listener\'s own multiplex ──');
+  {
+    const r = B.dab(), svc = svc11A[0], hex = (v, n) => Number(v).toString(16).padStart(n, '0');
+    const ecc = svc.ecc >= 0 ? svc.ecc : r.ecc, eid = r.eid;
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    const get = (q) => fetch(`http://127.0.0.1:${port}/vibeserver/${q}`).then(async (x) => ({ s: x.status, t: x.headers.get('content-type'), b: Buffer.from(await x.arrayBuffer()) }));
+    ok((await get(`dabslide?sid=${svc.sid}`)).s === 404, 'no kept slide yet: 404');
+    fs.mkdirSync(path.join(dir, 'data', 'dab-slides'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'data', 'dab-slides', `${hex(ecc, 2)}-${hex(eid, 4)}-${hex(svc.sid, 8)}.png`), png);
+    const g = await get(`dabslide?sid=${svc.sid}`);
+    ok(g.s === 200 && g.t === 'image/png' && g.b.equals(png), `★★★ the slide of a service on 11A is served (${g.s}, ${g.t}, ${g.b.length} bytes)`);
+    ok(await until(() => (B.dab()?.services || []).some((x) => x.sid === svc.sid && x.logoSlide === true), 8000), '★ and 11A\'s own list says it has one (logoSlide)');
+    ok((await get('dabslide?sid=1')).s === 404 && (await get('dablogoair?sid=1')).s === 404 && (await get('dabmot?name=nope')).s === 404, 'what no decoder holds is still 404');
+  }
+
   console.log('── C on 11A picks another service; D picks B\'s ──');
   const C = listener(port, 'lrC'), D = listener(port, 'lrD');
   L.push(C, D);

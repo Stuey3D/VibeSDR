@@ -23739,6 +23739,16 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     bool dabLrClockActive() { return dabLrCount_.load(std::memory_order_relaxed) > 0; }
 
     std::shared_ptr<const LrView> dabLrViewNow() { std::lock_guard<std::mutex> lk(dabLrViewMtx_); return dabLrView_; }
+    /** ★★★ 12-19 EVERY DECODER A PICTURE MAY BE IN (Stuart, Almere's B210: "we do still have issues on the dutch multiplexes
+     *  with the images"). On a wide locked range each multiplex has its own DabService and g_dab is idle, but dabslide,
+     *  dablogoair and dabmot asked g_dab alone: a slide received with 0 bad groups answered 404 and drew a broken image.
+     *  True as soon as `fn` is true for one; g_dab first, so a radio in whole-radio DAB answers exactly as it did. */
+    template <class Fn> bool dabAnyDecoder(Fn&& fn) {
+        if (fn(g_dab)) return true;
+        const auto v = dabLrViewNow();
+        if (v) for (const auto& d : v->feeds) if (d && fn(*d)) return true;
+        return false;
+    }
     /** This radio's capture as DAB sees it: the PHYSICAL centre and the rate. */
     double lrCentre() const { return rtlCenter.load() + hwOffsetHz(); }
     /** ★ A wide locked range, now (vibe_dab_wide.h eligible), on a radio that can decode DAB at all and an owner who has
@@ -23850,6 +23860,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         m->idx = idx;
         m->svc = std::make_shared<vibedab::DabService>();
         m->svc->setTxDb(&g_dabTxDb);
+        m->svc->shareStoresFrom(g_dab);            // ★★★ 12-19 the slide + carousel-logo folders (were never set here)
         m->svc->setRfRate(sampleRate);
         m->svc->setRfCentre(lrCentre());
         m->svc->setChannel(idx);
@@ -36199,7 +36210,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              *     a browser that sniffs an "image" into HTML would run a stranger's page there. */
             const std::string name = urlDecode(queryParam(reqLine, "name"));
             std::vector<uint8_t> bytes; int ct = -1, st = -1;
-            if (!name.empty() && g_dab.carouselObject(name, bytes, ct, st)) {
+            if (!name.empty() && dabAnyDecoder([&](vibedab::DabService& d) { return d.carouselObject(name, bytes, ct, st); })) {
                 const std::string mime = ct == 2 && st == 1 ? "image/jpeg" : ct == 2 && st == 3 ? "image/png" : "application/octet-stream";
                 // ★ A carousel object can be replaced under its name, so revalidated (304), never immutable — see vsAirImageReply.
                 sock->sendstr(vsAirImageReply(bytes, mime, vsAirEtag(bytes), ifNoneMatch, false, "no-cache"));
@@ -36211,7 +36222,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             /* ★ A service's logo from the multiplex's own SPI carousel (TS 102 818 over MOT). */
             const uint32_t sid = uint32_t(strtoul(queryParam(reqLine, "sid").c_str(), nullptr, 10));
             std::vector<uint8_t> bytes; std::string mime; int w = 0, h = 0;
-            if (sid && !g_dab.airLogo(sid, bytes, mime, w, h)) {
+            if (sid && !dabAnyDecoder([&](vibedab::DabService& d) { return d.airLogo(sid, bytes, mime, w, h); })) {
                 /* Not in the carousel: the server's own store of RadioDNS files. The ensemble ids
                  *  come with the request (a bookmark row may ask about another multiplex) or
                  *  from the one we are on. */
@@ -36258,12 +36269,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             bool immutable = false;
             bool haveSlide = false;
             if (slideH.size() == 16 && slideH.find_first_not_of("0123456789abcdef") == std::string::npos)
-                immutable = haveSlide = g_dab.slideByHash(strtoull(slideH.c_str(), nullptr, 16), sl)
-                                        || g_dab.stationSlideByHash(strtoull(slideH.c_str(), nullptr, 16), sl);   // ★★ V12 own station
+                immutable = haveSlide = dabAnyDecoder([&, h = strtoull(slideH.c_str(), nullptr, 16)](vibedab::DabService& d) {
+                    return d.slideByHash(h, sl) || d.stationSlideByHash(h, sl); });   // ★★ V12 own station
             if (!haveSlide)
                 haveSlide = slideSid.empty()
                     ? g_dab.slide(sl)
-                    : g_dab.serviceSlide(uint32_t(strtoul(slideSid.c_str(), nullptr, 10)), sl);
+                    : dabAnyDecoder([&, id = uint32_t(strtoul(slideSid.c_str(), nullptr, 10))](vibedab::DabService& d) { return d.serviceSlide(id, sl); });
             if (haveSlide && !sl.bytes.empty()) {
                 sock->sendstr(vsAirImageReply(sl.bytes, sl.mime, vsAirEtag(sl.bytes, sl.hash), ifNoneMatch, immutable,
                                               slideSid.empty() ? "no-cache" : "max-age=60"));
