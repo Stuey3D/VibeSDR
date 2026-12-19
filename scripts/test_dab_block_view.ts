@@ -182,6 +182,14 @@ eq('a long name is shortened', dabBlockLabel('12B', 'An extremely long ensemble 
     eq('390 pt phone: no overlap, the tuned block on top', [overlap, placed.find((p) => (p.sig as DabBlockSignal).dabCurrent)?.row], [false, plan.tunedRow]);
   }
   eq('the cap covers all of Band III', DAB_LABEL_MAX >= DAB_BLOCKS.length, true);
+  // ★★ 12-19 a small screen (names off, rows capped): blocks one line each, only the tuned block named, within the cap
+  {
+    const p = dabLabelLayout(list, hz('7D') - 4_000_000, 8_000_000, 1440, (t) => t.length * 6.02 + 6, hz('7D'), [], 4, undefined, 3, false);
+    const nonT = p.placed.filter((x) => isDabBlockSignal(x.sig) && !(x.sig as DabBlockSignal).dabCurrent);
+    const cur = p.placed.find((x) => isDabBlockSignal(x.sig) && (x.sig as DabBlockSignal).dabCurrent);
+    eq('small screen: no names on the other blocks, rows within the cap, the tuned block keeps its name',
+       [nonT.length > 0, nonT.every((x) => (x.span ?? 1) === 1), p.rows <= 3, (cur?.lines?.length ?? 0) >= 1], [true, true, true, true]);
+  }
   // ★ a narrower wide view (8 MS/s, ~4 blocks) needs few rows: the spectrum keeps its room
   {
     const p = dabLabelLayout(list, hz('7D') - 4_000_000, 8_000_000, 1440, (t) => t.length * 6.02 + 6, hz('7D'), [], 4);

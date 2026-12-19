@@ -64,7 +64,7 @@ import { labelStems, knownLabelHit, LABEL_HIT_MIN_H, LABEL_HIT_PAD_X, KNOWN_LABE
   from '../../../src/utils/knownSignals.ts';
 import { orbOverlayLayout, ORB_OVERLAY_COLOUR, ORB_GUESS_COLOUR, ORB_SLICE_LABEL, type OrbOverlay } from '../../../src/utils/orbcommView';   // ★★ 2026-11-24
 import { tunedPick, tunedLabelX, vfoLabelLayout, utcMinutes, type Passband, type TunedRow, type TunedPick, type VfoLabelPlan, type VfoBlockedBox } from '../../../src/utils/tunedStation.ts';
-import { withDabBlocks, isDabBlockSignal, isDabWideList, dabLabelLayout, dabBlockBoxX, DAB_GRADE_COLOUR, type DabBlockSignal } from '../../../src/utils/dabBlockView.ts';
+import { withDabBlocks, isDabBlockSignal, isDabWideList, dabLabelLayout, dabBlockBoxX, DAB_GRADE_COLOUR, DAB_BLOCK_ROWS, DAB_BLOCK_ROWS_MIN, type DabBlockSignal } from '../../../src/utils/dabBlockView.ts';
 
 export interface WaterfallOpts {
   /** Fraction of the canvas given to the spectrum trace (0 = waterfall only). */
@@ -2009,7 +2009,14 @@ export class Waterfall {
         for (const r of [2, 3]) blocked.push({ row: r, x0: Math.min(lx - 3 * dpr, x), x1: Math.max(lx + w + 3 * dpr, x + 1) });
       }
       if (dabWide) {
-        const plan = dabLabelLayout(this.labelList!, lo, span, W, measure, this.vfoHz, blocked, 4 * dpr);
+        /* ★★ 12-19 ONLY AS MANY ROWS AS THE SPECTRUM HAS (Stuart, iPhone landscape in Safari: the block rows and names climbed
+         *  past the frequency scale into the receiver badge). Rows are 14 px from the floor; the scale takes the top ~30 px
+         *  and the tuned box two rows. A short or narrow spectrum (< 170 px tall, < 600 px wide): block names only. */
+        const specCss = (H - this.wf.height) / dpr, wCss = W / dpr;
+        const fit = Math.floor((specCss - 30) / 14) - 2;
+        const maxRows = Math.max(DAB_BLOCK_ROWS_MIN, Math.min(DAB_BLOCK_ROWS, fit));
+        const plan = dabLabelLayout(this.labelList!, lo, span, W, measure, this.vfoHz, blocked, 4 * dpr, undefined, maxRows,
+                                    !(specCss < 170 || wCss < 600));
         this.knownPlaced = plan.placed; this.knownLiveRow = plan.liveRow; this.knownMerged = plan.merged;
         this.vfoPlan = null;
       } else {

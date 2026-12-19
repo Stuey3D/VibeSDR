@@ -398,6 +398,12 @@ html.hTucked #rxBadge { right: calc(12px + 30px + env(safe-area-inset-right, 0px
       tooltip you cannot hover is not there at all. */
 #rxLightning { font-size: 0.78em; color: #9fd0ff; letter-spacing: 0.1em; margin-top: 2px;
                pointer-events: auto; cursor: help; }
+/* ★★ 12-19 A SMALL SCREEN (Stuart, iPhone landscape in Safari — the badge sat on top of the DAB block labels): the radio's
+   name, place and weather line go; the countdown stays only once it matters (amber/red). The receiver list says whose it is. */
+@media (max-height: 480px), (max-width: 600px) {
+  #rxName, #rxWhere, #rxLightning { display: none; }
+  #rxTimeLeft:not(.warn):not(.crit) { display: none; }
+}
 #rxLightning[hidden] { display: none; }
 /* ★ Admin mode sits in the countdown's slot. Deliberately NOT a warning colour: it is a statement
    of fact about this session, not something going wrong. */

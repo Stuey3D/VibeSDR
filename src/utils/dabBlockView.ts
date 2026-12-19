@@ -312,13 +312,13 @@ export interface DabLabelPlan {
 export function dabLabelLayout(list: readonly KnownSignal[], lo: number, span: number, width: number,
                                measure: (label: string) => number, dialHz: number,
                                blocked: readonly BlockedBox[] = [], pad = 3, gap = LABEL_GAP,
-                               maxRows = DAB_BLOCK_ROWS): DabLabelPlan {
+                               maxRows = DAB_BLOCK_ROWS, names = true): DabLabelPlan {
   let plan: DabLabelPlan | null = null;
   // ★ never fewer block rows than the highest blocked box needs (the DC spike's label reaches row 3): the tuned pair on
   //   top must clear it too. The dB axis's boxes (x < 30) name rows 0 and 1 only.
   const floor = blocked.reduce((m, b) => Math.max(m, b.row + 1), DAB_BLOCK_ROWS_MIN);
   for (let rows = Math.min(floor, maxRows); rows <= maxRows; rows++) {
-    const r = layoutRows(list, lo, span, width, measure, dialHz, blocked, pad, gap, rows);
+    const r = layoutRows(list, lo, span, width, measure, dialHz, blocked, pad, gap, rows, names);
     plan = { placed: r.placed, rows, tunedRow: rows, liveRow: rows + r.tunedSpan, merged: r.placed.some((p) => isDabBlockSignal(p.sig) && p.sig.dabCurrent) };
     if (r.complete) break;
   }
@@ -328,7 +328,7 @@ export function dabLabelLayout(list: readonly KnownSignal[], lo: number, span: n
 function layoutRows(list: readonly KnownSignal[], lo: number, span: number, width: number,
                     measure: (label: string) => number, dialHz: number,
                     blocked: readonly BlockedBox[], pad: number, gap: number,
-                    rows: number): { placed: PlacedLabel[]; complete: boolean; tunedSpan: number } {
+                    rows: number, names = true): { placed: PlacedLabel[]; complete: boolean; tunedSpan: number } {
   const placed: PlacedLabel[] = [];
   if (!(span > 0 && width > 0)) return { placed, complete: true, tunedSpan: 1 };
   const vis = signalsInView(list, lo, lo + span);
@@ -378,7 +378,10 @@ function layoutRows(list: readonly KnownSignal[], lo: number, span: number, widt
     if (!slot.has(b)) complete = false;
   }
   // 3. the names, nearest the dial first: two lines, as narrow as the block
-  const named = blocks.filter((b) => b !== current && slot.has(b) && b.mux)
+  /* ★★ 12-19 A SMALL SCREEN (Stuart, iPhone landscape in Safari: "all the labels are very crowded … when small … hide the
+   *  labels"): `names` false = every block keeps its one-line box ("11B") and only the TUNED block carries its name; the
+   *  station list has the rest. The other labels (bookmarks, decoders) are capped at two. */
+  const named = !names ? [] : blocks.filter((b) => b !== current && slot.has(b) && b.mux)
                       .sort((a, b) => Math.abs(a.hz - d) - Math.abs(b.hz - d) || a.hz - b.hz);
   for (const b of named) {
     const p = slot.get(b)!;
@@ -398,7 +401,7 @@ function layoutRows(list: readonly KnownSignal[], lo: number, span: number, widt
                     .sort((a, b) => (b.prio - a.prio) || (Math.abs(a.hz - d) - Math.abs(b.hz - d)) || (a.hz - b.hz));
   let n = 0;
   for (const s of others) {
-    if (n >= LABEL_MAX) break;
+    if (n >= (names ? LABEL_MAX : 2)) break;
     const x = xOf(s.hz), w = measure(s.label), lx = boxAt(x, w);
     for (let r = 0; r < rows; r++) {
       if (!free(r, lx, lx + w)) continue;
