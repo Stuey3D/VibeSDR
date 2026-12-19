@@ -3234,7 +3234,7 @@ if [ -n "${VIBESERVER_BIN:-}" ] && cc -O2 -c -o "$OUT/pffft_hell.o" android/app/
   rm -f "$OUT/hell.cu8"
 else notrun=$((notrun+1)); fi
 printf '\n\033[1m── SITOR-A (end to end: the web client on a real server) ──\033[0m\n'
-if [ -n "${VIBESERVER_BIN:-}" ] && c++ -std=c++17 -O2 -I android/app/src/main/cpp -I tools/sitor-bench -o "$OUT/sitor_clip" tools/sitor-bench/sitor_clip.cpp android/app/src/main/cpp/decoders/sitor_a.cpp android/app/src/main/cpp/decoders/same_decoder.cpp android/app/src/main/cpp/decoders/selcal_decoder.cpp \
+if [ -n "${VIBESERVER_BIN:-}" ] && cc -O2 -c android/app/src/main/cpp/vibedsp/third_party/pffft/pffft.c -o "$OUT/sitor_pffft.o" && c++ -std=c++17 -O2 -I android/app/src/main/cpp -I tools/sitor-bench -o "$OUT/sitor_clip" tools/sitor-bench/sitor_clip.cpp "$OUT/sitor_pffft.o" android/app/src/main/cpp/decoders/sitor_a.cpp android/app/src/main/cpp/decoders/same_decoder.cpp android/app/src/main/cpp/decoders/selcal_decoder.cpp \
    && "$OUT/sitor_clip" "$OUT/sitora.cu8" >/dev/null; then
   VIBE_SITORA_CLIP="$OUT/sitora.cu8" node scripts/test-web-sitora.mjs; rc=$?
   if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
