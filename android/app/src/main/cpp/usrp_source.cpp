@@ -40,6 +40,8 @@
 #include <cmath>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
+#include "vibe_usrp_vibeagc.h"   // ★★★ 12-19 VibeAGC for the USRP — AUTO is our loop, not the AD9361's AGC
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -314,6 +316,12 @@ struct UsrpSource::Impl {
     mutable double              sensAt = -1e9;
     mutable int                 refL = -1, gpsL = -1;
     bool                        hwAgcOn = false;    // ★ b101 what the AD9361's AGC IS (under mtx) — agcOn_ is what was asked
+    /* ★★★ 12-19 VibeAGC (vibe_usrp_vibeagc.h): AUTO = our loop on a fixed gain we write. `vagc` = the loop owns the gain
+     *  (set by writeGain on the gain thread); `vagcReset` = start afresh (read by the hand thread, which owns the loop
+     *  and the window figures below). VIBE_USRP_HWAGC=1 = AUTO is the chip's own AGC, as before. */
+    std::atomic<bool>           vagc{false}, vagcReset{false};
+    vibeusrpagc::Loop           vloop;
+    float                       vPk = 0; uint64_t vRails = 0, vTotal = 0; double vWinAt = 0; unsigned vBufN = 0;
     // ★★★ b101 the gain writes' own thread (vibe_gain_worker.h) — LAST, so it is joined before anything it touches goes
     vibe::GainWorker            gain{"vibe-usrp-gain"};
 };
@@ -979,7 +987,11 @@ bool UsrpSource::start(std::string& err) {
                             f = cpuConv.data();
                         }
                         sink_(f, (int)n);
-                    } else sink_(data, (int)n);
+                        if (impl_->vagc.load(std::memory_order_relaxed)) vagcMeasureS16(raw, n);
+                    } else {
+                        sink_(data, (int)n);
+                        if (impl_->vagc.load(std::memory_order_relaxed)) vagcMeasureF32(data, n);
+                    }
                 }
                 impl_->ring.release();
             }
@@ -1097,6 +1109,53 @@ void UsrpSource::setGainTenthDb(int tenthDb) {
     impl_->gain.post(0, [this, tenthDb] { writeGain(tenthDb); });
 }
 
+/* ★★★ 12-19 VibeAGC (vibe_usrp_vibeagc.h) */
+bool UsrpSource::vagcWanted() {
+    static const bool hw = [] { const char* e = std::getenv("VIBE_USRP_HWAGC"); return e && e[0] == '1'; }();
+    return !hw;
+}
+void UsrpSource::vagcMeasureF32(const float* d, size_t n) {
+    if ((++impl_->vBufN & 3u) != 0u) { vagcWindow(); return; }   // ★ one buffer in four: the peak and the rail need no more
+    float pk = impl_->vPk; uint64_t rails = 0;
+    for (size_t i = 0; i < 2 * n; ++i) { const float a = std::fabs(d[i]); if (a > pk) pk = a; if (a >= 0.999f) ++rails; }
+    impl_->vPk = pk; impl_->vRails += rails; impl_->vTotal += 2 * n;
+    vagcWindow();
+}
+void UsrpSource::vagcMeasureS16(const int16_t* d, size_t n) {
+    if ((++impl_->vBufN & 3u) != 0u) { vagcWindow(); return; }
+    int pk = int(impl_->vPk * 32768.0f); uint64_t rails = 0;
+    for (size_t i = 0; i < 2 * n; ++i) { const int a = d[i] < 0 ? -int(d[i]) : int(d[i]); if (a > pk) pk = a; if (a >= 32736) ++rails; }
+    impl_->vPk = pk / 32768.0f; impl_->vRails += rails; impl_->vTotal += 2 * n;
+    vagcWindow();
+}
+/** The hand thread, every buffer: at the end of a window, judge it and post any step to the gain thread. */
+void UsrpSource::vagcWindow() {
+    const double now = nowSecsMono();
+    if (impl_->vagcReset.exchange(false)) {
+        impl_->vloop.reset(now); impl_->vPk = 0; impl_->vRails = impl_->vTotal = 0; impl_->vWinAt = now; return;
+    }
+    if (impl_->vWinAt == 0) impl_->vWinAt = now;
+    if (now - impl_->vWinAt < vibeusrpagc::kWinS || impl_->vTotal == 0) return;
+    const double pkDb = impl_->vPk > 0 ? 20.0 * std::log10(impl_->vPk) : -99.0;
+    const double rf = double(impl_->vRails) / double(impl_->vTotal);
+    impl_->vPk = 0; impl_->vRails = impl_->vTotal = 0; impl_->vWinAt = now;
+    if (gains_.empty()) return;
+    const int cur = gainTenth_.load();
+    const auto st = impl_->vloop.tick(now, pkDb, rf, cur, gains_.front(), gains_.back());
+    if (st.tenth < 0) return;
+    const int g = usrpcaps::nearestGain(gains_, st.tenth);
+    if (g == cur) return;
+    gainTenth_ = g;
+    std::fprintf(stderr, "VibeServer: USRP VibeAGC: %.0f -> %.0f dB (%s; peak %.1f dBFS, rail %.4f %%)\n",
+                 cur / 10.0, g / 10.0, st.why, pkDb, rf * 100.0);
+    impl_->gain.post(0, [this, g] {
+        std::lock_guard<std::recursive_mutex> lk(impl_->mtx);
+        if (!impl_->usrp || !agcOn_.load() || !impl_->vagc.load()) return;   // ★ the owner took the gain meanwhile
+        try { impl_->usrp->set_rx_gain(g / 10.0, impl_->port.chan); }
+        catch (const std::exception& e) { std::fprintf(stderr, "VibeServer: USRP VibeAGC gain: %s\n", e.what()); }
+    });
+}
+
 void UsrpSource::setGainLandedHook(std::function<void()> landed) { impl_->gain.setLanded(std::move(landed)); }
 
 void UsrpSource::writeGain(int tenthDb) {
@@ -1105,10 +1164,23 @@ void UsrpSource::writeGain(int tenthDb) {
     const size_t c = impl_->port.chan;
     try {
         if (tenthDb < 0 && hasAgc_) {
+            if (vagcWanted()) {   // ★★★ 12-19 AUTO = VibeAGC: the chip's AGC off, our fixed gain, our loop
+                if (impl_->hwAgcOn) { impl_->usrp->set_rx_agc(false, c); impl_->hwAgcOn = false; }
+                int g = gainTenth_.load();
+                if (!impl_->vagc.load()) g = usrpcaps::nearestGain(gains_, g > 0 ? g : int(vibeusrpagc::kStartDb * 10));
+                gainTenth_ = g;
+                impl_->usrp->set_rx_gain(g / 10.0, c);
+                if (!impl_->vagc.exchange(true)) {
+                    impl_->vagcReset.store(true);
+                    std::fprintf(stderr, "VibeServer: USRP VibeAGC: AUTO is ours — the AD9361's AGC off, starting at %.0f dB\n", g / 10.0);
+                }
+                return;
+            }
             impl_->usrp->set_rx_agc(true, c);
             impl_->hwAgcOn = true;
             return;
         }
+        impl_->vagc.store(false);
         if (hasAgc_ && impl_->hwAgcOn) { impl_->usrp->set_rx_agc(false, c); impl_->hwAgcOn = false; }
         const int g = usrpcaps::nearestGain(gains_, tenthDb < 0 ? 0 : tenthDb);
         impl_->usrp->set_rx_gain(g / 10.0, c);

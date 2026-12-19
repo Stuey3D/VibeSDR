@@ -163,6 +163,11 @@ private:
     std::atomic<int>  gainTenth_{0};
     bool    hasAgc_ = false;
     std::atomic<bool> agcOn_{false};
+    // ★★★ 12-19 VibeAGC (vibe_usrp_vibeagc.h): AUTO = our loop on a fixed gain, not the AD9361's AGC
+    static bool vagcWanted();
+    void vagcMeasureF32(const float* d, size_t n);
+    void vagcMeasureS16(const int16_t* d, size_t n);
+    void vagcWindow();
     /** ★ b101 the UHD calls for `tenthDb` (AGC, or the nearest step with the AGC off), under impl_->mtx. */
     void writeGain(int tenthDb);
 };
