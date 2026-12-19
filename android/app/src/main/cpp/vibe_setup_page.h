@@ -4872,6 +4872,10 @@ let DAB_BLOCKS = null, dabWinBusy = false;
 const DAB_HALF = 768000, DAB_EDGE = 0.42;
 /** The width a window may fill: the server's rule (±800 kHz wholly inside) in this card's ±768 kHz blocks. */
 const dabUse = rate => rate - 2 * (800000 - DAB_HALF);
+/** ★★★ 12-19 THE RADIO SITS ABOVE THE CENTRE TYPED (Stuart, Almere's B210: 5A bounced back to 5B). A USRP or HackRF is tuned
+ *  250 kHz up (local_sdr_shim hwOffsetHz — the DC spike off the VFO), so its capture is too: at 202.080 typed it sat at
+ *  202.330 and 5A's lower edge fell outside it. This card works in the RADIO's centre and writes the box 250 kHz lower. */
+function dabHwOff() { const d = (radio() || {}).driver; return d === "usrp" || d === "hackrf" ? 250000 : 0; }
 async function dabWinLoad() {
   if (DAB_BLOCKS || dabWinBusy) return;
   dabWinBusy = true;
@@ -4920,7 +4924,7 @@ function dabWinPaint() {
   const ser = radio() && radio().serial;
   if (sl.dataset.serial !== ser) { sl.dataset.serial = ser || ""; delete sl.dataset.touched; }
   // ★ the slider follows the centre already set (the first block whose window contains it)
-  const f = parseFloat($("lockFreq").value) * 1e3;
+  const off = dabHwOff(), f0 = parseFloat($("lockFreq").value) * 1e3, f = f0 > 0 ? f0 + off : f0;   // ★ the radio's centre
   // ★ Untouched, the card DESCRIBES THE CENTRE IN THE BOX (the blocks wholly inside its usable part), and the slider sits at
   //   the window nearest it; only a move of the slider (or the best-window button) writes a new centre.
   let w;
@@ -4942,7 +4946,7 @@ function dabWinPaint() {
   }).join("");
   const names = B.slice(w.i, w.j + 1).filter(b => b.name).map(b => b.b + " " + b.name);
   $("dabWinText").innerHTML = `Covers <b>${esc(B[w.i].b)} – ${esc(B[w.j].b)}</b> (${w.j - w.i + 1} blocks), centre `
-    + `<b>${(w.centre / 1e6).toFixed(3)} MHz</b>` + (B.some(b => Math.abs(b.hz - w.centre) < DAB_HALF)
+    + `<b>${((w.centre - off) / 1e6).toFixed(3)} MHz</b>` + (off ? ` (the radio sits ${off / 1000} kHz above it, at ${(w.centre / 1e6).toFixed(3)})` : "") + (B.some(b => Math.abs(b.hz - w.centre) < DAB_HALF)
         ? ` — <span style="color:var(--warn)">inside block ${esc(B.find(b => Math.abs(b.hz - w.centre) < DAB_HALF).b)}: the centre's DC spike sits on that multiplex</span>.`
         : ", in a gap so no multiplex sits on the centre.")
     + (names.length ? "<br>Multiplexes found here: " + names.map(esc).join(" · ") : "")
@@ -4955,7 +4959,7 @@ function dabWinPaint() {
   $("dabWinScanHint").textContent = known ? ""
     : "No multiplexes have been found on this machine yet. Press SCAN EVERY BLOCK above: the blocks it finds are coloured "
       + "and named, and this card offers the window that holds the most of them.";
-  const lf = $("lockFreq"), want = String(Math.round(w.centre / 1000));
+  const lf = $("lockFreq"), want = String(Math.round((w.centre - off) / 1000));
   if (sl.dataset.touched && lf.value !== want) { lf.value = want; lf.dispatchEvent(new Event("input", {bubbles: true})); }
 }
 // ★ the rate and the one mode both change what the card shows; a different radio's tab starts from its own centre
