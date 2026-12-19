@@ -82,7 +82,7 @@ while [ $# -gt 0 ]; do
 done
 case "$SUITE" in stable|beta) ;; *) echo "!! --suite must be stable or beta"; exit 1;; esac
 _up="$(grep -oE 'project\([^)]*VERSION[[:space:]]+[0-9.]+' "$(cd "$(dirname "$0")/.." && pwd)/vibeserver/CMakeLists.txt" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
-_pre="$(sed -n 's/^set(VIBESERVER_PRERELEASE "\([A-Za-z0-9]*\)").*/\1/p' "$(cd "$(dirname "$0")/.." && pwd)/vibeserver/CMakeLists.txt" | head -1)"
+_pre="$(sed -n 's/^set(VIBESERVER_PRERELEASE "\([A-Za-z0-9.]*\)").*/\1/p' "$(cd "$(dirname "$0")/.." && pwd)/vibeserver/CMakeLists.txt" | head -1)"
 case "$SUITE:$_pre" in
   beta:)        echo "!! $_up is not a prerelease — a beta is versioned like 12.0.0~beta1 (VIBESERVER_PRERELEASE)"; exit 1 ;;
   stable:beta*) echo "!! $_up~$_pre is a BETA — it would be offered to every server. Publish it with --suite beta"; exit 1 ;;
