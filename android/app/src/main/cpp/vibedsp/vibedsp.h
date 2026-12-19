@@ -184,6 +184,10 @@ public:
          *  returns them back to back (n each) until the next run(). nullptr = not offered (the CPU computes it). */
         virtual void setRowDb(bool /*on*/, float /*scale*/, float /*calDb*/) {}
         virtual const float* rowDb() const { return nullptr; }
+        /** ★★ 12-19 measured cost of one block on this GPU (ms, including the wide row's dB), from a short probe when it
+         *  was made — 0 = not measured (the Metal path: proven on every Apple GPU it runs on). The caller compares it with
+         *  the blocks a second its rate needs and does not hand the work to a GPU that cannot keep up. */
+        virtual double msPerBlock() const { return 0.0; }
     };
     void setBatchFft(std::unique_ptr<BatchFft> b) { batch_ = std::move(b); }
     bool hasBatchFft() const { return (bool)batch_; }

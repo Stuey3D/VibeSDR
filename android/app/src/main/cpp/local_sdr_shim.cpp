@@ -24023,6 +24023,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     // ★★★ 12-18 the bank's forward FFT on the GPU (Bank::setFwdOffload) — the channelizer's Metal batch FFT
                     if (vibedsp::gpufront::enabled() && lrBank_->plan().ok()) {
                         std::shared_ptr<vibedsp::Channelizer::BatchFft> g(vibedsp::gpufront::makeBatchFft(lrBank_->plan().N).release());
+                        // ★★★ 12-19 only a GPU that keeps up — the channelizer's rule (its FFT runs beside this one on the same GPU)
+                        if (g && g->msPerBlock() > 0.0) {
+                            const double load = rate / std::max(1, lrBank_->plan().H) * g->msPerBlock() / 1000.0;
+                            if (load > 0.12) { LOGI("[DAB-LR] the GPU is too slow for the bank's FFT (%.0f %% of real time) — the CPU's", 100.0 * load); g.reset(); }
+                        }
                         if (g) {
                             lrBank_->setFwdOffload([g](size_t n) { return reinterpret_cast<float*>(g->lin(n)); },
                                                    [g](int n, int hop, int k) { return reinterpret_cast<const float*>(g->run(n, hop, k)); });
@@ -43899,7 +43904,22 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (sampleRate >= 30e6 && vibedsp::gpufront::enabled()) {
                 if (!chan_->hasBatchFft() && !gpuFftTried_) {
                     gpuFftTried_ = true;
-                    if (auto b = vibedsp::gpufront::makeBatchFft(fftSize)) {
+                    auto b = vibedsp::gpufront::makeBatchFft(fftSize);
+                    /* ★★★ 12-19 ONLY A GPU THAT KEEPS UP (the Lenovo's Iris Xe at the B210's 56 MS/s: ~74 % of real time
+                     *  waiting — IQ dropped until the watchdog stepped in). The probe's ms a block × the blocks a second this
+                     *  rate needs: over 15 % of real time = the GPU is off for this radio (fail(): every GPU path, the bank's
+                     *  too, stays on the CPU exactly as before). ★ 15 %, not 50: the probe runs back to back and reads 2–3×
+                     *  optimistic — live the GPU idles between hand-offs (its clock drops) and shares memory with the radio's
+                     *  other threads (Iris Xe: probe 0.08–0.12 ms a block, paced at the live rate 0.167, live ~0.3). */
+                    if (b && b->msPerBlock() > 0.0) {
+                        const double load = sampleRate / std::max(1, chan_->hop()) * b->msPerBlock() / 1000.0;
+                        if (load > 0.15) {
+                            char m[160]; std::snprintf(m, sizeof m, "too slow for %.1f MS/s: the forward FFT would take %.0f %% of real time (%.3f ms a block)",
+                                                       sampleRate / 1e6, 100.0 * load, b->msPerBlock());
+                            b.reset(); vibedsp::gpufront::fail(m);
+                        } else LOGI("channelizer: the GPU's forward FFT needs %.0f %% of real time at %.1f MS/s — taken", 100.0 * load, sampleRate / 1e6);
+                    }
+                    if (b) {
                         chan_->setBatchFft(std::move(b));
                         LOGI("channelizer: forward FFT on the GPU (N=%d, VIBE_GPU_FRONT=1), no vibe-dsp-fft workers", fftSize);
                     }

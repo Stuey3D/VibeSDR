@@ -611,8 +611,9 @@ public:
         if (!tw_.make((VkDeviceSize)tw.size() * 4, true, true)) return false;
         std::memcpy(tw_.cpu(), tw.data(), tw.size() * 4);
         if (tw_.split) { ctx_.begin(); ctx_.up(tw_, (VkDeviceSize)tw.size() * 4); ctx_.barrier(); if (!ctx_.submitWait("FFT twiddles", meter_)) return false; }
-        return true;
+        return probe();
     }
+    double msPerBlock() const override { return msPerBlock_; }
     cf32* lin(size_t samples) override {
         if (g_failed.load(std::memory_order_relaxed)) return nullptr;
         if (samples > linCap_) {
@@ -659,6 +660,27 @@ public:
     void setRowDb(bool on, float scale, float calDb) override { dbOn_ = on; dbScale_ = scale; dbCal_ = calDb; }
     const float* rowDb() const override { return dbValid_ ? (const float*)db_.cpu() : nullptr; }
 private:
+    /** ★★ 12-19 THE PROBE: 16 blocks (hop N·3/4) with the wide row on, 2 warm-up + 6 timed submissions → ms a block. The
+     *  Lenovo's Iris Xe at 56 MS/s (B210): the live cost was ~74 % of real time — dropped IQ for the 20 s the watchdog
+     *  took; with this the server never starts a GPU that cannot keep up (local_sdr_shim compares it with its rate). */
+    bool probe() {
+        const int k = 16, hop = N_ - N_ / 4;
+        cf32* l = lin((size_t)(k - 1) * hop + N_);
+        if (!l) return false;
+        for (size_t i = 0; i < (size_t)(k - 1) * hop + N_; ++i) l[i] = cf32((float)(i % 97) * 1e-3f, (float)(i % 31) * 1e-3f);
+        const bool db = dbOn_; dbOn_ = true; const bool chk = checked_; checked_ = true;
+        double best = 1e9;
+        for (int r = 0; r < 8; ++r) {
+            const double t0 = nowMs();
+            if (!run(N_, hop, k)) { dbOn_ = db; checked_ = chk; return false; }
+            if (r >= 2) best = std::min(best, nowMs() - t0);
+        }
+        dbOn_ = db; checked_ = chk; dbValid_ = false;
+        msPerBlock_ = best / k;
+        GLOG("forward FFT %d: %.3f ms a block on this GPU (%.0f blocks a second at most)", N_, msPerBlock_, 1000.0 / msPerBlock_);
+        return true;
+    }
+    double msPerBlock_ = 0.0;
     void rebind() {
         if (lin_.gpu() && tmp_.gpu()) Ctx::bind(sA_, {lin_.gpu(), tmp_.gpu(), tw_.gpu()});
         if (tmp_.gpu() && spec_.gpu()) Ctx::bind(sB_, {tmp_.gpu(), spec_.gpu(), tw_.gpu()});
