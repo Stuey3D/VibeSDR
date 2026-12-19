@@ -2895,6 +2895,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       const radioSig = rxc ? { ...(radio as any), rx888: Object.fromEntries(Object.entries(rxc).filter(([k]) => !RX_LIVE.includes(k))) } : radio;
       applyRx888Status(rxc ?? null);   // ★ the live AGC readout — every hwinfo, before the structural check
       rx888LiveGain(rxc ?? null);      // ★★★ b101 …and the chip and the slider follow the loop's real gain
+      usrpLiveGain(radio ?? null, gains, gainNow);   // ★★ 12-19 the same for a USRP under VibeAGC
       syncRadioToggles(radio ?? null); // ★★★ b101 every switch shows the RADIO's state, so a refused press snaps back
       const hwSig = JSON.stringify([gains, rates, locked, maxFps, forceIdle, radioSig ?? null,
                                     lockedCentre, gainCap, agcLocked]);
@@ -2918,6 +2919,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       // pinned sample rate. Never leave a switch on screen that we would silently ignore.
       applyRateOptions();
       populateHw();
+      usrpLiveGain(radio ?? null, gains, gainNow);   // ★ 12-19 the rebuild redrew the figure without its · AGC
     },
     // ★★★ THE DONGLE'S PROTECTION, SAID OUT LOUD. The RSP gets a hardware overload flag and shows
     //     a lamp; the RTL has no flag, so we measure it — and because we also ACT on it, the chip
@@ -4160,6 +4162,18 @@ function rx888LiveGain(rx: any): void {
   if (!chip) return;
   setText(chip, `AGC ${(t / 10).toFixed(1)} dB${pkText()}`);
   chip.classList.add('set', 'easing');
+}
+
+/** ★★ 12-19 A USRP UNDER VibeAGC: the slider stands where the loop has the gain, on every hwinfo (Stuart's B210: slider 76 dB,
+ *  radio 40). A gain move changes no structure, so populateHw does not run for one and the slider kept its first figure.
+ *  Only while VibeAGC runs — a hand-set gain is the listener's, and is never moved under the finger. */
+function usrpLiveGain(caps: import('./spectrum').RadioCaps | null, gains: number[], gainNow?: number): void {
+  if (caps?.driver !== 'usrp' || !caps.vibeAgc || !caps.agcOn || typeof gainNow !== 'number' || gainNow < 0 || !gains.length) return;
+  const g = document.getElementById('gain') as HTMLInputElement | null;
+  if (!g) return;
+  const idx = String(nearestGainIdx(gainNow));
+  if (g.value !== idx) g.value = idx;
+  setText(document.getElementById('gainVal'), `${(gainNow / 10).toFixed(1)} dB · AGC`);
 }
 
 /** ★★★ b101 THE SWITCHES FOLLOW THE RADIO ON EVERY hwinfo, not only when its structure changes (Stuart 12-03: a refused
@@ -24826,11 +24840,14 @@ function applyUsrpCaps(caps: import('./spectrum').RadioCaps | null) {
   if (row) row.hidden = !caps?.hwAgc;
   /* ★ V12 RX888 (Stuart 11-30): it has NO AGC of its own — the loop is ours (the driver's headroom loop on the attenuator
    *  and the amplifier), so the switch is named for what it is: VibeAGC. A USRP keeps RADIO AGC (its AD9361's). */
+  /* ★★ 12-19 …and a USRP whose server runs VibeAGC on it (radio.vibeAgc) says VibeAGC too; an older server's is its chip's. */
   { const lab = row?.querySelector('label');
-    if (lab) lab.textContent = caps?.driver === 'rx888' ? 'VibeAGC' : 'RADIO AGC';
+    if (lab) lab.textContent = caps?.driver === 'rx888' || caps?.vibeAgc ? 'VibeAGC' : 'RADIO AGC';
     if (btn) btn.title = caps?.driver === 'rx888'
-      ? 'VibeAGC: VibeServer sets the RX888\'s attenuator and amplifier for the most gain without overload. Moving the gain slider turns it off.'
-      : 'The USRP\'s own automatic gain, in its AD9361 chip — not VibeSDR\'s AGC. Moving the gain slider turns it off.'; }
+      ? 'VibeAGC: VibeServer sets the RX888\'s attenuator and amplifier for the most gain without overload. Turn it off to set the gain yourself.'
+      : caps?.vibeAgc
+      ? 'VibeAGC: VibeServer sets the gain for the most signal without overload. Turn it off to set the gain yourself, from where it is now.'
+      : 'The USRP\'s own automatic gain, in its AD9361 chip — not VibeSDR\'s AGC. Turn it off to set the gain yourself.'; }
   if (btn) {
     const on = !!caps?.hwAgc && !!caps?.agcOn;
     btn.classList.toggle('on', on);
@@ -24841,14 +24858,15 @@ function applyUsrpCaps(caps: import('./spectrum').RadioCaps | null) {
        *  The server refuses it ("manual gain refused — the owner has locked the AGC on", Stuart's RX888 12-03); refusing
        *  here too is what stops the switch showing OFF on a radio whose AGC never stopped. */
       if (!want && hwAgcLocked) {
-        showPill(radioCaps?.driver === 'rx888' ? 'The owner has locked VibeAGC on for this receiver'
+        showPill(radioCaps?.driver === 'rx888' || radioCaps?.vibeAgc ? 'The owner has locked VibeAGC on for this receiver'
                                                : 'The owner has locked the AGC on for this receiver', 4000);
         return;
       }
       btn.classList.toggle('on', want);
       btn.textContent = want ? 'ON' : 'OFF';
       if (want) spec!.setHwGain(0, true);
-      else spec!.setHwGain(hwGains[Number($<HTMLInputElement>('gain').value)] ?? 0, false);
+      // ★★ 12-19 OFF keeps the gain the radio is at NOW, never a slider left at an old figure (Stuart's B210: 76 against 40)
+      else spec!.setHwGain(hwGainNow >= 0 ? hwGainNow : hwGains[Number($<HTMLInputElement>('gain').value)] ?? 0, false);
     };
   }
   const refRow = document.getElementById('usrpRefRow') as HTMLElement | null;

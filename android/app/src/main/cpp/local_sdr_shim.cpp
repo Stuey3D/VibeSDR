@@ -14885,7 +14885,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  cannot move), a relayed stream (the far end owns the gain). */
         if (ev == vibesatgain::Watch::Begin) {
             const char* none = useAirspyHf() ? "Airspy HF+: no satellite gain hold on this radio \xe2\x80\x94 its own AGC and attenuator stay as the owner set them"
-                             : useUsrp()     ? "USRP: no satellite gain hold on this radio \xe2\x80\x94 the gain (or the AD9361's own AGC, if AUTO was chosen) stays as set"
+                             : useUsrp()     ? "USRP: no satellite gain hold on this radio \xe2\x80\x94 the gain (or VibeAGC, if AUTO was chosen) stays as set"
                              : useRx888()    ? "RX888: no satellite gain hold \xe2\x80\x94 an HF radio; its headroom loop stays as set"
                              : useHackRf()   ? "HackRF: its manual gain stays as set (it has no automatic gain to move under a pass)"
                              : useSpy() || (useTcp() && !tcpHasGain()) ? "a relayed stream: the gain belongs to the far end"
@@ -32513,8 +32513,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  moves the ladder step itself without ever writing it back. Rx888Source::gainTenthDb() is the step the loop has
      *  the radio on (VGA − ATT, the same figure as rx888stat's att / vga), so that is what the clients are told.
      *  Every other radio is unchanged: the RTL's VibeAGC writes lastGainTenthDb as it moves (and sends `ovl`). */
+    double usrpGainSeenAt = 0; int usrpGainSeen = -1;   // ★ 12-19 the USRP gain listeners last heard (housekeeping thread only)
     int hwGainNowTenthDb() {
         if (useRx888() && rx888) return rx888->gainTenthDb();
+        // ★★ 12-19 a USRP's VibeAGC moves the gain itself too (Stuart's B210: the slider read 76 dB, the radio was at 40)
+        if (useUsrp() && usrp) return usrp->liveGainTenthDb();
         return LocalSdrShim::instance().currentGainTenthDb();
     }
     /** ★★★ b101 hwinfo `agc` — is an automatic gain driving THIS radio? It read g_vibeAgcRtlOn (the dongle's VibeAGC) on
@@ -50649,6 +50652,22 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 if (useUsrp() && usrp) {
                     const double age = usrp->secondsSinceLastRx();
                     if (age < 1e8) last = std::max(last, nowSecs() - age);
+                    /* ★★ 12-19 VibeAGC MOVED THE GAIN: told as the dongle's loop tells it — hwinfo carries the slider, `ovl`
+                     *  says which way. Looked at here, once a second, never sent from the radio's own sample thread. */
+                    const double tG = nowSecs();
+                    if (tG - usrpGainSeenAt >= 1.0) {
+                        usrpGainSeenAt = tG;
+                        const int live = usrp->liveGainTenthDb();
+                        const int dir = vibe::usrpcaps::liveGainMove(usrp->hwAgc(), live, usrpGainSeen);
+                        if (dir) {
+                            const std::string m = std::string("{\"type\":\"ovl\",\"steps\":0,\"dir\":") + std::to_string(dir)
+                                                + ",\"gain\":" + std::to_string(live) + ",\"agc\":1}";
+                            for (auto& pr : allSpecPeers()) {
+                                sendHwInfo(pr.sock);
+                                if (pr.sock && pr.sock->isOpen()) sendText(pr.sock, m);
+                            }
+                        }
+                    }
                 }
                 if (useRx888() && rx888) {   // ★ V12 RX888 — its reaper stamps every completed transfer, paused or not
                     const double age = rx888->secondsSinceLastRx();
@@ -59232,9 +59251,9 @@ void LocalSdrShim::setGain(int gainTenthDb) {
         LOGI("gain (RSP): %s", gainTenthDb < 0 ? "auto" : std::to_string(gainTenthDb / 10.0).c_str());
         return;
     }
-    /* ★ V12 USRP B2xx: one gain element in tenths; negative = the AD9361's own AGC when the radio accepted it at open
-     *  (UsrpSource::hasHwAgc) — otherwise AUTO is not offered at all (hwAgc false in the caps), and a stray -1 is 0 dB.
-     *  VibeAGC is RTL-only and is not wired to this radio (nobody here can listen to it work). */
+    /* ★ V12 USRP B2xx: one gain element in tenths; negative = AUTO, offered when the radio accepted an AGC at open
+     *  (UsrpSource::hasHwAgc) and since 12-19 our own loop on a fixed gain (vibe_usrp_vibeagc.h) — VIBE_USRP_HWAGC=1 gives
+     *  back the AD9361's. Without one, AUTO is not offered at all (hwAgc false in the caps) and a stray -1 is 0 dB. */
     /* ★ V12 RX888: the ATT + VGA ladder in tenths (0 … 34 dB); negative = AUTO, our headroom loop inside the driver
      *  (rx888_source.h) — clip counts and peak, not the RTL's VibeAGC. */
     if (p->useRx888()) {
@@ -59246,7 +59265,7 @@ void LocalSdrShim::setGain(int gainTenthDb) {
     if (p->useUsrp()) {
         p->lastGainTenthDb = gainTenthDb;
         p->usrp->setGainTenthDb(gainTenthDb);
-        LOGI("gain (USRP): %s", gainTenthDb < 0 ? (p->usrp->hasHwAgc() ? "the AD9361's AGC" : "0 dB (no AGC on this radio)")
+        LOGI("gain (USRP): %s", gainTenthDb < 0 ? (p->usrp->autoIsVibeAgc() ? "VibeAGC" : p->usrp->hasHwAgc() ? "the AD9361's AGC" : "0 dB (no AGC on this radio)")
                                                 : std::to_string(gainTenthDb / 10.0).c_str());
         return;
     }
@@ -63486,7 +63505,7 @@ std::string LocalSdrShim::radioCapsJsonCore() const {
         auto& u = *p->usrp;
         vibe::usrpcaps::CapsView c;
         c.model = u.model(); c.serial = u.serial();
-        c.hasAgc = u.hasHwAgc(); c.agcOn = u.hwAgc();   // ★ the gain itself rides hwinfo's generic `gain`
+        c.hasAgc = u.hasHwAgc(); c.agcOn = u.hwAgc(); c.vibeAgc = u.autoIsVibeAgc();   // ★ the gain itself rides hwinfo's generic `gain`
         c.usbSpeed = u.usbSpeed();
         c.fminHz = u.freqMinHz(); c.fmaxHz = u.freqMaxHz();
         c.rates = u.sampleRates();

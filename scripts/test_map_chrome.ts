@@ -144,6 +144,8 @@ for (const prof of [{ name: 'Stuart’s 17 Pro Max', w: 956, h: 376, ins: { top:
   ok(hrf.kind === 'manual' && hrf.name === '' && hrf.label === 'LNA' && hrf.step === 8 && hrf.at === 16 && hrf.more, 'HackRF: the LNA slider in 8 dB steps, NO AGC key (it has none); VGA / amp under ⌄');
   const usrp = gainRowFor({ driver: 'usrp', gains: [0, 380, 760], gainTenthDb: 380, autoGain: true, hwAgc: true });
   ok(usrp.kind === 'auto' && usrp.name === 'AGC', 'USRP with its own AGC: [AGC] value');
+  const usrpV = gainRowFor({ driver: 'usrp', gains: [0, 400, 760], gainTenthDb: 400, liveTenthDb: 400, autoGain: true, hwAgc: true, agcName: 'VibeAGC' });
+  ok(usrpV.kind === 'auto' && usrpV.name === 'VibeAGC' && usrpV.value === '40.0 dB', 'USRP under VibeAGC: [VibeAGC] and the gain it holds');
   const usrpNo = gainRowFor({ driver: 'usrp', gains: [0, 380, 760], gainTenthDb: 380, autoGain: true, hwAgc: false });
   ok(usrpNo.kind === 'manual' && usrpNo.name === '', 'USRP without an AGC: the slider alone, never a dead AGC key');
   ok(gainRowFor({ driver: 'usrp' }).kind === 'none', 'USRP with no gain list: no row');
@@ -301,7 +303,7 @@ ok(mapSpecWanted({ mapUp: true, live: true, wfOpen: true }), 'a LIVE map with th
   ok(/get extras\(\) \{ return hwPanelEl \? React\.cloneElement\(hwPanelEl, \{ inline: true, visible: false \}\) : undefined; \}/.test(sdr) && !/onMore: \(\) => \{ markInteract\(\); setHwOpen\(true\); \}/.test(sdr),
      'the extras are the hardware panel\'s own body (per radio.driver, hwinfo-driven) — the map never opens the controls sheet');
   ok(/if \(p\.inline\) return <View style=\{styles\.inlineBody\}>\{body\}<\/View>;/.test(lhp), 'LocalHardwarePanel draws its body alone, inline (no Modal, no keys of its own)');
-  ok(/agcName: drv === 'sdrplay' && rspIfAgc !== false && \(rspVagcRunning !== undefined/.test(sdr) && /\? vagcIfOwner\(!!rspVagcRunning\) : undefined,/.test(sdr), 'the name from the server\'s report (rspstat vagc → VibeAGC / SDRplay)');
+  ok(/agcName: drv === 'sdrplay' && rspIfAgc !== false && \(rspVagcRunning !== undefined/.test(sdr) && /\? vagcIfOwner\(!!rspVagcRunning\) : drv === 'usrp' && rc\?\.vibeAgc \? 'VibeAGC' : undefined,/.test(sdr), 'the name from the server\'s report (rspstat vagc → VibeAGC / SDRplay)');
 }
 
 // ── ★★★ beta97 hotfix: a map item's own card (mesh node, ship, station…) never under the chips (Stuart 11-28) ──

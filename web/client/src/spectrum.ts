@@ -352,6 +352,8 @@ export interface RadioCaps {
   /* ★ V12 USRP B2xx (driver 'usrp'): the radio's OWN AGC (the AD9361's — not VibeAGC), offered only when the radio
    *  accepted it (hwAgc), and its reference as the owner set it in Setup (read-only here). */
   hwAgc?: boolean; agcOn?: boolean;
+  /** ★ 12-19 a USRP's AUTO is VibeAGC (our loop), not the AD9361's own. Absent = an older server: the chip's. */
+  vibeAgc?: boolean;
   clockSources?: string[]; clock?: string; refLocked?: boolean; gpsdo?: boolean; gpsLocked?: boolean;
   /** ★ VibeAGC (SDRplay): the owner's choice (0 auto · 1 VibeAGC · 2 the SDRplay's own) and what AUTO resolves to with
    *  this server's driver — the radio menu's AGC row (2026-10-30). Absent from an older server: no row is drawn. */

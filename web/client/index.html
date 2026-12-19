@@ -6895,14 +6895,14 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
        DEFAULT TO 0 GAIN AND PREAMP, those things have a bad habit of blowing up their preamps."
        Coming up from nothing costs a quiet waterfall; coming up hot on an unknown aerial can cost
        the radio. -->
-  <!-- ★★ V12 ETTUS USRP B2xx — EXPERIMENTAL. The radio's OWN AGC (the AD9361's), the same switch the app has: drawn only
-       when the radio accepted AGC (hwinfo radio.hwAgc), and named for what it is — NOT VibeSDR's AGC (VibeAGC does not
-       drive this radio, so its AUTO row is hidden for a USRP). The gain slider above takes it back by hand. The
+  <!-- ★★ V12 ETTUS USRP B2xx — EXPERIMENTAL. The automatic gain switch, the same one the app has: drawn only
+       when the radio accepted AGC (hwinfo radio.hwAgc), and named by applyUsrpCaps for the loop that runs: VibeAGC
+       (radio.vibeAgc, 12-19), or RADIO AGC for the AD9361's own on an older server. OFF keeps the gain it was at. The
        reference line is the owner's Setup choice, read-only, shown only when it is not the internal clock. -->
   <div id="usrpCtls" hidden>
     <div class="mrow" id="usrpAgcRow">
       <label>RADIO AGC</label>
-      <div class="seg"><button class="btn" id="usrpAgc" title="The USRP's own automatic gain, in its AD9361 chip — not VibeSDR's AGC. Moving the gain slider turns it off.">OFF</button></div>
+      <div class="seg"><button class="btn" id="usrpAgc" title="The USRP's own automatic gain, in its AD9361 chip — not VibeSDR's AGC. Turn it off to set the gain yourself.">OFF</button></div>
     </div>
     <!-- ★ V12 RX888 (11-30, Stuart: "a readout of the agc status then like ubersdr did"): what the headroom loop is doing
          right now — AUTO/manual, the attenuator and the amplifier it chose, the ADC peak, clips and USB drops. Drawn only

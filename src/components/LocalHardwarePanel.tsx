@@ -1563,8 +1563,8 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
             </>
           ) : p.radio?.driver === 'usrp' ? (
             /* ★★ V12: ETTUS USRP B2xx — EXPERIMENTAL. ONE gain (the radio's own 0-76 dB list, from hwinfo `gains`)
-             *  and ITS OWN AGC — the AD9361's, not VibeAGC, so the dongle slider's "VibeAGC" button would name the
-             *  wrong loop. A plain slider, and an AGC switch only when the radio said it has one (hwAgc). Moving
+             *  and an automatic gain named for the loop that runs: VibeAGC (radio.vibeAgc, 12-19), or the AD9361's own on an
+             *  older server. A plain slider, and an AGC switch only when the radio said it has one (hwAgc). Moving
              *  the slider is a manual gain: the server switches the radio's AGC off as it sets it. */
             <>
               <Text style={styles.section}>GAIN — {p.radio?.model || 'USRP'}</Text>
@@ -1576,7 +1576,7 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
                 const on = gslot(() => p.onAuto(!p.radio?.agcOn));
                 return (
                 <View style={[styles.toggleRow, on && kbNav && { borderColor: focusC.ring, borderWidth: 2, borderRadius: 8 }]}>
-                  <Text style={styles.toggleLabel}>The radio's own AGC (AD9361)</Text>
+                  <Text style={styles.toggleLabel}>{p.radio?.vibeAgc ? 'VibeAGC' : 'The radio\u2019s own AGC (AD9361)'}</Text>
                   {/* nav-registered: the row above is this switch's slot (Enter toggles), ring on the row */}
                   <Switch value={!!p.radio?.agcOn} onValueChange={(v) => p.onAuto(v)}
                     trackColor={{ true: K.abtn, false: '#444' }} thumbColor={p.radio?.agcOn ? K.gold : '#ccc'} />
@@ -1585,7 +1585,8 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
               })()}
               <Text style={styles.note}>
                 Experimental. {p.radio?.agcOn
-                  ? 'The radio is setting its own gain — move the slider to take it back by hand.'
+                  ? p.radio?.vibeAgc ? 'VibeAGC is setting the gain. Switch it off to keep the gain where it is now, or move the slider to set your own.'
+                    : 'The radio is setting its own gain — move the slider to take it back by hand.'
                   : 'Manual gain. Bring it up until signals are clear of the noise and no further.'}
                 {p.radio?.usb === 2 ? ' This radio is on a USB 2 port: rates stop at 8 MS/s.' : ''}
               </Text>

@@ -324,6 +324,8 @@ export interface RadioCaps {
   /* One gain (the generic `gains` list in hwinfo, read from the radio), its own AGC (`hwAgc` + `agcOn`), and its RX
    * sockets as `antennas` (EMPTY on a radio with one choice). Everything here is read from the radio by the server;
    * the client holds no USRP constants. `usb` is the link the radio reports (2 or 3; 0 unknown). */
+  /** ★ 12-19 a USRP's AUTO is VibeAGC (our loop), not the AD9361's own. Absent = an older server: the chip's. */
+  vibeAgc?: boolean;
   agcOn?: boolean; usb?: number; serial?: string; experimental?: boolean; noTunerBw?: boolean; hasBiasT?: boolean;
   /* ★ V12 the USRP's OWNER options (set in the server's Setup page, never by a listener): each present only where the
    *  radio reported it. The app shows the reference read-only; the rest is the Setup page's. */

@@ -434,7 +434,7 @@ export function rateChip(rows: RateRow[]): { show: boolean; text: string; more: 
  *    rtl       the gain list + AUTO (VibeAGC); a relayed rtl_tcp stream (noHwGain) has no gain → no row
  *    sdrplay   IF gain reduction + its IF AGC
  *    airspyhf  the attenuator + its AGC (no variable gain)
- *    usrp      its gain list + the AD9361's own AGC — the AGC key only where the radio says it has one (hwAgc)
+ *    usrp      its gain list + its AGC (agcName: VibeAGC, else the AD9361's own) — the AGC key only where the radio says it has one (hwAgc)
  *    hackrf    the LNA (0–40 dB, 8 dB steps) — NO AGC key (libhackrf has none); VGA and the owner-only amp under ⌄
  *    airspy    the preset curve (0–21, the owner's limit) in SENSITIVE / LINEAR — no AGC key; FREE mode's three stages
  *              and the per-stage AGCs under ⌄ (no row: there is no single gain to move)
@@ -490,7 +490,7 @@ export function gainRowFor(g: GainIn): GainRow {
     case 'usrp':
       if (!g.gains?.length) return { kind: 'none', more };
       // ★ the AGC key only where the radio has one; without it the slider alone (never a dead AUTO)
-      return listRow('usrp', g.hwAgc ? 'AGC' : '', !!g.hwAgc && !!g.autoGain);
+      return listRow('usrp', g.hwAgc ? g.agcName || 'AGC' : '', !!g.hwAgc && !!g.autoGain);
     case 'sdrplay': {
       if (typeof g.rspIfGr !== 'number') return { kind: 'none', more };
       const lo = g.rspGrMin ?? 20, hi = g.rspGrMax ?? 59;

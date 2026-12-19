@@ -194,6 +194,18 @@ int main() {
         ok(has(j, "\"antennas\":[\"RX2 (A)\",\"TX/RX (A)\",\"RX2 (B)\",\"TX/RX (B)\"]") && has(j, "\"antenna\":\"RX2 (A)\""),
            "the ports and the one in use travel together");
         ok(has(j, "\"hwAgc\":true") && has(j, "\"agcOn\":false") && has(j, "\"usb\":3"), "AGC capability + state, USB link");
+        ok(has(j, "\"vibeAgc\":false"), "the chip's own AGC is not called VibeAGC");
+        c.vibeAgc = true; c.agcOn = true;
+        ok(has(capsJson(c), "\"vibeAgc\":true"), "VibeAGC is named when it is the loop");
+        c.vibeAgc = false; c.agcOn = false;
+        {   // ★★ 12-19 the gain listeners are told (Stuart's B210: slider 76, radio 40)
+            ok(liveGainTenth(true, true, 400) == 400 && liveGainTenth(false, true, 760) == 760, "the live gain: the loop's, or the one set by hand");
+            ok(liveGainTenth(true, false, 400) == -1, "the chip's own AGC: no figure is claimed");
+            int last = -1;
+            ok(liveGainMove(true, 400, last) == 0 && liveGainMove(true, 400, last) == 0, "a start and a hold say nothing");
+            ok(liveGainMove(true, 410, last) == 1 && liveGainMove(true, 380, last) == -1, "a step up and a step down are told");
+            ok(liveGainMove(false, 600, last) == 0 && liveGainMove(true, 600, last) == 0, "a gain set by hand is never told as the loop's");
+        }
         ok(has(j, "\"hasBiasT\":false") && has(j, "\"noDirectSampling\":true") && has(j, "\"noTunerBw\":true"),
            "what it has NOT is said, so nothing dead is drawn");
         c.antennas = labels(b200, 1); c.antenna = "RX2"; c.model = "B200mini"; c.hasAgc = false; c.agcOn = true; c.usbSpeed = 2;

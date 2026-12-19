@@ -104,6 +104,10 @@ public:
     int  gainTenthDb() const { return gainTenth_; }
     bool hasHwAgc() const { return hasAgc_; }
     bool hwAgc() const { return agcOn_; }
+    /** ★ 12-19 AUTO on this radio is VibeAGC (our loop on a fixed gain), not the AD9361's own AGC. */
+    bool autoIsVibeAgc() const { return hasAgc_ && vagcWanted(); }
+    /** ★★ 12-19 the gain the radio is at NOW, tenths: what VibeAGC holds or what was set; -1 = the chip's own AGC has it. */
+    int  liveGainTenthDb() const { return usrpcaps::liveGainTenth(agcOn_.load(), vagcWanted(), gainTenth_.load()); }
     /** ★★★ b101 THE GAIN IS WRITTEN BY A WORKER OF THIS RADIO'S OWN (vibe_gain_worker.h, 2026-12-04): setGainTenthDb records
      *  what was asked (the getters answer with it at once) and "vibe-usrp-gain" makes the UHD calls — the latest wins.
      *  `landed` runs on the worker after each write (the shim: noteOwnGainWrite). */
@@ -206,6 +210,8 @@ public:
     int  gainTenthDb() const { return 0; }
     bool hasHwAgc() const { return false; }
     bool hwAgc() const { return false; }
+    bool autoIsVibeAgc() const { return false; }
+    int  liveGainTenthDb() const { return 0; }
     const std::vector<std::string>& antennas() const { static const std::vector<std::string> e; return e; }
     std::string antenna() const { return ""; }
     bool setAntenna(const std::string&) { return false; }

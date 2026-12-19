@@ -85,7 +85,46 @@ ok(fn && /row\.hidden = !caps\?\.hwAgc/.test(fn[0]), 'web: RADIO AGC drawn only 
 ok(fn && /setHwGain\(0, true\)/.test(fn[0]), 'web: ON = the AUTO end on the wire, as the app sends');
 ok(/if \(isUsrp\) \{ applyUsrpCaps\(caps\)/.test(web), 'web: applied for a USRP only');
 const html = read('web/client/index.html');
-ok(/id="usrpCtls" hidden/.test(html) && /not VibeSDR's AGC/.test(html), 'web: the switch is named as the radio\'s own, not VibeSDR\'s');
+// ★★ 12-19 the switch PRESSED, from the page's own function (Stuart's B210: the slider at 76 dB, VibeAGC holding 40 — AGC off
+//    would have sent 76). OFF must send the gain the radio is at; the name follows the loop that runs.
+{
+  const ts = (await import('typescript')).default;
+  const js = ts.transpile(fn[0], { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext });
+  const press = (caps, gainNow, slider, locked = false) => {
+    const sent = [], pills = [], cls = new Set(), lab = { textContent: '' };
+    const btn = { title: '', textContent: '', onclick: null, classList: { contains: (c) => cls.has(c), toggle: (c, on) => { on ? cls.add(c) : cls.delete(c); } } };
+    const row = { hidden: false, querySelector: () => lab };
+    const document = { getElementById: (id) => (id === 'usrpAgcRow' ? row : id === 'usrpAgc' ? btn : null) };
+    new Function('document', 'spec', 'hwGains', 'hwGainNow', 'hwAgcLocked', 'radioCaps', 'showPill', '$', 'caps', `${js}\napplyUsrpCaps(caps);`)(
+      document, { setHwGain: (g, auto) => sent.push([g, auto]) }, Array.from({ length: 77 }, (_, i) => i * 10), gainNow, locked, caps,
+      (m) => pills.push(m), () => ({ value: String(slider) }), caps);
+    btn.onclick();
+    return { sent, pills, name: lab.textContent };
+  };
+  const V = { driver: 'usrp', hwAgc: true, agcOn: true, vibeAgc: true };
+  // the slider on each hwinfo
+  const main = read('web/client/src/main.ts');
+  const live = main.match(/function usrpLiveGain\([\s\S]*?\n}\n/), idxFn = main.match(/function nearestGainIdx\([\s\S]*?\n}\n/);
+  ok(!!live && !!idxFn && (main.match(/usrpLiveGain\(radio/g) || []).length === 2, 'web: the slider follows on every hwinfo, and after a rebuild');
+  const slide = (caps, gainNow) => {
+    const g = { value: '76', max: '76' }, val = { textContent: '76.0 dB' }, gains = Array.from({ length: 77 }, (_, i) => i * 10);
+    new Function('document', 'setText', 'hwGains', 'caps', 'gains', 'gainNow', `${ts.transpile(idxFn[0] + live[0], { target: ts.ScriptTarget.ES2022 })}\nusrpLiveGain(caps, gains, gainNow);`)(
+      { getElementById: (id) => (id === 'gain' ? g : val) }, (el, t) => { el.textContent = t; }, gains, caps, gains, gainNow);
+    return `${g.value}|${val.textContent}`;
+  };
+  ok(slide(V, 400) === '40|40.0 dB · AGC', 'web: VibeAGC at 40: the slider stands at 40, not 76');
+  ok(slide({ ...V, agcOn: false }, 400) === '76|76.0 dB', 'web: a hand-set slider is never moved under the finger');
+  ok(slide({ ...V, vibeAgc: false }, -1) === '76|76.0 dB', 'web: an older server reports no figure: nothing is claimed');
+  const off = press(V, 400, 76);
+  ok(off.sent.length === 1 && off.sent[0][0] === 400 && off.sent[0][1] === false, `web: AGC off keeps the radio's 40.0 dB, not the slider's 76 (sent ${JSON.stringify(off.sent)})`);
+  ok(off.name === 'VibeAGC', 'web: a USRP under VibeAGC names it');
+  const old = press({ ...V, vibeAgc: undefined }, -1, 30);
+  ok(old.name === 'RADIO AGC' && old.sent[0][0] === 300, 'web: an older server: RADIO AGC, and the slider\'s gain (it reports none)');
+  ok(press({ ...V, agcOn: false }, 300, 30).sent[0][1] === true, 'web: ON asks for AUTO');
+  const lk = press(V, 400, 76, true);
+  ok(lk.sent.length === 0 && /VibeAGC/.test(lk.pills[0] || ''), 'web: the owner\'s lock: nothing sent, and it says why');
+}
+ok(/id="usrpCtls" hidden/.test(html) && /not VibeSDR's AGC/.test(html), 'web: the radio\'s own AGC (older servers) is not called VibeSDR\'s');
 ok(/body\.askLocked #usrpCtls/.test(html) && /#usrpCtls/.test(web.match(/ASK_SHIELD_SEL = [^;]*;/)[0]), 'web: shielded with the other receiver settings');
 
 // ★★★ recv() TAKES THE BUFFER ITSELF (2026-11-03, the first real B210): uhd::ref_vector's one-pointer constructor takes

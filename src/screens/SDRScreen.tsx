@@ -18248,7 +18248,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       // ★★★ beta97 the RF side and the loop's own name, as the server reports them (the sheet's "AGC: VibeAGC (auto)")
       rspLna: drv === 'sdrplay' ? rspLna : undefined,
       agcName: drv === 'sdrplay' && rspIfAgc !== false && (rspVagcRunning !== undefined || typeof (radioCaps as { vagcMode?: unknown } | null)?.vagcMode === 'number')
-        ? vagcIfOwner(!!rspVagcRunning) : undefined,
+        ? vagcIfOwner(!!rspVagcRunning) : drv === 'usrp' && rc?.vibeAgc ? 'VibeAGC' : undefined,
       ahfAtt, ahfAgc, attStepDb: rc?.attStepDb, attSteps: rc?.attSteps, hrfLna, aspGainMode, aspLimit: rc?.aspLimit ?? null,
       locked: hwGainLocked, admin: adminOk, more: true,
     }) : { kind: 'none' as const, more: false };

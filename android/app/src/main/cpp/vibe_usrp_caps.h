@@ -512,11 +512,21 @@ inline std::string validateSaved(const Options& o) {
 }
 
 // ── the radio object in hwinfo ────────────────────────────────────────────────────────────────────────────────
+/** ★★ 12-19 the gain the radio is at now: the loop's under VibeAGC, the set one by hand, -1 when the chip's own AGC has it. */
+inline int liveGainTenth(bool agcOn, bool vibeLoop, int gainTenth) { return agcOn && !vibeLoop ? -1 : gainTenth; }
+/** ★★ 12-19 what listeners are told when that gain is looked at (once a second): +1 / -1 = VibeAGC moved it, 0 = nothing to
+ *  say. `last` is the caller's: a hand-set gain or a fresh start is taken as the new reference, never announced as a move. */
+inline int liveGainMove(bool agcOn, int live, int& last) {
+    const int was = last;
+    last = agcOn ? live : -1;
+    return !agcOn || live < 0 || was < 0 || live == was ? 0 : live > was ? 1 : -1;
+}
 /** Everything radioCapsJson says about a USRP, as plain data — filled from UsrpSource by the shim, and from a stub
  *  by vibeserver/test-usrp-caps.cpp, so the wire shape is tested without a radio. */
 struct CapsView {
     std::string model, serial;            // model as UHD reports it ("B210"); "" = unknown
     bool hasAgc = false, agcOn = false;
+    bool vibeAgc = false;                 // ★ 12-19 AUTO is VibeAGC (our loop), not the AD9361's own AGC — the switch's name
     int usbSpeed = 0;
     double fminHz = 0, fmaxHz = 0;
     std::vector<uint32_t> rates;
@@ -554,6 +564,7 @@ inline std::string capsJson(const CapsView& c) {
     j += ",\"serial\":" + jsonQ(c.serial);
     j += std::string(",\"hwAgc\":") + (c.hasAgc ? "true" : "false");
     j += std::string(",\"agcOn\":") + (c.hasAgc && c.agcOn ? "true" : "false");
+    j += std::string(",\"vibeAgc\":") + (c.hasAgc && c.vibeAgc ? "true" : "false");
     j += ",\"usb\":" + std::to_string(c.usbSpeed);
     char rng[96];
     std::snprintf(rng, sizeof rng, ",\"ranges\":[[%.0f,%.0f]]", c.fminHz, c.fmaxHz);
