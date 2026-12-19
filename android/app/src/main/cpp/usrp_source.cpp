@@ -1250,7 +1250,10 @@ bool UsrpSource::setAntenna(const std::string& label) {
             step("rate", [&] { impl_->usrp->set_rx_rate(impl_->rate, c); });
             step("bandwidth", [&] { impl_->usrp->set_rx_bandwidth(usrpcaps::bwFor(impl_->opts, impl_->rate, impl_->oc), c); });
             step("gain", [&] {
-                if (agcOn_ && hasAgc_) { impl_->usrp->set_rx_agc(true, c); impl_->hwAgcOn = true; }
+                // ★★★ 12-19 AUTO is VibeAGC here too. This used to switch the chip's AGC ON for the new channel while our
+                //   loop went on owning the gain: UHD then ignored every write ("AGC enabled for channel 1. Setting will
+                //   be ignored"), and the loop walked its figure to 0 dB without moving anything (Stuart's B210, 17:11).
+                if (agcOn_ && hasAgc_ && !vagcWanted()) { impl_->usrp->set_rx_agc(true, c); impl_->hwAgcOn = true; }
                 else { if (hasAgc_) { impl_->usrp->set_rx_agc(false, c); impl_->hwAgcOn = false; }
                        impl_->usrp->set_rx_gain(gainTenth_.load() / 10.0, c); }
             });
@@ -1258,6 +1261,15 @@ bool UsrpSource::setAntenna(const std::string& label) {
             if (impl_->oc.dcOffset)  step("DC offset",  [&] { impl_->usrp->set_rx_dc_offset(impl_->opts.dcOffset, c); });
             if (impl_->oc.iqBalance) step("IQ balance", [&] { impl_->usrp->set_rx_iq_balance(impl_->opts.iqBalance, c); });
         }
+        // ★★ 12-19 Another port is another aerial: in AUTO the loop starts afresh from its mid-range gain. Carrying the old
+        //   aerial's figure over meant climbing 1 dB every 10 s — minutes, from a hot aerial to a quiet one.
+        if (agcOn_ && impl_->vagc.load()) step("VibeAGC start", [&] {
+            const int g = usrpcaps::nearestGain(gains_, int(vibeusrpagc::kStartDb * 10));
+            gainTenth_ = g;
+            impl_->usrp->set_rx_gain(g / 10.0, c);
+            impl_->vagcReset.store(true);
+            std::fprintf(stderr, "VibeServer: USRP VibeAGC: a new port — starting again at %.0f dB\n", g / 10.0);
+        });
         // ★ Re-tuned on every port change: the front end's band and LO follow a tune, on whichever channel is now in use.
         if (impl_->centre > 0) step("tune", [&] { impl_->usrp->set_rx_freq(uhd::tune_request_t(impl_->centre), c); });
         std::string now;

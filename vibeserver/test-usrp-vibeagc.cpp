@@ -3,6 +3,8 @@
 // must hold a steady band dead still, step down fast only on real clipping, and never climb on a fade or a burst.
 #include "vibe_usrp_vibeagc.h"
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <string>
 
 static int passes = 0, fails = 0;
@@ -51,6 +53,17 @@ int main() {
     {   Loop L; double t = 0; L.reset(t);
         const int g = run(L, t, 750, 200, -40.0, 0);
         ok(g == 760, "silence at the top: stops at the radio's highest gain"); }
+    {   // ★★ 12-19 the port change (Stuart's B210, A -> B): AUTO there must not hand the gain back to the chip. No radio here,
+        //   so the driver's own lines are read.
+        std::ifstream f("android/app/src/main/cpp/usrp_source.cpp");
+        const std::string src((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        const size_t a = src.find("bool UsrpSource::setAntenna("), b = src.find("uint64_t UsrpSource::takeOverflows", a);
+        ok(a != std::string::npos && b != std::string::npos, "the driver's port change found");
+        const std::string fn = a == std::string::npos || b == std::string::npos ? "" : src.substr(a, b - a);
+        const size_t on = fn.find("set_rx_agc(true"), guard = fn.find("!vagcWanted()");
+        ok(on != std::string::npos && guard != std::string::npos && guard < on && fn.find("set_rx_agc(true", on + 1) == std::string::npos,
+           "a port change turns the chip's AGC on only when VibeAGC is off");
+        ok(fn.find("vagcReset.store(true)") != std::string::npos, "a new port starts the loop afresh"); }
     std::printf("test-usrp-vibeagc: %d passed, %d failed\n", passes, fails);
     return fails ? 1 : 0;
 }
