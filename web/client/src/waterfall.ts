@@ -1827,6 +1827,13 @@ export class Waterfall {
    * drag stop dead for no visible reason. So when a pan gets clamped we flash the
    * edge of the screen on that side instead: same information, no clutter.
    */
+  /** ★★ 12-19 A SHORT OR NARROW SPECTRUM (a phone in landscape, a small window — Stuart: "hide the labels"): the wide DAB view
+   *  keeps its block names and the tuned multiplex; RF CENTRE's and the edges' wording goes (line and tint stay). */
+  private _smallSpec(W: number, H: number): boolean {
+    const dpr = renderDpr();
+    return (H - this.wf.height) / dpr < 170 || W / dpr < 600;
+  }
+
   private _drawEdgeZones(ctx: CanvasRenderingContext2D, W: number, H: number) {
     const z = this.edgeZones;
     if (!z) return;
@@ -1841,7 +1848,7 @@ export class Waterfall {
       g.addColorStop(1, 'rgba(255,70,60,0.06)');
       ctx.fillStyle = g;
       ctx.fillRect(xa, 0, xb - xa, H);
-      if (xb - xa > 60 * dpr) this.markerLabel(ctx, (xa + xb) / 2, W, H - 24 * dpr, 'EDGE · MAY BE WEAKER', 'rgba(255,140,125,0.95)');
+      if (xb - xa > 60 * dpr && !this._smallSpec(W, H)) this.markerLabel(ctx, (xa + xb) / 2, W, H - 24 * dpr, 'EDGE · MAY BE WEAKER', 'rgba(255,140,125,0.95)');
     }
     ctx.restore();
   }
@@ -1909,7 +1916,7 @@ export class Waterfall {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    this.markerLabel(ctx, x, W, this.markerLabelY(H, 1),
+    if (!(isDabWideList(this.labelList) && this._smallSpec(W, H))) this.markerLabel(ctx, x, W, this.markerLabelY(H, 1),
       rfCentreLabel(this.rfCenterHz, this.rfCenterNote),
       'rgba(120,200,255,0.95)');
     ctx.restore();
@@ -1998,7 +2005,7 @@ export class Waterfall {
         blocked.push({ row, x0: lx - 3 * dpr, x1: lx + tw + 3 * dpr });
       };
       // (LISTEN sits above every label row — on a wide DAB view above the blocks, else in the VFO's box — nothing to keep clear of)
-      if (this.rfCenterHz != null) box(1, this.hzToX(this.rfCenterHz, W), rfCentreLabel(this.rfCenterHz, this.rfCenterNote));
+      if (this.rfCenterHz != null && !(dabWide && this._smallSpec(W, H))) box(1, this.hzToX(this.rfCenterHz, W), rfCentreLabel(this.rfCenterHz, this.rfCenterNote));
       // ★ the DC spike's two-line box (_drawDcSpike: row 3 down past row 2) — only the wide DAB view has rows that high
       if (this.dcSpikeHz != null) {   // (the labels stack as high as rows 2–3 now, not only on a wide DAB view)
         const x = this.hzToX(this.dcSpikeHz, W);
@@ -2012,11 +2019,11 @@ export class Waterfall {
         /* ★★ 12-19 ONLY AS MANY ROWS AS THE SPECTRUM HAS (Stuart, iPhone landscape in Safari: the block rows and names climbed
          *  past the frequency scale into the receiver badge). Rows are 14 px from the floor; the scale takes the top ~30 px
          *  and the tuned box two rows. A short or narrow spectrum (< 170 px tall, < 600 px wide): block names only. */
-        const specCss = (H - this.wf.height) / dpr, wCss = W / dpr;
+        const specCss = (H - this.wf.height) / dpr;
         const fit = Math.floor((specCss - 30) / 14) - 2;
         const maxRows = Math.max(DAB_BLOCK_ROWS_MIN, Math.min(DAB_BLOCK_ROWS, fit));
         const plan = dabLabelLayout(this.labelList!, lo, span, W, measure, this.vfoHz, blocked, 4 * dpr, undefined, maxRows,
-                                    !(specCss < 170 || wCss < 600));
+                                    !this._smallSpec(W, H));
         this.knownPlaced = plan.placed; this.knownLiveRow = plan.liveRow; this.knownMerged = plan.merged;
         this.vfoPlan = null;
       } else {
