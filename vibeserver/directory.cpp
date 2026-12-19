@@ -562,6 +562,11 @@ std::string buildStatus(int port) {
                             j += ",\"listeners\":" + std::to_string(jsonNum(ri, "listeners", 0));
                             const long long rm = jsonNum(ri, "maxUsers", 0);
                             if (rm > 0) rmax = rm;
+                            /* ★★ 12-19 THE TIME LIMIT IS THE RADIO'S TOO (Stuart: 60 minutes set on the B210, "the directory
+                             *  says 30"): each radio has its own in Setup, and only the machine's was sent. 0 = no limit,
+                             *  said, so the page does not fall back to the machine's. */
+                            { const long long lm = jsonNum(ri, "limitMin", -1);
+                              if (lm >= 0) j += ",\"limitMin\":" + std::to_string(lm); }
                             // ★ Whether this RADIO can decode DAB — its own answer, which is the only one
                             //   that knows its rate lock and band lists. Drives the DAB+ badge on the card.
                             j += std::string(",\"dab\":") + (jsonBool(ri, "dab") ? "true" : "false");
