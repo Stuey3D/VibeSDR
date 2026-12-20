@@ -230,9 +230,11 @@ type IconProps = {
   size: number; k: number; strokes: IconStroke[]; progress?: SharedValue<number>;
   legend?: Pick<KeyLegend, 'color' | 'hot' | 'glow' | 'shade'>;
 };
-export function DomeIcon(props: IconProps) {
+/** ★★ 12-20 memo: the bar redraws its readouts every second, and each time every legend was recorded again as the same picture (7053's
+ *  JS profile at rest). Its props are constants and shared values; a press animates `progress`, a theme comes through the context. */
+export const DomeIcon = React.memo(function DomeIcon(props: IconProps) {
   return Platform.OS === 'android' ? <DomeIconSprites {...props} /> : <DomeIconCanvas {...props} />;
-}
+});
 
 /* ★★★ ON ANDROID, TWO PICTURES, NOT A CANVAS (the diet, Moto G35, 2026-10-11). Every Skia <Canvas> there is a
  *   TextureView — its own GPU surface, re-made and re-recorded on every rotation, and the key legends were three of

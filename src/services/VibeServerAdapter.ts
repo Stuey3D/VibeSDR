@@ -392,6 +392,11 @@ export class VibeServerAdapter implements SDRBackend {
   initDrmPsRaw(raw: boolean): void { this.vibe.initDrmPsRaw(raw); }
   setDrmService(i: number): void { this.vibe.setDrmService(i); }   // ★★ 12-16 the DRM programme
   handOnSession(): void { this.vibe.handOnSession(); }   // ★★ 103-3 SDRScreen → TunerScreen (VibeServer TEF)
+  /* ★★★ B105 (Stuart 12-20: EXPORT FOR ANALYSIS said "This server cannot send a clean copy" of a server that can). These two
+   *  are VALUES the server's hwinfo writes after the connection opens; forwardUnhandled passes on methods only, so the
+   *  screen read undefined on every VibeServer. A getter, so it is always the client's live value. */
+  get cleanRecOk(): boolean { return this.client.cleanRecOk; }
+  get lastHw(): Record<string, unknown> | null { return this.client.lastHw; }
   freedvSub(sub: import('./freedv').FreeDvChoice | null, sb?: import('./freedv').FreeDvSideband | null): void { this.vibe.freedvSub(sub, sb); }   // ★ V12 FreeDV
   m17Status(): void { this.vibe.m17Status(); }   // ★ V12 M17
   dvsigStatus(): void { this.vibe.dvsigStatus(); }   // ★ V12 DV ID

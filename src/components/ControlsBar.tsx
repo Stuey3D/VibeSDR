@@ -15,7 +15,7 @@
  *   Landscape: scale = clamp(0.58, W/926, 1.45)  → 568dp = 0.61
  */
 
-import { useAmSyncShown } from '../services/amSyncStore';
+import { useAmSyncSelect, useAmSyncShown } from '../services/amSyncStore';
 import React, {
   useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState,
 } from 'react';
@@ -180,12 +180,21 @@ const FreqReadoutContext = React.createContext<FreqReadout>({ hz: 0, unit: 'khz'
  *   Hz") and the airband channel tag, by priority. A context, like DabMeter, for the reason the old badge's was one: the
  *   slot is in DisplayFreq, FreqModePill and CompactDisplay, each with a hand-written prop list. null = nothing to show.
  */
-const SupplementContext = React.createContext<Supplement | null>(null);
+/** ★★ 12-20 `live` = an AM-sync mode whose figure SupplementTag reads from amSyncStore itself; the text here is empty then. */
+type LiveSupplement = Supplement & { live?: string };
+const SupplementContext = React.createContext<LiveSupplement | null>(null);
 /** The line in the tag's style: the unit's grey, the given font and size. */
 function SupplementTag({ h, font }: { h: number; font?: string }) {
   const sup = React.useContext(SupplementContext);
   const dk = useFaceplate().deck;
+  if (sup?.live) return <LiveSyncTag mode={sup.live} h={h} font={font} />;
   return <SupplementField sup={sup} h={h} color={dk.unit} font={font} />;
+}
+/** ★★ 12-20 the AM-sync line, following its own figure: SYNC +3.2 → +3.3 redraws this text, not the bar round it. */
+function LiveSyncTag({ mode, h, font }: { mode: string; h: number; font?: string }) {
+  const sync = useAmSyncShown();
+  const dk = useFaceplate().deck;
+  return <SupplementField sup={syncSupplement(sync, mode, true)} h={h} color={dk.unit} font={font} />;
 }
 
 /** Guard for the keys' handler — never expected to run. */
@@ -3653,13 +3662,15 @@ function ControlsBar({
   }, [airChannel, chanMain]);
   /* ★★ b101 THE SUPPLEMENTAL LINE (deckSupplement: sat > sync > air). The sync line is keyed on what it DRAWS, so a
    *  report that changes nothing on screen (q, the edges) does not re-render the deck. */
-  const amSyncLive = useAmSyncShown();
-  const amSync = amSyncFromStore ? (amSyncOff ? null : amSyncLive) : amSyncProp;
-  const syncSup   = syncSupplement(amSync, String(mode), isAmSync(String(mode)));
+  /* ★★ 12-20 from the store (the SDR screen) the bar asks only whether the line is UP; SupplementTag follows the figure. */
+  const syncMode  = isAmSync(String(mode));
+  const syncUp    = useAmSyncSelect((s) => amSyncFromStore && !amSyncOff && syncSupplement(s, String(mode), syncMode) !== null);
+  const syncSup   = amSyncFromStore ? null : syncSupplement(amSyncProp, String(mode), syncMode);
   const syncKey   = syncSup?.text ?? '';
-  const supplement = useMemo(() => deckSupplement({ sat: satDop, sync: syncSup, airTag }),
+  const supplement = useMemo<LiveSupplement | null>(() => deckSupplement({ sat: satDop,
+      sync: syncUp ? { kind: 'sync', text: '', label: '', dim: false, live: String(mode) } as LiveSupplement : syncSup, airTag }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [satDop, syncKey, airTag]);
+    [satDop, syncUp, mode, syncKey, airTag]);
   /** The airband tag only while it holds the line (the digits' width rule reads it). */
   const chanTag   = supplement?.kind === 'air' ? airTag : null;
   const unit      = useMemo(() => freqUnitLabel(freqUnit),       [freqUnit]);

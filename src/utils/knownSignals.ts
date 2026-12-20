@@ -688,6 +688,16 @@ export function parseSatLabels(msg: unknown): SatLabelEntry[] {
   }
   return out;
 }
+/** ★★ 12-20 Are the labels SHOWN still right? Doppler moves every `hz` by a few Hz each message (4 s), and each new list rebuilt the
+ *  whole screen for a mark that had not moved. `shown` is what is drawn, so a drift adds up against it until it matters: 250 Hz
+ *  on an FM / data downlink, 20 Hz where the ear hears it (a tap tunes the label's own frequency). */
+export function sameSatLabels(shown: readonly SatLabelEntry[], next: readonly SatLabelEntry[]): boolean {
+  if (shown.length !== next.length) return false;
+  return shown.every((a, i) => {
+    const b = next[i], tol = b.m === 'nfm' ? 250 : b.m === 'am' ? 100 : 20;
+    return a.norad === b.norad && a.tx === b.tx && a.m === b.m && Math.abs(a.hz - b.hz) < tol;
+  });
+}
 /** ★ The name a label uses: the catalogue's name without its long form ("SO-50 (SaudiSat-1C)" → "SO-50"). */
 export function satShortName(name: string): string {
   return name.replace(/\s*\(.*\)\s*$/, '').trim() || name.trim();

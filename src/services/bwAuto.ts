@@ -45,6 +45,13 @@ export function shownEdges(own: { low: number; high: number }, _autoOn: boolean,
   return high > low ? { low, high } : own;
 }
 
+/** ★★ B105 The report that may be DRAWN in `mode`: none where the server does not offer AUTO. A server up to b104 went on
+ *  reporting AUTO's edges in FreeDV (+300…+2000 Hz on an LSB dial), so the passband flapped from side to side while the
+ *  listener sat still (Stuart 12-20, 3733 kHz). */
+export function bwAutoFor(modes: readonly string[] | null | undefined, mode: unknown, st: BwAutoState | null): BwAutoState | null {
+  return autoBwOffered(modes, mode) ? st : null;
+}
+
 /* ★★ b101 (Stuart 12-02: "auto bandwidth should be remembered between sessions too"). THE LISTENER'S AUTO CHOICE IS
  *  REMEMBERED: the passband AUTO of the AM family, SSB and CW — one switch on the server (ClientDsp::autoBwOn per
  *  listener, g_autoBwPassOn on one shared pipeline), so one remembered choice for the three. It is saved only when the

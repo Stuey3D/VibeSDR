@@ -5,7 +5,7 @@
  * ★ SILENT: no audio, no network.
  */
 import { readFileSync } from 'node:fs';
-import { AUTO_BW_HELP, autoBwOffered, autoBwPassMode, autoBwRestate, autoBwSender, ceilingMoved, dragKeepsAuto, parseAutoBwModes, parseBwAuto, shownEdges } from '../src/services/bwAuto.ts';
+import { AUTO_BW_HELP, autoBwOffered, bwAutoFor, autoBwPassMode, autoBwRestate, autoBwSender, ceilingMoved, dragKeepsAuto, parseAutoBwModes, parseBwAuto, shownEdges } from '../src/services/bwAuto.ts';
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, what: string) => { (c ? pass++ : fail++); console.log(`  ${c ? 'ok  ' : 'FAIL'} ${what}`); };
@@ -32,6 +32,7 @@ ok(JSON.stringify(shownEdges(own, true, cut)) === JSON.stringify({ low: 125, hig
 ok(JSON.stringify(shownEdges(own, false, cut)) === JSON.stringify({ low: 125, high: 2675 }), 'the SERVER says on and cutting → its edges, whatever this page\'s key shows (b101 12-03)');
 ok(JSON.stringify(shownEdges(own, true, { on: false, cut: false, lo: null, hi: null })) === JSON.stringify(own), 'the server says AUTO off → the listener\'s own, even with the key lit here');
 ok(JSON.stringify(shownEdges(own, true, wide)) === JSON.stringify(own), 'AUTO on, not cutting → the listener\'s own');
+ok(bwAutoFor(['usb', 'lsb'], 'lsb', cut) === cut && bwAutoFor(['usb', 'lsb'], 'freedv', cut) === null && bwAutoFor([], 'lsb', cut) === null, 'B105: AUTO\'s edges are drawn only in a mode the server offers it for (never FreeDV)');
 ok(JSON.stringify(shownEdges(own, true, nul)) === JSON.stringify({ low: 50, high: 4500 }), 'a null edge keeps the listener\'s');
 ok(JSON.stringify(shownEdges(own, true, { on: true, cut: true, lo: 3000, hi: 2000 })) === JSON.stringify(own), 'an impossible pair is ignored');
 

@@ -55,7 +55,8 @@ import React, {
 } from 'react';
 import { renderTraceBegin, useTrackedState } from '../utils/renderTrace';
 import { useGatedState } from '../utils/gatedState';
-import { makeLive } from '../utils/liveValue';
+import { makeLive, useLive } from '../utils/liveValue';
+import type { KnownLabelFeed } from '../hooks/useKnownLabels';
 import { setSessionTeardown } from '../services/crashGuard';
 import { guardJson } from '../services/faultLog';
 import { vagcIfOwner, RspAgcWatch, rspAgcSampleOf } from '../services/rspAgcReadout';
@@ -245,14 +246,14 @@ import { freedvOffered, freedvVts, FREEDV_LABEL, FREEDV_NAME, type FreeDvChoice,
 import { m17Offered, m17Line, M17_LABEL, M17_NAME, type M17State } from '../services/m17';   // ★ V12 M17
 import { dvsigOffered, dvsigLine, dvsigMapItems, dvsigMapRows, DV_MAP_EMPTY, DVSIG_LABEL, DVSIG_NAME, type DvState } from '../services/dvsig';   // ★ V12 DV ID
 import DvsigPanel from '../components/DvsigPanel';   // ★ V12 the DV ID box
-import { autoBwOffered, autoBwPassMode, autoBwRestate, autoBwSender, ceilingMoved, shownEdges, type BwAutoState } from '../services/bwAuto';
+import { autoBwOffered, bwAutoFor, autoBwPassMode, autoBwRestate, autoBwSender, ceilingMoved, shownEdges, type BwAutoState } from '../services/bwAuto';
 import { NoiseRestater, type NoiseOpt } from '../services/noiseRestate';
 import { FmMemory, WspOffSwitch, noiseIsListeners, NET_DSP_KEY, parseNetDsp } from '../services/listenerDsp';   // ★★★ 12-12 the listener's DSP, remembered on every server   // ★★ b102 remembered noise options
 import { edgeInfoFor } from '../utils/edgeLabels';
 import { isServerBlanker, nrBadgeText } from '../constants/nrBadge';   // ★★ b101 the NR badge's words   // ★★ b101 the passband readout at its edges (the web's)   // ★★ V12 the AUTO key by the passband sliders
 import { spotsTitleText, spotsBandHint, type SpotsBandCap, type SpotModeState } from '../services/spotsBand';
-import { bandSkimPassband, bandSkimLabels, withSkimLabels, type BandSkim } from '../services/bandSkim';   // ★★ beta92 the BAND SKIMMER
-import { parseVoices, voiceMarks, voiceSkimMsg, VOICE_STALE_MS, scanWatchMsg, parseScanAct, type VoiceList, type ScanAct } from '../services/voiceSkim';   // ★★★ b101 the HF VOICE SKIMMER
+import { bandSkimPassband, bandSkimLabels, type BandSkim } from '../services/bandSkim';   // ★★ beta92 the BAND SKIMMER
+import { parseVoices, voiceSkimMsg, VOICE_STALE_MS, scanWatchMsg, parseScanAct, type VoiceList, type ScanAct } from '../services/voiceSkim';   // ★★★ b101 the HF VOICE SKIMMER
 import { landingSpotBand, bandPassband } from '../utils/digiModes';
 import { wideVfoPassband, wideVfoLabel, type WideVfoMode } from '../utils/wideVfo';
 import { type DecoderImageHandle }                     from '../components/DecoderImageCanvas';
@@ -345,7 +346,7 @@ import type { MapCardsIn } from '../components/MapChrome';
 import { gainRowFor, rateRows, rateChip, serverRateIn, mapSpecWanted, serversRows, sourceRows, layerOthers, layerOtherCounts, layerPosWords, antennaWarnOverFeed } from '../utils/mapChrome';
 import { statsSeen, statsSections, statsObsOfShared, type StatsStore } from '../utils/mapStats';
 import { avBandFor, wfModelChannels, wfModelIsm, wfModelNdb, wfModelVfo, wfModelVor, type MapWfModel, type WfSeen } from '../utils/mapWfModel';
-import { ismChannelSignals, ismChannelsKey, withIsmChannels, ismChsHold, type IsmChsHeld } from '../utils/ismChannels';
+import { ismChannelSignals, ismChannelsKey, ismChsHold, type IsmChsHeld } from '../utils/ismChannels';
 import { LandedMapLatch, landedSanitise } from '../utils/landedMap';   // ★★ b98-2 the owner's landing map, opened
 import PanelBoundary from '../components/PanelBoundary';
 import CityPickerModal from '../components/CityPickerModal';
@@ -411,7 +412,7 @@ import {
 import { getBandsAtRegion, bandTuneDefaults, bandJumpDefaults, BAND_PLAN, type Band } from '../constants/bandPlan';
 import { loadActiveEibi, eibiLanguagesAt } from '../services/eibi';
 import { buildSignalIndex } from '../utils/signalSearch';
-import { knownSignalList, eibiKnownSignals, bookmarkSignals, knownTapPlan, dxDialSignals, dxServerNow, DX_DIAL_FETCH_MS, type KnownSignal, type KnownAvail, type DxDialEntry, parseSigTags, sigTagSignals, withSigTags, SIGTAG_STALE_MS, type SigTagEntry, parseSatLabels, satLabelSignals, withSatLabels, SATLABEL_STALE_MS, type SatLabelEntry } from '../utils/knownSignals';
+import { knownSignalList, eibiKnownSignals, bookmarkSignals, knownTapPlan, dxDialSignals, dxServerNow, DX_DIAL_FETCH_MS, type KnownSignal, type KnownAvail, type DxDialEntry, parseSigTags, sameSatLabels, sigTagSignals, withSigTags, SIGTAG_STALE_MS, type SigTagEntry, parseSatLabels, SATLABEL_STALE_MS, type SatLabelEntry } from '../utils/knownSignals';
 import { dabBlockSignals, dabMuxNames, dabFreshGrades, type DabBlockGrade } from '../utils/dabBlockView';   // ★★ V12 DAB block labels + the block swapper
 import { tunedPassband, TUNED_SETTLE_MS } from '../utils/tunedStation';
 import { languagesNear, countryNear } from '../services/regionLanguages';
@@ -857,6 +858,9 @@ const __P = (() => {
   const wrap = <F extends (...a: any[]) => any>(_n: string, f: F): F => f;   // ★ the names were dev/alloc's (12-17); the memos (lastCall) stay   // eslint-disable-line @typescript-eslint/no-explicit-any
   return { avHave: wrap('avHave', avHave), avHavePos: wrap('avHavePos', avHavePos), avMerge: wrap('avMerge', lastCall(avMerge)), avNowRule: wrap('avNowRule', lastCall(avNowRule)), avSnrByKey: wrap('avSnrByKey', avSnrByKey), coastItems: wrap('coastItems', lastCall(coastItems)), coastRows: wrap('coastRows', lastCall(coastRows)), coastShipIndex: wrap('coastShipIndex', lastCall(coastShipIndex)), coastShipRows: wrap('coastShipRows', lastCall(coastShipRows)), dscInRange: wrap('dscInRange', lastCall(dscInRange)), dscPinItems: wrap('dscPinItems', lastCall(dscPinItems)), dscPinRows: wrap('dscPinRows', lastCall(dscPinRows)), dscPinsFromCalls: wrap('dscPinsFromCalls', lastCall(dscPinsFromCalls)), dscPinsMerge: wrap('dscPinsMerge', lastCall(dscPinsMerge)), liveChrome: wrap('liveChrome', liveChrome), livePresent: wrap('livePresent', livePresent), msgFeedUpdate: wrap('msgFeedUpdate', msgFeedUpdate), navItems: wrap('navItems', lastCall(navItems)), navListRows: wrap('navListRows', lastCall(navListRows)), navMetItems: wrap('navMetItems', navMetItems), navMetListed: wrap('navMetListed', navMetListed), navMetStatus: wrap('navMetStatus', navMetStatus), navMetVisible: wrap('navMetVisible', navMetVisible), navStatus: wrap('navStatus', lastCall(navStatus)), navWarnItems: wrap('navWarnItems', navWarnItems), navWarnStatus: wrap('navWarnStatus', navWarnStatus), navWarnVisible: wrap('navWarnVisible', navWarnVisible), ndbHeardScoped: wrap('ndbHeardScoped', ndbHeardScoped), ndbRows: wrap('ndbRows', ndbRows), seaAreasFor: wrap('seaAreasFor', lastCall(seaAreasFor)), seaCompose: wrap('seaCompose', lastCall(seaCompose)), seaPlaceMet: wrap('seaPlaceMet', seaPlaceMet), secList: wrap('secList', secList), shipItems: wrap('shipItems', shipItems), shipLayersPresent: wrap('shipLayersPresent', shipLayersPresent), shipRows: wrap('shipRows', shipRows), shipShips: wrap('shipShips', shipShips) };
 })();
+/** ★ 12-20 one empty list for ever, so "none" is never a change. */
+const NO_SAT_LABELS: SatLabelEntry[] = [];
+
 export default function SDRScreen({ route, navigation }: Props) {
   renderTraceBegin();   // ★ 12-17 renderTrace: which state re-renders this screen
   const { baseUrl, instanceName, password } = route.params;
@@ -5304,8 +5308,11 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [voiceSkimAvail, setVoiceSkimAvail] = useTrackedState(false);
   const voiceSkimAvailRef = useRef(false);
   // ★★★ b101 THE HF VOICE SKIMMER's list (services/voiceSkim.ts): the drawn copy (state) and the scanner's (refs, every message)
-  const [voiceList, setVoiceList] = useTrackedState<VoiceList | null>(null);
+  //    ★★ 12-20 the drawn copy is a LiveValue: a new list wakes the waterfall that draws it, never this screen (useKnownLabels.ts)
+  const voiceLive = useMemo(() => makeLive<VoiceList | null>(null), []);
   const voiceListRef = useRef<VoiceList | null>(null);
+  const satLive = useMemo(() => makeLive<SatLabelEntry[]>(NO_SAT_LABELS), []);   // ★★ the same for the satellites in range
+  const satLabelsAtRef = useRef(0);
   const voiceKeyRef = useRef('');
   const scanActRef = useRef<ScanAct | null>(null);
   const [wfBrightness,  setWfBrightness]  = useTrackedState(WF_BRIGHT_BASE);   // ★★ 12-02 the old +5 is the new 0 (utils/wfBright.ts)
@@ -9017,8 +9024,9 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  at those edges (utils/edgeLabels) — none for a whole-channel or band view, a skimmer's segment, ISM, or the modes
    *  whose width means nothing. */
   const autoBwOnNow = autoBwOffered(icom ? [] : autoBwModes, status.mode) && fmAutoBw;
-  const ownShown = shownEdges({ low: status.bandwidthLow, high: status.bandwidthHigh }, autoBwOnNow, bwAutoState);
-  const wfEdgeInfo = edgeInfoFor(ownShown, String(status.mode), autoBwOnNow, bwAutoState,
+  const bwAutoHere = bwAutoFor(icom ? [] : autoBwModes, status.mode, bwAutoState);   // ★★ B105 never in a mode without AUTO (FreeDV)
+  const ownShown = shownEdges({ low: status.bandwidthLow, high: status.bandwidthHigh }, autoBwOnNow, bwAutoHere);
+  const wfEdgeInfo = edgeInfoFor(ownShown, String(status.mode), autoBwOnNow, bwAutoHere,
     !!wideDrawn || !!bandDrawn || !!skimDrawn || ismOn || adsbOn || aisOn);
   const wideLabel = wideMode ? wideVfoLabel(wideMode, wideCentre, wideMode === 'dab' ? dabState?.channel ?? '' : '') : undefined;
   /* ★ V12 PSK: the same two settings, remembered apart from CW's (6/12/24 kHz, not 24/48/96). */
@@ -9515,10 +9523,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         if (destroyed.current) return;
         const es = parseSatLabels(m);
         satLabelsAtRef.current = Date.now();
-        setSatLabels((cur) => {
-          const key = (t: SatLabelEntry[]) => t.map((x) => `${x.norad}:${x.tx}:${x.hz}`).join(',');
-          return key(cur) === key(es) ? cur : es;
-        });
+        if (!sameSatLabels(satLive.get(), es)) satLive.set(es);
       },
       // ★★★ b101 the HF voice skimmer's list: kept only when what is drawn (or what the scanner reads) changes
       onVoices: (d: unknown) => {
@@ -9530,7 +9535,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         const key = l.on ? l.v.map((r) => `${r.id}:${r.st}:${r.conf}:${r.sb}${r.sure ? 1 : 0}:${r.on ? 1 : 0}:${Math.round(r.lo / 50)}`).join(',') : 'off';
         // ★★★ 12-17 under a full-screen map the marks wait (voiceListRef has them; the effect below shows them on its close)
         // ★★★ 12-18 and only while the VOICE LABELS are shown: a scan alone reads the ref, never this screen's state
-        if (voiceLabelsRef.current && key !== voiceKeyRef.current && !mapCoversRef.current) { voiceKeyRef.current = key; setVoiceList(l); }
+        if (voiceLabelsRef.current && key !== voiceKeyRef.current && !mapCoversRef.current) { voiceKeyRef.current = key; voiceLive.set(l); }
       },
       onScanAct: (d: unknown) => { if (!destroyed.current) scanActRef.current = parseScanAct(d); },
       onLightning: (rate, ago) => {
@@ -15935,13 +15940,13 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  while one is up — dropped SATLABEL_STALE_MS after the last message. Drawn with the other labels (SIGNAL LABELS).
    *  ★★ 2026-11-24 ORBCOMM's band birds are merged into one label; the label only tunes — ORBCOMM is DECODED from a SATELLITE
    *  pick (housekeeping; subscriber messages raw only, never decoded). */
-  const [satLabels, setSatLabels] = useTrackedState<SatLabelEntry[]>([]);
-  const satLabelsAtRef = useRef(0);
+  // ★★ 12-20 read by this screen only while the ORBCOMM decoder runs (its card and slice need them); the labels themselves are
+  //    merged and drawn by the waterfall (useKnownLabels.ts). Every message rebuilt this whole screen before.
+  const satLabels = useLive(satDec === 'orbcomm' ? satLive : null, NO_SAT_LABELS);
   useEffect(() => {
-    if (!satLabels.length) return;
-    const t = setInterval(() => { if (Date.now() - satLabelsAtRef.current > SATLABEL_STALE_MS) setSatLabels([]); }, 5000);
+    const t = setInterval(() => { if (satLive.get().length && Date.now() - satLabelsAtRef.current > SATLABEL_STALE_MS) satLive.set(NO_SAT_LABELS); }, 5000);
     return () => clearInterval(t);
-  }, [satLabels]);
+  }, [satLive]);
   const [dxDialClock, setDxDialClock] = useTrackedState(0);
   useEffect(() => {
     setDxDial(null);
@@ -16013,38 +16018,34 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  amber with "?" (Stuart 11-27, XCover: "ORBCOMM FM116" on a carrier the decoder had not named). */
   const orbPlan = useMemo(() => orbLabelPlan(satLabels, satDec === 'orbcomm' ? satOrb?.status : null), [satLabels, satDec, satOrb?.status]);   // eslint-disable-line react-hooks/exhaustive-deps
   const satOrbOverlay = useMemo(() => (satDec === 'orbcomm' ? orbOverlayFrom(satOrb?.status, satLabels) : satDec === 'xpdr' ? xpdrOverlayFrom(satXp) : null), [satDec, satOrb?.status, satXp, satLabels]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const knownWithSats = useMemo(() => (!knownWithTags || !orbPlan.entries.length ? knownWithTags
-    : withSatLabels(knownWithTags, satLabelSignals(orbPlan.entries))), [knownWithTags, orbPlan]);
   /* ★★ beta92 + THE BAND SKIMMER'S MARKS (Stuart: "show where CW has been detected on the waterfall, like the real CW
    *  skimmer"): every CW / RTTY signal it follows, by call (or mode until one is read), in its mode's colour — while Band
    *  runs, whether or not the signal labels are on (the decoder's own output, as its list is). The web's applyKnownSignals. */
   /* ★★★ b101 + THE VOICE SKIMMER's marks (services/voiceSkim.ts voiceMarks — "SSB Voice", then "LSB Voice 87%"), with the
    *  signal labels on; a tap tunes the carrier in its own sideband (knownTapPlan: no decoder). The web's applyKnownSignals. */
   /* ★★★ 12-14 (Stuart: "the voice skimmer labels dont seem to be working in the app") the NEWEST list, not the state's:
-   *  `voiceList` is replaced only when what is drawn changes (onVoices' key), so with steady voices it kept its first
+   *  the drawn copy (voiceLive) is replaced only when what is drawn changes (onVoices' key), so with steady voices it kept its first
    *  arrival time — and voiceMarks drops a list older than VOICE_STALE_MS (30 s). The next recompute for anything else
    *  (the band skimmer's marks, every few seconds) then drew NO voice marks. The web stores every list (main.ts onVoices). */
   /* ★★★ 12-14 A LIST THAT STOPS ARRIVING IS DROPPED (the web's voiceStaleTimer, main.ts voicesReceived): every 5 s, once the
    *  newest list is VOICE_STALE_MS old (the server stopped, the labels went off, the link dropped) it goes — and with it the
    *  waterfall's voice marks, which nothing redrew before, so old marks lingered until something else recomputed. */
   useEffect(() => {
-    if (!voiceList) return;
     const t = setInterval(() => {
       const l = voiceListRef.current;
-      if (l && Date.now() - l.at > VOICE_STALE_MS) { voiceListRef.current = null; voiceKeyRef.current = ''; setVoiceList(null); }
+      if (l && Date.now() - l.at > VOICE_STALE_MS) { voiceListRef.current = null; voiceKeyRef.current = ''; voiceLive.set(null); }
     }, 5000);
     return () => clearInterval(t);
-  }, [voiceList]);
+  }, [voiceLive]);
   // ★★★ 12-17 a map put away: the voice list as it is now (it was kept in voiceListRef while the map covered the spectrum)
   useEffect(() => {
     if (mapCovers) return;
     const l = voiceListRef.current;
     if (!l || !voiceLabels) return;
     const key = l.on ? l.v.map((r) => `${r.id}:${r.st}:${r.conf}:${r.sb}${r.sure ? 1 : 0}:${r.on ? 1 : 0}:${Math.round(r.lo / 50)}`).join(',') : 'off';
-    if (key !== voiceKeyRef.current) { voiceKeyRef.current = key; setVoiceList(l); }
+    if (key !== voiceKeyRef.current) { voiceKeyRef.current = key; voiceLive.set(l); }
   }, [mapCovers, voiceLabels]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const knownWithSkim = useMemo(() => withSkimLabels(knownWithSats, [...(spotsBandOn ? bandSkimLabels(bandSkim) : []), ...(voiceLabels ? voiceMarks(voiceListRef.current ?? voiceList) : [])].sort((a, b) => a.hz - b.hz)),
-    [knownWithSats, spotsBandOn, bandSkim, voiceLabels, voiceList]);
+  const skimMarks = useMemo(() => (spotsBandOn ? bandSkimLabels(bandSkim) : []), [spotsBandOn, bandSkim]);
   /* ★★ b98 + THE ISM DECODER'S CHANNELS (utils/ismChannels.ts — Stuart 11-28: "the ism band could do with the frequency
    *  labels that the mini waterfall gets"): each running channel named at its frequency, brighter where a packet was decoded
    *  in the last minute — from the report's own channel list (the drawer's waterfall reads the same), only while ISM runs,
@@ -16053,7 +16054,11 @@ export default function SDRScreen({ route, navigation }: Props) {
   const ismChSigs = useMemo(() => (ismOn ? ismChannelSignals(ismReport) : []), [ismOn, ismReport]);
   const ismChKey = ismChannelsKey(ismChSigs);
   const ismChStable = useMemo(() => ismChSigs, [ismChKey]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const knownSignals = useMemo(() => withIsmChannels(knownWithSkim, ismChStable), [knownWithSkim, ismChStable]);
+  // ★★★ 12-20 the waterfall merges and draws them: a new voice or satellite list wakes it, not this screen (useKnownLabels.ts)
+  const orbForLabels = satDec === 'orbcomm' ? satOrb?.status ?? null : null;
+  const knownFeed = useMemo<KnownLabelFeed>(() => ({ base: knownWithTags, sats: satLive, orb: orbForLabels, skim: skimMarks,
+    voices: voiceLive, voiceNow: voiceListRef, voiceOn: voiceLabels, ism: ismChStable }),
+    [knownWithTags, satLive, orbForLabels, skimMarks, voiceLive, voiceLabels, ismChStable]);
 
   /* ★★ V12 DAB BLOCK LABELS AND THE BLOCK SWAPPER (utils/dabBlockView.ts — Stuart, 2026-11-15, the Almere B210 at 56 MS/s
    *  showing all of Band III: "add the spectrum labels to show the blocks and, if in the memory, show the MUX name next to
@@ -19089,7 +19094,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         showNeedleReadout={isLocal}   /* ★★★ 103-2 LISTEN + the edge labels on every VibeServer radio, as the web */
         dcSpikeHz={dcSpikeShown ? hwDcHz : 0}
         orbOverlay={satOrbOverlay}
-        knownSignals={knownSignals}
+        knownFeed={knownFeed}
         onKnownTap={onKnownTap}
         dabBlocks={dabBlockRows}
         onDabBlockTap={onDabBlockTap}

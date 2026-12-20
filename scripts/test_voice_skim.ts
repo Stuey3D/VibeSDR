@@ -38,7 +38,7 @@ ok('scanact parsed', a.n === 130 && a.ch.length === 2 && a.ch[0].hz === 14551250
   const scr = readFileSync('src/screens/SDRScreen.tsx', 'utf8'), web = readFileSync('web/client/src/main.ts', 'utf8');
   ok('web: a list 30 s old is dropped on a 5 s timer', /voiceStaleTimer = window\.setInterval\([^\n]*30_000\)[^\n]*voiceList = null/.test(web));
   ok('app: the same — every 5 s, a list VOICE_STALE_MS old is dropped and the marks redrawn (setVoiceList(null))',
-     /Date\.now\(\) - l\.at > VOICE_STALE_MS\) \{ voiceListRef\.current = null; voiceKeyRef\.current = ''; setVoiceList\(null\); \}\s*\}, 5000\)/.test(scr));
+     /Date\.now\(\) - l\.at > VOICE_STALE_MS\) \{ voiceListRef\.current = null; voiceKeyRef\.current = ''; voiceLive\.set\(null\); \}\s*\}, 5000\)/.test(scr));
 }
 console.log(`\ntest_voice_skim: ${passes} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);

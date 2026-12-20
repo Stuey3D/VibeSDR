@@ -12,7 +12,7 @@
  *   • the layout takes them with the other labels (two Meteors on 137.9 stack, not overlap).
  * Run: node --no-warnings scripts/test_sat_labels.ts
  */
-import { parseSatLabels, satLabelSignals, satLabelText, satShortName, satTxWord, isSatLabel, satLabelHint, withSatLabels,
+import { parseSatLabels, sameSatLabels, satLabelSignals, satLabelText, satShortName, satTxWord, isSatLabel, satLabelHint, withSatLabels,
          knownLabelColour, SAT_LABEL_COLOUR, DX_LABEL_COLOUR, KNOWN_LABEL_COLOUR, PRIO_SAT, PRIO_EIBI, PRIO_TABLE, PRIO_PERSONAL,
          SATLABEL_MAX, knownTapPlan, signalsInView, labelLayout, estimateLabelWidth, KNOWN_SIGNALS, type KnownSignal } from '../src/utils/knownSignals.ts';
 
@@ -102,6 +102,18 @@ ok(pm.length === 2 && pm[0].row !== pm[1].row, `the two Meteors 4.7 kHz apart st
 ok(placed.every((a, i) => placed.every((b, k) => k <= i || !overlaps(a, b))), 'no two boxes overlap');
 const v2m = signalsInView(merged, 144e6, 146e6);
 ok(v2m.filter(isSatLabel).map((s) => s.label).join() === 'ISS Voice/SSTV', 'a 2 m view (not SATELLITE mode): the ISS named where it is');
+
+// ★★ 12-20 a label is redrawn when it has moved, not at every message (each redraw rebuilt the whole screen)
+{
+  const at = (dHz: number, over: object = {}) => parseSatLabels({ sats: msg.sats.map((x) => ({ ...x, hz: x.hz + dHz, ...over })) });
+  ok(sameSatLabels(at(0), at(0)) && sameSatLabels([], []), 'the same list: nothing to redraw');
+  const fm = (d: number) => at(d).filter((e) => e.m === 'nfm'), ssb = (d: number) => at(d).filter((e) => e.m === 'usb');
+  ok(sameSatLabels(fm(0), fm(200)) && !sameSatLabels(fm(0), fm(260)), 'an FM downlink: 200 Hz of Doppler is the same mark, 260 Hz is not');
+  ok(sameSatLabels(ssb(0), ssb(15)) && !sameSatLabels(ssb(0), ssb(25)), 'an SSB one is held to 20 Hz (a tap tunes it)');
+  let shown = fm(0), redraws = 0; for (let i = 1; i <= 20; i++) { const n = fm(-60 * i); if (!sameSatLabels(shown, n)) { shown = n; redraws++; } }
+  ok(redraws === 4 && Math.abs(shown[0].hz - fm(-1200)[0].hz) < 250, `a slow drift adds up and is followed (${redraws} redraws in 20 messages, never 250 Hz out)`);
+  ok(!sameSatLabels(at(0), at(0).slice(1)) && !sameSatLabels(at(0), at(0, { tx: 'LRPT' })), 'a bird gone, or another downlink: redrawn');
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

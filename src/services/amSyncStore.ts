@@ -15,4 +15,9 @@ export function setAmSyncShown(next: AmSyncState | null): void {
 }
 export function getAmSyncShown(): AmSyncState | null { return cur; }
 const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
+/** ★★ 12-20 A yes/no (or word) read from it: re-renders its caller only when THAT changes — the bar asks "is the line up?", and
+ *  only the line's own text follows the figure (the whole bar redrew once a second for SYNC +3.2 → +3.3). */
+export function useAmSyncSelect<R extends string | boolean>(sel: (s: AmSyncState | null) => R): R {
+  return useSyncExternalStore(subscribe, () => sel(cur), () => sel(cur));
+}
 export function useAmSyncShown(): AmSyncState | null { return useSyncExternalStore(subscribe, getAmSyncShown, getAmSyncShown); }
