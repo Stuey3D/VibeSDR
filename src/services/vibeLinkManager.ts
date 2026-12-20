@@ -44,6 +44,11 @@ export const LADDERS: Record<string, number[]> = {
  *  resolution nobody notices; a wrong step UP costs a visible stutter. */
 const DEGRADE_AFTER = 3;    // seconds below starveRatio
 const RECOVER_AFTER = 20;   // seconds above healthyRatio, AFTER a real failure
+/** ★★ 12-20 A LINK THAT KEEPS FAILING AT THE HIGHER RATE IS ASKED LESS OFTEN (Stuart: "yes add the longer wait"). A link that
+ *  carries 5 but never 10 was tried at 10 every ~30 s, a few seconds of stutter each time. Each try that fails within
+ *  TRY_PROVEN seconds doubles the wait for the next: 20 → 40 → 80. One that lasts puts it back to 20. */
+const RECOVER_MAX = 80;
+const TRY_PROVEN = 60;
 
 /**
  * ★ THE FIRST CLIMB IS NOT A RECOVERY, so it does not deserve the same caution.
@@ -110,6 +115,9 @@ export class LinkManager {
   private recent: number[] = [];
   /** Has this session ever genuinely starved? Distinguishes "cautious start" from "recovering". */
   private everStarved = false;
+  /** Seconds of health the next climb needs after a failure, and whether the current rung is such a climb, still unproven. */
+  private recoverAfter = RECOVER_AFTER;
+  private trying = false;
   /** Has this link EVER met the healthy bar? Until it has, a shortfall is more
    *  likely the server still reaching the rate we just asked for than a verdict
    *  on the link. */
@@ -217,6 +225,7 @@ export class LinkManager {
     // the RAMP, not the link. Counting them made a cold start look like a failing
     // connection every single time.
     this.sinceApply++;
+    if (this.trying && this.sinceApply >= TRY_PROVEN) { this.trying = false; this.recoverAfter = RECOVER_AFTER; }   // it lasted
     if (this.sinceApply <= WARMUP_TICKS) { this.starvedSecs = 0; return; }
 
     /* ★★★ A SERVER THAT CANNOT GO FASTER IS NOT A LINK THAT IS STARVING.
@@ -274,16 +283,17 @@ export class LinkManager {
         // stuck, not the link.
         if (this.everHealthy) this.everStarved = true;
         this.settling = false;     // decided: this link is poor
+        if (this.trying) { this.trying = false; this.recoverAfter = Math.min(RECOVER_MAX, this.recoverAfter * 2); }   // a failed try
         this.set(this.rung + 1, true);
         this.starvedSecs = 0;
       }
     } else if (avgRatio >= HEALTHY_RATIO) {
       this.healthySecs++; this.starvedSecs = 0;
       this.everHealthy = true;
-      const needed = this.everStarved ? RECOVER_AFTER : FIRST_CLIMB_AFTER;
+      const needed = this.everStarved ? this.recoverAfter : FIRST_CLIMB_AFTER;
       if (this.healthySecs >= needed) {
         this.settling = false;     // decided: we know what this link will carry
-        if (this.rung > 1) { this.set(this.rung - 1, true); this.healthySecs = 0; }
+        if (this.rung > 1) { this.trying = this.everStarved; this.set(this.rung - 1, true); this.healthySecs = 0; }
       }
     } else {
       this.starvedSecs = 0; this.healthySecs = 0;   // in between — hold this rung

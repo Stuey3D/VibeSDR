@@ -80,6 +80,28 @@ for (const [name, LM, ladder] of [['UberSDR', UberLM, LADDERS.ubersdr], ['VibeSe
 // ★ The watch's own Low Data pin is separate (Swift LinkManager): it pins 10 fps on UberSDR (rung 1) and 13 on Kiwi —
 //   above the floor (spike/WristSDR LinkManager.swift / KiwiClient.swift). Not changed here.
 
+// ── 1c. 12-20 a link that keeps failing at the higher rate is asked less often: 20 → 40 → 80 s, back to 20 once a try lasts
+for (const [name, LM, ladder, low] of [['VibeServer', VibeLM, LADDERS.vibeserver, 3], ['UberSDR', UberLM, LADDERS.ubersdr, 2]] as const) {
+  const run = (n: number, feed: (t: number, want: number) => number) => {
+    const ups: number[] = [], downs: number[] = []; let t = 0, was = 0;
+    const lm = new LM({ ladder: [...ladder], lowDataRung: low, mode: 'adaptive', apply: (_r: number, f: number) => { if (t) (f > was ? ups : downs).push(t); was = f; } });
+    lm.applyServerCeiling(10); was = lm.expectedFps;
+    for (t = 1; t <= n; t++) lm.tick(feed(t, lm.expectedFps), true, true);
+    return { ups, downs, end: lm.expectedFps };
+  };
+  const bad = (t: number) => [3, 1, 4, 2][t % 4];
+  const good = run(200, (_t, w) => w);
+  ok(`${name}: a good link reaches 10 and stays`, good.end === 10 && good.downs.length === 0, JSON.stringify(good));
+  const never = run(600, (t, w) => w > 5 ? bad(t) : w);          // carries 5, never 10
+  const waits = never.downs.map((d, i) => never.ups.find(u => u > d)! - d).filter(w => w > 0);
+  if (waits[0] < 15) waits.shift();   // UberSDR opens on 10: its first drop is before the link was ever healthy — the quick first climb
+  ok(`${name}: never carries 10 → each wait longer, to 80 s (${waits.join(', ')})`,
+     waits.length >= 5 && waits[0] <= 25 && waits[1] >= 40 && waits[1] <= 45 && waits.slice(2).every(w => w >= 80 && w <= 85));
+  const fail2 = (t: number, w: number) => (w > 5 && t < 100) || (t >= 300 && t < 310) ? bad(t) : w;   // poor, then fine for minutes, then one blip
+  const back = run(400, fail2), last = back.downs[back.downs.length - 1], up = back.ups[back.ups.length - 1];
+  ok(`${name}: once a try has lasted, the next dip is back in ~20 s (${up - last})`, back.end === 10 && last >= 300 && up - last <= 32, JSON.stringify(back));
+}
+
 // ── 2. Row targets ────────────────────────────────────────────────────────────────────────────────────────────────
 const rt = (s: WfScroll, f: number) => { const t = rowTargetFor(s, f); return t > 0 ? t : f; };
 for (const [f, want] of [[20, 10], [13, 10], [10, 10], [9, 10], [7, 10], [6, 10], [5, 10], [10 / 3, 10], [2, 10]] as const)
