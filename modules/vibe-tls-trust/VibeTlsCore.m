@@ -6,6 +6,8 @@
 //     ONLY after the system has refused, ONLY for the host:port it was made for, and ONLY for the exact certificate
 //     the user was shown. Nothing here trusts all, skips the host-name check for anyone else, or touches the system
 //     trust store.
+// ★ A format whose slots and arguments disagree does not build (12-20: one %@ too many read the screen scale as an object).
+#pragma clang diagnostic error "-Wformat"
 #import "VibeTlsCore.h"
 #import <CommonCrypto/CommonDigest.h>
 

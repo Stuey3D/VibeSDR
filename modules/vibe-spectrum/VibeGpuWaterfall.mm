@@ -12,6 +12,8 @@
 //
 // Two views share ONE renderer: part "wf" (where WaterfallView's Canvas A was) and part "spec" (the trace canvas). The
 // renderer finds the engine through vibespec::currentEngine() — the SDR screen's WaterfallView made it with {gpu: true}.
+// ★ A format whose slots and arguments disagree does not build (12-20: one %@ too many read the screen scale as an object).
+#pragma clang diagnostic error "-Wformat"
 #import <UIKit/UIKit.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
@@ -860,7 +862,7 @@ static UIColor *vlCol(NSNumber *n) {
       look = [NSString stringWithFormat:@"r%@:%@", it[@"c"], it[@"o"]];
       if (![_looks[k] isEqualToString:look]) { L.contents = nil; L.backgroundColor = vlCol(it[@"c"]).CGColor; L.opacity = [it[@"o"] floatValue]; _looks[k] = look; }
     } else {
-      NSMutableString *m = [NSMutableString stringWithFormat:@"b%@|%.1fx%.1f|%@|%@|%@|%.0f|%@|", it[@"bg"], fr.size.width, fr.size.height, it[@"lh"], it[@"bar"] ?: @"", sc, _fontFamily ?: @""];
+      NSMutableString *m = [NSMutableString stringWithFormat:@"b%@|%.1fx%.1f|%@|%@|%.0f|%@|", it[@"bg"], fr.size.width, fr.size.height, it[@"lh"], it[@"bar"] ?: @"", sc, _fontFamily ?: @""];
       for (NSDictionary *li in it[@"lines"]) [m appendFormat:@"%@\x1f%@%@%@\x1e", li[@"s"], li[@"c"], li[@"sk"] ?: @"", li[@"sh"] ?: @""];
       look = m;
       if (![_looks[k] isEqualToString:look]) {

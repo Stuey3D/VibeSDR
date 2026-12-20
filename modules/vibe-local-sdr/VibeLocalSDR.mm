@@ -3,6 +3,8 @@
 // Kotlin module so the existing JS works unchanged. iOS supports the RTL-TCP path
 // only (no USB host SDR); USB methods (startSpectrum/listDevices/openAndProbe)
 // reject. The DSP/shim lives in libvibelocalsdr_ios.a (+ volk/fftw3f/zstd).
+// ★ A format whose slots and arguments disagree does not build (12-20: one %@ too many read the screen scale as an object).
+#pragma clang diagnostic error "-Wformat"
 #import <React/RCTBridgeModule.h>
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>

@@ -1,5 +1,7 @@
 // VibeGpuMeterCore.mm — the drawing core of the native GPU meters (VibeGpuMeterCore.h has the map of what is drawn).
 // Shared, byte for byte, by the app (VibeGpuMeters.mm) and the macOS snapshot harness (scripts/gpu_meter_snap).
+// ★ A format whose slots and arguments disagree does not build (12-20: one %@ too many read the screen scale as an object).
+#pragma clang diagnostic error "-Wformat"
 #import "VibeGpuMeterCore.h"
 #import <CoreText/CoreText.h>
 #import <CoreGraphics/CoreGraphics.h>

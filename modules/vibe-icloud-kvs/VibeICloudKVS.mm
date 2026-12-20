@@ -6,6 +6,8 @@
 //
 // Android has no counterpart — the JS wrapper treats a missing module as
 // "iCloud unavailable" and every sync call becomes a no-op.
+// ★ A format whose slots and arguments disagree does not build (12-20: one %@ too many read the screen scale as an object).
+#pragma clang diagnostic error "-Wformat"
 #import <React/RCTBridgeModule.h>
 #import <React/RCTEventEmitter.h>
 #import <Foundation/Foundation.h>
