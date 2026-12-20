@@ -229,10 +229,11 @@ input, textarea, [contenteditable],
 #splash .radioCard { background: rgba(8,6,1,.85); }
 /* ★★★ "Other servers I host": pressed, so they get the cards' outline — and no state, because this server knows none. */
 #splash #splashOthers .osHead { color: #fff; opacity: .85; font-size: 11px; margin-bottom: 6px; text-shadow: 0 0 4px #000, 0 0 10px #000; }
-#splash #splashOthers .osLink { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 8px;
+#splash #splashOthers .osLink { display: flex; align-items: center; gap: 14px; margin-top: 8px;
   padding: 8px 14px; border: 1px solid var(--amber); border-radius: 8px; background: rgba(8,6,1,.85); color: var(--amber);
   text-decoration: none; text-align: left; overflow-wrap: anywhere; box-sizing: border-box; }
-#splash #splashOthers .osType { display: flex; align-items: center; gap: 10px; flex: none; }
+#splash #splashOthers .osLink b { flex: none; }
+#splash #splashOthers .osLink span { color: #fff; opacity: .85; }
 #splash #splashOthers .osLink img { flex: none; border-radius: 7px; }
 .connPager { margin: 6px 0; display: flex; align-items: center; gap: 10px; font-size: 12px; }
 .adminQueue { margin: 8px 0 4px; font-size: 12px; }

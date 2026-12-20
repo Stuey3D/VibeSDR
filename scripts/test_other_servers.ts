@@ -47,6 +47,6 @@ for (const t of want) ok(SERVER_LOGOS[t]?.startsWith('data:image/') && fs.exists
 ok(dir.draw({}) === '' && dir.draw({ otherServers: [] }) === '', 'the directory draws no heading for a server with none');
 const h = dir.draw({ otherServers: [{ ...one, desc: '<img src=x onerror=1>' }, { ...one, url: 'javascript:1' }, { ...one, type: 'constructor', desc: '' }] });
 ok(!h.includes('<img src=x') && !h.includes('javascript:') && h.includes('&lt;img') && h.includes('/server-logos/other.png') && (h.match(/rel="noopener noreferrer"/g) ?? []).length === 2, 'owner text is text, a bad link draws nothing, a strange type gets the plain mark');
-ok(h.includes('&gt;</span><span class="otherSrvType">UberSDR<img') && h.includes('in a new tab"><span class="otherSrvType">Other SDR server<img'), 'the software’s name beside its logo; with no description, only those');
+ok(/loading="lazy"><b>UberSDR<\/b><span>&lt;img/.test(h) && h.includes('loading="lazy"><b>Other SDR server</b></a>'), 'logo, the software’s name, the description; with no description, only the first two');
 ok(h.includes('<b>Other servers I host</b>, clicking these will take you to the servers own page'), 'the heading is Stuart’s words');
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

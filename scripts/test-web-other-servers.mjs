@@ -96,7 +96,8 @@ try {
   const v = JSON.parse(await js(`JSON.stringify({ text: document.getElementById("splashOthers").innerText, links: [...document.querySelectorAll("#splashOthers a")].map((a) => [a.getAttribute("href"), a.target, a.rel, ...[...a.children].map((c) => c.textContent)]),
     y: ["splashOwnerMsg", "splashRadios", "splashOthers"].map((i) => Math.round(document.getElementById(i).getBoundingClientRect().top)), wide: document.documentElement.scrollWidth <= innerWidth })`));
   ok(v.text.startsWith('Other servers I host, clicking these will take you to the servers own page'), 'the heading');
-  ok(JSON.stringify(v.links) === JSON.stringify([['https://uber.example.org/', '_blank', 'noopener noreferrer', '0-30MHz RX888', 'UberSDR'], ['http://phantom.example.org:9002', '_blank', 'noopener noreferrer', '<b>6 m</b> & "more"', 'OpenWebRX+'], ['http://fm.example.org:8080', '_blank', 'noopener noreferrer', 'FM-DX']]), 'description, then the software’s name and logo; no description = name and logo; the owner’s text is text; new tab, noopener');
+  ok(JSON.stringify(v.links) === JSON.stringify([['https://uber.example.org/', '_blank', 'noopener noreferrer', '', 'UberSDR', '0-30MHz RX888'], ['http://phantom.example.org:9002', '_blank', 'noopener noreferrer', '', 'OpenWebRX+', '<b>6 m</b> & "more"'], ['http://fm.example.org:8080', '_blank', 'noopener noreferrer', '', 'FM-DX']]), 'logo, the software’s name, then the description if there is one; the owner’s text is text; new tab, noopener');
+  ok(await js(`new Set([...document.querySelectorAll("#splashOthers img")].map((i) => Math.round(i.getBoundingClientRect().left))).size === 1`), 'the logos line up');
   ok(!/https?:/.test(v.text), 'the raw link is not shown');
   ok(v.y[0] < v.y[1] && v.y[1] < v.y[2], `in order: message, radios, other servers (${v.y.join(' < ')})`);
   await js(`document.getElementById("splashOthers").scrollIntoView({ block: "center" }); 1`); await shot('landing.png');

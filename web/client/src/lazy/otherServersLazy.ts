@@ -23,11 +23,11 @@ export function drawOtherServers(host: HTMLElement, list: unknown): void {
     const a = document.createElement('a');
     a.className = 'osLink'; a.href = s.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
     a.title = `Opens this ${name} in a new tab`;
-    if (s.desc) { const t = document.createElement('span'); t.textContent = s.desc; a.append(t); }
-    const type = document.createElement('span'); type.className = 'osType'; type.textContent = name;
+    const type = document.createElement('b'); type.textContent = name;
     const img = document.createElement('img');
     img.src = SERVER_LOGOS[s.type] ?? SERVER_LOGOS.other; img.alt = ''; img.width = 34; img.height = 34;
-    type.append(img); a.append(type);
+    a.append(img, type);
+    if (s.desc) { const t = document.createElement('span'); t.textContent = s.desc; a.append(t); }
     host.append(a);
   }
 }

@@ -53,8 +53,8 @@ export function otherServersOf(v: unknown): OtherServer[] {
   return out;
 }
 /** A link's one name, for a page title or a screen reader: the owner's words, else the software's — never the raw link.
- *  ★ A ROW draws the description on the left and the software's name beside its logo on the right; with no description, just
- *    name and logo (Stuart 12-20). */
+ *  ★ A ROW draws the logo, the software's name, then the description (if any), so the logos line up down the left
+ *    (Stuart 12-20). */
 export function otherServerText(s: OtherServer): string { return s.desc || otherServerName(s.type); }
 /** Editor rows → the stored text ('' = none). Rows whose link will not do are left out, as the server does. */
 export function otherServersText(rows: ReadonlyArray<{ type: string; url: string; desc: string }>): string {

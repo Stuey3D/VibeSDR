@@ -127,10 +127,10 @@
   .otherSrv { margin: 12px 0 6px; }
   .otherSrvHead { font-size: 11px; color: var(--dim); margin-bottom: 6px; }
   .otherSrvHead b { color: var(--text); }
-  .otherSrv a { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 6px; padding: 8px 12px;
+  .otherSrv a { display: flex; align-items: center; gap: 12px; margin-top: 6px; padding: 8px 12px;
                 border: 1px solid var(--line); border-radius: 8px; color: var(--text); text-decoration: none; font-size: 13px; overflow-wrap: anywhere; }
   .otherSrv a:hover, .otherSrv a:focus-visible { border-color: var(--accent); }
-  .otherSrvType { display: flex; align-items: center; gap: 10px; flex: none; }
+  .otherSrv a b { flex: none; }
   .otherSrv img { width: 34px; height: 34px; border-radius: 7px; flex: none; }
   main { padding: 16px 20px 60px; max-width: 900px; margin: 0 auto; }
 
@@ -1928,8 +1928,8 @@ function otherServers(s) {
     + rows.map((o) => {
       const type = Object.hasOwn(OTHER_SERVER_NAMES, o.type) ? o.type : 'other', name = OTHER_SERVER_NAMES[type];
       return `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer" title="Opens this ${esc(name)} in a new tab">`
-        + (typeof o.desc === 'string' && o.desc.trim() ? `<span>${esc(o.desc.trim())}</span>` : '')
-        + `<span class="otherSrvType">${esc(name)}<img src="/server-logos/${type}.png" alt="" width="34" height="34" loading="lazy"></span></a>`;
+        + `<img src="/server-logos/${type}.png" alt="" width="34" height="34" loading="lazy"><b>${esc(name)}</b>`
+        + (typeof o.desc === 'string' && o.desc.trim() ? `<span>${esc(o.desc.trim())}</span>` : '') + '</a>';
     }).join('') + '</div>';
 }
 /* ── otherServers:end ── */
