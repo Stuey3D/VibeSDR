@@ -232,6 +232,8 @@ if node --no-warnings directory/scripts/test-in-use.mjs; then pass=$((pass+1)); 
 # ★★ beta98 MAPS / GALLERY beside LISTEN: the listing keeps dirMaps / dirGallery as strict booleans, the card links them only
 #    when true (an older server: none), straight to the server's own address with ?open=map / ?open=gallery, no request.
 if node --no-warnings directory/scripts/test-landing-links.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★ 12-20 "Other servers I host": what the Worker keeps of an owner's list and what the page draws.
+if node --no-warnings directory/scripts/test-other-servers.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ THE DIRECTORY PAGE (2026-10-13): this check existed but was never run here, so it failed for a month after the dial gained
 #    its second marker and nobody saw. The directory is what everyone meets first, with nothing to download.
 if node scripts/check-directory-page.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
