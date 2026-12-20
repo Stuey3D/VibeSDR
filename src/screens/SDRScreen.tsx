@@ -245,7 +245,7 @@ import { freedvOffered, freedvVts, FREEDV_LABEL, FREEDV_NAME, type FreeDvChoice,
 import { m17Offered, m17Line, M17_LABEL, M17_NAME, type M17State } from '../services/m17';   // ★ V12 M17
 import { dvsigOffered, dvsigLine, dvsigMapItems, dvsigMapRows, DV_MAP_EMPTY, DVSIG_LABEL, DVSIG_NAME, type DvState } from '../services/dvsig';   // ★ V12 DV ID
 import DvsigPanel from '../components/DvsigPanel';   // ★ V12 the DV ID box
-import { autoBwOffered, autoBwPassMode, autoBwRestate, autoBwSender, ceilingMoved, shownEdges, type BwAutoState } from '../services/bwAuto';
+import { autoBwOffered, bwAutoFor, autoBwPassMode, autoBwRestate, autoBwSender, ceilingMoved, shownEdges, type BwAutoState } from '../services/bwAuto';
 import { NoiseRestater, type NoiseOpt } from '../services/noiseRestate';
 import { FmMemory, WspOffSwitch, noiseIsListeners, NET_DSP_KEY, parseNetDsp } from '../services/listenerDsp';   // ★★★ 12-12 the listener's DSP, remembered on every server   // ★★ b102 remembered noise options
 import { edgeInfoFor } from '../utils/edgeLabels';
@@ -9020,8 +9020,9 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  at those edges (utils/edgeLabels) — none for a whole-channel or band view, a skimmer's segment, ISM, or the modes
    *  whose width means nothing. */
   const autoBwOnNow = autoBwOffered(icom ? [] : autoBwModes, status.mode) && fmAutoBw;
-  const ownShown = shownEdges({ low: status.bandwidthLow, high: status.bandwidthHigh }, autoBwOnNow, bwAutoState);
-  const wfEdgeInfo = edgeInfoFor(ownShown, String(status.mode), autoBwOnNow, bwAutoState,
+  const bwAutoHere = bwAutoFor(icom ? [] : autoBwModes, status.mode, bwAutoState);   // ★★ B105 never in a mode without AUTO (FreeDV)
+  const ownShown = shownEdges({ low: status.bandwidthLow, high: status.bandwidthHigh }, autoBwOnNow, bwAutoHere);
+  const wfEdgeInfo = edgeInfoFor(ownShown, String(status.mode), autoBwOnNow, bwAutoHere,
     !!wideDrawn || !!bandDrawn || !!skimDrawn || ismOn || adsbOn || aisOn);
   const wideLabel = wideMode ? wideVfoLabel(wideMode, wideCentre, wideMode === 'dab' ? dabState?.channel ?? '' : '') : undefined;
   /* ★ V12 PSK: the same two settings, remembered apart from CW's (6/12/24 kHz, not 24/48/96). */
