@@ -187,6 +187,38 @@ console.log('── 2+4. only confirmed speech: a band of carriers and data neve
   ok(`no stop in 30 s (state ${f.ctl.state}, ${f.tunes.length} tunes)`, f.ctl.state === 'WATCHING' && f.tunes.length === 0);
 }
 
+console.log('── 4b. ★★★ a band scan goes LOW TO HIGH and wraps; an ignored channel is never landed on again (Stuart 12-20, airband) ──');
+{
+  const f = new FakeMs({ reach: LOCK, capLo: 0, capHi: 32_400_000 });
+  // four stations talking all the time, the strongest NOT the lowest — the old pick (strongest, least recent) zig-zagged
+  for (const [i, hz, db] of [[1, 7_150_000, 30], [2, 7_090_000, 12], [3, 7_180_000, 25], [4, 7_120_000, 18]] as const)
+    f.qsos.push({ hz, db, lsb: true, t0: 0, over: 600, gap: 1, id: i });
+  f.run(5);
+  f.ctl.setSource('band'); f.ctl.setBand(BAND40);
+  f.ctl.setConfig({ untilStops: false, timeLimit: true, timeLimitMs: 5000 });
+  f.ctl.start();
+  const stops: number[] = [];
+  let ignoredAt = -1;
+  while (f.t < 70) {
+    f.step();
+    const c = f.ctl.current;
+    if (f.ctl.state === 'STOPPED' && c && (!stops.length || Math.abs(stops[stops.length - 1] - c.frequency) > 600)) {
+      stops.push(c.frequency);
+      if (ignoredAt < 0 && Math.abs(c.frequency - 7_120_000) < 600) { ignoredAt = f.t; f.ctl.ignoreCurrent(); }
+    }
+  }
+  const k = stops.map((x) => Math.round(x / 1e4));   // 10 kHz units: 709, 712, 715, 718
+  const firstRound = k.slice(0, 4).join(',');
+  ok(`the first round is in order, low to high (${k.join(' → ')})`, firstRound === '709,712,715,718' || firstRound === '709,715,718,709');
+  const after = stops.slice(stops.findIndex((x) => Math.abs(x - 7_120_000) < 600) + 1);
+  ok(`7120 was ignored and never stopped on again (${after.filter((x) => Math.abs(x - 7_120_000) < 600).length} times after)`,
+     ignoredAt > 0 && after.every((x) => Math.abs(x - 7_120_000) >= 600));
+  let ups = 0, wraps = 0;
+  for (let i = 1; i < k.length; i++) (k[i] > k[i - 1] ? ups++ : wraps++);
+  ok(`every move is up the band except the wrap at the top (${ups} up, ${wraps} wraps in ${k.length} stops)`, k.length >= 8 && wraps <= Math.ceil(k.length / 3));
+  ok('after the top it starts again at the bottom', k.some((x, i) => i > 0 && k[i - 1] === 718 && x === 709));
+}
+
 console.log('── 5. a range wider than a narrow radio\'s capture: stepped a capture width at a time ──');
 {
   const f = new FakeMs({ reach: LOCK, capLo: 7_000_000, capHi: 7_100_000, movable: true });

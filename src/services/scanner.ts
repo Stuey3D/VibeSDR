@@ -596,8 +596,6 @@ export interface WatchView {
 export const WATCH_GONE_MS = 1000;
 /** On a stepped capture, nothing active for this long after it settled → the next capture width. */
 export const WATCH_WINDOW_DWELL_MS = 2500;
-/** A channel just left is not revisited for this long when others are live (round robin over the live list). */
-export const WATCH_REVISIT_MS = 20_000;
 
 export interface ScanHost {
   now(): number;
@@ -833,7 +831,7 @@ export class ScannerController {
     this.unreachable = [];
     this.pauseWhy = '';
     this.lastPriorityAt = this.host.now();
-    this.visited.clear(); this.watchWin = -1; this.watchSettledAt = 0; this.watchStepping = false; this.goneSince = -1;
+    this.visited.clear(); this.watchCursorHz = -Infinity; this.watchWin = -1; this.watchSettledAt = 0; this.watchStepping = false; this.goneSince = -1;
     this.host.announce?.('Scanning');
     return this.hop();
   }
@@ -1123,6 +1121,8 @@ export class ScannerController {
   // ── ★★★ b101 M2: the live list ─────────────────────────────────────────────────────────────────────────────────
 
   private watchSettledAt = 0;
+  /** ★ Where the band scan last stopped: the next stop is the first live channel above it (watchPick). */
+  private watchCursorHz = -Infinity;
   private watchStepping = false;
   private watchView(): WatchView | null {
     const v = this.host.watch?.() ?? null;
@@ -1149,7 +1149,12 @@ export class ScannerController {
     }
     return null;
   }
-  /** The best live channel in the band to go to next: not ignored, not skipped, least recently visited, strongest. */
+  /** ★★★ THE NEXT LIVE CHANNEL UP THE BAND (Stuart 12-20, airband: "rather than going through them low to high it was
+   *  going back and forth really erratic … a scan of the band should simply go from low to high stopping on the
+   *  frequencies"). This picked the least recently visited and strongest, which on a busy band is a different end
+   *  every time. Now: the lowest live channel ABOVE the last stop (watchCursorHz); none above → back to the bottom of
+   *  the band, as a scanner wraps. Ignored never, skipped not for its 3 minutes, the stop it is leaving not again at
+   *  once. On a band wider than the capture, none above means step the capture on (watchHop), not wrap inside it. */
   private watchPick(v: WatchView, now: number): ScanTarget | null {
     const b = this.runBand;
     if (!b) return null;
@@ -1157,15 +1162,13 @@ export class ScannerController {
     const live = v.active.filter((c) => c.confirmed && c.hz >= b.loHz && c.hz <= b.hiHz && this.inCap(c.hz, v) && inReach(c.hz, r)
                                        && !isLockedOut(c.hz, this.config.lockouts));
     this.watchLive = live.length;
-    let best: WatchChannel | null = null, bestScore = -Infinity;
-    for (const c of live) {
-      const t = { frequency: c.hz, watchKey: c.key } as ScanTarget;
-      if (this.softSkipped(t, now)) continue;
-      if (this.current && (this.current.watchKey === c.key || Math.abs(this.current.frequency - c.hz) <= 400)) continue;
-      const seen = this.visited.get(c.key) ?? -Infinity;
-      const recent = now - seen < WATCH_REVISIT_MS;
-      const score = (recent ? -1e6 : 0) - (Number.isFinite(seen) ? seen / 1e6 : 0) + c.snr;
-      if (score > bestScore) { bestScore = score; best = c; }
+    const cand = live.filter((c) => !this.softSkipped({ frequency: c.hz, watchKey: c.key } as ScanTarget, now)
+      && !(this.current && (this.current.watchKey === c.key || Math.abs(this.current.frequency - c.hz) <= 400)))
+      .sort((a, z) => a.hz - z.hz);
+    let best: WatchChannel | null = cand.find((c) => c.hz > this.watchCursorHz + 400) ?? null;
+    if (!best && cand.length) {
+      const whole = b.loHz >= v.capLo && b.hiHz <= v.capHi;
+      if (whole || !v.movable) best = cand[0];   // ★ the top of the band: round again from the bottom
     }
     if (!best) return null;
     const mode = best.mode ?? b.mode;
@@ -1196,6 +1199,7 @@ export class ScannerController {
       if (!this.sendTune(t)) return false;
       this.current = t;
       this.visited.set(t.watchKey!, now);
+      this.watchCursorHz = t.frequency;   // ★ the next stop is above this one
       this.watchStepping = false;
       this.enterSettle(now);
       return true;
@@ -1213,6 +1217,7 @@ export class ScannerController {
     const w = Math.max(10_000, (v.capHi - v.capLo) * 0.9);
     const n = Math.max(1, Math.ceil((b.hiHz - b.loHz) / w));
     this.watchWin = (this.watchWin + 1) % n;
+    this.watchCursorHz = -Infinity;   // ★ a new window is searched from its own bottom
     const centre = Math.min(b.hiHz, b.loHz + (this.watchWin + 0.5) * w);
     const [bwLow, bwHigh] = bandPassband(b.mode, b.stepHz);
     const step: ScanTarget = { frequency: Math.round(centre), mode: b.mode, bwLow, bwHigh };
