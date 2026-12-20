@@ -2539,6 +2539,11 @@ printf '\n\033[1m── On tour: what the server sends the directory (end to end
 node scripts/test-dir-on-tour.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 
+# ★★★ 12-20 one radio behind a front door: listed once, by the door; never the radio's private port; one tunnel.
+printf '\n\033[1m── One radio behind the front door is listed once (end to end) ──\033[0m\n'
+node scripts/test-dir-one-radio.mjs; rc=$?
+if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+
 # ★★ "START THE TUNNEL AGAIN AFTER A REBOOT" (Stuart, 2026-10-16): settled + written at start (on everywhere, off on a
 #    Portable, the Portable's old dirResume carried over); OFF unlists after a REBOOT, never after a settings restart.
 printf '\n\033[1m── the tunnel after a reboot (end to end) ──\033[0m\n'

@@ -1762,6 +1762,7 @@ static std::string vsWideOffer() {
             /** ★ The port the directory should publish — set once it is genuinely known. */
             int g_dirPort = 0;
             std::function<void(const vsconfig::ServerConfig&, bool)> g_applyDirectory;
+            std::atomic<bool> g_radioBehindDoor{false};   // ★ this process is ONE radio of a server whose front door lists it
             std::atomic<bool> g_locFollow{false};   // ★ see vsconfig::ServerConfig::locFollow
             bool        g_mdnsPendingPin = false;
             /** ★ The front door's real port, for the pocket image's captive redirect and :80 rule. */
@@ -3665,6 +3666,10 @@ int main(int argc, char** argv) {
     g_applyDirectory = [](const vsconfig::ServerConfig& srv, bool ownerChanged) {
         g_locFollow.store(srv.locFollow);     // ★ the owner's "update as I move about" tick, live on save
         if (!g_amFrontDoor.load() && srv.radios.size() > 1) return;
+        /* ★★★ 12-20 ONE RADIO, TWO LISTINGS. A one-radio machine in full mode has a front door TOO, so its radio must stay quiet
+         *  as well: it ran a second tunnel and sent the directory its own port, which answers this machine only — "open it
+         *  directly" flipped between the door's port and a dead one (TEF rig, Pi 2). Only a server with no door lists itself. */
+        if (g_radioBehindDoor.load()) return;
         // ★★ POCKET: ONE TUNNEL, THE DOOR'S. A one-radio machine lists from the radio process as
         //    well, which is a second cloudflared (~30 MB — Stuart's Pi 2 runs two). On a 512 MB box
         //    the door's listing is the one that matters, and only the door hears the internet gate.
@@ -5836,6 +5841,7 @@ int main(int argc, char** argv) {
      *    mode (one process, one radio, the base port IS the radio), not a server with no config. */
     if (!willBeFrontDoor && !g_handheldChild && o.radioGiven && vsconfig::needsFrontDoor(g_serverConfig)
         && !g_myRadioSerial.empty()) {
+        g_radioBehindDoor.store(true);
         const std::string dir = handoffDir();
         std::string perr = "no usable directory for the hand-off sockets";
         const std::string sockPath = dir.empty() ? std::string() : dir + "/" + g_myRadioSerial + ".sock";
