@@ -1,6 +1,6 @@
 // test-server-voice-skim.mjs — ★★★ b101 THE HF VOICE SKIMMER and the scanner's channel check through the REAL server
 // (vibe_voice_skim.h, local_sdr_shim.cpp voiceSkimControl / scanWatchControl). The fake rtl_tcp replays Stuart's RX888
-// capture of 40 m (~/VibeSDR-test-audio/voice-skim-2026-12-02/40m_7175000_250000.cu8, 250 kS/s — README there), a
+// capture of 40 m (~/VibeSDR-test-audio/voice-skim-2026-12-20/40m_7175000_250000.cu8, 250 kS/s — README there), a
 // four-listener radio (each listener their own VFO: the shared FFT the skimmer reads).
 //   1. {"type":"voiceskim","on":1} → `voices` on change: on, tier A (61 Hz bins), voices with their carriers in 40 m's
 //      phone segment, LSB mostly, CONFIRMED ones with a confidence
@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = process.env.VIBESERVER_BIN || '';
-const CLIP = process.env.VIBE_VOICE_CLIP || path.join(os.homedir(), 'VibeSDR-test-audio/voice-skim-2026-12-02/40m_7175000_250000.cu8');
+const CLIP = process.env.VIBE_VOICE_CLIP || path.join(os.homedir(), 'VibeSDR-test-audio/voice-skim-2026-12-20/40m_7175000_250000.cu8');
 if (!BIN || !fs.existsSync(BIN)) { console.log('   not run — set VIBESERVER_BIN'); process.exit(3); }
 if (!fs.existsSync(CLIP)) { console.log(`   not run — no clip (${CLIP})`); process.exit(3); }
 const RATE = 250000, CENTRE = 7175000, PASS = 'voice-test-admin';
@@ -77,7 +77,7 @@ async function server(blocked = '') {
   await sleep(300);
   const env = { ...process.env, VIBESERVER_CONFIG: path.join(dir, 'config.json'), VIBESERVER_DATA_DIR: path.join(dir, 'data'), VIBESERVER_RUNTIME_DIR: path.join(dir, 'run') };
   const log = fs.openSync(path.join(dir, 'server.log'), 'w');
-  const srv = spawn(BIN, ['--tcp', `127.0.0.1:${rtlPort}`, '--port', String(port), '--rate', String(RATE), '--freq', String(CENTRE), '--mode', 'lsb',
+  const srv = spawn(BIN, ['--tcp', `127.0.0.1:${rtlPort}`, '--port', String(port), '--rate', String(RATE), '--freq', String(CENTRE), '--lock-freq', String(CENTRE), '--mode', 'lsb',
                           '--users', '4', '--admin-pass', PASS], { env, stdio: ['ignore', log, log] });
   const status = async () => { try { const r = await fetch(`http://127.0.0.1:${port}/vibeserver.json`, { signal: AbortSignal.timeout(3000) }); return await r.json(); } catch { return null; } };
   await until(async () => !!(await status()), 15000);

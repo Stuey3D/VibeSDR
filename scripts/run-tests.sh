@@ -2816,7 +2816,7 @@ if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notr
 node --max-old-space-size=512 scripts/test-web-orbcomm-follow.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ b101 THE HF VOICE SKIMMER end to end: the real server on Stuart's RX888 40 m capture (VIBE_VOICE_CLIP, default
-#     ~/VibeSDR-test-audio/voice-skim-2026-12-02) — voices on request, the channel check, the owner's switch. Exit 3 = not run.
+#     ~/VibeSDR-test-audio/voice-skim-2026-12-20) — voices on request, the channel check, the owner's switch. Exit 3 = not run.
 printf '\n\033[1m── the HF voice skimmer through the real server ──\033[0m\n'
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node scripts/test-server-voice-skim.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi

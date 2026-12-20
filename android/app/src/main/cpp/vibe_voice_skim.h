@@ -33,6 +33,7 @@
 #pragma once
 
 #include "vibe_voice_core.h"
+#include "vibe_voice_band.h"   // ★★★ B105 the phone segments' detector (evidence over time)
 #include "vibe_band_slice.h"
 #include "vibe_dab_fft.h"
 #include "vibedsp/vibedsp.h"
@@ -86,6 +87,12 @@ inline bool usbConventionAt(double hz) { return hz >= 10e6 || (hz >= 5.25e6 && h
 inline const char* bandAt(double hz) {
     for (const auto& s : segments()) if (hz >= s.lo - 5e3 && hz <= s.hi + 5e3) return s.band;
     return "";
+}
+
+/** ★ FT8's own spots inside the phone segments (40 m, 60 m): a band full of overs in 15 s turns is never a voice there. */
+inline bool ft8Spot(double lo, double hi) {
+    const double c = 0.5 * (lo + hi);
+    return (c > 7074.0e3 && c < 7077.2e3) || (c > 5357.0e3 && c < 5360.0e3);
 }
 
 /** The detector's HF settings (vibe_voice_core.h): 1.5 kHz minimum width; a tighter match (a crowded band's QSOs sit 3 kHz
@@ -261,7 +268,8 @@ public:
         std::vector<Row> out;
         for (const auto& kv : st_) {
             const TileState& s = *kv.second;
-            for (const auto& v : s.tr.voices(vibevoice::Stage::Fast)) {
+            for (const auto& v : s.list(vibevoice::Stage::Fast)) {
+                if (ft8Spot(v.loHz, v.hiHz)) continue;
                 Row r; r.band = s.band; r.id = (long long)s.idBase * 1000000LL + v.id;
                 r.carrierHz = v.carrierHz; r.loHz = v.loHz; r.hiHz = v.hiHz; r.snrDb = v.snrDb;
                 r.lsb = v.side == vibevoice::Side::Lsb; r.sure = v.sideMeasured; r.active = v.active;
@@ -285,7 +293,7 @@ public:
     }
     double now() const { return tNow_; }
     /** Tests: every tracked voice of every tile, tentative and steady included. */
-    template <class F> void forEachTracked(F f) const { for (const auto& kv : st_) for (const auto& v : kv.second->tr.all()) f(kv.second->band, v); }
+    template <class F> void forEachTracked(F f) const { for (const auto& kv : st_) for (const auto& v : kv.second->bv ? kv.second->bv->all() : kv.second->tr.all()) f(kv.second->band, v); }
     static int fineSize(double sliceRate) {
         int n = 256;
         while (n < 16384 && sliceRate / n > kFineBinHz) n <<= 1;
@@ -295,7 +303,10 @@ public:
 private:
     struct TileState {
         std::string band; double lo = 0, hi = 0; uint64_t idBase = 0;
-        vibevoice::Tracker tr;
+        vibevoice::Tracker tr;                      ///< a watch window (band ""): FAST, an EAM's first second
+        std::unique_ptr<vibevoice::SegmentVoices> bv;  ///< ★★★ B105 a phone segment: that and evidence over time
+        void row_(const float* pw, int n, double hz0, double bh, double t) { if (bv) bv->frame(pw, n, hz0, bh, t); else tr.frame(pw, n, hz0, bh, t); }
+        std::vector<vibevoice::Voice> list(vibevoice::Stage st) const { return bv ? bv->voices(st) : tr.voices(st); }
         // tier A
         std::vector<float> acc; int count = 0; double frameT0 = -1;
         // tier B
@@ -320,6 +331,7 @@ private:
             if (sameGeom && it != st_.end()) s = std::move(it->second);
             else {
                 s.reset(new TileState(hfParams(t.w.usb)));
+                if (!t.w.band.empty()) s->bv.reset(new vibevoice::SegmentVoices(hfParams(t.w.usb)));
                 s->band = t.w.band; s->lo = t.w.lo; s->hi = t.w.hi; s->idBase = ++tileIds_;
             }
             if (p.tierB) {
@@ -369,7 +381,7 @@ private:
                 const float k = 1.0f / (float)s.count;
                 for (int i = 0; i < n; ++i) s.row[(size_t)i] = std::max(1e-30f, a[i] * k);
                 // ★ only the window's own bins (the gathered span is rounded out to whole bins)
-                s.tr.frame(s.row.data(), n, p.hwC + tl.k0 * p.binHz, p.binHz, t);
+                s.row_(s.row.data(), n, p.hwC + tl.k0 * p.binHz, p.binHz, t);
                 std::fill(s.acc.begin(), s.acc.end(), 0.0f); s.count = 0; s.frameT0 = -1;
             }
         }
@@ -412,7 +424,7 @@ private:
                         const int idx = j < 0 ? j + s.nf : j;
                         s.row[(size_t)(j - j0)] = (idx >= 0 && idx < s.nf) ? std::max(1e-30f, s.facc[(size_t)idx] * k) : 0.0f;
                     }
-                    s.tr.frame(s.row.data(), (int)s.row.size(), s.sliceC + j0 * fb, fb, t);
+                    s.row_(s.row.data(), (int)s.row.size(), s.sliceC + j0 * fb, fb, t);
                 }
                 std::fill(s.facc.begin(), s.facc.end(), 0.0f); s.ffts = 0;
                 if (burstEnd) s.fill = 0;
