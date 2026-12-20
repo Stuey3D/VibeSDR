@@ -62,7 +62,8 @@ eq('jsJson null / undefined', jsJson(null) + jsJson(undefined), 'nullnull');
 {
   const { readFileSync } = await import('node:fs');
   const m = readFileSync(new URL('../src/components/MapOverlay.tsx', import.meta.url), 'utf8');
-  eq('no bare JSON.stringify written into the map page', /^\s*(?:var \w+=|imageBase:)\$\{JSON\.stringify/m.test(m), false);
+  // ★ only our own constant tables (CAPITALS) may go in as they are; anything from options, an address or a server goes through jsJson
+  eq('nothing but our own tables goes into the map page raw', [...m.matchAll(/\$\{JSON\.stringify\(([^)]*)/g)].filter((x) => !/^[A-Z_]+(\.map\(|$)/.test(x[1]) && !/^legendModes/.test(x[1])).map((x) => x[1]).join('|'), '');
   eq('a plane heading is made a number before it is drawn', m.includes("rotate('+numOr(bearing,0)+',13,13)"), true);
 }
 
