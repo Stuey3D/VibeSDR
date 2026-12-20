@@ -1374,8 +1374,29 @@ void worker() {
 void setInternet(bool up) { g_netUp.store(up); }
 
 void setStateDir(const std::string& dir) {
-    std::lock_guard<std::mutex> lk(g_mtx);
-    g_stateDir = dir;
+    {
+        std::lock_guard<std::mutex> lk(g_mtx);
+        g_stateDir = dir;
+    }
+    /* ★★★ EVERY PROCESS OF THIS SERVER CAN ANSWER THE DIRECTORY'S CHALLENGE (Stuart 12-20: "the M1 Air has dropped
+     *  off the directory"). The key was loaded only by the process that runs this worker — the front door — but on the
+     *  Mac each radio is its own process with its own port, and the Air's named tunnel (demo3) points at the RADIO's
+     *  (48001). So the directory's verify reached a process with no key, vibeserver.json gave no dirProof, every
+     *  publish came back "could not reach this address" and the listing expired. Each process now reads the saved
+     *  key (directory.json, 0600, same data dir) every 5 s until there is one, then once a minute — the door may register
+     *  after the radio has started, and a re-registration replaces the key. A 161-byte read; nothing sent anywhere. */
+    static std::once_flag once;
+    std::call_once(once, [] {
+        std::thread([] {
+            std::string have;
+            for (;;) {
+                std::string key;
+                { std::lock_guard<std::mutex> lk(g_mtx); key = jsonStr(loadState(), "key"); }
+                if (!key.empty() && key != have) { vibe::LocalSdrShim::setDirectoryKey(key); have = key; }
+                std::this_thread::sleep_for(std::chrono::seconds(have.empty() ? 5 : 60));   // ★ quick until the door has registered
+            }
+        }).detach();
+    });
 }
 
 void apply(const Settings& s) {
