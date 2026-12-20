@@ -263,7 +263,7 @@ export class KiwiAdapter implements SDRBackend {
   private async fetchReceiverLon(): Promise<void> {
     try {
       const http = this.wsBase.replace(/^wss:\/\//, 'https://').replace(/^ws:\/\//, 'http://');
-      const r = await fetch(http + '/status', { signal: AbortSignal.timeout(8000) });
+      const r = await fetch(http + '/status', { headers: { 'User-Agent': KIWI_UA }, signal: AbortSignal.timeout(8000) });
       if (!r.ok) return;
       const text = await r.text();
       /* ★ THE SAME PAGE NAMES THE RECEIVER — read it here rather than asking the Kiwi twice (we are a

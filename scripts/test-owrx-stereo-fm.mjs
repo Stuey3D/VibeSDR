@@ -18,7 +18,7 @@ const stub = { name: 'stub', setup(b) {
   b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'module.exports = new Proxy({ Platform: { OS: "ios", select: (o) => o.ios }, NativeModules: {} }, { get: (t, k) => k in t ? t[k] : undefined });' }));
 } };
 await build({ entryPoints: [process.env.OWRX_ADAPTER || join(root, 'src/services/OwrxAdapter.ts')], bundle: true, format: 'esm', platform: 'node', outfile: join(dir, 'a.mjs'), plugins: [stub], logLevel: 'error', define: { __DEV__: 'false' }, loader: { '.png': 'empty' } });
-globalThis.fetch = async () => { throw new Error('offline'); };
+const asked = []; globalThis.fetch = async (u, o) => { asked.push(o?.headers?.['User-Agent'] ?? ''); throw new Error('offline'); };
 let sock; globalThis.WebSocket = class { constructor() { sock = this; this.sent = []; } send(s) { this.sent.push(s); } close() {} };
 const { OwrxAdapter } = await import(pathToFileURL(join(dir, 'a.mjs')).href);
 const M = (id, w, type = 'analog') => ({ modulation: id, name: id.toUpperCase(), type, ...(w ? { bandpass: { low_cut: -w, high_cut: w } } : {}) });
@@ -57,5 +57,6 @@ for (const [what, msgs, mode] of [['modes after config', [config('bcfm'), modes(
   s.bin([6, 1, 0, 2, 0, 3, 0, 4, 0]); ok(played.at(-1)?.c === 2 && played.at(-1)?.r === 48000 && played.at(-1)?.n === 4, 'message type 6 plays as two channels at 48 kHz');
   s.bin([4, 1, 0, 2, 0]); ok(played.at(-1)?.c === 1, 'message type 4 is still one channel'); s.a.destroy?.(); }
 { const s = session([config('wfm'), modes(OLD)]); ok(s.last().mod === 'wfm' && wide(s.last()), 'an older server is asked for wfm, as ever'); ok(!s.got.modes.some((m) => m.stereoChoice), '…and has no switch'); s.a.destroy?.(); }
+ok(asked.length > 0 && asked.every((u) => /^VibeSDR\/[\d.]+ \(\+https:\/\/vibesdr\.net\)$/.test(u)), `every page request says who we are (${asked.length})`);
 rmSync(dir, { recursive: true, force: true });
 console.log(`test-owrx-stereo-fm: ${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

@@ -288,7 +288,7 @@ export class OwrxAdapter implements SDRBackend {
    *  status.json source name that prefixes a group's profile names. */
   private async pollStatus(): Promise<void> {
     try {
-      const res = await fetch(this.httpBase + '/status.json');
+      const res = await fetch(this.httpBase + '/status.json', { headers: { 'User-Agent': USER_AGENT } });
       if (!res.ok) return;
       const j: any = await res.json();
       // Receiver location → ITU region (MW 9/10 kHz). Emit once.
@@ -1497,7 +1497,7 @@ export class OwrxAdapter implements SDRBackend {
   private async detectServerName(): Promise<void> {
     let plus = false;
     try {
-      const res = await fetch(this.httpBase + '/');
+      const res = await fetch(this.httpBase + '/', { headers: { 'User-Agent': USER_AGENT } });
       if (res.ok) { const html = await res.text(); plus = /openwebrx\+/i.test(html); }
     } catch { /* offline — fall back to plain OpenWebRX */ }
     this.cb.onServerInfo?.({ name: plus ? 'OpenWebRX+' : 'OpenWebRX', version: this.serverVersion });
@@ -1569,7 +1569,7 @@ export class OwrxAdapter implements SDRBackend {
     try {
       const ctl = new AbortController();
       const t = setTimeout(() => ctl.abort(), 6000);
-      const res = await fetch(this.httpBase + '/static/plugins/receiver/init.js', { signal: ctl.signal });
+      const res = await fetch(this.httpBase + '/static/plugins/receiver/init.js', { headers: { 'User-Agent': USER_AGENT }, signal: ctl.signal });
       clearTimeout(t);
       if (!res.ok) return;
       const js = await res.text();
