@@ -294,7 +294,7 @@ coverage the star costs nothing and interrupts within a frame of the first sylla
 ### 7.1 The decoder box
 ✓ STUART placement (§3). Body: status line (state, frequency – name, threshold) · PAUSED / refusal banner (with START
 WITH N REACHABLE) · Undo line · **START/STOP · HOLD · SKIP · IGNORE** (+ TAG in Manual) as 44 pt keys · the source
-section · FOUND / IGNORED · SETTINGS (☑ Until the signal stops + HANG · ☐ Time limit per signal + LIMIT · Auto
+section · FOUND / IGNORED · DELAY · MAX HOLD on the panel under the live keys (Stuart 12-20: they were these two ticks in SETTINGS) · SETTINGS (Auto
 threshold or STOP AT in the meter's units · ☐ Record on stop) · SCANS (SAVE AS SCAN…, saved, starters with CLONE).
 The box's list zone walks every control (pad / keyboard: arrows move, Enter presses, Back leaves); Lo / Hi / the name
 open the controller keyboard on a pad (`usePadField`).

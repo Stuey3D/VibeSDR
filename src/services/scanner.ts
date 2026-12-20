@@ -52,8 +52,8 @@ export interface ScanTag {
 
 /** ★★ WHAT MOVES THE SCAN ON (Stuart, 2026-10-27: "the scanners need triggers for moving to the next point, so the dwell
  *  on the signal until it stops, and/or a time limit per signal"). TWO INDEPENDENT TICKS, not a mode picker:
- *    ☑ Until the signal stops  (+ hang)       — the brief's `activity`
- *    ☐ Time limit per signal  (+ seconds)     — alone: the brief's `timed`; with the first: whichever comes first
+ *    ☑ Until the signal stops  (+ hang)       — the brief's `activity`; on the panel: DELAY (Stuart 12-20)
+ *    ☐ Time limit per signal  (+ seconds)     — alone: the brief's `timed`; with the first: whichever comes first; MAX HOLD
  *                                                (the brief's activity capped by maxDwell — the VOLMET escape)
  *  At least one is always on (normaliseConfig). */
 export interface ScannerConfig {

@@ -6,10 +6,11 @@
  *
  *    status   ● STOPPED  128.590 MHz – London South Information · S5 auto
  *    live     START/STOP · HOLD · SKIP · IGNORE   (+ TAG in MANUAL)       ← exactly three live controls, plus start
+ *    stay     DELAY 2 s · MAX HOLD OFF                                     ← how long a stop lasts (Stuart 12-20)
  *    source   BAND: Lo / Hi / step / mode (+ a band list that fills them) · BOOKMARKS: the groups · MANUAL: the tags
  *    found    128.590 MHz – London South Information      [IGNORE]       ← Ignore is THE row action; tune / → tag /
  *             (Ignore? on a repeat offender)                                → bookmark are secondary (tap the row)
- *    settings ☑ Until the signal stops (hang) · ☐ Time limit per signal · threshold AUTO / manual · ☐ Record on stop
+ *    settings threshold AUTO / manual · ☐ Record on stop
  *    presets  SAVE AS SCAN… · the saved ones · the bundled starters (CLONE)
  *
  * ★★ VOICEOVER FROM DAY ONE (brief §7.5): every key has a label and a hint, the steppers are `adjustable` (swipe up /
@@ -29,6 +30,11 @@ import {
   LIMIT_MAX_MS, defaultTagLabel, scanRowText, type RangeUnit,
 } from '../services/scanner';
 import type { SDRMode } from '../services/sdrProtocol';
+
+/** MAX HOLD's steps — a scanner's, not a slider's: short for a busy band, long for a net. */
+const MAX_HOLD_STEPS = [5_000, 10_000, 15_000, 20_000, 30_000, 45_000, 60_000, 90_000, 120_000, 180_000, 300_000, 600_000]
+  .filter((v) => v >= LIMIT_MIN_MS && v <= LIMIT_MAX_MS);
+const holdText = (ms: number) => (ms < 60_000 ? `${Math.round(ms / 1000)} s` : ms % 60_000 ? `${(ms / 60_000).toFixed(1)} min` : `${ms / 60_000} min`);
 
 export interface ScannerNav { len: number; press: (i: number) => void }
 
@@ -231,6 +237,29 @@ export default function ScannerPanel(p: ScannerPanelProps) {
         {c.source === 'list' && key('tag', 'TAG', p.onTagHere,
           { big: true, a11y: 'Tag this frequency', hint: 'Adds where you are tuned — frequency, mode and passband — to the list' })}
       </View>
+
+      {/* ★★★ HOW LONG IT STAYS — on the panel, in a scanner's words (Stuart 12-20: "there should be hold options of how
+       *  long the scanner stays on a contact like a real scanner does"). They were two ticks inside the closed SETTINGS,
+       *  "Until the signal stops" + HANG and "Time limit per signal" + LIMIT, and he never found them. Same two settings:
+       *  DELAY = the wait after a transmission ends (untilStops + hangMs); OFF only while MAX HOLD is on, and then a stop
+       *  lasts the whole MAX HOLD whatever the signal does. MAX HOLD = moves on even if the signal never ends (timeLimit);
+       *  OFF = stays until the signal ends. One of the two is always on (setTrigger). */}
+      <View style={s.holdRow}>
+        {stepper('delay', 'DELAY', cfg.untilStops ? `${(cfg.hangMs / 1000).toFixed(0)} s` : 'OFF',
+          () => c.setConfig(!cfg.untilStops ? {}
+            : cfg.hangMs > HANG_MIN_MS ? { hangMs: Math.max(HANG_MIN_MS, cfg.hangMs - 1000) }
+            : cfg.timeLimit ? setTrigger(cfg, 'untilStops', false) : {}),
+          () => c.setConfig(!cfg.untilStops ? setTrigger({ ...cfg, hangMs: HANG_MIN_MS }, 'untilStops', true)
+            : { hangMs: Math.min(HANG_MAX_MS, cfg.hangMs + 1000) }),
+          'Delay: how long it waits after a transmission ends before moving on')}
+        {stepper('maxhold', 'MAX HOLD', cfg.timeLimit ? holdText(cfg.timeLimitMs) : 'OFF',
+          () => c.setConfig(!cfg.timeLimit ? {}
+            : cfg.timeLimitMs <= MAX_HOLD_STEPS[0] ? setTrigger(cfg, 'timeLimit', false)
+            : { timeLimitMs: [...MAX_HOLD_STEPS].reverse().find((v) => v < cfg.timeLimitMs) ?? MAX_HOLD_STEPS[0] }),
+          () => c.setConfig(!cfg.timeLimit ? { ...setTrigger(cfg, 'timeLimit', true), timeLimitMs: MAX_HOLD_STEPS[0] }
+            : { timeLimitMs: MAX_HOLD_STEPS.find((v) => v > cfg.timeLimitMs) ?? MAX_HOLD_STEPS[MAX_HOLD_STEPS.length - 1] }),
+          'Max hold: the longest it stays on one signal, even if it never ends')}
+      </View>
     </>
   );
   const lowerBody = (
@@ -302,16 +331,6 @@ export default function ScannerPanel(p: ScannerPanelProps) {
         {key('settings', showSettings ? 'SETTINGS ▴' : 'SETTINGS ▾', () => setShowSettings((v) => !v), { on: showSettings, a11y: 'Scanner settings' })}
         {showSettings && (
           <>
-            {tick('until', 'Until the signal stops', cfg.untilStops, () => c.setConfig(setTrigger(cfg, 'untilStops', !cfg.untilStops)),
-              'Stays while the signal is there, then waits the hang time before moving on')}
-            {cfg.untilStops && stepper('hang', 'HANG', `${(cfg.hangMs / 1000).toFixed(0)} s`,
-              () => c.setConfig({ hangMs: Math.max(HANG_MIN_MS, cfg.hangMs - 1000) }),
-              () => c.setConfig({ hangMs: Math.min(HANG_MAX_MS, cfg.hangMs + 1000) }), 'Hang time')}
-            {tick('limit', 'Time limit per signal', cfg.timeLimit, () => c.setConfig(setTrigger(cfg, 'timeLimit', !cfg.timeLimit)),
-              'Moves on after this long even if the signal is still there')}
-            {cfg.timeLimit && stepper('lim', 'LIMIT', `${Math.round(cfg.timeLimitMs / 1000)} s`,
-              () => c.setConfig({ timeLimitMs: Math.max(LIMIT_MIN_MS, cfg.timeLimitMs - (cfg.timeLimitMs > 60000 ? 30000 : 5000)) }),
-              () => c.setConfig({ timeLimitMs: Math.min(LIMIT_MAX_MS, cfg.timeLimitMs + (cfg.timeLimitMs >= 60000 ? 30000 : 5000)) }), 'Time limit per signal')}
             {tick('auto', `Auto threshold (noise + ${cfg.marginDb} dB)`, cfg.thresholdMode === 'auto',
               () => c.setConfig({ thresholdMode: cfg.thresholdMode === 'auto' ? 'manual' : 'auto' }),
               'Stops on anything clearly above the noise. Untick to set your own level in your meter\'s units')}
@@ -475,6 +494,7 @@ const makeStyles = (T: DecoderTokens) => StyleSheet.create({
   undoRow:   { flexDirection: 'row', alignItems: 'center', gap: 8 },
   undoTxt:   { flex: 1, fontFamily: F, fontSize: 12, color: T.value },
   liveRow:   { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  holdRow:   { flexDirection: 'row', flexWrap: 'wrap', gap: 16, marginTop: 8 },
   // ★ The live controls are LARGE targets (brief §7.1) — 44 pt, the platform minimum.
   bigKey:    { minHeight: 44, minWidth: 64, flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 10,
                borderRadius: 8, borderWidth: 1, borderColor: T.chipBorder },
