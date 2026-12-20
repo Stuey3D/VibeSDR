@@ -697,6 +697,55 @@ int main() {
                + " checks (" + std::to_string(tr) + " tried): " + std::to_string(got) + " decodes");
         }
     }
+    std::printf("\n10. V12 12-20 ft8-boost: the same message sent again, a ruined stretch, a cleaner subtraction\n");
+    {
+        FtxApBook b(false, 40);
+        auto L = [&](FtxMode m, int depth, bool loaded, bool deep) { Ft8Decoder::deepTier().store(deep); const Ft8SlotOptions o = Ft8Decoder::liveOptions(m, depth, loaded, 3, &b); Ft8Decoder::deepTier().store(false); return o; };
+        const Ft8SlotOptions pl = L(FtxMode::FT8, 0, false, false), dp = L(FtxMode::FT8, 0, false, true), ld = L(FtxMode::FT8, 0, true, true), d1 = L(FtxMode::FT8, 1, false, true), f4 = L(FtxMode::FT4, 0, false, true);
+        ok(pl.combine == 3 && !pl.refit && !pl.robust && pl.maxPasses == 3 && pl.maxCandidates == Ft8SlotOptions().maxCandidates, "plain full depth: only the repeats");
+        ok(dp.combine == 3 && dp.refit == 1 && dp.robust == 11 && dp.maxPasses == 4 && dp.maxCandidates == 200, "dig deeper: all of it");
+        ok(!ld.combine && !ld.refit && !ld.robust && !d1.refit && !d1.robust && d1.maxPasses == 3 && !f4.combine && !f4.refit && !f4.robust, "none of it on a loaded slot or FT4; the deep half goes at the load ladder's first step");
+        const Geo g = geo(FtxMode::FT8);
+        std::mt19937 r3(122026u); std::normal_distribution<double> N(0, kSigma); std::uniform_real_distribution<double> U(0, 1);
+        const double n2500 = kSigma * kSigma * 2500.0 / (kFs / 2.0);
+        Ft8SlotDecoder d0(kFs, FtxMode::FT8), dc(kFs, FtxMode::FT8), dr(kFs, FtxMode::FT8); const int W = d0.windowSamples();
+        Ft8SlotOptions o0 = deepFull(nullptr); o0.fineMinSync = 8; Ft8SlotOptions oc = o0, orb = o0; oc.combine = 3; orb.robust = 11; orb.robMaxErr = 25;
+        // A. each message sent in slots 0, 2, 4 at -22 dB; slots 1, 3, 5, 7 other messages; slot 6 NOTHING (it must not be heard there)
+        int h0 = 0, hc = 0, sent = 0, fals = 0, ghost = 0;
+        for (int round = 0; round < 8; ++round) {
+            struct M { uint8_t t[FT8_NN]; std::string txt; double hz, dt; }; std::vector<M> ms[2];
+            for (int e = 0; e < 2; ++e) for (int k = 0; k < 12; ++k) { M m; ftx_message_t f; ftx_message_init(&f); if (ftx_message_encode(&f, nullptr, randMsg(r3).c_str()) != FTX_MESSAGE_RC_OK) continue;
+                ft8_encode(f.payload, m.t); m.txt = text(f); m.hz = 200.0 + 2750.0 * (k + 0.1 + 0.8 * U(r3)) / 12; m.dt = g.dtNom + 0.3 * (U(r3) - 0.5); ms[e].push_back(m); }
+            for (int sl = 0; sl < 8; ++sl) {
+                std::vector<float> x((size_t)W); for (float& v : x) v = (float)N(r3);
+                std::set<std::string> truth;
+                if (sl < 6) for (const M& m : ms[sl & 1]) { gfskAdd(x, m.t, g.nn, g.nsps, g.bt, m.hz, m.dt, std::sqrt(2 * n2500 * std::pow(10.0, -2.2)), 2 * M_PI * U(r3)); truth.insert(m.txt); ++sent; }
+                std::vector<float> y = x; std::vector<Ft8Result> a, c; Ft8SlotStats sa, sc; d0.decode(x.data(), W, o0, a, sa); dc.decode(y.data(), W, oc, c, sc);
+                for (const Ft8Result& q : a) h0 += truth.count(text(q.msg)) ? 1 : 0;
+                for (const Ft8Result& q : c) { if (truth.count(text(q.msg))) ++hc; else if (sl >= 6) ++ghost; else ++fals; }
+            }
+        }
+        char t[200]; std::snprintf(t, sizeof t, "sent three times at -22 dB: alone %d, added together %d of %d; false %d; heard where it was not sent %d", h0, hc, sent, fals, ghost);
+        ok(hc > h0 * 13 / 10 && !fals && !ghost, t);
+        // B. -14 dB with 18 symbols under a burst 25 dB louder
+        int k0 = 0, kr = 0, n = 0; fals = 0;
+        for (int sl = 0; sl < 24; ++sl) {
+            std::vector<float> x((size_t)W); for (float& v : x) v = (float)N(r3);
+            std::set<std::string> truth;
+            for (int k = 0; k < 12; ++k) { ftx_message_t f; ftx_message_init(&f); if (ftx_message_encode(&f, nullptr, randMsg(r3).c_str()) != FTX_MESSAGE_RC_OK) continue;
+                uint8_t tn[FT8_NN]; ft8_encode(f.payload, tn); gfskAdd(x, tn, g.nn, g.nsps, g.bt, 200.0 + 2750.0 * (k + 0.1 + 0.8 * U(r3)) / 12, g.dtNom, std::sqrt(2 * n2500 * std::pow(10.0, -1.4)), 0); truth.insert(text(f)); ++n; }
+            const int b0 = (int)(kFs * (2.0 + 8.0 * U(r3))), b1 = std::min(W, b0 + 18 * g.nsps);
+            for (int i = b0; i < b1; ++i) x[(size_t)i] += (float)(17.8 * N(r3));
+            std::vector<float> y = x; std::vector<Ft8Result> a, c; Ft8SlotStats sa, sc; d0.decode(x.data(), W, o0, a, sa); dr.decode(y.data(), W, orb, c, sc);
+            for (const Ft8Result& q : a) k0 += truth.count(text(q.msg)) ? 1 : 0;
+            for (const Ft8Result& q : c) { if (truth.count(text(q.msg))) ++kr; else ++fals; }
+        }
+        std::snprintf(t, sizeof t, "18 of 79 symbols under a burst: before %d, now %d of %d; false %d", k0, kr, n, fals); ok(kr > k0 && !fals, t);
+        // C. noise through the whole deep tier, the repeats carried from slot to slot
+        Ft8SlotDecoder dn(kFs, FtxMode::FT8); Ft8SlotOptions on = dp; on.ap = nullptr; on.minScore = 0; on.maxCandidates = 300; on.fineMinSync = 6; int got = 0, tr = 0;
+        for (int sl = 0; sl < 40; ++sl) { std::vector<float> x((size_t)W); for (float& v : x) v = (float)N(r3); std::vector<Ft8Result> r; Ft8SlotStats st; dn.decode(x.data(), W, on, r, st); got += (int)r.size(); tr += st.cmbTried[0]; }
+        ok(!got && tr > 0, "noise, 40 slots in a row, " + std::to_string(tr) + " tries added to earlier ones: " + std::to_string(got) + " decodes");
+    }
     std::printf(fails ? "\n%d FAILURE(S)\n" : "\nALL PASS (0 failures)\n", fails);
     return fails ? 1 : 0;
 }

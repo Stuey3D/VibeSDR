@@ -306,9 +306,10 @@ private:
     float colMean(size_t column);
     int  snrDb(const ftx_candidate_t& c, const uint8_t* tones);
     /** `keep`: what was taken out, for a later refit; `fine` = false: start and f0 are already fine (a refit). */
-    struct Taken { uint8_t tones[105]; double start, f0; int snr; int at = 0; std::vector<float> wave; };
+    struct Taken { uint8_t tones[105]; double start, f0; int snr; int at = 0; float unit = 0; std::vector<int16_t> wave; };   // wave × unit: 300 KB a signal
     void subtract(float* audio, int n, const uint8_t* tones, double startSample, double f0, int snr, Taken* keep = nullptr);
     std::vector<Taken> taken_;
+    std::vector<float> keepWave_;                              // scratch
     struct Heard { float f0, start; float L[174]; };           // a try that failed: where, and its likelihoods
     static constexpr int kHeardSlots = 8;
     std::vector<Heard> heard_[kHeardSlots];                    // by slot, the current one at heardAt_
@@ -456,6 +457,8 @@ public:
     static constexpr int    kDeepApCands = 8;
     static constexpr int    kDeepFineMinSync = 8;
     static std::atomic<bool>& deepTier() { static std::atomic<bool> on{false}; return on; }
+    /** ★ 12-20 the soft-symbol net the deep tier uses on FT8 (ft8_nn.h); null = none. Set once, before decoding; never freed. */
+    static std::atomic<const Ft8Nn*>& deepNet() { static std::atomic<const Ft8Nn*> n{nullptr}; return n; }
     static constexpr int    kBpStall = 3;         ///< the waterfall's BP gives up after 3 iterations without progress
     static bool passAllowed(double slotMs, double lagMs, double elapsedMs, double lastPassMs, bool loaded) {
         if (loaded) return false;

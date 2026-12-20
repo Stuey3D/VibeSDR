@@ -831,7 +831,7 @@ void Ft8SlotDecoder::subtract(float* a, int n, const uint8_t* tones, double star
     // with the next's (the ends hold their own), so it is continuous across blocks
     const float invB = 1.0f / (float)B;
     float* xo = a + s0;
-    if (keep) { keep->start = start; keep->f0 = f0 + df; keep->at = s0 + kLo; keep->wave.assign(xo + kLo, xo + kHi); }
+    if (keep) { keep->start = start; keep->f0 = f0 + df; keep->at = s0 + kLo; keepWave_.assign(xo + kLo, xo + kHi); }
     static const float kHalfSteps[4] = { 0.5f, 1.5f, 2.5f, 3.5f };
     const v4f halfSteps = v4_load(kHalfSteps);
     for (int bk = 0; bk < nb; ++bk) {
@@ -856,7 +856,13 @@ void Ft8SlotDecoder::subtract(float* a, int n, const uint8_t* tones, double star
             xo[k] -= 2.0f * (ar * rc[k] - ai * rs[k]);
         }
     }
-    if (keep) for (int k = kLo; k < kHi; ++k) keep->wave[(size_t)(k - kLo)] -= xo[k];
+    if (keep) {
+        float pk = 0;
+        for (int k = kLo; k < kHi; ++k) { float& w = keepWave_[(size_t)(k - kLo)]; w -= xo[k]; pk = std::max(pk, std::fabs(w)); }
+        keep->unit = pk / 32767.0f; const float g = pk > 0 ? 32767.0f / pk : 0;
+        keep->wave.resize(keepWave_.size());
+        for (size_t k = 0; k < keepWave_.size(); ++k) keep->wave[k] = (int16_t)std::lrintf(keepWave_[k] * g);
+    }
 }
 
 /** The 91 bits (77 + CRC-14, packed) of a codeword already checked → the message, as ftx_decode_candidate makes it
@@ -1299,6 +1305,7 @@ void Ft8SlotDecoder::decode(float* audio, int n, const Ft8SlotOptions& o, std::v
     const auto t0 = std::chrono::steady_clock::now();
     const int passes = std::max(1, std::min((int)Ft8SlotStats::kMaxPasses, o.maxPasses));
     taken_.clear();
+    struct Free { std::vector<Taken>& v; ~Free() { v.clear(); v.shrink_to_fit(); } } freeTaken{taken_};   // ★ a busy slot's is ~15 MB
     for (int pass = 1; pass <= passes; ++pass) {
         if (pass > 1) {
             if (subs.empty()) break;                               // nothing new to take out: the same search again
@@ -1331,7 +1338,7 @@ void Ft8SlotDecoder::decode(float* audio, int n, const Ft8SlotOptions& o, std::v
                     bool near = false;      // a neighbour that was still on top of it when it was measured
                     for (size_t j = round ? 0 : (i < old ? old : 0); j < taken_.size() && !near; ++j) near = j != i && std::fabs(taken_[j].f0 - t.f0) < span;
                     if (!near) continue;
-                    for (size_t k = 0; k < t.wave.size(); ++k) audio[(size_t)t.at + k] += t.wave[k];
+                    for (size_t k = 0; k < t.wave.size(); ++k) audio[(size_t)t.at + k] += t.wave[k] * t.unit;
                     const double st0 = t.start, fr0 = t.f0;
                     subtract(audio, n, t.tones, st0, fr0, t.snr, &t);
                     changed_.push_back({ (float)t.f0 - 2.0f * baud, (float)t.f0 + (ntones + 1.0f) * baud });
@@ -1608,6 +1615,7 @@ Ft8SlotOptions Ft8Decoder::liveOptions(FtxMode mode, int depth, bool loadedAtSta
     o.osdPairSpan = deep ? kOsdPairSpan : 0;
     o.ap = book;
     o.apTry = deep;
+    o.combine = deep && mode == FtxMode::FT8 ? 3 : 0;   // ★ 12-20 the same message sent again: +2 % at no measurable cost
     o.fineOsdOneSym = deep && mode == FtxMode::FT8;   // ★ ft8-osd1: measured on FT8 only (FT4/FT2/JS8 as before)
     /* ★★ V12 beta91 THE DEEP TIER — the owner's "Dig deeper" (deepTier(), set from Setup; the benchmark ticks it on a
      *  fresh setup only where it measured green). Only ever on top of full depth: a loaded slot, or one the pass gate
@@ -1618,6 +1626,13 @@ Ft8SlotOptions Ft8Decoder::liveOptions(FtxMode mode, int depth, bool loadedAtSta
     if (deep && deepOn && depth < 1) {
         o.apRepeat = true;
         o.apMaxCands = kDeepApCands;
+        if (mode == FtxMode::FT8) {
+            /* ★★★ 12-20 (docs/v12/FT8-NN.md): the wider search, a ruined stretch marked unknown, a cleaner subtraction, a fourth pass
+             *  when time allows, and the net when there is one. */
+            if (maxPasses >= 3) o.maxPasses = 4;
+            o.maxCandidates = 200; o.minScore = 8; o.refit = 1; o.robust = 11; o.robMaxErr = 20;
+            o.nn = deepNet().load(std::memory_order_acquire);
+        }
         if (mode == FtxMode::FT8) o.fineMinSync = kDeepFineMinSync;   // ★ FT8 only: FT4's 8 of 16 doubled its CPU for +1 %
     }
     return o;

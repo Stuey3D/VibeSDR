@@ -190,6 +190,10 @@ Half-hour 12200056 (not trained on; some settings were chosen on it), share of U
 
 Distinct stations in the half-hour on 40 m (what PSK Reporter credits): live 252, refit + robust + net n1 276, UberSDR 295.
 False decodes: 0 — noise, the band played backwards, and (EVERY=2) empty slots straight after real ones. With every option off the
-output is bit-identical to before. Nothing is on in the live decoder.
+output is bit-identical to before.
+
+In `liveOptions` (this branch): `combine` at full depth everywhere; with "Dig deeper" also refit 1, robust 11, a fourth pass, the wider
+search, and the net if `deepNet()` is set. 40 m 85.8 % · 87 ms without a net, 91.0 % · 160 ms with n2; 80 m 90.2 % · 47 and 92.1 % · 85.
+None of it on a loaded slot; the deep half goes at the load ladder's first step.
 
 Nets: n1 = width 64, n2 = width 96, trained on 12200026 + 12200126 (16,564 of OUR decodes, 30 % of the augmented ones damaged).
