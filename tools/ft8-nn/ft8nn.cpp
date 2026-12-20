@@ -197,8 +197,9 @@ int main(int argc, char** argv) {
     std::string profile = "live", labPath, featPath, failPath;
     double from = 0, to = 1e18;
     FtxApBook book(false, 40);
+    Ft8Nn net;
     // ★ The live options of an UNLOADED box (depth 0, three passes) — what the Lenovo/Air run on a quiet CPU
-    Ft8Decoder::deepTier().store(true);
+    Ft8Decoder::deepTier().store(true); Ft8Decoder::deepPlus().store(true);
     Ft8SlotOptions o = Ft8Decoder::liveOptions(FtxMode::FT8, 0, false, 3, &book);
     for (int i = 4; i < argc; ++i) if (std::string(argv[i]) == "--profile" && i + 1 < argc) profile = argv[i + 1];
     if (profile == "nodeep") { Ft8Decoder::deepTier().store(false); o = Ft8Decoder::liveOptions(FtxMode::FT8, 0, false, 3, &book); }
@@ -225,6 +226,18 @@ int main(int argc, char** argv) {
         else if (a == "--cands") o.maxCandidates = (int)nxt();
         else if (a == "--minscore") o.minScore = (int)nxt();
         else if (a == "--finesync") o.fineMinSync = (int)nxt();
+        else if (a == "--nn") { if (!net.loadFile(nxs().c_str())) { std::fprintf(stderr, "bad net\n"); return 2; } o.nn = &net; }
+        else if (a == "--combine") o.combine = (int)nxt();
+        else if (a == "--robust") o.robust = (int)nxt();
+        else if (a == "--robhi") o.robHi = (float)nxt();
+        else if (a == "--roblo") o.robLo = (float)nxt();
+        else if (a == "--roberr") o.robMaxErr = (int)nxt();
+        else if (a == "--refit") o.refit = (int)nxt();
+        else if (a == "--nnsync") o.nnMinSync = (int)nxt();
+        else if (a == "--nnosd") o.nnOsdMaxBpErr = (int)nxt();
+        else if (a == "--aperr") o.apMaxBpErr = (int)nxt();
+        else if (a == "--reperr") o.apRepeatMaxBpErr = (int)nxt();
+        else if (a == "--osderr") o.fineOsdMaxBpErr = (int)nxt();
         else { std::fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
     }
     FILE* lab = labPath.empty() ? nullptr : std::fopen(labPath.c_str(), "w");
@@ -258,7 +271,7 @@ int main(int argc, char** argv) {
         passF.measure(start, f0, 0, pm[idx].M);
         pm[idx].re.assign(passF.symRe(), passF.symRe() + 632); pm[idx].im.assign(passF.symIm(), passF.symIm() + 632);
     };
-    int slots = 0; long total = 0; double ms = 0;
+    int slots = 0; long total = 0, nnT = 0, nnD = 0; double ms = 0;
     for (double S = std::ceil((fileStart - lead) / period) * period; S + lead + (double)win / rate <= fileEnd; S += period) {
         if (S < from || S >= to) continue;
         curSlot = S;
@@ -296,9 +309,11 @@ int main(int argc, char** argv) {
         }
         std::printf("S %.1f %d %.2f %.2f %.2f %d %d %d\n", S, st.passes, st.passMs[0], st.passMs[1], st.passMs[2],
                     st.passDecodes[0], st.passDecodes[1], st.passDecodes[2]);
+        for (int k = 0; k < 3; ++k) { nnT += st.nnTried[k]; nnD += st.nnDecodes[k]; }
         ++slots; total += (long)res.size(); ms += st.passMs[0] + st.passMs[1] + st.passMs[2];
     }
     std::fprintf(stderr, "ft8nn %s: %d slots, %ld decodes, %.1f ms/slot\n", profile.c_str(), slots, total, slots ? ms / slots : 0.0);
+    if (o.nn) std::fprintf(stderr, "  net: %ld tried, %ld decodes (%ld k MACs each)\n", nnT, nnD, net.macs() / 1000);
     for (FILE* x : { lab, feat, fail }) if (x) std::fclose(x);
     return 0;
 }

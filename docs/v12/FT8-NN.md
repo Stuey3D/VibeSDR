@@ -166,3 +166,66 @@ judge. HFDL fits: PSK (1800 Bd, 2/4/8-PSK), Viterbi + CRC on every frame, frames
 net's job there is the multipath/fading EQUALISER (soft symbols into the Viterbi), so its input is the complex baseband
 around each symbol, not tone powers. Needs an HFDL band in a tap window (the RSP1B's 2.8–10.8 MHz holds 8.9/10.0/
 6.6/5.5 MHz HFDL) and a re-encoder for our HFDL frames. DSC/NAVTEX (no strong CRC on NAVTEX) gain less.
+
+## 12-20 — inside the decoder, against UberSDR on the same antenna (branch ft8-boost)
+
+Method: one IQ recording of 40 m and of 80 m (48 kHz, half-hours from 00:26 UTC) decoded by our `Ft8SlotDecoder` (ft8nn) and by
+UberSDR's skimmer (deep, its neural option on — a black-box reference: its decodes are only ever compared, never trained on).
+`ab.py` = the comparison, `false.py` = false decodes, `probe.cpp` = what a missed message looks like in the audio.
+
+Why clear, strong stations were missed: 50-69 of their 79 symbols were perfect and the rest ruined (a burst, a tune-up, a late start
+or an early stop); the ruined ones are LOUDER, and max-log likelihoods have no ceiling, so they outvoted the good ones.
+
+Half-hour 12200056 (not trained on; some settings were chosen on it), share of UberSDR's decodes and ms a slot on an M5 Pro:
+
+| | 40 m | 80 m |
+|---|---|---|
+| live today | 78.5 % · 27 | 87.1 % · 16 |
+| + `combine 3` (the same message sent again: likelihoods added) | 80.8 % · 26 | 87.7 % · 15 |
+| + `refit 1` | 82.5 % · 37 | 88.3 % · 19 |
+| + `robust 11 roberr 20`, 4 passes, 200 cands, minscore 8, finesync 8 | 85.8 % · 80 | 90.2 % · 44 |
+| combine + refit 1 + net n2, 3 passes, 200 cands | 90.0 % · 127 | 91.7 % · 69 |
+| combine + refit 2 + robust 11 + net n2, 5 passes, 300 cands | 91.6 % · 207 | 92.2 % · 100 |
+| the same, robust 15, 400 cands, minscore 7, finesync 7 | 92.8 % · 358 | 93.0 % · 227 |
+
+Distinct stations in the half-hour on 40 m (what PSK Reporter credits): live 252, refit + robust + net n1 276, UberSDR 295.
+False decodes: 0 — noise, the band played backwards, and (EVERY=2) empty slots straight after real ones. With every option off the
+output is bit-identical to before.
+
+In `liveOptions` (this branch): `combine` at full depth everywhere; with "Dig deeper" also refit 1, robust 11, a fourth pass, the wider
+search, and the net if `deepNet()` is set. 40 m 85.8 % · 87 ms without a net, 91.0 % · 160 ms with n2; 80 m 90.2 % · 47 and 92.1 % · 85.
+None of it on a loaded slot; the deep half goes at the load ladder's first step.
+
+Nets: n1 = width 64, n2 = width 96, trained on 12200026 + 12200126 (16,564 of OUR decodes, 30 % of the augmented ones damaged).
+
+### WSPR on the same recordings (80 m, 3568.6 kHz, four half-hours, 56 slots)
+
+Ours 377 decodes, `wsprd -C 500 -o 4 -d` (the decoder UberSDR builds in) 412 on the same audio; about half of the difference is hashed calls
+neither can name. Ours finds ~96 % of what can be spotted. So the 14 % fewer WSPR stations seen live is mostly NOT the decoder: look at the
+live path and the bands / FST4W first.
+
+## 12-20 morning: the net the server carries (n4)
+
+`decoders/ft8_nn_weights.cpp` = n4, width 96, a byte a weight (200 KB), from `tools/ft8-nn/embed.py`. Trained on OUR decodes of ten half-hours of 40 m
+and 80 m (00:26–05:56 UTC, 12-20); 00:56 chose nothing but the epoch curve, 03:56 and 06:26 were never trained on. Scored against UberSDR (its net on,
+same aerial) with exactly the live options of `deepPlus()`:
+
+| unseen | | live today | n3 (6 half-hours) | **n4 (10)** |
+|---|---|---|---|---|
+| 03:56 | 40 m | 79.5 % | 93.0 % | **93.4 %** |
+| | 80 m | 82.8 % | 92.9 % | **93.4 %** |
+| 06:26 | 40 m | 80.9 % · 278 stations | 94.0 % · 296 | **94.7 % · 295 of 302** |
+| | 80 m | 85.7 % · 226 stations | 93.3 % · 230 | **94.0 % · 231 of 233** |
+
+0 false in noise and in the same audio reversed, every other slot. 40 m ~125 ms a slot on an M5 Pro (24 ms today).
+
+**The gate.** Those extras cost up to 6–7 × the dig-deeper tier, so `ft8deep::plus()` runs them only where the box's stored dig-deeper figure × 7 is
+under 25 % of a core. Everywhere else the tier is what it was.
+
+## 12-20: the net on the chip's matrix unit (Mac), not the Neural Engine
+
+Each layer is one matrix product, given to Accelerate on Apple Silicon (`ft8_nn.h`): a candidate 0.57 -> 0.057 ms, the same
+numbers bit for bit; a 40 m half-hour (n40-12200626) 114.5 -> 77.2 ms/slot, all 5 290 decodes
+identical. Elsewhere the plain loop keeps its sums in registers: ~20 % faster, also bit for bit the same.
+Not the Neural Engine or a GPU: the net is now ~5 of those 77 ms, and candidates come one at a time (each decode is
+subtracted before the next is read), so there is nothing left to win by handing them over. The rest is FFTs, search and LDPC.

@@ -54562,6 +54562,11 @@ static void vsFt8DeepApply() {
     }
     bool need = false;
     const bool on = vibe::ft8deep::decide(owner, bench, probe, need);
+    const bool plus = vibe::ft8deep::plus(on, bench, probe, need);
+#if defined(VIBE_FT8_NET)
+    if (plus && !vibe::loadFt8DeepNet()) LOGI("FT8 dig deeper: the net could not be read");   // ★ read only where it is used; once
+#endif
+    if (vibe::Ft8Decoder::deepPlus().exchange(plus, std::memory_order_relaxed) != plus) LOGI("FT8 dig deeper: net and wider search %s", plus ? "on" : "off");
     if (vibe::Ft8Decoder::deepTier().exchange(on, std::memory_order_relaxed) != on)
         LOGI("FT8 dig deeper: %s (%s)", on ? "on" : "off",
              owner != vibe::ft8deep::Choice::Auto ? "the owner's choice" : !need && vibe::ft8deep::fromBench(bench) != vibe::ft8deep::Verdict::Probe

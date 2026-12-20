@@ -13,6 +13,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ft8nnlib as L
 
 
+DAMAGE = 0.0
+
+
 def batch_aug(c, tones, rng, pool):
     """vectorised augment (ft8nnlib.augment's recipe) over a batch: c [B,79,8] normalised complex, tones [B,79]"""
     B = len(c); c = c.copy()
@@ -40,6 +43,14 @@ def batch_aug(c, tones, rng, pool):
         if df > 0: q[:, df:] = q[:, :-df]; q[:, :df] = 0
         elif df < 0: q[:, :df] = q[:, -df:]; q[:, df:] = 0
         c[i] += q * np.sqrt(rng.uniform(0.05, 2.0) * sig[i] / max(np.mean(np.abs(q) ** 2) * 8, 1e-9))
+    # ★ 12-20 a ruined stretch: a burst / tune-up over 4-28 symbols (all tones, or 1-3 of them), or the station is not there
+    for i in np.nonzero(rng.random(B) < DAMAGE)[0]:
+        n = rng.integers(4, 29); a0 = rng.integers(-4, 79 - 4); s0, s1 = max(0, a0), min(79, a0 + n); m = s1 - s0
+        if rng.random() < 0.4: c[i, s0:s1] = 0
+        if rng.random() < 0.7:
+            z = (rng.normal(size=(m, 8)) + 1j * rng.normal(size=(m, 8))) * np.sqrt(sig[i] * 10 ** rng.uniform(-0.5, 1.5) / 2)
+            if rng.random() < 0.6: z[:, rng.permutation(8)[rng.integers(1, 4):]] = 0
+            c[i, s0:s1] += z
     tgt = 10 ** rng.uniform(0.3, 1.2, B)       # ★ 2–16× the noise bin: FT8's threshold (−21 dB in 2.5 kHz) is ≈ 5 dB a symbol
     n0 = np.maximum(sig / tgt - 1.0, 0.0)[:, None, None]
     c += np.sqrt(n0 / 2) * (rng.normal(size=c.shape) + 1j * rng.normal(size=c.shape))
@@ -59,7 +70,10 @@ def main():
     ap.add_argument('--bs', type=int, default=256); ap.add_argument('--width', type=int, default=64)
     ap.add_argument('--aug', type=float, default=0.8, help='share of a batch augmented')
     ap.add_argument('--device', default='mps'); ap.add_argument('--steps', type=int, default=400, help='batches an epoch')
+    ap.add_argument('--damage', type=float, default=0.3, help='share of the augmented with a burst or a gap')
+    ap.add_argument('--export', default='', help='also write the C++ file (ft8_nn.h)')
     o = ap.parse_args()
+    global DAMAGE; DAMAGE = o.damage
     rng = np.random.default_rng(1)
     tr, va = load_many(o.train), load_many(o.val)
     # ★ every decode; features measured on the audio as its finding pass saw it (ft8nn --labfeat). A measurement whose
@@ -105,6 +119,7 @@ def main():
         ser, ce = evaluate(cva, tva); sera, cea = evaluate(cva_aug, tva)
         print(f'epoch {ep + 1}: loss {tl / o.steps:.4f}  val SER {ser:.4f}  val-aug SER {sera:.4f} ce {cea:.4f}  {time.time() - t0:.0f}s', flush=True)
         torch.save({'state': net.state_dict(), 'width': o.width}, o.out)
+    if o.export: L.export(net.cpu(), o.export)
 
 
 if __name__ == '__main__':

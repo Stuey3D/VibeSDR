@@ -227,10 +227,14 @@ try {
   };
   OLD.onMsg = (m) => {
     if (m.type !== 'adsb' || !rebuilt) return;
-    // the same tick reaches both sockets within a few ms; compare the address sets
-    const a = new Set((m.aircraft || []).map((x: any) => x.hex)), b = new Set((rebuilt.aircraft || []).map((x: any) => x.hex));
-    compared++;
-    if (a.size === b.size && [...a].every((h) => b.has(h))) matched++;
+    // the same tick reaches both sockets within a few ms, in either order; compare the address sets once both have it
+    // (12-20: compared at once, every tick an aircraft came or went on failed when this socket was served first)
+    const a = new Set((m.aircraft || []).map((x: any) => x.hex));
+    setTimeout(() => {
+      const b = new Set((rebuilt?.aircraft || []).map((x: any) => x.hex));
+      compared++;
+      if (a.size === b.size && [...a].every((h) => b.has(h))) matched++;
+    }, 200);
   };
   await until(() => OLD.count.has('adsb') && NEW.count.has('adsb_k'), 8000);
   ok((OLD.last.get('adsb')?.aircraft || []).length >= 100, `the sky is up: ${(OLD.last.get('adsb')?.aircraft || []).length} aircraft in the report`);

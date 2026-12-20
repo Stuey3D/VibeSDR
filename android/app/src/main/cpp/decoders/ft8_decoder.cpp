@@ -626,7 +626,7 @@ int Ft8SlotDecoder::snrDb(const ftx_candidate_t& c, const uint8_t* tones) {
  *  4. The amplitude is that product averaged over two symbols (a normalised boxcar — it follows HF fading), and
  *     2·Re(amplitude × reference) is subtracted.
  *  ★ Cost: a few passes over one signal's samples, no FFT. The bench measures it per pass. */
-void Ft8SlotDecoder::subtract(float* a, int n, const uint8_t* tones, double start, double f0, int snr) {
+void Ft8SlotDecoder::subtract(float* a, int n, const uint8_t* tones, double start, double f0, int snr, Taken* keep) {
     const int N = nn_ * nsps_;
     const double fs = rate_;
     const SinTable& tab = sinTable();
@@ -831,6 +831,7 @@ void Ft8SlotDecoder::subtract(float* a, int n, const uint8_t* tones, double star
     // with the next's (the ends hold their own), so it is continuous across blocks
     const float invB = 1.0f / (float)B;
     float* xo = a + s0;
+    if (keep) { keep->start = start; keep->f0 = f0 + df; keep->at = s0 + kLo; keepWave_.assign(xo + kLo, xo + kHi); }
     static const float kHalfSteps[4] = { 0.5f, 1.5f, 2.5f, 3.5f };
     const v4f halfSteps = v4_load(kHalfSteps);
     for (int bk = 0; bk < nb; ++bk) {
@@ -854,6 +855,13 @@ void Ft8SlotDecoder::subtract(float* a, int n, const uint8_t* tones, double star
             const float ar = aR0 + dR * f, ai = aI0 + dI * f;
             xo[k] -= 2.0f * (ar * rc[k] - ai * rs[k]);
         }
+    }
+    if (keep) {
+        float pk = 0;
+        for (int k = kLo; k < kHi; ++k) { float& w = keepWave_[(size_t)(k - kLo)]; w -= xo[k]; pk = std::max(pk, std::fabs(w)); }
+        keep->unit = pk / 32767.0f; const float g = pk > 0 ? 32767.0f / pk : 0;
+        keep->wave.resize(keepWave_.size());
+        for (size_t k = 0; k < keepWave_.size(); ++k) keep->wave[k] = (int16_t)std::lrintf(keepWave_[k] * g);
     }
 }
 
@@ -952,9 +960,123 @@ bool Ft8SlotDecoder::fineDecode(const float* audio, int n, double start, double 
             return true;
         }
     }
+    /* ★★★ 12-20 A MESSAGE WITH A RUINED STRETCH. On the busy 40 m hour most strong stations we missed had 50-69 of their 79
+     *  symbols PERFECT and the rest lost to a burst, another station's tune-up, or a late start — and the lost ones, being
+     *  louder, outvoted the good ones (the likelihoods are amplitudes, without a limit). The Costas tones say how loud THIS
+     *  station is: a symbol far louder or far quieter is not it, and is given (nearly) no say. */
+    if (o.robust && mode_ == FtxMode::FT8 && bestErr <= o.robMaxErr) {
+        ++st.robTried[pass - 1];
+        const float* re = fine_->symRe(); const float* im = fine_->symIm();
+        static const uint8_t cos7[7] = { 3, 1, 4, 0, 6, 5, 2 };
+        float ca[21]; int nh = 0; float mx[79], oth[79];
+        for (int k = 0; k < 79; ++k) {
+            float p[8], tot = 0, m = 0; int b = 0;
+            for (int t = 0; t < 8; ++t) { p[t] = re[k * 8 + t] * re[k * 8 + t] + im[k * 8 + t] * im[k * 8 + t]; tot += p[t]; if (p[t] > m) { m = p[t]; b = t; } }
+            mx[k] = std::sqrt(m); oth[k] = std::sqrt((tot - m) / 7);
+            const int c = k % 36; if (c < 7 && b == cos7[c]) ca[nh++] = mx[k];
+        }
+        std::nth_element(ca, ca + nh / 2, ca + nh);
+        const float A = nh ? ca[nh / 2] : 0;
+        float w[58], W[FTX_LDPC_N];
+        auto tryIt = [&](int k) {
+            double s2 = 0, s1 = 0;
+            float a[FTX_LDPC_N]; for (int j = 0; j < FTX_LDPC_N; ++j) a[j] = std::fabs(L[k][j]) * w[j / 3];
+            std::nth_element(a, a + FTX_LDPC_N / 2, a + FTX_LDPC_N); const float cap = 3.0f * a[FTX_LDPC_N / 2];
+            for (int j = 0; j < FTX_LDPC_N; ++j) { W[j] = L[k][j] * w[j / 3]; if (cap > 0) W[j] = std::max(-cap, std::min(cap, W[j])); s1 += W[j]; s2 += (double)W[j] * W[j]; }
+            const double v = (s2 - s1 * s1 / FTX_LDPC_N) / FTX_LDPC_N; if (!(v > 1e-12)) return false;
+            const float g = (float)std::sqrt(24.0 / v); for (float& x : W) x *= g;
+            int err = 0; bp_decode_ex(W, o.ldpcIters, kFineBpStall, plain, &err);
+            if (err == 0 && plainCrcOk(plain, a91)) { a91ToMessage(a91, msg); viaOsd = false; apKind = 0; return true; }
+            if (o.osdMaxErrors > 0 && err <= kFineOsdMaxBpErr && ft8Osd(W, o.osdMaxErrors, o.osdPairSpan, a91) >= 0) { a91ToMessage(a91, msg); viaOsd = true; apKind = 0; if (ft8OsdPlausible(msg)) return true; viaOsd = false; }
+            return false;
+        };
+        auto symOf = [](int d) { return d < 29 ? 7 + d : 43 + d - 29; };
+        if ((o.robust & 1) && A > 0) {
+            float q[79];
+            for (int k = 0; k < 79; ++k) { const float r = mx[k] / A; q[k] = r > o.robHi ? (o.robHi / r) * (o.robHi / r) * 0.5f : r < o.robLo ? 0.3f : 1.0f; const float n = oth[k] / A; if (n > 0.5f) q[k] *= 0.5f / n; }
+            for (int d = 0; d < 58; ++d) { const int k = symOf(d); w[d] = q[k] * (0.5f + 0.25f * (q[k - 1] + q[k + 1])); if (o.robust & 8) w[d] = w[d] < 0.45f ? 0.0f : w[d]; }
+            for (int k : { 1, 0 }) if (tryIt(k) || ((o.robust & 8) && k == 1 && o.ap && o.apTry && apDecode(W, o, msg, apKind))) { ++st.robDecodes[pass - 1]; ++st.fineDecodes[pass - 1]; return true; }
+        }
+        if (o.robust & 2) for (int at = -6; at < 58; at += 8) {
+            for (int d = 0; d < 58; ++d) w[d] = d >= at && d < at + 20 ? 0.0f : 1.0f;
+            if (tryIt(1) || ((o.robust & 4) && o.ap && o.apTry && apDecode(W, o, msg, apKind))) { ++st.robDecodes[pass - 1]; ++st.fineDecodes[pass - 1]; return true; }
+        }
+        apKind = 0; viaOsd = false;
+    }
+    /* ★★★ 12-20 THE SOFT-SYMBOL NET (ft8_nn.h), last of all: everything decoded before decodes exactly as before. Its
+     *  likelihoods go the same road as the classical ones — BP, OSD on a near miss, a repeat, the a-priori trials — behind
+     *  the same CRC-14, unpack check and plausibility guard. What it finds is subtracted and teaches the book like any
+     *  other decode, which the offline scoring of 12-11 could not count. */
+    if (o.nn && o.nn->ok() && mode_ == FtxMode::FT8 && M.syncHits >= o.nnMinSync) {
+        ++st.nnTried[pass - 1];
+        float* N = L[0];
+        o.nn->run(fine_->symRe(), fine_->symIm(), N, nnScratch_);
+        int err = 0;
+        bp_decode_ex(N, o.ldpcIters, kFineBpStall, plain, &err);
+        bool got = false;
+        if (err == 0 && plainCrcOk(plain, a91)) { a91ToMessage(a91, msg); viaOsd = false; apKind = 0; got = true; }
+        else if (o.osdMaxErrors > 0 && err <= o.nnOsdMaxBpErr && ft8Osd(N, o.osdMaxErrors, o.osdPairSpan, a91) >= 0) {
+            a91ToMessage(a91, msg); viaOsd = true; apKind = 0; got = ft8OsdPlausible(msg);
+        }
+        if (!got && o.ap && o.apTry && o.apRepeat && err <= (o.apRepeatMaxBpErr > 0 ? o.apRepeatMaxBpErr : kRepMaxBpErr)
+            && repeatDetect(N, (float)M.f0, o, msg)) { apKind = 6; viaOsd = false; got = true; }
+        if (!got && o.ap && o.apTry && err <= (o.apMaxBpErr > 0 ? o.apMaxBpErr : kApMaxBpErr) && apDecode(N, o, msg, apKind)) { viaOsd = false; got = true; }
+        if (got) { ++st.nnDecodes[pass - 1]; ++st.fineDecodes[pass - 1]; return true; }
+        apKind = 0; viaOsd = false;
+    }
+    /* ★★★ 12-20 SAID TWICE: a CQ or an over sent again 30 s later is the same 174 bits. Neither try was enough alone; their
+     *  likelihoods added are 3 dB more signal. Last of all; every candidate that fails is remembered for the slots to come. */
+    if (o.combine && mode_ == FtxMode::FT8) {
+        const float* U = o.nn && o.nn->ok() && M.syncHits >= o.nnMinSync ? L[0] : L[1];      // (the net's, if it ran)
+        ++st.cmbTried[pass - 1];
+        if (combineDecode(U, (float)M.f0, (float)M.start, o, msg, viaOsd)) { apKind = 0; ++st.cmbDecodes[pass - 1]; ++st.fineDecodes[pass - 1]; return true; }
+        std::vector<Heard>& H = heard_[heardAt_];
+        Heard* t = nullptr;
+        for (Heard& x : H) if (std::fabs(x.f0 - (float)M.f0) < 1.5f && std::fabs(x.start - (float)M.start) < 480.0f) { t = &x; break; }
+        if (!t && H.size() < 300) { H.emplace_back(); t = &H.back(); }
+        if (t) { t->f0 = (float)M.f0; t->start = (float)M.start; std::memcpy(t->L, U, sizeof t->L); }
+    }
     return false;
 }
 
+
+bool Ft8SlotDecoder::combineDecode(const float* L, float f0, float start, const Ft8SlotOptions& o, ftx_message_t& msg, bool& viaOsd) {
+    float S[FTX_LDPC_N], W[FTX_LDPC_N]; std::memcpy(S, L, sizeof S);
+    const float* used[1 + kHeardSlots] = { L }; int nu = 1;
+    uint8_t plain[FTX_LDPC_N], a91[FTX_LDPC_K_BYTES];
+    for (int back = 1; back <= o.combine && 2 * back < kHeardSlots; ++back) {
+        const std::vector<Heard>& H = heard_[(heardAt_ - 2 * back + kHeardSlots) % kHeardSlots];
+        const Heard* b = nullptr; float bz = 2.0f;                   // the likeliest: near, and its bits lean the same way
+        for (const Heard& x : H) {
+            if (std::fabs(x.f0 - f0) > 4.0f || std::fabs(x.start - start) > 1200.0f) continue;
+            double xy = 0, xx = 0, yy = 0;
+            for (int j = 0; j < FTX_LDPC_N; ++j) { xy += (double)S[j] * x.L[j]; xx += (double)S[j] * S[j]; yy += (double)x.L[j] * x.L[j]; }
+            const float z = xx > 0 && yy > 0 ? (float)(xy / std::sqrt(xx * yy) * std::sqrt((double)FTX_LDPC_N)) : 0;
+            if (z > bz) { bz = z; b = &x; }
+        }
+        if (!b) continue;
+        used[nu++] = b->L;
+        double s2 = 0, s1 = 0;
+        for (int j = 0; j < FTX_LDPC_N; ++j) { S[j] += b->L[j]; s1 += S[j]; s2 += (double)S[j] * S[j]; }
+        const double v = (s2 - s1 * s1 / FTX_LDPC_N) / FTX_LDPC_N; if (!(v > 1e-12)) return false;
+        const float g = (float)std::sqrt(24.0 / v);
+        for (int j = 0; j < FTX_LDPC_N; ++j) W[j] = S[j] * g;
+        int err = 0; bp_decode_ex(W, o.ldpcIters, kFineBpStall, plain, &err);
+        bool got = err == 0 && plainCrcOk(plain, a91); viaOsd = false;
+        if (!got && o.osdMaxErrors > 0 && err <= kFineOsdMaxBpErr && ft8Osd(W, o.osdMaxErrors, o.osdPairSpan, a91) >= 0) got = viaOsd = true;
+        if (!got) continue;
+        a91ToMessage(a91, msg);
+        /* ★ It must be in EVERY slot it was added from, this one first: the codeword's agreement with each try's own bits (N(0,1)
+         *  for a message that is not there). A spot says "heard now". */
+        Bits174 cw{{0, 0, 0}}; const Bits174* G = generatorRows();
+        for (int i = 0; i < FTX_LDPC_K; ++i) if ((a91[i / 8] >> (7 - i % 8)) & 1) { cw.w[0] ^= G[i].w[0]; cw.w[1] ^= G[i].w[1]; cw.w[2] ^= G[i].w[2]; }
+        bool all = true;
+        for (int u = 0; u < nu && all; ++u) { double sc = 0, q = 0; for (int j = 0; j < FTX_LDPC_N; ++j) { sc += getBit(cw, j) ? used[u][j] : -used[u][j]; q += (double)used[u][j] * used[u][j]; } all = q > 0 && sc / std::sqrt(q) >= 4.5; }
+        if (all && (!viaOsd || ft8OsdPlausible(msg))) return true;
+        viaOsd = false;
+    }
+    return false;
+}
 
 /* ★★★ A-PRIORI DECODING of a near miss (FtxApBook). Screen every hypothesis on the candidate's own likelihoods — the
  *  z-score of its known bits' agreement, Σ ±L / √Σ L² (≈ N(0,1) for a wrong hypothesis) — then decode the best few
@@ -985,12 +1107,17 @@ bool apCheck(const float* L, const FtxApBook::Hyp& h0, const Bits174& cw, const 
         maxFreeErr = (int)(maxFreeErr * (double)(FTX_LDPC_N - h.nbits) / (FTX_LDPC_N - h0.nbits));
     }
     *kindOut = h.kind;
-    int err = 0;
+    int err = 0, unknown = 0;
     for (int j = 0; j < FTX_LDPC_N; ++j) {
         if (j < 77 && ((h.mask[j >> 6] >> (j & 63)) & 1)) continue;
+        if (L[j] == 0) { ++unknown; continue; }              // ★ 12-20 a symbol marked unknown says nothing either way
         err += (L[j] > 0) != getBit(cw, j);
     }
     *freeErrOut = err;
+    if (unknown) {      // … and fewer bits bear witness, so each must count for more
+        const int heard = FTX_LDPC_N - h.nbits - unknown;
+        if (heard < 48 || err > 0.6 * maxFreeErr * heard / (FTX_LDPC_N - h.nbits)) return false;
+    }
     if (err > maxFreeErr) return false;
     if (ftx_message_get_i3(&msg) != 1) return false;
     char to[16] = {}, de[16] = {}, ex[16] = {};
@@ -1071,7 +1198,7 @@ bool Ft8SlotDecoder::apDecode(const float* L, const Ft8SlotOptions& o, ftx_messa
         }
         return sacc;
     };
-    float S[4] = {0, 0, 0, 0}, Q[4] = {0, 0, 0, 0};     // regions: 0 = 0..28, 1 = 29..57, 2 = 58..73, 3 = 74..76
+    float S[4] = {0, 0, 0, 0}, Q[4] = {1e-9f, 1e-9f, 1e-9f, 1e-9f};     // regions: 0 = 0..28, 1 = 29..57, 2 = 58..73, 3 = 74..76
     for (int i = 0; i < 77; ++i) { const int r = i < 29 ? 0 : i < 58 ? 1 : i < 74 ? 2 : 3; S[r] += L[i]; Q[r] += L[i] * L[i]; }
     const float Ri3 = 2 * sumSet(X.i3, 74, 76) - S[3];
     const float iq13 = 1.0f / std::sqrt(Q[0] + Q[3]), iq23 = 1.0f / std::sqrt(Q[1] + Q[3]);
@@ -1121,8 +1248,9 @@ bool Ft8SlotDecoder::apDecode(const float* L, const Ft8SlotOptions& o, ftx_messa
             Bits174 cw{{0, 0, 0}};
             const Bits174* g = generatorRows();
             for (int b = 0; b < FTX_LDPC_K; ++b) if ((a91[b / 8] >> (7 - b % 8)) & 1) { cw.w[0] ^= g[b].w[0]; cw.w[1] ^= g[b].w[1]; cw.w[2] ^= g[b].w[2]; }
-            int fe = 0; double sc = 0, q = 0;
-            for (int j = 0; j < FTX_LDPC_N; ++j) { const bool bj = getBit(cw, j); if (j >= 77) fe += (L[j] > 0) != bj; sc += bj ? L[j] : -L[j]; q += (double)L[j] * L[j]; }
+            int fe = 0, unk = 0; double sc = 0, q = 0;
+            for (int j = 0; j < FTX_LDPC_N; ++j) { const bool bj = getBit(cw, j); if (j >= 77) { if (L[j] == 0) ++unk; else fe += (L[j] > 0) != bj; } sc += bj ? L[j] : -L[j]; q += (double)L[j] * L[j]; }
+            if (unk) { if (97 - unk < 48) continue; fe = (int)std::ceil(fe * 97.0 / (97 - unk) / 0.6); }   // ★ 12-20 as apCheck: fewer witnesses, a stricter test
             const double zfull = q > 0 ? sc / std::sqrt(q) : 0;
             ftx_message_t m;
             a91ToMessage(a91, m);
@@ -1170,11 +1298,14 @@ void Ft8SlotDecoder::decode(float* audio, int n, const Ft8SlotOptions& o, std::v
     decodedStart_.clear();
     prevKeys_.clear(); curKeys_.clear();
     if (o.ap) o.ap->beginSlot();
+    if (o.combine) { heardAt_ = (heardAt_ + 1) % kHeardSlots; heard_[heardAt_].clear(); }
     struct Sub { uint8_t tones[FT4_NN > FT8_NN ? FT4_NN : FT8_NN]; double start; double f0; int snr; };
     std::vector<Sub> subs;
     if ((int)cands_.size() < o.maxCandidates) cands_.resize((size_t)o.maxCandidates);
     const auto t0 = std::chrono::steady_clock::now();
-    const int passes = std::max(1, std::min(3, o.maxPasses));
+    const int passes = std::max(1, std::min((int)Ft8SlotStats::kMaxPasses, o.maxPasses));
+    taken_.clear();
+    struct Free { std::vector<Taken>& v; ~Free() { v.clear(); v.shrink_to_fit(); } } freeTaken{taken_};   // ★ a busy slot's is ~15 MB
     for (int pass = 1; pass <= passes; ++pass) {
         if (pass > 1) {
             if (subs.empty()) break;                               // nothing new to take out: the same search again
@@ -1192,7 +1323,27 @@ void Ft8SlotDecoder::decode(float* audio, int n, const Ft8SlotOptions& o, std::v
         changed_.clear();
         const float baud = 1.0f / mon_.symbol_period, ntones = ft4_ ? 4.0f : 8.0f;
         for (const Sub& s : subs) changed_.push_back({ (float)s.f0 - 2.0f * baud, (float)s.f0 + (ntones + 1.0f) * baud });
-        for (const Sub& s : subs) subtract(audio, n, s.tones, s.start, s.f0, s.snr);
+        if (!o.refit) for (const Sub& s : subs) subtract(audio, n, s.tones, s.start, s.f0, s.snr);
+        else {
+            const size_t old = taken_.size();
+            for (const Sub& s : subs) {
+                taken_.emplace_back(); Taken& t = taken_.back();
+                std::memcpy(t.tones, s.tones, sizeof s.tones); t.snr = s.snr;
+                subtract(audio, n, s.tones, s.start, s.f0, s.snr, &t);
+            }
+            const double span = (ntones + 1.0f) * baud;
+            for (int round = 0; round < o.refit; ++round)
+                for (size_t i = 0; i < taken_.size(); ++i) {
+                    Taken& t = taken_[i];
+                    bool near = false;      // a neighbour that was still on top of it when it was measured
+                    for (size_t j = round ? 0 : (i < old ? old : 0); j < taken_.size() && !near; ++j) near = j != i && std::fabs(taken_[j].f0 - t.f0) < span;
+                    if (!near) continue;
+                    for (size_t k = 0; k < t.wave.size(); ++k) audio[(size_t)t.at + k] += t.wave[k] * t.unit;
+                    const double st0 = t.start, fr0 = t.f0;
+                    subtract(audio, n, t.tones, st0, fr0, t.snr, &t);
+                    changed_.push_back({ (float)t.f0 - 2.0f * baud, (float)t.f0 + (ntones + 1.0f) * baud });
+                }
+        }
         subs.clear();
         prevKeys_.swap(curKeys_);
         std::sort(prevKeys_.begin(), prevKeys_.end());
@@ -1464,6 +1615,7 @@ Ft8SlotOptions Ft8Decoder::liveOptions(FtxMode mode, int depth, bool loadedAtSta
     o.osdPairSpan = deep ? kOsdPairSpan : 0;
     o.ap = book;
     o.apTry = deep;
+    o.combine = deep && mode == FtxMode::FT8 ? 3 : 0;   // ★ 12-20 the same message sent again: +2 % at no measurable cost
     o.fineOsdOneSym = deep && mode == FtxMode::FT8;   // ★ ft8-osd1: measured on FT8 only (FT4/FT2/JS8 as before)
     /* ★★ V12 beta91 THE DEEP TIER — the owner's "Dig deeper" (deepTier(), set from Setup; the benchmark ticks it on a
      *  fresh setup only where it measured green). Only ever on top of full depth: a loaded slot, or one the pass gate
@@ -1474,6 +1626,13 @@ Ft8SlotOptions Ft8Decoder::liveOptions(FtxMode mode, int depth, bool loadedAtSta
     if (deep && deepOn && depth < 1) {
         o.apRepeat = true;
         o.apMaxCands = kDeepApCands;
+        if (mode == FtxMode::FT8 && deepPlus().load(std::memory_order_relaxed)) {
+            /* ★★★ 12-20 (docs/v12/FT8-NN.md): the wider search, a ruined stretch marked unknown, a cleaner subtraction, a fourth pass
+             *  when time allows, and the net when there is one. */
+            if (maxPasses >= 3) o.maxPasses = 4;
+            o.maxCandidates = 200; o.minScore = 8; o.refit = 1; o.robust = 11; o.robMaxErr = 20;
+            o.nn = deepNet().load(std::memory_order_acquire);
+        }
         if (mode == FtxMode::FT8) o.fineMinSync = kDeepFineMinSync;   // ★ FT8 only: FT4's 8 of 16 doubled its CPU for +1 %
     }
     return o;

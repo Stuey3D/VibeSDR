@@ -280,6 +280,7 @@ inline Row ft8DeepRow(double baselineCore = 0.0) {
     const double base = std::max(0.0, baselineCore);
     const double quiet = 0.005 + 0.05 * base;   // ★ "quiet" = back to the baseline
     const bool wasDeep = Ft8Decoder::deepTier().exchange(true);
+    const bool wasPlus = Ft8Decoder::deepPlus().exchange(false);   // ★ the row measures the TIER; ft8deep::kPlusCost scales it
     const double c0 = processCpu(), w0 = rowClock();
     {
         digi::Spotter sp(digi::Spotter::Scope::Band, digi::modes(),
@@ -296,7 +297,7 @@ inline Row ft8DeepRow(double baselineCore = 0.0) {
         settleCpu(30.0, quiet);
     }
     const double used = processCpu() - c0 - base * (rowClock() - w0);
-    Ft8Decoder::deepTier().store(wasDeep);
+    Ft8Decoder::deepTier().store(wasDeep); Ft8Decoder::deepPlus().store(wasPlus);
     out.label = std::string("Decoder: FT8 / FT4 dig deeper (Band, ") + best->band->name + ", full depth)";
     out.pct = std::max(0.0, 100.0 * used / 30.0);
     out.decoded = got.load();

@@ -18,6 +18,7 @@
 #include <memory>
 #include <vector>
 
+#include "ft8_nn.h"
 #include "ftx_fine.h"
 #include "slot_log.h"
 
@@ -235,27 +236,45 @@ struct Ft8SlotOptions {
      *  a candidate whose own BP on that set came within fineOsdMaxBpErr checks. Same OSD (osdMaxErrors, osdPairSpan),
      *  same CRC-14, unpack check and ft8OsdPlausible as every OSD decode. Needs osdMaxErrors > 0. false = before. */
     bool fineOsdOneSym = false;
+    /** ★★★ 12-20 the soft-symbol net (ft8_nn.h), the last resort of the second look; null = none. Tried on candidates with at
+     *  least `nnMinSync` of the 21 Costas symbols right; its OSD only after its BP came within `nnOsdMaxBpErr` checks. */
+    const Ft8Nn* nn = nullptr;
+    int nnMinSync = 8, nnOsdMaxBpErr = 12;
+    /** ★ 12-20 before each later pass, every subtracted signal that has a subtracted neighbour is put back, measured again with its
+     *  neighbours out of the way, and taken out again — this many rounds (0 = once, as it was decoded). */
+    int refit = 0;
+    /** ★ 12-20 a candidate that failed is tried again with the symbols that cannot be this station's marked unknown (robustWeights):
+     *  bit 0 = by level, bit 1 = by windows (a stretch of the message at a time). 0 = off. */
+    int robust = 0;
+    /** ★ 12-20 the same message sent again: the likelihoods of failed tries at this frequency and time 2 (and 4, 6) slots ago are added
+     *  to this one's: how many of those slots to look back over, 0 = off. */
+    int combine = 0;
+    float robHi = 2.0f, robLo = 0.35f; int robMaxErr = 40;
 };
 struct Ft8SlotStats {
+    static constexpr int kMaxPasses = 6;   ///< (live runs at most 3)
     int    passes = 0;
-    double passMs[3] = {0, 0, 0};
-    int    passDecodes[3] = {0, 0, 0};
+    double passMs[kMaxPasses] = {};
+    int    passDecodes[kMaxPasses] = {};
     /* ★ Where each pass's time went (2026-10-25, the CPU work): the profile the optimisations are judged by. A dozen
      *  clock reads per candidate at most — under 0.1 % of a pass. */
     enum Stage { kSubtract, kWaterfall, kSearch, kLdpc, kOsd, kPost, kFine, kStages };
-    double stageMs[3][kStages] = {};
-    int    candidates[3] = {0, 0, 0};   ///< candidates the search returned
-    int    osdTried[3] = {0, 0, 0};     ///< of them, how many failed BP and went to OSD
-    int    fineTried[3] = {0, 0, 0};    ///< of them, how many had the second look
-    int    finePassed[3] = {0, 0, 0};   ///< … and passed its sync test
-    int    fineDecodes[3] = {0, 0, 0};  ///< … and decoded
-    int    subtractSkipped[3] = {0, 0, 0};  ///< decodes not subtracted: nothing undecoded overlapped them
-    int    skipped[3] = {0, 0, 0};      ///< candidates passed over: tried last pass, nothing changed near them
-    int    apTried[3] = {0, 0, 0};      ///< near misses that went to a-priori decoding
-    int    apDecodes[3] = {0, 0, 0};    ///< … and decoded
-    int    repTried[3] = {0, 0, 0};     ///< candidates held against a repeat hypothesis (the deep tier)
-    int    repDecodes[3] = {0, 0, 0};   ///< … and detected
-    int    osd1Tried[3] = {0, 0, 0};    ///< candidates given OSD on the one-symbol set (fineOsdOneSym, the last resort)
+    double stageMs[kMaxPasses][kStages] = {};
+    int    candidates[kMaxPasses] = {};   ///< candidates the search returned
+    int    osdTried[kMaxPasses] = {};     ///< of them, how many failed BP and went to OSD
+    int    fineTried[kMaxPasses] = {};    ///< of them, how many had the second look
+    int    finePassed[kMaxPasses] = {};   ///< … and passed its sync test
+    int    fineDecodes[kMaxPasses] = {};  ///< … and decoded
+    int    subtractSkipped[kMaxPasses] = {};  ///< decodes not subtracted: nothing undecoded overlapped them
+    int    skipped[kMaxPasses] = {};      ///< candidates passed over: tried last pass, nothing changed near them
+    int    apTried[kMaxPasses] = {};      ///< near misses that went to a-priori decoding
+    int    apDecodes[kMaxPasses] = {};    ///< … and decoded
+    int    repTried[kMaxPasses] = {};     ///< candidates held against a repeat hypothesis (the deep tier)
+    int    repDecodes[kMaxPasses] = {};   ///< … and detected
+    int    osd1Tried[kMaxPasses] = {};    ///< candidates given OSD on the one-symbol set (fineOsdOneSym, the last resort)
+    int    robTried[kMaxPasses] = {}, robDecodes[kMaxPasses] = {};
+    int    cmbTried[kMaxPasses] = {}, cmbDecodes[kMaxPasses] = {};
+    int    nnTried[kMaxPasses] = {}, nnDecodes[kMaxPasses] = {};   ///< ★ 12-20 candidates given to the net, and decoded by it
     int    osd1Decodes[3] = {0, 0, 0};  ///< … and decoded (still to pass the unpack check and ft8OsdPlausible)
 };
 
@@ -286,7 +305,16 @@ private:
     void buildWaterfall(const float* audio, int n);
     float colMean(size_t column);
     int  snrDb(const ftx_candidate_t& c, const uint8_t* tones);
-    void subtract(float* audio, int n, const uint8_t* tones, double startSample, double f0, int snr);
+    /** `keep`: what was taken out, for a later refit; `fine` = false: start and f0 are already fine (a refit). */
+    struct Taken { uint8_t tones[105]; double start, f0; int snr; int at = 0; float unit = 0; std::vector<int16_t> wave; };   // wave × unit: 300 KB a signal
+    void subtract(float* audio, int n, const uint8_t* tones, double startSample, double f0, int snr, Taken* keep = nullptr);
+    std::vector<Taken> taken_;
+    std::vector<float> keepWave_;                              // scratch
+    struct Heard { float f0, start; float L[174]; };           // a try that failed: where, and its likelihoods
+    static constexpr int kHeardSlots = 8;
+    std::vector<Heard> heard_[kHeardSlots];                    // by slot, the current one at heardAt_
+    int heardAt_ = 0;
+    bool combineDecode(const float* L, float f0, float start, const Ft8SlotOptions& o, ftx_message_t& msg, bool& viaOsd);
     bool fineDecode(const float* audio, int n, double start, double f0, const Ft8SlotOptions& o, ftx_message_t& msg,
                     bool& viaOsd, int& apKind, double& startOut, double& f0Out, Ft8SlotStats& st, int pass);
     bool apDecode(const float* llr, const Ft8SlotOptions& o, ftx_message_t& msg, int& kind);
@@ -310,6 +338,7 @@ private:
     std::vector<float> zr_, zi_, toneR_, toneI_;   // scratch: the decimated baseband and its tone tables
     std::unique_ptr<FtxFine> fine_;
     FtxFine::Meas fineMeas_;
+    Ft8Nn::Scratch nnScratch_;                      // scratch: the net's
     float fineLlr_[FtxFine::kMaxSets][174];         // scratch: the second look's likelihood sets
     std::vector<float> rA_, rB_;                    // scratch: each call's AP agreement as first / second call
     static constexpr int kFineBpStall = 5;
@@ -428,6 +457,12 @@ public:
     static constexpr int    kDeepApCands = 8;
     static constexpr int    kDeepFineMinSync = 8;
     static std::atomic<bool>& deepTier() { static std::atomic<bool> on{false}; return on; }
+    /** ★ 12-20 the soft-symbol net the deep tier uses on FT8 (ft8_nn.h); null = none. Set once, before decoding; never freed. */
+    static std::atomic<const Ft8Nn*>& deepNet() { static std::atomic<const Ft8Nn*> n{nullptr}; return n; }
+    /** ★★ 12-20 DEEP PLUS: the tier's FT8 extras (docs/v12/FT8-NN.md: the net, a ruined stretch marked unknown, the cleaner subtraction,
+     *  the wider search) cost up to 6 × the tier itself on a full 40 m, so they have their own switch, set with deepTier()
+     *  only where this box's own figure × ft8deep::kPlusCost is still green. Off = the tier as it has always been. */
+    static std::atomic<bool>& deepPlus() { static std::atomic<bool> on{false}; return on; }
     static constexpr int    kBpStall = 3;         ///< the waterfall's BP gives up after 3 iterations without progress
     static bool passAllowed(double slotMs, double lagMs, double elapsedMs, double lastPassMs, bool loaded) {
         if (loaded) return false;
@@ -499,5 +534,8 @@ public:
     std::atomic<int>    lastPasses{0};
     std::atomic<double> lastDecodeMs{0};
 };
+
+/** ★ 12-20 SERVER builds only (ft8_nn_weights.cpp): reads the net the server carries into Ft8Decoder::deepNet(). Call once at start. */
+bool loadFt8DeepNet();
 
 } // namespace vibe

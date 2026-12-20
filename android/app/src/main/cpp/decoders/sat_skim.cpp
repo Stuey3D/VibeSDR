@@ -387,6 +387,7 @@ void Skimmer::decode_(Worker& wk, const Task& t) {
         std::lock_guard<std::mutex> bl(w.bookMtx);   // ★ the window's books are this worker's while it decodes
         FtxApBook* book = ft4 ? w.book4.get() : w.book8.get();
         Ft8SlotOptions o = Ft8Decoder::liveOptions(ft4 ? FtxMode::FT4 : FtxMode::FT8, depth, loaded, 3, book);
+        o.combine = 0;   // ★ one decoder here takes many windows' slots in turn: "two slots ago" is another signal
         o.abort = &abort_;
         const double budget = perTaskMs_;
         o.mayRunPass = [&](int, double elapsedMs, double lastMs) {
