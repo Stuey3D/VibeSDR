@@ -15,9 +15,10 @@ export const SCREEN_KEYS: readonly (keyof DabState)[] = [
   'stereo', 'codecDetail',
 ];
 
-/** A service as the screen shows it: its live text's age ticks every report and nothing outside the panel draws it. */
-function sameService(a: DabState['services'][number], b: DabState['services'][number]): boolean {
-  return a === b || sameDabValue({ ...a, dlsAge: 0 }, { ...b, dlsAge: 0 });
+/** A service as the screen shows it. Its live text's age ticks every report, and the OTHER stations' live texts (thirty of them on
+ *  11A, one or another new every few seconds) are drawn by the panel alone: only the tuned one's counts here. */
+function sameService(a: DabState['services'][number], b: DabState['services'][number], tuned: boolean): boolean {
+  return a === b || sameDabValue({ ...a, dlsAge: 0, dls: tuned ? a.dls : '' }, { ...b, dlsAge: 0, dls: tuned ? b.dls : '' });
 }
 
 /** The block marks as drawn: the grade and the whole dB. Their `t` is re-stamped while a block decodes; nothing shows it. */
@@ -36,9 +37,23 @@ export function dabScreenSame(a: DabState | null, b: DabState | null): boolean {
   if (((a.sfTried ?? 0) > 0) !== ((b.sfTried ?? 0) > 0)) return false;   // "no decoder" (the watch) needs only whether any were tried
   if (a.services !== b.services) {
     if (a.services.length !== b.services.length) return false;
-    for (let i = 0; i < a.services.length; i++) if (!sameService(a.services[i], b.services[i])) return false;
+    for (let i = 0; i < a.services.length; i++) if (!sameService(a.services[i], b.services[i], a.services[i].sid === a.sid)) return false;
   }
   return true;
+}
+
+/** One station as its ROW shows it. */
+export function sameServiceShown(a: DabState['services'][number], b: DabState['services'][number]): boolean {
+  return a === b || sameDabValue({ ...a, dlsAge: 0 }, { ...b, dlsAge: 0 });
+}
+/** What a station's row takes from the rest of the report. The TUNED row (its text, its programme) follows every report. */
+export function sameForService(a: DabState, b: DabState, sv: DabState['services'][number]): boolean {
+  if (a === b) return true;
+  if (a.sid === sv.sid || b.sid === sv.sid) return false;
+  if (a.eid !== b.eid || a.ecc !== b.ecc) return false;   // the logo's key
+  const ann = (d: DabState) => (d.announce ?? []).filter((x) => x.subChId === sv.subch && x.types.length);
+  const n = (d: DabState) => (d.own?.on ? (d.playing ?? []).find((x) => x.sid === sv.sid)?.n ?? 0 : 0);
+  return n(a) === n(b) && sameDabValue(ann(a), ann(b));
 }
 
 export class DabLive {

@@ -95,6 +95,7 @@ import { useScreenCovered } from '../hooks/useScreenCovered';
 import { cadenceGap, uiDisplayMaxHz, uiFrameCapHz, uiPanelMaxHz } from '../services/uiCadence';
 import { useFaceplateSettings } from '../contexts/FaceplateContext';
 import { frameRateCapHz } from '../constants/faceplate';
+import { setMarqueeBeat } from '../services/marqueeClock';
 import StormBadge, { type StormInfo } from './StormBadge';
 import { useLiveSelect, type LiveValue } from '../utils/liveValue';
 import { watchProvider } from '../services/watchProvider';
@@ -684,7 +685,7 @@ interface SpectrumEngineHost {
   rowGeom?(frame: number): [number, number] | null;
   /** ★★★ 12-17 GPU mode (made with {gpu: true}): the native renderer draws; [uHead, uFrac, uQuant] it is SHOWING. */
   isGpu?(): boolean;
-  gpuShown?(): [number, number, number];
+  gpuShown?(): [number, number, number, number?];   // ★ 12-20 [3] = its last tick's frame time, ms (Android)
   liveRange(): [number, number] | null;
   poll(): {
     image?: SkImage; head: number; texReady: boolean; quant: number; avgMs: number;
@@ -1042,6 +1043,8 @@ function WaterfallView({
   const gpuCapHz = frameRateCapHz(fpSettings, frameRateAutoHz);
   /** ★★★ 12-17 the native GPU renderer draws the waterfall and the trace (see gpuRenderer). */
   const gpuOn = useMemo(() => { try { return !!engine?.isGpu?.(); } catch { return false; } }, [engine]);
+  // ★ 12-20 Android: the app's scrolling text draws on the trace's frames (marqueeClock.ts)
+  useEffect(() => (Platform.OS === 'android' && gpuOn && engine ? setMarqueeBeat(engine) : undefined), [gpuOn, engine]);
   useEffect(() => {
     if (!engine) return;
     liveEngine = engine;

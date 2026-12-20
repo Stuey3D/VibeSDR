@@ -23,9 +23,11 @@ import { captureRegion, capturedRegion, useKeyboardMode, useListNav, useNavFocus
 import { screenNavRef } from './ScreenNav';
 import { Animated, Easing, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { LOGO_DECODE } from '../constants/logoDecode';
-import { marqueeHold, marqueeShape } from '../utils/marqueeHold';
+import { marqueeAt, marqueeHold, marqueeShape } from '../utils/marqueeHold';
+import { MarqueeClock, marqueeMoving, marqueeNow } from '../services/marqueeClock';
 import type { DabLive } from '../services/dabLive';
-import Reanimated, { Easing as REasing, cancelAnimation, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
+import { sameForService, sameServiceShown } from '../services/dabLive';
+import Reanimated, { Easing as REasing, withTiming, runOnUI, useAnimatedStyle, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { DecoderShell, useDecoderSplit, decoderBodyInset, useDecoderTokens, DecoderHeader, DecoderTitle, DecoderKey, DecoderBody, DECODER_FONT, engraveStyle,
          useDecoderStyles, type DecoderTokens } from './DecoderShell';
 import { Canvas, Points, Rect } from '@shopify/react-native-skia';
@@ -354,33 +356,31 @@ const ServiceDetail = React.memo(function ServiceDetail({ d, cur, base, readAuth
  *   re-rendered every second, and a marquee that restarted with it "scrolls for a second then
  *   resets" — the browser's own fault, 2026-09-07.
  */
-const Marquee = React.memo(function Marquee({ text, style }: { text: string; style: object }) {
+type Span = { y: number; h: number };
+/** Where a line's row is and what part of the list shows (content dp) — a row scrolled out of view does not animate. */
+type InView = { box: SharedValue<Span>; view: SharedValue<Span> };
+const Marquee = React.memo(function Marquee({ text, style, inView }: { text: string; style: object; inView?: InView }) {
   const [boxW, setBoxW] = React.useState(0);
   const [textW, setTextW] = React.useState(0);
-  /* ★★★ REANIMATED, ON THE UI THREAD. The Animated.loop version parked at the end of its first
-   *  sweep and never moved again on the Xcover (two screenshots six seconds apart, identical):
-   *  a JS-driven loop that the once-a-second re-render of the list quietly stopped. A shared
-   *  value with withRepeat runs on the UI thread and does not care what React is doing. */
-  const x = useSharedValue(0);
-  /* ★★★ 12-20 THE SAME LINE WITH ANOTHER FIGURE KEEPS ITS SWEEP (marqueeHold.ts): a transmitter's dB ticks every second, and
-   *  starting again on each new text never let the line reach its end. */
+  /* ★★★ 12-20 ON THE SHARED CLOCK (marqueeClock.ts; the UI thread, so React's re-renders cannot stop it): the line's place is a
+   *  function of the time since it began, worked out on the frames the clock runs — and held still while its row is out of view.
+   *  ★ The same line with another figure keeps its sweep (marqueeHold.ts). */
+  const t0 = useSharedValue(0), span = useSharedValue(0);
   const run = React.useRef<{ shape: string; over: number } | null>(null);
+  const over = boxW ? textW - boxW : 0, moves = over > 4;
   React.useEffect(() => {
-    const over = boxW ? textW - boxW : 0, shape = marqueeShape(text);
+    const shape = marqueeShape(text);
     if (marqueeHold(run.current, shape, over)) return;
     run.current = { shape, over };
-    cancelAnimation(x);
-    x.value = 0;
-    if (!(over > 4)) return;
-    const ms = Math.max(1500, over * 28);           // ~36 px/s — the browser's reading pace
-    x.value = withDelay(1200, withRepeat(withSequence(
-      withTiming(-over, { duration: ms, easing: REasing.linear }),
-      withDelay(1200, withTiming(0, { duration: ms, easing: REasing.linear })),
-      withDelay(1200, withTiming(0, { duration: 1 })),
-    ), -1, false));
-  }, [textW, boxW, x, text]);
-  React.useEffect(() => () => { run.current = null; cancelAnimation(x); }, [x]);
-  const anim = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
+    runOnUI((o: number) => { 'worklet'; t0.value = marqueeNow.value; span.value = o; })(over > 4 ? over : 0);
+  }, [over, text, t0, span]);
+  React.useEffect(() => { if (!moves) return; marqueeMoving(true); return () => marqueeMoving(false); }, [moves]);
+  const anim = useAnimatedStyle(() => {
+    if (!(span.value > 0)) return { transform: [{ translateX: 0 }] };
+    if (inView && (inView.view.value.h > 0) && (inView.box.value.y > inView.view.value.y + inView.view.value.h
+        || inView.box.value.y + inView.box.value.h < inView.view.value.y)) return { transform: [{ translateX: 0 }] };
+    return { transform: [{ translateX: marqueeAt(marqueeNow.value - t0.value, span.value) }] };
+  });
   return (
     // ★★ showsVerticalScrollIndicator={false} TOO (2026-11-20, the Mac app with a mouse attached: macOS's classic,
     //    always-visible scroll bars drew a small dark VERTICAL track at the end of every row of the DAB panel).
@@ -507,8 +507,21 @@ const ProgPic = React.memo(function ProgPic({ uri, motion }: { uri: string; moti
  * ★ `sv.dls` is per service and already gated (dabTypes.parseDabMessage); `d.dls` is the tuned
  *   one's and is the fallback for the row that is playing, since the server sends it there.
  */
-const ServiceRow = React.memo(function ServiceRow({ sv, d, base, readAuth, onPress, waiting, focused, ring, onY, prog }: {
-  sv: DabState['services'][number]; d: DabState; base: string; readAuth: string; onPress: () => void;
+/** ★★★ 12-20 A ROW IS DRAWN AGAIN ONLY WHEN SOMETHING ON IT CHANGED. Every report is a new `d`, so all thirty rows of 11A were rebuilt
+ *  twice a second (~100 ms of JavaScript each time on the G35). The tuned row follows every report; another row takes from `d` only
+ *  what is compared here. `beat` moves every 30 s: a logo lookup that failed is retried when its row is drawn. */
+function sameServiceRow(a: ServiceRowProps, b: ServiceRowProps): boolean {
+  if (!sameServiceShown(a.sv, b.sv)) return false;
+  if (a.beat !== b.beat || a.base !== b.base || a.readAuth !== b.readAuth || a.waiting !== b.waiting || a.focused !== b.focused
+      || a.ring !== b.ring || a.prog !== b.prog || a.onPick !== b.onPick || a.onY !== b.onY || a.view !== b.view) return false;
+  return sameForService(a.d, b.d, b.sv);
+}
+
+type ServiceRowProps = {
+  sv: DabState['services'][number]; d: DabState; base: string; readAuth: string; onPick: (sid: number) => void;
+  beat: number;
+  /** The part of the list that shows (the rows out of it hold their text still). */
+  view?: SharedValue<Span>;
   /** ★★ 12-12 the tuned row's programme part (DabRowFlap's view) — given to the tuned row only. */
   prog?: DabRowView;
   /** ★ The pad / keyboard highlight (the box has the keys — see DabPanel). */
@@ -517,8 +530,11 @@ const ServiceRow = React.memo(function ServiceRow({ sv, d, base, readAuth, onPre
   onY?: (sid: number, y: number) => void;
   /** The "tuning in" line, shown in this row's live-text slot while it is the picked station. */
   waiting?: string;
-}) {
+};
+const ServiceRow = React.memo(function ServiceRow({ sv, d, base, readAuth, onPick, waiting, focused, ring, onY, prog, view }: ServiceRowProps) {
   const { s, C } = useDecoderStyles(makeStyles);
+  const box = useSharedValue<Span>({ y: 0, h: 0 });
+  const inView = useMemo(() => (view ? { box, view } : undefined), [box, view]);
   const active = sv.sid === d.sid;
   const logo = useServiceLogo(base, d, sv, readAuth);
   const text = (active && waiting) || sv.dls || (active ? d.dls : '') || '';
@@ -533,8 +549,8 @@ const ServiceRow = React.memo(function ServiceRow({ sv, d, base, readAuth, onPre
   const listening = d.own?.on ? ((d.playing ?? []).find(p => p.sid === sv.sid)?.n ?? 0) : 0;
   const alarm = ann.some(a => a.alarm);
   return (
-    <TouchableOpacity /* nav-registered: DabPanel's list (focused prop) */ onPress={onPress} style={[s.svcOuter, active && s.svcActive]} activeOpacity={0.7}
-                      onLayout={onY ? (e) => onY(sv.sid, e.nativeEvent.layout.y) : undefined}>
+    <TouchableOpacity /* nav-registered: DabPanel's list (focused prop) */ onPress={() => onPick(sv.sid)} style={[s.svcOuter, active && s.svcActive]} activeOpacity={0.7}
+                      onLayout={(e) => { const { y, height } = e.nativeEvent.layout; box.value = { y, h: height }; onY?.(sv.sid, y); }}>
      {/* ★★ 12-12 THE TUNED ROW IS LARGER (Stuart): a bigger logo and name, its RadioText easier to read — in line with the
          others and scrolling off like any row; it only grows. Its programme part opens UNDER it (NowRowExpand). */}
      <View style={s.svc}>
@@ -547,7 +563,7 @@ const ServiceRow = React.memo(function ServiceRow({ sv, d, base, readAuth, onPre
           {sv.label || sv.sid.toString(16).toUpperCase()}
           {ann.length ? (alarm ? '  ⚠ ALARM' : '  ● ANN') : ''}
         </Text>
-        {!!text && <Marquee text={text} style={[s.svcDls, active && s.svcDlsOn, active && { color: C.selLive }]} />}
+        {!!text && <Marquee inView={inView} text={text} style={[s.svcDls, active && s.svcDlsOn, active && { color: C.selLive }]} />}
       </View>
       {/* ★★ V12 OWN STATION: "▶ 2" — this service is playing on the radio for two listeners (the server's `playing`), so
           joining one is obvious. Absent on an older server. */}
@@ -558,7 +574,7 @@ const ServiceRow = React.memo(function ServiceRow({ sv, d, base, readAuth, onPre
       <NavRing on={!!focused} color={ring ?? '#fff'} radius={6} />
     </TouchableOpacity>
   );
-});
+}, sameServiceRow);
 
 /** ★ The transmitter memory — one per multiplex, cleared on a block change. Mirrors dabTxRemember
  *  in the web client, and for the same reason: a line that appears and disappears with the SNR
@@ -764,6 +780,16 @@ export default function DabPanel(p: DabPanelProps) {
     repick.current = { sid, n: 0 };
     setPickedAt(Date.now());
     p.onService(sid);
+  };
+  const pickNow = useRef(pick); pickNow.current = pick;
+  const onPick = React.useCallback((sid: number) => pickNow.current(sid), []);
+  const rowBeat = Math.floor(Date.now() / 30000);
+  const listView = useSharedValue<Span>({ y: 0, h: 0 });
+  const listH = useRef(0), listY = useRef(0);
+  const listProps = {
+    scrollEventThrottle: 100,
+    onLayout: (e: { nativeEvent: { layout: { height: number } } }) => { listH.current = e.nativeEvent.layout.height; listView.value = { y: listY.current, h: listH.current }; },
+    onScroll: (e: { nativeEvent: { contentOffset: { y: number } } }) => { listY.current = e.nativeEvent.contentOffset.y; listView.value = { y: listY.current, h: listH.current }; },
   };
   /** The gain has settled: no AGC, or the reported gain has not moved for 2 s (the web's gainSettled). */
   const gainMoved = useRef({ v: NaN, at: 0 });
@@ -1029,7 +1055,7 @@ export default function DabPanel(p: DabPanelProps) {
             <ServiceRow key={sv.sid} sv={sv} d={d} base={p.base} readAuth={p.readAuth ?? ''}
                         waiting={sv.sid === d.sid ? waitingText : ''} prog={sv.sid === d.sid ? rowView : undefined}
                         focused={grab && dabFocus === hdrKeys.length + d.services.indexOf(sv)} ring={navRing} onY={onRowY}
-                        onPress={() => pick(sv.sid)} />
+                        onPick={onPick} beat={rowBeat} view={listView} />
           ))}
           {/* ★ The list is the last good one, kept while the FIC is not reading — say so, as the
               web does, rather than letting a stale list pass for a live one. */}
@@ -1300,7 +1326,7 @@ export default function DabPanel(p: DabPanelProps) {
       )}
   </>);
   const body = (
-    <ScrollView ref={listRef} style={{ maxHeight: maxBody }} contentContainerStyle={s.body}
+    <ScrollView ref={listRef} {...listProps} style={{ maxHeight: maxBody }} contentContainerStyle={s.body}
                 showsVerticalScrollIndicator={false}>
       {notices}
       {stationList}
@@ -1324,7 +1350,7 @@ export default function DabPanel(p: DabPanelProps) {
   const lower = splitOn && split ? (
     /* ★ No header above it, so on metal the window keeps the same margin at its top as at its sides. */
     <DecoderBody style={{ marginTop: inset }}>
-      <ScrollView ref={listRef} style={{ height: Math.max(80, split.lowerH - 2 * inset) }} contentContainerStyle={s.body}
+      <ScrollView ref={listRef} {...listProps} style={{ height: Math.max(80, split.lowerH - 2 * inset) }} contentContainerStyle={s.body}
                   showsVerticalScrollIndicator={false}>
         {/* ★ V12: the scan pane lives in stationList too (scanPane), so only the SIGNAL pane swaps the list for rows. */}
         {(pane !== 'signal' || !d) ? stationList : (
@@ -1333,7 +1359,7 @@ export default function DabPanel(p: DabPanelProps) {
             {d.services.map(sv => (
               <ServiceRow key={sv.sid} sv={sv} d={d} base={p.base} readAuth={p.readAuth ?? ''}
                           waiting={sv.sid === d.sid ? waitingText : ''} prog={sv.sid === d.sid ? rowView : undefined}
-                          onPress={() => pick(sv.sid)} />
+                          onPick={onPick} beat={rowBeat} view={listView} />
             ))}
           </>
         )}
@@ -1343,6 +1369,7 @@ export default function DabPanel(p: DabPanelProps) {
 
   return (
     <DecoderShell bottom={p.bottomOffset} maxWidth={DAB_MAX_W} tall={tall} borderColor={grab ? navRing : undefined} lower={lower}>
+      <MarqueeClock />
         {/* ★ A place the screen's highlight can land: Enter takes the keys back into the box. */}
         <View pointerEvents="none" style={StyleSheet.absoluteFill} ref={screenNavRef('dabBox', () => setGrab(true))} />
         <DecoderHeader>

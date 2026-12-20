@@ -406,7 +406,7 @@ public:
         const bool interacting = upd_.smoothTune && wall - upd_.interactAt < 1000;
         const double tgt = upd_.rowRate > 0 ? upd_.rowRate / 1000.0 : 0;
         if (avail_ > 0) pace_.tick(avail_, ts, gap, interacting, quant_, tgt, upd_.rowRate > 0);
-        eng->setGpuShown(pace_.uHead, pace_.scrollFrac, pace_.uQuantDraw);
+        eng->setGpuShown(pace_.uHead, pace_.scrollFrac, pace_.uQuantDraw, ts);
         if (glide_.tick(gap, ts)) specDirty = true;
 
         auto wfv = viewFor("wf"), spv = viewFor("spec");

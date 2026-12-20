@@ -251,9 +251,9 @@ public:
         });
         // ── UI thread ──
         if (name == "gpuShown") return fn(0, [](jsi::Runtime& r, SpectrumEngine& en, const jsi::Value*, size_t) -> jsi::Value {
-            double v[3]; en.gpuShown(v);
-            jsi::Array a(r, 3);
-            for (size_t i = 0; i < 3; i++) a.setValueAtIndex(r, i, v[i]);
+            double v[4]; en.gpuShown(v);
+            jsi::Array a(r, 4);
+            for (size_t i = 0; i < 4; i++) a.setValueAtIndex(r, i, v[i]);
             return a;
         });
         if (name == "isGpu") return fn(0, [](jsi::Runtime&, SpectrumEngine& en, const jsi::Value*, size_t) -> jsi::Value {
