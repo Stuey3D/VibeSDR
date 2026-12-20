@@ -227,6 +227,11 @@ int main(int argc, char** argv) {
         else if (a == "--minscore") o.minScore = (int)nxt();
         else if (a == "--finesync") o.fineMinSync = (int)nxt();
         else if (a == "--nn") { if (!net.loadFile(nxs().c_str())) { std::fprintf(stderr, "bad net\n"); return 2; } o.nn = &net; }
+        else if (a == "--robust") o.robust = (int)nxt();
+        else if (a == "--robhi") o.robHi = (float)nxt();
+        else if (a == "--roblo") o.robLo = (float)nxt();
+        else if (a == "--roberr") o.robMaxErr = (int)nxt();
+        else if (a == "--refit") o.refit = (int)nxt();
         else if (a == "--nnsync") o.nnMinSync = (int)nxt();
         else if (a == "--nnosd") o.nnOsdMaxBpErr = (int)nxt();
         else if (a == "--aperr") o.apMaxBpErr = (int)nxt();
