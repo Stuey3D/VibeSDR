@@ -44,7 +44,7 @@ public:
         t_ = t; ++frames_;
         level_(pw);
         if (frames_ < kWarm) return;
-        if (frames_ % 4 == 0) broadcasters_();
+        if (frames_ % 4 == 0) { broadcasters_(); edgeBroadcaster_(); }
         candidates_();
         follow_();
     }
@@ -67,6 +67,26 @@ public:
         for (const auto& x : vs_) if (std::min(x.hi, hi) - std::max(x.lo, lo) > 700.0 && x.v.frames >= 12 && x.f.dz < dz) return true;
         return false;
     }
+    bool warm() const { return frames_ >= kWarm; }
+    struct Level { double step = -1, narrow = 0; int rows = 0; };
+    /** The last ~4 s of a span, as powers (nothing clipped): how far the level moves row to row while it is on, and how much of
+     *  it sits in one 250 Hz stretch. */
+    Level level(double lo, double hi) {
+        Level out; if (frames_ < kWarm) return out;
+        const int a = std::max(0, (int)std::floor((lo - hz0_) / bh_)), b = std::min(n_ - 1, (int)std::ceil((hi - hz0_) / bh_)), w = b - a + 1; if (w < 6) return out;
+        // ★ a standing carrier beside the voice is not part of it (its power would read as a steady level, or as a lone tone)
+        skip_.assign((size_t)w, 0);
+        for (int i = 0; i < w; ++i) { const int j = a + i; if (q_[(size_t)j] < 4.f || dev_[(size_t)j] > 5.f || j < 5 || j + 5 >= n_) continue;
+            if (mean_[(size_t)j] - std::max(mean_[(size_t)j - 4], mean_[(size_t)j + 4]) > 6.f) for (int k = std::max(0, i - 3); k <= std::min(w - 1, i + 3); ++k) skip_[(size_t)k] = 1; }
+        float p[kHist]; prof_.assign((size_t)w, 0.f); float top = 0;
+        for (int r = 0; r < kHist; ++r) { const float* L = row_(lin_, kHist, r, n_) + a; float s = 0; for (int i = 0; i < w; ++i) if (!skip_[(size_t)i]) { s += L[i]; prof_[(size_t)i] += L[i]; } p[r] = s; top = std::max(top, s); }
+        std::vector<float> st; const float on = std::max(top * 0.02f, 0.6f * w);
+        for (int r = 0; r + 1 < kHist; ++r) if (p[r] > on || p[r + 1] > on) st.push_back(10.f * std::fabs(std::log10(std::max(p[r], on * 0.5f) / std::max(p[r + 1], on * 0.5f))));
+        out.rows = (int)st.size(); if (out.rows >= 5) out.step = median_(st);
+        const int k = std::max(3, (int)std::lround(250.0 / bh_)); float sum = 0, best = 0, all = 0;
+        for (int i = 0; i < w; ++i) { const float v = std::max(0.f, prof_[(size_t)i]); all += v; sum += v; if (i >= k) sum -= std::max(0.f, prof_[(size_t)(i - k)]); best = std::max(best, sum); }
+        out.narrow = all > 0 ? best / all : 0; return out;
+    }
     static constexpr double kNotSpeechDz = 1.1;
     /** The broadcasters found (RF Hz of their carriers) — the tests. */
     std::vector<double> broadcastCarriers() const { std::vector<double> o; for (const auto& kv : am_) if (t_ - kv.second.saidT < kAmHoldSec) o.push_back(kv.second.hz); return o; }
@@ -83,7 +103,7 @@ private:
         n_ = n; hz0_ = hz0; bh_ = bh; frames_ = 0; nz_ = 0;
         w_ = std::max(12, (int)std::lround(2300.0 / bh)); blk_ = std::max(8, (int)std::lround(2000.0 / bh));
         ya_.assign((size_t)std::max(1, n - w_ + 1), 0.f); q_.assign((size_t)n, -1.5f); mean_.assign((size_t)n, 0.f); slow_.assign((size_t)n, 0.f); dev_.assign((size_t)n, 0.f); floorB_.clear();
-        lw_.assign((size_t)kHist * n, 0.f); lraw_.assign((size_t)kLong * n, 0.f); x_.assign((size_t)kHist * ya_.size(), 0.f);
+        lw_.assign((size_t)kHist * n, 0.f); lraw_.assign((size_t)kLong * n, 0.f); lin_.assign((size_t)kHist * n, 0.f); x_.assign((size_t)kHist * ya_.size(), 0.f);
         lv_.assign((size_t)n, 0.f); cs_.assign((size_t)n + 1, 0.0);
         vs_.clear(); am_.clear();
     }
@@ -101,13 +121,14 @@ private:
             const float f = std::max(1e-30f, tmp_[k]);
             floorB_[(size_t)j] = first ? f : floorB_[(size_t)j] + 0.35f * (f - floorB_[(size_t)j]);
         }
-        float* lr = row_(lraw_, kLong, 0, n_); float* lw = row_(lw_, kHist, 0, n_);
+        float* li = row_(lin_, kHist, 0, n_); float* lr = row_(lraw_, kLong, 0, n_); float* lw = row_(lw_, kHist, 0, n_);
         const float ma = 1.f / (float)std::min(frames_, kLong);
         for (int i = 0; i < n_; ++i) {
             const double p = (i + 0.5) / blk_ - 0.5; const int j = std::max(0, std::min(nb - 1, (int)std::floor(p))), j2 = std::min(nb - 1, j + 1);
             const double u = std::max(0.0, std::min(1.0, p - j)), fl = floorB_[(size_t)j] * (1 - u) + floorB_[(size_t)j2] * u;
             const float d = (10.f * std::log10(std::max(1e-30f, pw[i]) / (float)fl));
             mean_[(size_t)i] += (d - mean_[(size_t)i]) * ma;
+            li[i] = pw[i] / (float)fl - 1.39f;   // (the mean of the noise is that much over its 25th percentile's floor)
             dev_[(size_t)i] += (std::fabs(d - mean_[(size_t)i]) - dev_[(size_t)i]) * ma;
             lv_[(size_t)i] = d - 1.45f;
             slow_[(size_t)i] += (std::max(-3.f, d) - slow_[(size_t)i]) * std::max(0.12f, 1.f / (float)frames_);
@@ -178,6 +199,11 @@ private:
         for (auto it = am_.begin(); it != am_.end();) it = t_ - it->second.seenT > 2 * kAmHoldSec ? am_.erase(it) : std::next(it);
     }
 
+    /** ★ 7300 kHz, the top of the 40 m segment, is a broadcast channel with only its lower half in sight: no mirror to judge. */
+    void edgeBroadcaster_() {
+        const double top = hz0_ + (n_ - 1) * bh_; if (top < 7298.0e3 || top > 7302.0e3) return;
+        for (int j = n_ - std::max(3, (int)(1000.0 / bh_)); j < n_; ++j) if (mean_[(size_t)j] > 10.f && q_[(size_t)j] >= 6.f && dev_[(size_t)j] < 5.f) { Carrier& c = am_[(int)std::lround(7300.0e3 / 180.0)]; c.hz = 7300.0e3; c.seenT = c.saidT = t_; return; }
+    }
     void candidates_() {
         // ★ the best window, then the best outside it… : a running maximum a 64-bin block, only the blocks touched looked at again
         cand_.clear(); const int m = (int)ya_.size(), B = 64, nb = (m + B - 1) / B; pick_ = ya_; top_.resize((size_t)nb);
@@ -284,8 +310,8 @@ private:
 
     const bool usb_; const double keep_;
     int n_ = 0, w_ = 0, blk_ = 0, frames_ = 0, nextId_ = 0; double hz0_ = 0, bh_ = 0, t_ = 0, nz_ = 0;
-    std::vector<float> ya_, q_, mean_, slow_, dev_, floorB_, lw_, lraw_, x_, lv_, tmp_, pick_, prof_; std::vector<double> cs_;
-    std::vector<Cand> cand_; std::vector<int> top_; std::vector<Track> vs_; std::map<int, Carrier> am_;
+    std::vector<float> ya_, q_, mean_, slow_, dev_, floorB_, lw_, lraw_, lin_, x_, lv_, tmp_, pick_, prof_; std::vector<double> cs_;
+    std::vector<Cand> cand_; std::vector<int> top_; std::vector<char> skip_; std::vector<Track> vs_; std::map<int, Carrier> am_;
 };
 
 /** ★★★ A PHONE SEGMENT'S LIST: the two detectors, each where it is good. The Tracker (vibe_voice_core.h) hears a LOUD voice
@@ -310,6 +336,21 @@ public:
                 same->side = v.side; same->sideMeasured = true; same->carrierHz = v.carrierHz; same->loHz = v.loHz; same->hiHz = v.hiHz; same->centreHz = v.centreHz; same->conf = std::max(same->conf, v.conf); }
             same->firstT = std::min(same->firstT, v.firstT); same->lastT = std::max(same->lastT, v.lastT); same->active = same->active || v.active;
         }
+        // ★★ MORSE, SSTV AND DATA (Stuart 12-20: a CW marker at 3881 kHz and SSTV labelled as voices). Measured on the Air's own band:
+        //   a voice's level jumps 2–9 dB row to row and fills its width (0.25–0.7 in its strongest 250 Hz); SSTV, data and radar hold
+        //   within ~1.5 dB, a keyed tone has > 0.9 in one place. A new entry waits until that can be told (~1.3 s of it).
+        std::map<int, Seen> seen;
+        for (auto i = out_.begin(); i != out_.end();) {
+            const auto was = seen_.find(i->id); Seen x = was == seen_.end() ? Seen{} : was->second;
+            if (i->active) {
+                const auto l = bv_.level(i->loHz, i->hiHz);
+                if (l.step >= 0) { const double a = x.n ? 0.12 : 1.0; x.step += a * (l.step - x.step); x.narrow += a * (l.narrow - x.narrow); ++x.n; }
+            }
+            if (x.n) x.no = x.no ? x.step < 2.0 || x.narrow > 0.80 : x.step < 1.6 || x.narrow > 0.86;
+            seen[i->id] = x;
+            if (x.no || (!x.n && bv_.warm())) i = out_.erase(i); else ++i;
+        }
+        seen_.swap(seen);
         as_.swap(keep); shown_.clear(); for (const auto& v : out_) shown_.insert(v.id);
     }
     std::vector<Voice> voices(Stage minStage = Stage::Fast) const { std::vector<Voice> o; for (const auto& v : out_) if ((int)v.stage >= (int)minStage) o.push_back(v); return o; }
@@ -318,6 +359,7 @@ public:
 private:
     static constexpr int kTrackerIds = 500000;   // (a tile's ids are under a million — vibe_voice_skim's rows())
     Tracker tr_; BandVoices bv_; std::vector<Voice> out_; std::map<int, int> as_; std::set<int> shown_;
+    struct Seen { double step = 0, narrow = 0; int n = 0; bool no = false; }; std::map<int, Seen> seen_;
 };
 
 } // namespace vibevoice

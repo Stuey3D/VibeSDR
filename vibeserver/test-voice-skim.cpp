@@ -105,6 +105,8 @@ struct Scene {
     std::vector<cd> dataPh, dataStep; double dataNext = 0;
     cd hz{0, 0}, hpole{0, 0}, hstep{1, 0}, hcar{1, 0};
     cd amz{0, 0}; double amLp = 0;
+    // ★ B105 (Stuart 12-20, the Air): an SSTV picture (1500–2300 Hz, a 1200 Hz sync a line) and a keyed marker over a faint, fading haze
+    double fSstv = 0, fMark = 0, lineT = -1, pix = 1900, pixNext = 0, mkNext = 0, hzGain = 0, hzNext = 0; bool mkOn = false; cd pS{1, 0}, pM{1, 0}, haze{0, 0}, pH{1, 0}, fSp{1, 0};
     int rttyBit = 0; double rttyNext = 0; double cwNext = 0; bool cwOn = false;
     Scene(double r, double c) : rate(r), centre(c) {}
     void steady(double car, double cw, double rtty, double data, double hump, double am) {
@@ -136,6 +138,18 @@ struct Scene {
             hz += (cd(nd(rng), nd(rng)) - hz) * a;
             hcar *= hstep;
             s += 0.06 * hz * hcar * std::sqrt(rate / 300000.0);
+        }
+        if (fSstv) {
+            if (lineT < 0 || t - lineT >= 0.428) lineT = t;
+            if (t >= pixNext) { pixNext = t + 0.002; pix += ((double)(rng() % 1000) / 1000 - 0.5) * 260; pix = std::max(1500.0, std::min(2300.0, pix)); }
+            pS *= std::polar(1.0, -2 * M_PI * (t - lineT < 0.009 ? 1200.0 : pix) / rate); fSp *= std::polar(1.0, 2 * M_PI * fSstv / rate); s += 0.02 * pS * fSp;
+        }
+        if (fMark) {
+            if (t >= mkNext) { mkOn = !mkOn; mkNext = t + (mkOn ? (rng() % 2 ? 0.08 : 0.24) : (rng() % 6 ? 0.08 : 0.5)); }
+            pM *= std::polar(1.0, 2 * M_PI * fMark / rate); if (mkOn) s += 0.02 * pM;
+            if (t >= hzNext) { hzNext = t + 0.2; hzGain = (double)(rng() % 1000) / 1000; }
+            haze += (cd(nd(rng), nd(rng)) - haze) * (2 * M_PI * 1100 / rate); pH *= std::polar(1.0, 2 * M_PI * (fMark + 1000) / rate);
+            s += 0.016 * hzGain * haze * pH * std::sqrt(rate / 300000.0);
         }
         if (fAm) {
             const double a = 2 * M_PI * 4500 / rate;
@@ -186,6 +200,7 @@ static void scene40m(Scene& sc) {
     sc.voices.emplace_back(7120000 - sc.centre, 0.035, sc.rate, false, 2);  // ★ USB on 40 m (Stuart: "the odd user")
     sc.voices.emplace_back(7160000 - sc.centre, 0.012, sc.rate, true, 3);   // LSB, weak
     sc.steady(7100000, 7060000, 7140000, 7200000, 7220000, 7250000);
+    sc.fSstv = 7173000 - sc.centre; sc.fMark = 7184000 - sc.centre;
 }
 
 struct Expect { double car; bool lsb; };
@@ -213,7 +228,7 @@ static void judge(const char* tier, vibe::voiceskim::Skimmer& sk, const std::vec
         ok(std::fabs(best->carrierHz - ex[i].car) <= 150, b);
     }
     char b[200];
-    std::snprintf(b, sizeof b, "%s: the carrier, CW, RTTY, data block, noise hump and AM never CONFIRMED (%d)", tier, falseConf);
+    std::snprintf(b, sizeof b, "%s: the carrier, CW, RTTY, data block, noise hump, AM, SSTV and a keyed marker never CONFIRMED (%d)", tier, falseConf);
     ok(falseConf == 0, b);
     std::printf("       (false FAST sightings over the run: %d — \"SSB Voice\" for a moment, never past it)\n", falseFast);
     std::snprintf(b, sizeof b, "%s: …and not listed at the end", tier);
