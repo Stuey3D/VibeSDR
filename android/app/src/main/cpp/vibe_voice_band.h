@@ -76,7 +76,7 @@ public:
         const int a = std::max(0, (int)std::floor((lo - hz0_) / bh_)), b = std::min(n_ - 1, (int)std::ceil((hi - hz0_) / bh_)), w = b - a + 1; if (w < 6) return out;
         // ★ a standing carrier beside the voice is not part of it (its power would read as a steady level, or as a lone tone)
         skip_.assign((size_t)w, 0);
-        for (int i = 0; i < w; ++i) { const int j = a + i; if (q_[(size_t)j] < 4.f || dev_[(size_t)j] > 5.f || j < 5 || j + 5 >= n_) continue;
+        for (int i = 0; i < w; ++i) { const int j = a + i; if (q_[(size_t)j] < 4.f || !stands_(j) || j < 5 || j + 5 >= n_) continue;
             if (mean_[(size_t)j] - std::max(mean_[(size_t)j - 4], mean_[(size_t)j + 4]) > 6.f) for (int k = std::max(0, i - 3); k <= std::min(w - 1, i + 3); ++k) skip_[(size_t)k] = 1; }
         float p[kHist]; prof_.assign((size_t)w, 0.f); float top = 0;
         for (int r = 0; r < kHist; ++r) { const float* L = row_(lin_, kHist, r, n_) + a; float s = 0; for (int i = 0; i < w; ++i) if (!skip_[(size_t)i]) { s += L[i]; prof_[(size_t)i] += L[i]; } p[r] = s; top = std::max(top, s); }
@@ -102,7 +102,7 @@ private:
     void reset_(int n, double hz0, double bh) {
         n_ = n; hz0_ = hz0; bh_ = bh; frames_ = 0; nz_ = 0;
         w_ = std::max(12, (int)std::lround(2300.0 / bh)); blk_ = std::max(8, (int)std::lround(2000.0 / bh));
-        ya_.assign((size_t)std::max(1, n - w_ + 1), 0.f); q_.assign((size_t)n, -1.5f); mean_.assign((size_t)n, 0.f); slow_.assign((size_t)n, 0.f); dev_.assign((size_t)n, 0.f); floorB_.clear();
+        ya_.assign((size_t)std::max(1, n - w_ + 1), 0.f); q_.assign((size_t)n, -1.5f); mean_.assign((size_t)n, 0.f); slow_.assign((size_t)n, 0.f); dev_.assign((size_t)n, 0.f); gone_.assign((size_t)n, 0.f); floorB_.clear();
         lw_.assign((size_t)kHist * n, 0.f); lraw_.assign((size_t)kLong * n, 0.f); lin_.assign((size_t)kHist * n, 0.f); x_.assign((size_t)kHist * ya_.size(), 0.f);
         lv_.assign((size_t)n, 0.f); cs_.assign((size_t)n + 1, 0.0);
         vs_.clear(); am_.clear();
@@ -128,6 +128,7 @@ private:
             const double u = std::max(0.0, std::min(1.0, p - j)), fl = floorB_[(size_t)j] * (1 - u) + floorB_[(size_t)j2] * u;
             const float d = (10.f * std::log10(std::max(1e-30f, pw[i]) / (float)fl));
             mean_[(size_t)i] += (d - mean_[(size_t)i]) * ma;
+            gone_[(size_t)i] += ((d < 8.f ? 1.f : 0.f) - gone_[(size_t)i]) * ma;
             li[i] = pw[i] / (float)fl - 1.39f;   // (the mean of the noise is that much over its 25th percentile's floor)
             dev_[(size_t)i] += (std::fabs(d - mean_[(size_t)i]) - dev_[(size_t)i]) * ma;
             lv_[(size_t)i] = d - 1.45f;
@@ -168,12 +169,15 @@ private:
         }
     }
 
+    /** A carrier is there the whole time: steady, or a strong one that FADES (7240 kHz 12-20: ±7 dB) but is never gone, as a
+     *  voice's strongest tone is in every pause. */
+    bool stands_(int j) const { return dev_[(size_t)j] <= 5.f || (mean_[(size_t)j] > 20.f && gone_[(size_t)j] < 0.02f); }
     void broadcasters_() {
         const int w = (int)(2500.0 / bh_), z = std::max(3, (int)(350.0 / bh_)), rows = std::min(frames_, kLong);
         for (int j = w; j + w + 2 < n_; ++j) {
             const float m = mean_[(size_t)j];
             if (m < 7.f || m < mean_[(size_t)j - 1] || m <= mean_[(size_t)j + 1] || q_[(size_t)j] < 6.f
-                || dev_[(size_t)j] > 5.f) continue;   // ★ a carrier is there the whole time; a loud voice's strongest tone stops when it does
+                || !stands_(j)) continue;   // ★ a carrier is there the whole time; a loud voice's strongest tone stops when it does
             auto av = [&](int a) { return (mean_[(size_t)a] + mean_[(size_t)a + 1] + mean_[(size_t)a + 2]) / 3.f; };
             if (m - std::max(av(j - 5), av(j + 3)) < 6.f) continue;   // ★ a narrow standing carrier, not a strong voice's middle
             double best = 0;
@@ -202,7 +206,7 @@ private:
     /** ★ 7300 kHz, the top of the 40 m segment, is a broadcast channel with only its lower half in sight: no mirror to judge. */
     void edgeBroadcaster_() {
         const double top = hz0_ + (n_ - 1) * bh_; if (top < 7298.0e3 || top > 7302.0e3) return;
-        for (int j = n_ - std::max(3, (int)(1000.0 / bh_)); j < n_; ++j) if (mean_[(size_t)j] > 10.f && q_[(size_t)j] >= 6.f && dev_[(size_t)j] < 5.f) { Carrier& c = am_[(int)std::lround(7300.0e3 / 180.0)]; c.hz = 7300.0e3; c.seenT = c.saidT = t_; return; }
+        for (int j = n_ - std::max(3, (int)(1000.0 / bh_)); j < n_; ++j) if (mean_[(size_t)j] > 10.f && q_[(size_t)j] >= 6.f && stands_(j)) { Carrier& c = am_[(int)std::lround(7300.0e3 / 180.0)]; c.hz = 7300.0e3; c.seenT = c.saidT = t_; return; }
     }
     void candidates_() {
         // ★ the best window, then the best outside it… : a running maximum a 64-bin block, only the blocks touched looked at again
@@ -310,7 +314,7 @@ private:
 
     const bool usb_; const double keep_;
     int n_ = 0, w_ = 0, blk_ = 0, frames_ = 0, nextId_ = 0; double hz0_ = 0, bh_ = 0, t_ = 0, nz_ = 0;
-    std::vector<float> ya_, q_, mean_, slow_, dev_, floorB_, lw_, lraw_, lin_, x_, lv_, tmp_, pick_, prof_; std::vector<double> cs_;
+    std::vector<float> ya_, q_, mean_, slow_, dev_, gone_, floorB_, lw_, lraw_, lin_, x_, lv_, tmp_, pick_, prof_; std::vector<double> cs_;
     std::vector<Cand> cand_; std::vector<int> top_; std::vector<char> skip_; std::vector<Track> vs_; std::map<int, Carrier> am_;
 };
 
