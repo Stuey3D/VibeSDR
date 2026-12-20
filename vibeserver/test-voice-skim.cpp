@@ -374,6 +374,35 @@ int main() {
         ok(us < 5000, "a row's check is cheap (" + std::to_string((int)us) + " µs)");
     }
 
+    // ── 5b. ★★★ an RTL's floor is not flat (Stuart 12-20, airband on the Pi 2: "a real scanner... for snails") ──
+    std::printf("── 5b. rasterActive on an RTL-shaped floor: airband 8.33 kHz, a 6 dB slope and ±2.5 dB ripple ──\n");
+    {
+        const int bins = 4096; const double rate = 2.048e6, c = 118.5e6, bh = rate / bins;
+        std::vector<float> db(bins);
+        std::mt19937 r(7); std::normal_distribution<float> nd(0, 1);
+        for (int i = 0; i < bins; ++i) {
+            const double f = (i - bins / 2) * bh;                            // Hz from the centre
+            db[i] = -95.0f + (float)(6.0 * f / rate) + 2.5f * (float)std::sin(2 * M_PI * f / 300000.0) + nd(r) * 0.8f;
+        }
+        auto am = [&](double hz, float over) {                                 // an AM voice: 6 kHz wide, `over` above the local floor
+            const int k = (int)std::lround((hz - c) / bh) + bins / 2;
+            for (int i = -6; i <= 6; ++i) db[k + i] += over;
+        };
+        am(118.0e6 + 25 * 8333.0, 12); am(118.0e6 + 70 * 8333.0, 15); am(118.0e6 + 160 * 8333.0, 10);
+        int checked = 0; float fl = 0;
+        auto a = rasterActive(db.data(), bins, c, rate, 118.0e6, 137.0e6, 8333, -4000, 4000, 4.0f, checked, &fl);
+        std::string list; for (auto& x : a) list += " " + std::to_string((int)std::lround(x.hz / 1000));
+        bool f1 = false, f2 = false, f3 = false;
+        for (auto& x : a) {
+            if (std::fabs(x.hz - (118.0e6 + 25 * 8333.0)) < 1) f1 = true;
+            if (std::fabs(x.hz - (118.0e6 + 70 * 8333.0)) < 1) f2 = true;
+            if (std::fabs(x.hz - (118.0e6 + 160 * 8333.0)) < 1) f3 = true;
+        }
+        std::printf("   %d channels checked, active:%s\n", checked, list.c_str());
+        ok(f1 && f2 && f3, "the three AM stations are active");
+        ok(a.size() <= 4, "and next to nothing else — the ripple and the slope are not signals (" + std::to_string(a.size()) + " active)");
+    }
+
     std::printf("%s  %d passed, %d failed\n", fails ? "FAIL" : "ok  ", passes, fails);
     return fails ? 1 : 0;
 }
