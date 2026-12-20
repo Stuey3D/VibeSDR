@@ -34,3 +34,18 @@ export function cleanText(v: unknown, max = 64): string {
 export function cleanMode(v: unknown): string {
   return typeof v === 'string' ? v.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12) : '';
 }
+
+/** A receiver's name or place as its OWNER typed it into another program, where HTML is allowed (12-20, Stuart: a server read
+ *  `<font color=gold>Vos RX … </font>` in full on the badge). Whole tags go, and their attributes with them; then any angle
+ *  bracket left over goes too, so nothing that comes out can be a tag however it was nested. "<5 MHz" keeps its words. */
+export function cleanServerName(v: unknown, max = 160): string {
+  if (typeof v !== 'string') return '';
+  let s = v.slice(0, 2000);
+  for (let i = 0; i < 4; i++) {
+    const t = s.replace(/<\/?[a-z][^<>]*>/gi, ' ');
+    if (t === s) break;
+    s = t;
+  }
+  s = s.replace(/[<>]/g, '').replace(/&nbsp;/gi, ' ').replace(/&quot;/gi, '"').replace(/&#0?39;|&apos;/gi, "'").replace(/&amp;/gi, '&');
+  return cleanText(s, max);
+}

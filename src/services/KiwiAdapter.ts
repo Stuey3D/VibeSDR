@@ -58,6 +58,7 @@ const WF_BINS = 1024;              // Kiwi waterfall is a fixed 1024-bin row
 import { receiverPlaceLine } from './grid';
 import { bytesToBase64 } from './base64';   // ★ the shared pair-table encoder
 import { ExtAudioOut } from './extAudioOut';   // ★ V12 two servers: main player or second voice
+import { cleanServerName } from '../utils/safeText';
 import { toWsUrl } from '../utils/serverUrl';
 
 // SND flags (audio.js)
@@ -272,7 +273,7 @@ export class KiwiAdapter implements SDRBackend {
         const v = new RegExp('^' + k + '=(.*)$', 'm').exec(text)?.[1] ?? '';
         try { return decodeURIComponent(v).trim(); } catch { return v.trim(); }
       };
-      const kName = field('name'), kLoc = field('loc');
+      const kName = cleanServerName(field('name')), kLoc = cleanServerName(field('loc'));
       const m = /gps=\(([-\d.]+),\s*([-\d.]+)\)/.exec(text);
       // ★ Place · coordinates · locator, as a VibeServer's badge reads (2026-10-05) — from the gps= on this same page.
       const kLine = receiverPlaceLine(kLoc, m ? Number(m[1]) : null, m ? Number(m[2]) : null);

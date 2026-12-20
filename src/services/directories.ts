@@ -13,7 +13,7 @@ import { countryFromText } from './countryFromText'; // last resort: parse the n
 import { isoForCallsign } from './callsignIso';       // final resort: map the callsign prefix
 import type { VibeRadio } from './vibeserverRadios';
 import { parseLanOffer } from '../utils/lanDirect';
-import { cleanText } from '../utils/safeText';
+import { cleanText, cleanServerName } from '../utils/safeText';
 import { safeUrl, HTTP_SCHEMES } from '../utils/safeUrl';
 import { withKiwiProxyPort } from '../utils/kiwiProxy';
 
@@ -85,7 +85,7 @@ export const DIRECTORIES: DirectoryMeta[] = [
 /* ★ Directory text is someone else's typing: control/bidi characters are cleaned (cleanText) and angle
  *  brackets dropped. Non-strings (a number for a name) become '' rather than '[object Object]'. */
 const stripMarkup = (s: unknown, max = 120): string =>
-  cleanText(typeof s === 'number' ? String(s) : s, max).replace(/[<>]/g, '');
+  cleanServerName(typeof s === 'number' ? String(s) : s, max);   // ★ 12-20 whole tags go, not only their brackets
 
 const DIR_TIMEOUT_MS = 12_000;
 const dirFetch = (url: string, init?: RequestInit) =>

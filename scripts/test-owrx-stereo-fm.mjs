@@ -1,0 +1,56 @@
+/**
+ * Stereo broadcast FM on newer OpenWebRX+ (12-20): the REAL OwrxAdapter against a pretend server. The app's WFM asks for
+ * `bcfm` where the server lists it, gets its filter, its RDS and two channels of sound; an older server is asked for `wfm`.
+ * Run: node scripts/test-owrx-stereo-fm.mjs      (OWRX_ADAPTER=<file> tests another copy of the adapter)
+ */
+import { build } from 'esbuild';
+import { mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { pathToFileURL } from 'url';
+const root = new URL('..', import.meta.url).pathname, dir = mkdtempSync(join(tmpdir(), 'owrxfm-'));
+let pass = 0, fail = 0; const ok = (c, m) => { c ? pass++ : fail++; console.log(`  ${c ? 'ok  ' : 'FAIL'} ${m}`); };
+const played = []; globalThis.__played = played;
+const stub = { name: 'stub', setup(b) {
+  b.onResolve({ filter: /^(react-native|expo.*|@react-native.*)$/ }, (a) => ({ path: a.path, namespace: 'stub' }));
+  b.onResolve({ filter: /\/extAudioOut$/ }, (a) => ({ path: a.path, namespace: 'audio' }));
+  b.onLoad({ filter: /.*/, namespace: 'audio' }, () => ({ contents: `export class ExtAudioOut { s=false; start(){this.s=true} isStarted(){return this.s} push(b,r,c){globalThis.__played.push({n:atob(b).length/2,r,c})} burst(){} stop(){} detach(){} }` }));
+  b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'module.exports = new Proxy({ Platform: { OS: "ios", select: (o) => o.ios }, NativeModules: {} }, { get: (t, k) => k in t ? t[k] : undefined });' }));
+} };
+await build({ entryPoints: [process.env.OWRX_ADAPTER || join(root, 'src/services/OwrxAdapter.ts')], bundle: true, format: 'esm', platform: 'node', outfile: join(dir, 'a.mjs'), plugins: [stub], logLevel: 'error', define: { __DEV__: 'false' }, loader: { '.png': 'empty' } });
+globalThis.fetch = async () => { throw new Error('offline'); };
+let sock; globalThis.WebSocket = class { constructor() { sock = this; this.sent = []; } send(s) { this.sent.push(s); } close() {} };
+const { OwrxAdapter } = await import(pathToFileURL(join(dir, 'a.mjs')).href);
+const M = (id, w, type = 'analog') => ({ modulation: id, name: id.toUpperCase(), type, ...(w ? { bandpass: { low_cut: -w, high_cut: w } } : {}) });
+const NEW = [M('nfm', 4000), M('wfm', 75000), M('bcfm', 75000), M('am', 4000)], OLD = NEW.filter((m) => m.modulation !== 'bcfm');
+const config = (start) => ({ type: 'config', value: { sdr_id: 'a', profile_id: 'b', center_freq: 88e6, samp_rate: 10e6, fft_size: 4096, fft_compression: 'adpcm', audio_compression: 'none', start_mod: start, start_offset_freq: 0 } });
+function session(msgs, mode) {
+  const got = { meta: [], modes: [] }; played.length = 0;
+  const cb = new Proxy({}, { get: (_, k) => k === 'onMetadata' ? (m) => got.meta.push(m) : k === 'onModes' ? (l) => { got.modes = l; } : () => {} });
+  const a = new OwrxAdapter('http://pretend.invalid', 'u', cb); a.connect(88e6, mode).catch(() => {}); sock.onopen();
+  const say = (j) => sock.onmessage({ data: typeof j === 'string' ? j : JSON.stringify(j) });
+  say('CLIENT DE SERVER server=openwebrx version=v1.2.134'); msgs.forEach(say);
+  const last = () => JSON.parse(sock.sent.filter((s) => s.includes('"mod"')).at(-1)).params;
+  return { a, got, say, last, bin: (u) => sock.onmessage({ data: Uint8Array.from(u).buffer }) };
+}
+const wide = (p) => p.low_cut === -75000 && p.high_cut === 75000;
+const modes = (l) => ({ type: 'modes', value: l });
+for (const [what, msgs, mode] of [['modes after config', [config('bcfm'), modes(NEW)]], ['modes before config', [modes(NEW), config('bcfm')]],
+  ['the app arriving in USB', [config('bcfm'), modes(NEW)], 'usb'], ['a config with no starting mode, the app in a saved BCFM', [config(undefined), modes(NEW)], 'bcfm']]) {
+  const s = session(msgs, mode);
+  ok(s.a.getStatus().mode === 'wfm' && s.last().mod === 'bcfm' && wide(s.last()), `a server that starts in BCFM (${what}): the app says WFM, asks for bcfm, ±75 kHz — ${s.a.getStatus().mode} ${s.last().mod} ${s.last().low_cut}`);
+  s.a.destroy?.();
+}
+{ const s = session([config('nfm'), modes(NEW)]);
+  ok(!s.got.modes.some((m) => m.id === 'bcfm') && s.got.modes.filter((m) => m.id === 'wfm').length === 1, 'the menu lists one broadcast FM, and no BCFM among the decoders');
+  s.a.setMode('wfm'); ok(s.last().mod === 'bcfm' && wide(s.last()), 'the WFM button asks for the stereo mode');
+  s.a.setMode('am'); ok(s.last().mod === 'am', 'AM is still AM');
+  s.a.tune(89e6, 'wfm'); ok(s.last().mod === 'bcfm' && wide(s.last()), 'a tune that lands on FM brings the wide filter, not AM\'s 4 kHz');
+  s.a.setBandwidth(-60000, 60000); s.a.tune(90e6, 'wfm'); ok(s.last().high_cut === 60000, 'a filter set by hand stays while tuning in FM');
+  s.say({ type: 'metadata', value: { protocol: 'RDS', pi: '0x8202', ps: 'RADIO 2' } });
+  const m = s.got.meta.at(-1); ok(m?.stationName === 'RADIO 2' && m?.badge === 'RDS' && m?.pi === '8202', 'RDS arrives, labelled for an app in WFM');
+  s.bin([6, 1, 0, 2, 0, 3, 0, 4, 0]); ok(played.at(-1)?.c === 2 && played.at(-1)?.r === 48000 && played.at(-1)?.n === 4, 'message type 6 plays as two channels at 48 kHz');
+  s.bin([4, 1, 0, 2, 0]); ok(played.at(-1)?.c === 1, 'message type 4 is still one channel'); s.a.destroy?.(); }
+{ const s = session([config('wfm'), modes(OLD)]); ok(s.last().mod === 'wfm' && wide(s.last()), 'an older server is asked for wfm, as ever'); s.a.destroy?.(); }
+rmSync(dir, { recursive: true, force: true });
+console.log(`test-owrx-stereo-fm: ${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

@@ -19,13 +19,14 @@ import type { SDRMode, SDRStatus } from './UberSDRClient';
 import type {
   SDRBackend, BackendCallbacks, BackendCapabilities, BackendKind, ProfileInfo, Aircraft,
 } from './SDRBackend';
+import { owrxFmWire, owrxFoldFm, owrxModeIn } from '../utils/owrxFm';
 import { decodeOwrxFftFrame, OwrxAudioDecoder, OwrxStereoDecoder } from './owrxAdpcm';
 import { USER_AGENT } from '../constants/version';
 import { guard, noteFault, msgKind } from './faultLog';
 
 import { bytesToBase64 } from './base64';   // ★ the shared pair-table encoder
 import { ExtAudioOut } from './extAudioOut';   // ★ V12 two servers: main player or second voice
-import { cleanText } from '../utils/safeText';
+import { cleanText, cleanServerName } from '../utils/safeText';
 import { owrxRdsIdentity } from '../utils/owrxRds';
 import { resolveStationIso } from './rdsCountry';
 import { countryForCoord } from './countryLookup';
@@ -295,8 +296,8 @@ export class OwrxAdapter implements SDRBackend {
       if (typeof lon === 'number' && !this.lonSent) { this.lonSent = true; this.cb.onReceiverLon?.(lon); }
       // ★ The receiver's own name and place, for the top-right badge — from this same poll, once.
       if (!this.identSent) {
-        const rn = typeof j?.receiver?.name === 'string' ? j.receiver.name.trim() : '';
-        const rl = typeof j?.receiver?.location === 'string' ? j.receiver.location.trim() : '';
+        const rn = cleanServerName(j?.receiver?.name);
+        const rl = cleanServerName(j?.receiver?.location);
         // ★ Place · coordinates · locator, as a VibeServer's badge reads (2026-10-05) — receiver.gps, same poll.
         const line = receiverPlaceLine(rl, j?.receiver?.gps?.lat, j?.receiver?.gps?.lon);
         if (rn) { this.identSent = true; this.cb.onReceiverIdent?.({ name: rn, location: line || undefined }); }
@@ -373,7 +374,7 @@ export class OwrxAdapter implements SDRBackend {
   // ── lifecycle ────────────────────────────────────────────────────────────
   connect(frequency?: number, mode?: SDRMode): Promise<void> {
     if (frequency != null) this.freq = frequency;
-    if (mode) this.mode = mode;
+    if (mode) this.mode = owrxModeIn(String(mode)) as SDRMode;
     return new Promise((resolve, reject) => {
       let settled = false;
       let ws: WebSocket;
@@ -503,7 +504,7 @@ export class OwrxAdapter implements SDRBackend {
         typeof json.color === 'string' ? json.color.slice(0, 32) : undefined); break;
       case 'modes': {
         const arr = (json.value || []) as any[];
-        this.serverModes = arr.map((m) => ({
+        const listed = arr.map((m) => ({
           id: m.modulation ?? m.id ?? String(m),
           name: m.name ?? String(m.modulation ?? m.id ?? m).toUpperCase(),
           digital: (m.type ?? 'analog') !== 'analog',
@@ -514,7 +515,8 @@ export class OwrxAdapter implements SDRBackend {
           ifRate: typeof m.ifRate === 'number' ? m.ifRate : undefined,
           bandpass: m.bandpass,
         }));
-        this.modes = this.serverModes.map((m) => m.id);
+        this.modes = listed.map((m) => m.id);          // what the WIRE knows (bcfm included)
+        this.serverModes = owrxFoldFm(listed);         // what the APP shows: one broadcast FM (utils/owrxFm.ts)
         this.buildBandwidthCaps();   // per-mode slider caps from each mode's bandpass
         this.cb.onModes?.(this.serverModes.map((m) => ({ id: m.id, label: m.name, digital: m.digital })));
         // If the modes list lands after config (so the start_mod passband wasn't
@@ -552,14 +554,14 @@ export class OwrxAdapter implements SDRBackend {
           .filter((b) => b && typeof b.frequency === 'number')
           // Repeater-DB entries carry an auto-generated "On-air, Nkm away. Last
           // updated …" description — use that signature to tag them vs user bookmarks.
-          .map((b) => ({ name: String(b.name ?? b.modulation ?? b.frequency), frequency: b.frequency, mode: b.modulation,
+          .map((b) => ({ name: String(b.name ?? b.modulation ?? b.frequency), frequency: b.frequency, mode: b.modulation && owrxModeIn(String(b.modulation)),
                          repeater: /\bkm away\b|on[- ]air|repeater/i.test(String(b.description ?? '')) }));
         this.emitBookmarks();
         break;
       case 'dial_frequencies': // auto-detected mode markers (FT8 etc.) — also tunable
         this.owrxDials = ((json.value || []) as any[])
           .filter((d) => d && typeof d.frequency === 'number')
-          .map((d) => ({ name: String(d.mode ?? d.frequency).toUpperCase(), frequency: d.frequency, mode: d.mode }));
+          .map((d) => ({ name: String(d.mode ?? d.frequency).toUpperCase(), frequency: d.frequency, mode: d.mode && owrxModeIn(String(d.mode)) }));
         this.emitBookmarks();
         break;
       case 'sdr_error':
@@ -579,7 +581,8 @@ export class OwrxAdapter implements SDRBackend {
    *  list had arrived). Remember the mode and re-apply it when the list lands. */
   private pendingStartMod: string | null = null;
 
-  private applyStartMod(id: string): void {
+  private applyStartMod(startMod: string): void {
+    const id = owrxModeIn(startMod);
     const sm = this.serverModes.find((m) => m.id === id);
     if (!sm) {
       // Modes haven't arrived yet — replay this the moment they do.
@@ -814,7 +817,7 @@ export class OwrxAdapter implements SDRBackend {
     // Messages are incremental (ps and radiotext arrive separately), so cache ps
     // — a radiotext-only update must not blank the station name (which would
     // dismiss the held popup). Cleared on mode/profile change.
-    if (v && (v.protocol === 'WFM' || 'ps' in v || 'radiotext' in v)) {
+    if (v && (v.protocol === 'WFM' || v.protocol === 'RDS' || 'ps' in v || 'radiotext' in v)) {
       if (typeof v.ps === 'string' && v.ps.trim()) this.rdsPs = v.ps.trim();
       // ★★ 12-12 the PI + ECC redsea sends alongside (utils/owrxRds.ts). A new PI is a new station: its ECC starts again.
       // ★ Always read (Stuart 12-12: "logos are fine on OWRX and PI code too") — only the programme lookup waits for its design.
@@ -1169,6 +1172,7 @@ export class OwrxAdapter implements SDRBackend {
       if (mod === 'sam') mod = 'am';                 // clamp per brief §4
       else if (mod === 'nfm' && this.modes.includes('fm')) mod = 'fm';
     }
+    mod = owrxFmWire(mod, this.modes);   // ★★★ 12-20 stereo FM where the server has it
     const params: Record<string, unknown> = {
       offset_freq: Math.round(offset), mod, squelch_level: Math.round(this.squelchLevel),
       secondary_mod: secondaryMod,
@@ -1246,8 +1250,10 @@ export class OwrxAdapter implements SDRBackend {
     if (selName) this.cb.onMetadata?.({ stationName: selName, programmes: this.dabProgrammes, badge: 'RDS' });
   }
 
-  tune(frequency: number, mode?: SDRMode, opts?: { recenter?: boolean }): void {
-    if (mode) this.mode = mode;
+  tune(frequency: number, modeIn?: SDRMode, opts?: { recenter?: boolean }): void {
+    const mode = modeIn && (owrxModeIn(String(modeIn)) as SDRMode);
+    // ★ 12-20 a new mode brings its own filter: FM reached by a tune kept the last mode's few kHz, and played as noise.
+    if (mode && mode !== this.mode) { this.mode = mode; this.applyModeBandpass(); }
     const recenter = this.followVfo || !!opts?.recenter;
     // Retune to a different frequency = a different station/signal → drop the held
     // RDS name / digital-voice caller so the VTS falls back to bookmarks for the
@@ -1277,7 +1283,7 @@ export class OwrxAdapter implements SDRBackend {
   }
 
   syncFrequency(frequency: number, mode?: SDRMode): void {
-    this.freq = frequency; if (mode) this.mode = mode;
+    this.freq = frequency; if (mode) this.mode = owrxModeIn(String(mode)) as SDRMode;
   }
 
   setFollowMode(follow: boolean): void { this.followVfo = follow; }
@@ -1320,7 +1326,8 @@ export class OwrxAdapter implements SDRBackend {
     }
   }
 
-  setMode(mode: SDRMode): void {
+  setMode(modeIn: SDRMode): void {
+    const mode = owrxModeIn(String(modeIn)) as SDRMode;
     // Leaving ADS-B: clear the aircraft table. The watch routes on the presence of
     // that table (the wire mode is `empty`+secondary, so the mode string can't be
     // trusted), so a stale list would strand it on the aircraft screen.
