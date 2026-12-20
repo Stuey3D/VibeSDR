@@ -348,7 +348,7 @@ public:
             const auto was = seen_.find(i->id); Seen x = was == seen_.end() ? Seen{} : was->second;
             if (i->active) {
                 const auto l = bv_.level(i->loHz, i->hiHz);
-                if (l.step >= 0) { const double a = x.n ? 0.12 : 1.0; x.step += a * (l.step - x.step); x.narrow += a * (l.narrow - x.narrow); ++x.n; }
+                if (l.step >= 0) { const double a = x.n ? 0.12 : 1.0; x.step += a * (l.step - x.step); x.narrow += a * (std::max(l.narrow, bv_.level(i->loHz - 250, i->hiHz + 250).narrow) - x.narrow); ++x.n; }   // (±250 Hz: the tone can sit just outside what was listed)
             }
             if (x.n) x.no = x.no ? x.step < 2.0 || x.narrow > 0.80 : x.step < 1.6 || x.narrow > 0.86;
             seen[i->id] = x;
