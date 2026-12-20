@@ -37,7 +37,7 @@ export function latLonToGrid(lat: number, lon: number): string {
  */
 export function receiverPlaceLine(place?: string | null, lat?: number | null, lon?: number | null,
                                   grid?: string | null): string {
-  const p = (place ?? '').trim();
+  const p = (place ?? '').trim().replace(/[\s,;·]+$/, '');   // ★ 12-20 "Dokkum, the Netherlands," — the owner's own trailing comma
   const hasPos = typeof lat === 'number' && typeof lon === 'number' && Number.isFinite(lat) && Number.isFinite(lon)
     && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0);
   const coords = hasPos ? `${lat!.toFixed(2)}, ${lon!.toFixed(2)}` : '';

@@ -26,7 +26,7 @@ const NEW = [M('nfm', 4000), M('wfm', 75000), { ...M('bcfm'), bandpass: null, if
 const config = (start) => ({ type: 'config', value: { sdr_id: 'a', profile_id: 'b', center_freq: 88e6, samp_rate: 10e6, fft_size: 4096, fft_compression: 'adpcm', audio_compression: 'none', start_mod: start, start_offset_freq: 0 } });
 function session(msgs, mode) {
   const got = { meta: [], modes: [] }; played.length = 0;
-  const cb = new Proxy({}, { get: (_, k) => k === 'onMetadata' ? (m) => got.meta.push(m) : k === 'onModes' ? (l) => { got.modes = l; } : () => {} });
+  const cb = new Proxy({}, { get: (_, k) => k === 'onMetadata' ? (m) => got.meta.push(m) : k === 'onFmStereo' ? (v) => (got.stereo ??= []).push(v) : k === 'onModes' ? (l) => { got.modes = l; } : () => {} });
   const a = new OwrxAdapter('http://pretend.invalid', 'u', cb); a.connect(88e6, mode).catch(() => {}); sock.onopen();
   const say = (j) => sock.onmessage({ data: typeof j === 'string' ? j : JSON.stringify(j) });
   say('CLIENT DE SERVER server=openwebrx version=v1.2.134'); msgs.forEach(say);
@@ -64,6 +64,17 @@ for (const [what, msgs, mode] of [['modes after config', [config('bcfm'), modes(
   s.bin([6, 1, 0, 2, 0, 3, 0, 4, 0]); ok(played.at(-1)?.c === 2 && played.at(-1)?.r === 48000 && played.at(-1)?.n === 4, 'message type 6 plays as two channels at 48 kHz');
   s.bin([4, 1, 0, 2, 0]); ok(played.at(-1)?.c === 1, 'message type 4 is still one channel'); s.a.destroy?.(); }
 { const s = session([config('wfm'), modes(OLD)]); ok(s.last().mod === 'wfm' && wide(s.last()), 'an older server is asked for wfm, as ever'); ok(!s.got.modes.some((m) => m.stereoChoice), '…and has no switch'); s.a.destroy?.(); }
+{ // ★ 12-20 the stereo light, through the adapter: type-6 audio with different channels lights it, equal ones put it out, hiss never does
+  const s = session([config('bcfm'), modes(NEW)]); const seen = (s.got.stereo = []);
+  let ph = 0, rnd = 7; const R = () => ((rnd = (rnd * 1103515245 + 12345) >>> 0) / 2 ** 31 - 1) * 9000;
+  const play = (secs, f) => { for (let k = 0; k < secs * 10; k++) { const b = Buffer.alloc(1 + 4800 * 4); b[0] = 6; for (let i = 0; i < 4800; i++, ph++) { const [l, r] = f(ph); b.writeInt16LE(l | 0, 1 + i * 4); b.writeInt16LE(r | 0, 3 + i * 4); } s.bin(b); } };
+  const tone = (p, hz, g) => Math.sin(p * hz * 2 * Math.PI / 48000) * g;
+  play(2, (p) => [tone(p, 440, 8000), tone(p, 440, 8000)]); ok(seen.length === 0, 'equal channels: the stereo light stays off');
+  play(2, () => [R(), R()]); ok(seen.length === 0, 'hiss between stations does not light it');
+  play(2, (p) => [tone(p, 440, 8000) + tone(p, 700, 900), tone(p, 440, 8000)]); ok(seen.at(-1) === true, 'a stereo programme lights it');
+  play(3, (p) => [tone(p, 440, 8000), tone(p, 440, 8000)]); ok(seen.at(-1) === true, 'three seconds of a mono voice do not blink it');
+  play(4, (p) => [tone(p, 440, 8000), tone(p, 440, 8000)]); ok(seen.at(-1) === false, '…a mono programme puts it out');
+  s.a.destroy?.(); }
 ok(asked.length > 0 && asked.every((u) => /^VibeSDR\/[\d.]+ \(\+https:\/\/vibesdr\.net\)$/.test(u)), `every page request says who we are (${asked.length})`);
 rmSync(dir, { recursive: true, force: true });
 console.log(`test-owrx-stereo-fm: ${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

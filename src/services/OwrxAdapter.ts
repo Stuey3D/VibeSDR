@@ -19,7 +19,7 @@ import type { SDRMode, SDRStatus } from './UberSDRClient';
 import type {
   SDRBackend, BackendCallbacks, BackendCapabilities, BackendKind, ProfileInfo, Aircraft,
 } from './SDRBackend';
-import { OWRX_STEREO_FM, owrxFmChoice, owrxFmWire, owrxFoldFm, owrxModeIn, owrxStereoCuts } from '../utils/owrxFm';
+import { OWRX_STEREO_FM, owrxFmChoice, owrxFmWire, owrxFoldFm, owrxModeIn, owrxStereoCuts, StereoLight } from '../utils/owrxFm';
 import { decodeOwrxFftFrame, OwrxAudioDecoder, OwrxStereoDecoder } from './owrxAdpcm';
 import { USER_AGENT } from '../constants/version';
 import { guard, noteFault, msgKind } from './faultLog';
@@ -741,6 +741,8 @@ export class OwrxAdapter implements SDRBackend {
     if (this.voiceTimer) { clearTimeout(this.voiceTimer); this.voiceTimer = null; }
     if (this.rdsPs || this.rdsPi || this.lastVoiceSpeaker) {
       this.rdsPs = ''; this.rdsPi = ''; this.rdsEcc = 0; this.rdsPty = ''; this.rdsRt = '';
+      if (this.stereoLight.on) this.cb.onFmStereo?.(false);
+      this.stereoLight.reset();
       this.lastVoiceSpeaker = '';
       this.cb.onMetadata?.({});
     }
@@ -1056,6 +1058,9 @@ export class OwrxAdapter implements SDRBackend {
       for (let i = 0; i < pcm.length; i++) pcm[i] = dv.getInt16(i * 2, true);
     }
     if (!pcm.length) return;
+    // ★★ 12-20 the stereo light, judged from the sound (utils/owrxFm.ts StereoLight); one-channel audio is mono
+    if (channels === 2) { const st = this.stereoLight.feed(pcm); if (st !== null) this.cb.onFmStereo?.(st); }
+    else if (this.stereoLight.on) { this.stereoLight.reset(); this.cb.onFmStereo?.(false); }
     this.audioOut.push(bytesToBase64(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength)), playRate, channels);
   }
 
@@ -1528,6 +1533,7 @@ export class OwrxAdapter implements SDRBackend {
   /** ★★★ 12-20 WFM STEREO on / off = the server's `bcfm` or its mono `wfm` (utils/owrxFm.ts). A filter the listener set is kept;
    *  an untouched one becomes the other mode's own (±96 kHz stereo, ±75 kHz mono). */
   private stereoFm = true;
+  private stereoLight = new StereoLight();
   private stereoCuts = owrxStereoCuts(undefined);
   private monoFmCuts: { low_cut: number; high_cut: number } | null = null;
   setStereo(on: boolean): void {

@@ -10937,6 +10937,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           setAdminNote('Admin moved to a more recent login — unlock again to take it back.');
         }
       },
+      onFmStereo:   (on) => { if (!destroyed.current) { fmStereoSeenRef.current = true; setFmStereo(on); } },
       onMetadata:   (meta) => {
         if (destroyed.current) return;
         // RDS (FM) / DAB labels feed the SAME station display as bookmarks (VTS),
