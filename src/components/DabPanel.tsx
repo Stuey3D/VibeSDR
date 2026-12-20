@@ -81,7 +81,9 @@ const Row = React.memo(function Row({ label, value, tone, level }: {
   return (
     <View style={s.row}>
       <Text style={s.lbl} numberOfLines={2}>{label}</Text>
-      <Marquee text={value} style={[s.val, { color: toneColour(C, tone) }, tone === 'bad' && C.badBold && s.valBad]} />
+      {value.length <= FITS_CHARS && !level
+        ? <Text style={[s.val, { flex: 1, color: toneColour(C, tone) }, tone === 'bad' && C.badBold && s.valBad]} numberOfLines={1}>{value}</Text>
+        : <Marquee text={value} style={[s.val, { color: toneColour(C, tone) }, tone === 'bad' && C.badBold && s.valBad]} />}
       {!!level && <Text style={[s.val, { color: toneColour(C, tone), marginLeft: 6 }]} numberOfLines={1}>{level}</Text>}
     </View>
   );
@@ -359,28 +361,37 @@ const ServiceDetail = React.memo(function ServiceDetail({ d, cur, base, readAuth
 type Span = { y: number; h: number };
 /** Where a line's row is and what part of the list shows (content dp) — a row scrolled out of view does not animate. */
 type InView = { box: SharedValue<Span>; view: SharedValue<Span> };
-const Marquee = React.memo(function Marquee({ text, style, inView }: { text: string; style: object; inView?: InView }) {
-  const [boxW, setBoxW] = React.useState(0);
-  const [textW, setTextW] = React.useState(0);
-  /* ★★★ 12-20 ON THE SHARED CLOCK (marqueeClock.ts; the UI thread, so React's re-renders cannot stop it): the line's place is a
+/* ★★★ 12-20 ONLY A LINE THAT OVERRUNS CARRIES THE SWEEP. Every line had its own animated style, and each of them is worked out again
+ *  on every tick of the shared clock — some 40 on the SIGNAL pane, two or three a station on a 30-station list — to answer "0". */
+const Sweep = React.memo(function Sweep({ text, over, inView, children }: { text: string; over: number; inView?: InView; children: React.ReactNode }) {
+  /* ★★★ ON THE SHARED CLOCK (marqueeClock.ts; the UI thread, so React's re-renders cannot stop it): the line's place is a
    *  function of the time since it began, worked out on the frames the clock runs — and held still while its row is out of view.
    *  ★ The same line with another figure keeps its sweep (marqueeHold.ts). */
   const t0 = useSharedValue(0), span = useSharedValue(0);
   const run = React.useRef<{ shape: string; over: number } | null>(null);
-  const over = boxW ? textW - boxW : 0, moves = over > 4;
   React.useEffect(() => {
     const shape = marqueeShape(text);
     if (marqueeHold(run.current, shape, over)) return;
     run.current = { shape, over };
-    runOnUI((o: number) => { 'worklet'; t0.value = marqueeNow.value; span.value = o; })(over > 4 ? over : 0);
+    runOnUI((o: number) => { 'worklet'; t0.value = marqueeNow.value; span.value = o; })(over);
   }, [over, text, t0, span]);
-  React.useEffect(() => { if (!moves) return; marqueeMoving(true); return () => marqueeMoving(false); }, [moves]);
+  React.useEffect(() => { marqueeMoving(true); return () => marqueeMoving(false); }, []);
   const anim = useAnimatedStyle(() => {
     if (!(span.value > 0)) return { transform: [{ translateX: 0 }] };
     if (inView && (inView.view.value.h > 0) && (inView.box.value.y > inView.view.value.y + inView.view.value.h
         || inView.box.value.y + inView.box.value.h < inView.view.value.y)) return { transform: [{ translateX: 0 }] };
     return { transform: [{ translateX: marqueeAt(marqueeNow.value - t0.value, span.value) }] };
   });
+  return <Reanimated.View style={[{ flexDirection: 'row' }, anim]}>{children}</Reanimated.View>;
+});
+const Marquee = React.memo(function Marquee({ text, style, inView }: { text: string; style: object; inView?: InView }) {
+  const [boxW, setBoxW] = React.useState(0);
+  const [textW, setTextW] = React.useState(0);
+  const over = boxW ? textW - boxW : 0;
+  const line = (
+    <Text style={style} numberOfLines={1}
+          onLayout={e => setTextW(e.nativeEvent.layout.width)}>{text}</Text>
+  );
   return (
     // ★★ showsVerticalScrollIndicator={false} TOO (2026-11-20, the Mac app with a mouse attached: macOS's classic,
     //    always-visible scroll bars drew a small dark VERTICAL track at the end of every row of the DAB panel).
@@ -390,13 +401,14 @@ const Marquee = React.memo(function Marquee({ text, style, inView }: { text: str
     <ScrollView horizontal showsVerticalScrollIndicator={false} scrollEnabled={false} showsHorizontalScrollIndicator={false}
                 style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 0 }}
                 onLayout={e => setBoxW(e.nativeEvent.layout.width)}>
-      <Reanimated.View style={[{ flexDirection: 'row' }, anim]}>
-        <Text style={style} numberOfLines={1}
-              onLayout={e => setTextW(e.nativeEvent.layout.width)}>{text}</Text>
-      </Reanimated.View>
+      {over > 4 ? <Sweep text={text} over={over} inView={inView}>{line}</Sweep>
+                : <View style={{ flexDirection: 'row' }}>{line}</View>}
     </ScrollView>
   );
 });
+/** ★ 12-20 a figure this short fits the value column on every screen: plain text, nothing to measure. (The SIGNAL pane has some 20
+ *  that change with every report, each a scroll view, two measurements and a second render.) */
+const FITS_CHARS = 14;
 
 /** One service row's picture, or the space where it would be — a list whose rows change width as
  *  logos land is worse than one with none, so the box is always there. */
