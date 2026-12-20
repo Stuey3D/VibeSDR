@@ -93,6 +93,8 @@ import { splashBridge }                 from '../../App';
 import { MODE_BANDWIDTHS, type SDRStatus, type SDRMode, type RdsExt, type RadioCaps } from '../services/UberSDRClient';
 import { modeDefaultPassband } from '../services/sdrProtocol';   // ★ V12 FreeDV's side follows the dial
 import AdvRdsPanel from '../components/AdvRdsPanel';
+import { zoneForCoord } from '../services/zoneForCoord';
+import { clientOffsetMin } from '../utils/serverZone';
 import RdsInfoPanel from '../components/RdsInfoPanel';   // ★ 12-20 OpenWebRX's RDS box
 import { DabPanelLive } from '../components/DabPanel';
 import { DabLive, dabScreenSame } from '../services/dabLive';
@@ -10156,7 +10158,14 @@ export default function SDRScreen({ route, navigation }: Props) {
         setServerBusy(true);
         stopOwnExternal();
       },
-      onReceiverLon: (lon) => { if (!destroyed.current) setRecvLon(lon); },
+      onReceiverLon: (lon, lat) => {
+        if (destroyed.current) return;
+        setRecvLon(lon);
+        /* ★★★ 12-20 the receiver's clock on a server that names no zone (OpenWebRX, Kiwi, UberSDR): from where it is. One that
+         *  does say (onServerClock, a VibeServer) always wins, whichever comes first. */
+        const id = zoneForCoord(lat, lon), off = id ? clientOffsetMin(id, new Date()) : null;
+        if (off !== null) setSrvTz((cur) => (cur.offsetMin === null ? { offsetMin: off, abbr: '', id } : cur));
+      },
       onReceiverLoc: (lat, lon) => { recvLocRef.current = { lat, lon }; if (!destroyed.current) setRecvLoc({ lat, lon }); },
       /* ★★ KIWI AND OPENWEBRX NAME THEMSELVES TOO — in the same top-right badge UberSDR, FM-DX and
        *  VibeServer fill (MacHa's request, Stuart 2026-10-04: "we need to show the same for all servers").

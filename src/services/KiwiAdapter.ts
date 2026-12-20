@@ -280,7 +280,7 @@ export class KiwiAdapter implements SDRBackend {
       if (kName) this.cb.onReceiverIdent?.({ name: kName, location: kLine || undefined });
       if (m) {
         const lat = Number(m[1]); const lon = Number(m[2]);
-        if (Number.isFinite(lon)) this.cb.onReceiverLon?.(lon);
+        if (Number.isFinite(lon)) this.cb.onReceiverLon?.(lon, Number.isFinite(lat) ? lat : undefined);
         // Full receiver position → spot distances + FT8 map (on-device decoder).
         if (Number.isFinite(lat) && Number.isFinite(lon)) this.cb.onReceiverLoc?.(lat, lon);
       }

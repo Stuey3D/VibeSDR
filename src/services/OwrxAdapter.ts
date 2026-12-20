@@ -295,7 +295,7 @@ export class OwrxAdapter implements SDRBackend {
       const j: any = await res.json();
       // Receiver location → ITU region (MW 9/10 kHz). Emit once.
       const lon = j?.receiver?.gps?.lon;
-      if (typeof lon === 'number' && !this.lonSent) { this.lonSent = true; this.cb.onReceiverLon?.(lon); }
+      if (typeof lon === 'number' && !this.lonSent) { this.lonSent = true; const la = j?.receiver?.gps?.lat; this.cb.onReceiverLon?.(lon, typeof la === 'number' ? la : undefined); }
       // ★ The receiver's own name and place, for the top-right badge — from this same poll, once.
       if (!this.identSent) {
         const rn = cleanServerName(j?.receiver?.name);

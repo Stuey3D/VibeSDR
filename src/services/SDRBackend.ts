@@ -528,7 +528,7 @@ export interface BackendCallbacks extends SDRCallbacks {
   /** The receiver's own longitude, if the server advertises it (OWRX /status.json
    *  receiver.gps.lon). Drives the ITU region (MW 9/10 kHz) for custom/OWRX hosts
    *  that don't come through the directory with a known longitude. */
-  onReceiverLon?: (lon: number) => void;
+  onReceiverLon?: (lon: number, lat?: number) => void;   // ★ 12-20 with the latitude: the receiver's time zone (zoneForCoord.ts)
   /** Full receiver lat/lon (Kiwi `gps=(lat,lon)`) — drives FT8 spot distances and
    *  the on-device-decoder map for Local/Kiwi. */
   onReceiverLoc?: (lat: number, lon: number) => void;
