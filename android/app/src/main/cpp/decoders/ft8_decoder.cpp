@@ -1626,7 +1626,7 @@ Ft8SlotOptions Ft8Decoder::liveOptions(FtxMode mode, int depth, bool loadedAtSta
     if (deep && deepOn && depth < 1) {
         o.apRepeat = true;
         o.apMaxCands = kDeepApCands;
-        if (mode == FtxMode::FT8) {
+        if (mode == FtxMode::FT8 && deepPlus().load(std::memory_order_relaxed)) {
             /* ★★★ 12-20 (docs/v12/FT8-NN.md): the wider search, a ruined stretch marked unknown, a cleaner subtraction, a fourth pass
              *  when time allows, and the net when there is one. */
             if (maxPasses >= 3) o.maxPasses = 4;

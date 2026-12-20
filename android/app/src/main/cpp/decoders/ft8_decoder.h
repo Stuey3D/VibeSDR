@@ -459,6 +459,10 @@ public:
     static std::atomic<bool>& deepTier() { static std::atomic<bool> on{false}; return on; }
     /** ★ 12-20 the soft-symbol net the deep tier uses on FT8 (ft8_nn.h); null = none. Set once, before decoding; never freed. */
     static std::atomic<const Ft8Nn*>& deepNet() { static std::atomic<const Ft8Nn*> n{nullptr}; return n; }
+    /** ★★ 12-20 DEEP PLUS: the tier's FT8 extras (docs/v12/FT8-NN.md: the net, a ruined stretch marked unknown, the cleaner subtraction,
+     *  the wider search) cost up to 6 × the tier itself on a full 40 m, so they have their own switch, set with deepTier()
+     *  only where this box's own figure × ft8deep::kPlusCost is still green. Off = the tier as it has always been. */
+    static std::atomic<bool>& deepPlus() { static std::atomic<bool> on{false}; return on; }
     static constexpr int    kBpStall = 3;         ///< the waterfall's BP gives up after 3 iterations without progress
     static bool passAllowed(double slotMs, double lagMs, double elapsedMs, double lastPassMs, bool loaded) {
         if (loaded) return false;
@@ -530,5 +534,8 @@ public:
     std::atomic<int>    lastPasses{0};
     std::atomic<double> lastDecodeMs{0};
 };
+
+/** ★ 12-20 SERVER builds only (ft8_nn_weights.cpp): reads the net the server carries into Ft8Decoder::deepNet(). Call once at start. */
+bool loadFt8DeepNet();
 
 } // namespace vibe

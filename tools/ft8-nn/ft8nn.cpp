@@ -199,7 +199,7 @@ int main(int argc, char** argv) {
     FtxApBook book(false, 40);
     Ft8Nn net;
     // ★ The live options of an UNLOADED box (depth 0, three passes) — what the Lenovo/Air run on a quiet CPU
-    Ft8Decoder::deepTier().store(true);
+    Ft8Decoder::deepTier().store(true); Ft8Decoder::deepPlus().store(true);
     Ft8SlotOptions o = Ft8Decoder::liveOptions(FtxMode::FT8, 0, false, 3, &book);
     for (int i = 4; i < argc; ++i) if (std::string(argv[i]) == "--profile" && i + 1 < argc) profile = argv[i + 1];
     if (profile == "nodeep") { Ft8Decoder::deepTier().store(false); o = Ft8Decoder::liveOptions(FtxMode::FT8, 0, false, 3, &book); }

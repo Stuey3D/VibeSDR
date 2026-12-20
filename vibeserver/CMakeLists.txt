@@ -317,6 +317,7 @@ add_library(vibeserver_core STATIC
     "${CPP_DIR}/decoders/rtty_auto.cpp"
     "${CPP_DIR}/decoders/radiofax.cpp"
     "${CPP_DIR}/decoders/ft8_decoder.cpp"
+    "${CPP_DIR}/decoders/ft8_nn_weights.cpp"   # ★ 12-20 the net for FT8's second look ("Dig deeper"), ~200 KB
     "${CPP_DIR}/decoders/ftx_fine.cpp"
     "${CPP_DIR}/decoders/sstv_rx.cpp"
     "${CPP_DIR}/decoders/auto_notch.cpp"
@@ -523,6 +524,7 @@ target_compile_definitions(vibeserver_core PUBLIC VIBESERVER_VERSION_STR="${VIBE
     VIBE_DAB_PFFFT=1)   # ★ DAB OFDM through PFFFT — see vibe_dab_fft.h
 # ★★★ V12 PAGING: built in everywhere; who may run it is vibe_paging_gate.h
 target_compile_definitions(vibeserver_core PUBLIC VIBE_PAGING=1)
+target_compile_definitions(vibeserver_core PUBLIC VIBE_FT8_NET=1)   # ★ 12-20 decoders/ft8_nn_weights.cpp is built in
 target_link_libraries(vibeserver_core PUBLIC "${RTLSDR_LIB}" "${USB_LIB}")
 
 # ── SDRplay (RSP): the API is dlopen()ed, NEVER LINKED — and on Linux we now SHIP one (OpenRSP) ──

@@ -23,6 +23,10 @@ namespace ft8deep {
 constexpr double kGreenPct = 25.0;   ///< == benchdec::kDeepGreenPct (checked by test-ft8-deep-auto)
 constexpr double kPerBand = 1.25;    ///< the dig-deeper row ÷ the Band row, same band (M5: 0.97 % ÷ 0.78 %)
 
+/** ★★ 12-20 the tier's extras (Ft8Decoder::deepPlus: the net and the wider search) ÷ the tier as the row measures it: 27 → 162 ms a
+ *  slot on the fullest 40 m half-hour (× 6.0), 80 m 16 → 85 (× 5.3). Rounded UP: a stored figure predates the extras. */
+constexpr double kPlusCost = 7.0;
+
 enum class Choice : int { Off = -1, Auto = 0, On = 1 };
 enum class Verdict : int { Off = 0, On = 1, Probe = 2 };
 
@@ -68,6 +72,18 @@ inline bool decide(Choice owner, const std::string& benchJson, double probePct, 
     if (probePct >= 0) return probePct < kGreenPct;
     needProbe = true;
     return false;
+}
+
+/** ★★ 12-20 whether the tier's EXTRAS run too. The tier must be on, and a MEASURED figure × kPlusCost green — the owner's "on" alone is not
+ *  a measurement (a Pi 2 whose owner insisted would lose whole slots); with no figure yet, `needProbe` asks for one. */
+inline bool plus(bool tierOn, const std::string& benchJson, double probePct, bool& needProbe) {
+    if (!tierOn) return false;
+    double d = -1, b = -1, pct = -1;
+    if (rowPct(benchJson, "dec_ft8deep", &d) == 1 && d >= 0) pct = d;
+    else if (rowPct(benchJson, "dec_ft8band", &b) == 1 && b >= 0) pct = b * kPerBand;
+    else if (probePct >= 0) pct = probePct;
+    if (pct < 0) { needProbe = true; return false; }
+    return pct * kPlusCost < kGreenPct;
 }
 
 } // namespace ft8deep

@@ -70,6 +70,16 @@ int main() {
     ok(eff.find("ft8+deep") != std::string::npos && eff.find("ft8-deep") != std::string::npos,
        "the server's mode-list handling keeps both tokens (" + eff + ")");
 
+    std::printf("5. The tier's extras (the net, the wider search): only on a measured figure with room for them\n");
+    const auto P = [&](bool on, const std::string& b, double probe) { need = false; return plus(on, b, probe, need); };
+    ok(P(true, green, -1) && !need, "dig deeper 0.5 % (x 7 = 3.5 %): the extras too");
+    ok(!P(true, bench(row("dec_ft8deep", 6.0)), -1) && !need, "a stored 6 % (x 7 = 42 %): the tier stays as it was, no extras — an upgrade never overloads a box");
+    ok(!P(true, red, -1) && !need, "the owner's \"on\" on a box that measured red: the tier, never the extras");
+    ok(!P(false, green, -1) && !need, "the tier off: no extras, nothing measured");
+    ok(!P(true, "", -1) && need, "the owner's \"on\" with no figure: no extras yet, and it measures once");
+    ok(P(true, "", 0.9) && !need, "...its own 0.9 %: the extras");
+    ok(P(true, bench(row("dec_ft8band", 0.8)), -1) && !P(true, bench(row("dec_ft8band", 5.0)), -1), "an older benchmark's Band row stands in for the figure");
+
     std::printf(fails ? "\n%d FAILURE(S)\n" : "\nALL PASS (0 failures)\n", fails);
     return fails ? 1 : 0;
 }

@@ -26,11 +26,15 @@ public:
     bool ok() const { return !layers_.empty(); }
     long macs() const { long m = 0; for (const Layer& l : layers_) m += (long)l.in * l.out * l.taps * kSym; return m; }
 
-    /** The exporter's format: "VFT8NN1\0", int32 layers, then per layer int32 in,out,taps,dil, float32 w[taps][in][out], b[out]. */
+    /** The exporter's format: "VFT8NN1\0", int32 layers, then per layer int32 in,out,taps,dil, float32 w[taps][in][out], b[out].
+     *  ★ "VFT8NQ1\0" (tools/ft8-nn/embed.py) = the same with the weights a byte each: float32 scale[out], int8 w[taps][in][out],
+     *  float32 b[out] — a quarter of the size, what the server carries. */
     bool load(const uint8_t* d, size_t n) {
         layers_.clear();
         size_t p = 8; int32_t nl = 0;
-        if (n < 12 || std::memcmp(d, "VFT8NN1", 8)) return false;
+        if (n < 12) return false;
+        const bool q8 = !std::memcmp(d, "VFT8NQ1", 8);
+        if (!q8 && std::memcmp(d, "VFT8NN1", 8)) return false;
         auto rd = [&](void* to, size_t k) { if (k > n - p) return false; std::memcpy(to, d + p, k); p += k; return true; };
         if (!rd(&nl, 4) || nl < 1 || nl > 16) return false;
         std::vector<Layer> ls; int ch = kIn;
@@ -39,7 +43,12 @@ public:
             if (h[0] != ch || h[1] < 1 || h[1] > 512 || h[2] < 1 || h[2] > 9 || !(h[2] & 1) || h[3] < 1 || h[3] > 64) return false;
             Layer l; l.in = h[0]; l.out = h[1]; l.taps = h[2]; l.dil = h[3];
             l.w.resize((size_t)l.in * l.out * l.taps); l.b.resize((size_t)l.out);
-            if (!rd(l.w.data(), l.w.size() * 4) || !rd(l.b.data(), l.b.size() * 4)) return false;
+            if (q8) {
+                std::vector<float> sc((size_t)l.out); std::vector<int8_t> w8(l.w.size());
+                if (!rd(sc.data(), sc.size() * 4) || !rd(w8.data(), w8.size())) return false;
+                for (size_t j = 0; j < w8.size(); ++j) l.w[j] = (float)w8[j] * sc[j % (size_t)l.out];
+            } else if (!rd(l.w.data(), l.w.size() * 4)) return false;
+            if (!rd(l.b.data(), l.b.size() * 4)) return false;
             ch = l.out; ls.push_back(std::move(l));
         }
         if (ch != kTones || p != n) return false;
