@@ -23,6 +23,8 @@ import { captureRegion, capturedRegion, useKeyboardMode, useListNav, useNavFocus
 import { screenNavRef } from './ScreenNav';
 import { Animated, Easing, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { LOGO_DECODE } from '../constants/logoDecode';
+import { marqueeHold, marqueeShape } from '../utils/marqueeHold';
+import type { DabLive } from '../services/dabLive';
 import Reanimated, { Easing as REasing, cancelAnimation, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { DecoderShell, useDecoderSplit, decoderBodyInset, useDecoderTokens, DecoderHeader, DecoderTitle, DecoderKey, DecoderBody, DECODER_FONT, engraveStyle,
          useDecoderStyles, type DecoderTokens } from './DecoderShell';
@@ -357,19 +359,24 @@ const Marquee = React.memo(function Marquee({ text, style }: { text: string; sty
    *  a JS-driven loop that the once-a-second re-render of the list quietly stopped. A shared
    *  value with withRepeat runs on the UI thread and does not care what React is doing. */
   const x = useSharedValue(0);
+  /* ★★★ 12-20 THE SAME LINE WITH ANOTHER FIGURE KEEPS ITS SWEEP (marqueeHold.ts): a transmitter's dB ticks every second, and
+   *  starting again on each new text never let the line reach its end. */
+  const run = React.useRef<{ shape: string; over: number } | null>(null);
   React.useEffect(() => {
+    const over = boxW ? textW - boxW : 0, shape = marqueeShape(text);
+    if (marqueeHold(run.current, shape, over)) return;
+    run.current = { shape, over };
     cancelAnimation(x);
     x.value = 0;
-    const over = textW - boxW;
-    if (!(over > 4) || !boxW) return;
+    if (!(over > 4)) return;
     const ms = Math.max(1500, over * 28);           // ~36 px/s — the browser's reading pace
     x.value = withDelay(1200, withRepeat(withSequence(
       withTiming(-over, { duration: ms, easing: REasing.linear }),
       withDelay(1200, withTiming(0, { duration: ms, easing: REasing.linear })),
       withDelay(1200, withTiming(0, { duration: 1 })),
     ), -1, false));
-    return () => { cancelAnimation(x); };
   }, [textW, boxW, x, text]);
+  React.useEffect(() => () => { run.current = null; cancelAnimation(x); }, [x]);
   const anim = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
   return (
     // ★★ showsVerticalScrollIndicator={false} TOO (2026-11-20, the Mac app with a mouse attached: macOS's classic,
@@ -653,6 +660,12 @@ export interface DabPanelProps {
   onScanTune?: (channel: number, sid?: number) => void;
   /** ★★ V12 2026-11-04: may a row of the list TUNE for this listener (dabScanMayTune)? false = the list is read-only. */
   scanMayTune?: boolean;
+}
+
+/** ★★★ 12-20 the panel on the live reports: each one redraws this box, not the screen around it (dabLive.ts). */
+export function DabPanelLive({ live, ...p }: Omit<DabPanelProps, 'd'> & { live: DabLive }) {
+  const d = React.useSyncExternalStore(live.subscribe, live.get, live.get);
+  return <DabPanel {...p} d={d} />;
 }
 
 export default function DabPanel(p: DabPanelProps) {

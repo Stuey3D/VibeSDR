@@ -93,7 +93,8 @@ import { splashBridge }                 from '../../App';
 import { MODE_BANDWIDTHS, type SDRStatus, type SDRMode, type RdsExt, type RadioCaps } from '../services/UberSDRClient';
 import { modeDefaultPassband } from '../services/sdrProtocol';   // ★ V12 FreeDV's side follows the dial
 import AdvRdsPanel from '../components/AdvRdsPanel';
-import DabPanel from '../components/DabPanel';
+import { DabPanelLive } from '../components/DabPanel';
+import { DabLive, dabScreenSame } from '../services/dabLive';
 import IsmPanel from '../components/IsmPanel';
 import AvdataPanel from '../components/AvdataPanel';   // ★ V12 the aircraft datalink box
 import SondesPanel from '../components/SondesPanel';   // ★ V12 the radiosondes box
@@ -3182,7 +3183,18 @@ export default function SDRScreen({ route, navigation }: Props) {
    *     it has none of the measurement this does. Folding VibeServer's DAB into those two fields
    *     would have meant every reader guessing which server it was looking at, which is the very
    *     shape of bug the VibeServer/UberSDR split was done to end. */
-  const [dabState, setDabState] = useTrackedState<DabState | null>(null);
+  /* ★★★ 12-20 `dabState` IS THE SCREEN'S PART OF THE REPORT, NOT EVERY REPORT (dabLive.ts): the panel and the quality meter read
+   *  each one from dabLive; this copy is replaced only when a field the screen itself uses changed. */
+  const [dabState, setDabScreen] = useTrackedState<DabState | null>(null);
+  const dabLiveRef = useRef<DabLive | null>(null);
+  const dabLive = dabLiveRef.current ?? (dabLiveRef.current = new DabLive());
+  const dabScreenRef = useRef<DabState | null>(null);
+  const setDabState = useCallback((next: DabState | null) => {
+    dabLive.publish(next);
+    if (dabScreenSame(dabScreenRef.current, next)) return;
+    dabScreenRef.current = next;
+    setDabScreen(next);
+  }, [dabLive, setDabScreen]);
   /** ★★★ b101 the RTL DAB AGC's last readout and when it came (the SIGNAL pane's AGC row; only where the server runs it). */
   const [dabAgc, setDabAgc] = useTrackedState<{ r: DabAgcReadout; at: number } | null>(null);
   /** ★★ b101 the RX888's AGC STATUS line (the web's SDR HARDWARE row — utils/rx888Status.ts), RX888 only. */
@@ -3578,6 +3590,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const dabAskGuard = useRef(new DabAskGuard());
   const serverDabBlockRef = useRef(-1);
   const dabBlockKeyRef = useRef('lsv_dab_block');
+  const dabBlockSavedRef = useRef('');   // what the report's writer stored last
   useEffect(() => { dabOnRef.current = dabOn; if (dabOn) client.current?.dabScanGet?.(); }, [dabOn]);   // ★ V12: the kept list (MULTIPLEXES) on entering DAB
   useEffect(() => { dabBoxOpenRef.current = dabBoxOpen; }, [dabBoxOpen]);
   useEffect(() => { dabBlockRef.current = dabBlock; }, [dabBlock]);
@@ -4383,7 +4396,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     markMove();
     dabStepper.current?.cancel();             // ★ a bookmark is a pick — a pending burst must not override it
     const svc = sid >= 0 ? sid : undefined;   // ★ no service id = the block, whatever plays
-    AsyncStorage.setItem(dabBlockKeyRef.current, DAB_BLOCKS[idx].name).catch(() => {});
+    dabBlockSavedRef.current = ''; AsyncStorage.setItem(dabBlockKeyRef.current, DAB_BLOCKS[idx].name).catch(() => {});
     setDabBlock(idx);
     setDabBoxOpen(true);
     setDabError(undefined);
@@ -4409,7 +4422,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (askGate()) return;                     // ★★ ask before tuning
     setDabBlock(i);
     setDabState(null);                         // ★ the last mux's numbers are not this one's
-    AsyncStorage.setItem(dabBlockKeyRef.current, DAB_BLOCKS[i].name).catch(() => {});
+    dabBlockSavedRef.current = ''; AsyncStorage.setItem(dabBlockKeyRef.current, DAB_BLOCKS[i].name).catch(() => {});
     dabAskGuard.current.sent(i, serverDabBlockRef.current, Date.now());   // ★ no snap-back — see dabAskGuard
     c.dab(true, i);
   }, []);
@@ -4421,14 +4434,20 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  that changes nothing on screen keeps the old object, so the controls do not re-render for it. */
   useEffect(() => {
     if (!dabOn) { dabMeterRef.current?.reset(); setDabQuality(null); return; }
-    if (!dabState) { setDabQuality(null); return; }   // between multiplexes: the bar says searching
-    const m = dabMeterRef.current ?? (dabMeterRef.current = new DabQualityMeter());
-    // ★ And whether audio is REACHING this phone (dabWithPlayback): bytes arriving, from onBytes. Muted: cannot judge.
-    const q = dabWithPlayback(m.push(dabState, Date.now()), dabState.sid,
-      isMutedRef.current ? undefined : lastAudioAtRef.current ? Date.now() - lastAudioAtRef.current : Infinity);
-    setDabQuality(p => (p && p.level === q.level && p.label === q.label && p.advice === q.advice
-                        && p.detail === q.detail ? p : q));
-  }, [dabOn, dabState]);
+    // ★★★ 12-20 from the store, once per report — not through a render of the screen (dabLive.ts)
+    const step = () => {
+      const st = dabLive.get();
+      if (!st) { setDabQuality(null); return; }   // between multiplexes: the bar says searching
+      const m = dabMeterRef.current ?? (dabMeterRef.current = new DabQualityMeter());
+      // ★ And whether audio is REACHING this phone (dabWithPlayback): bytes arriving, from onBytes. Muted: cannot judge.
+      const q = dabWithPlayback(m.push(st, Date.now()), st.sid,
+        isMutedRef.current ? undefined : lastAudioAtRef.current ? Date.now() - lastAudioAtRef.current : Infinity);
+      setDabQuality(p => (p && p.level === q.level && p.label === q.label && p.advice === q.advice
+                          && p.detail === q.detail ? p : q));
+    };
+    step();
+    return dabLive.subscribe(step);
+  }, [dabOn, dabLive]);
   /* ★★ 12-12 THE DAB GAIN'S STAGE IN THE METER'S LINE (the web's mobile.ts paintDab + main.ts dabGainLine, c200ae5cd /
    *  9bda74bdc): "Setting the gain…" while the server's DAB AGC moves it, then "Gain set 1.4 dB" / "Saved gain 1.4 dB" for
    *  6 s — FIRST in the detail slot, so a long detail cannot push it off. Searching too (the pre-lock climb is when it moves).
@@ -9567,7 +9586,8 @@ export default function SDRScreen({ route, navigation }: Props) {
         /* ★ And an UNCHANGED list keeps its array (and each unchanged service its object) — every
          *  report is freshly parsed, so without this `services` was new every second and no memo
          *  keyed on it could hold (dabShareServices.ts, audit 2026-10-03). */
-        setDabState(prev => (st && prev && prev.channel === st.channel && st.services.length === 0
+        const prev = dabLive.get();
+        setDabState((st && prev && prev.channel === st.channel && st.services.length === 0
                              && prev.services.length > 0 && (st.eid === prev.eid || !st.eid))
           ? { ...st, services: prev.services, label: st.label || prev.label, eid: st.eid || prev.eid, held: true }
           : st && prev && prev.channel === st.channel
@@ -9628,7 +9648,12 @@ export default function SDRScreen({ route, navigation }: Props) {
               setDabBlock(i);
               // ★ Remembered from the SERVER's report, as the web client does (savePref) — so a
               //   block the server chose for us is offered back next time, not just one we chose.
-              AsyncStorage.setItem(dabBlockKeyRef.current, st.channel).catch(() => {});
+              // ★ 12-20 on a change only: it was a storage write with every report, twice a second
+              const saved = `${dabBlockKeyRef.current}=${st.channel}`;
+              if (dabBlockSavedRef.current !== saved) {
+                dabBlockSavedRef.current = saved;
+                AsyncStorage.setItem(dabBlockKeyRef.current, st.channel).catch(() => {});
+              }
             }
           }
         } else {
@@ -19954,8 +19979,8 @@ export default function SDRScreen({ route, navigation }: Props) {
       <RotateFade>
       {dabBoxOpen && (!isLandscape || isTablet) && (
         <PanelBoundary name="DAB" onClose={() => setDabBoxOpen(false)}>
-        <DabPanel
-          d={dabState}
+        <DabPanelLive
+          live={dabLive}
           error={dabError}
           agcText={dabAgc ? dabAgcSignalText(dabAgc.r) : ''}
           agcAt={dabAgc?.at ?? 0}

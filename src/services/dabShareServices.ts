@@ -30,6 +30,9 @@ function sameShallow(a: Svc, b: Svc): boolean {
   return true;
 }
 
+/** Deep-enough equality for what a `dab` report holds (arrays and plain objects). */
+export const sameDabValue = sameValue;
+
 /** `next` with every service that equals its predecessor (by sid) replaced by the predecessor's object,
  *  and `prev` itself returned when nothing changed. Order is `next`'s. */
 export function shareDabServices<T extends { sid: number }>(prev: T[] | undefined, next: T[]): T[] {
