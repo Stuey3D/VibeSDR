@@ -253,6 +253,8 @@ struct View {
     ANativeWindow* win = nullptr;
     EGLSurface surf = EGL_NO_SURFACE;
     int wPx = 0, hPx = 0; double scale = 1;
+    /** ★ 12-20 part "both": the trace above, the waterfall below, one surface. The waterfall's height in px (from the bottom). */
+    int wfHPx() const { return part == "both" ? std::max(1, hPx - (int)std::lround(wfTop * scale)) : hPx; }
     std::vector<Stamp> stamps;
     bool stampsMoved = false;
 };
@@ -270,7 +272,7 @@ public:
 
     std::shared_ptr<View> viewFor(const char* part) {
         std::lock_guard<std::mutex> lk(viewsMx);
-        for (auto& kv : views) if (kv.second->part == part && kv.second->surf != EGL_NO_SURFACE) return kv.second;
+        for (auto& kv : views) if ((kv.second->part == part || kv.second->part == "both") && kv.second->surf != EGL_NO_SURFACE) return kv.second;
         return nullptr;
     }
 
@@ -416,8 +418,23 @@ public:
         bool lutNew = false;
         if (wfv) { std::lock_guard<std::mutex> lk(wfv->mx); lutNew = wfv->lutDirty; }
         const bool wfChanged = rowsDraw || needsDraw || lutNew || stampsChanged || std::memcmp(&u, &lastU_, sizeof u) != 0;
-        if (wfv && ring_ && wfChanged) { drawWaterfall(*wfv, u); lastU_ = u; }
-        if (spv && specDirty) { drawSpec(*spv); specDirty = false; }
+        if (wfv && wfv == spv) {
+            /* ★★★ 12-20 ONE SURFACE (Moto G35: the trace's own TextureView made the app redraw its whole window for every trace frame, ~31 %
+             *  of a core at 60; a second SurfaceView halved both). Either part changed = both drawn, one swap: the swapped-in buffer is
+             *  an old one, so nothing in it may be kept. */
+            if ((ring_ && wfChanged) || specDirty) {
+                if (makeCurrent(wfv->surf)) {
+                    glViewport(0, 0, wfv->wPx, wfv->hPx); glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
+                    if (ring_) drawWaterfall(*wfv, u, false);
+                    drawSpec(*wfv, false);
+                    eglSwapBuffers(dpy_, wfv->surf);
+                }
+                lastU_ = u; specDirty = false;
+            }
+        } else {
+            if (wfv && ring_ && wfChanged) { drawWaterfall(*wfv, u, true); lastU_ = u; }
+            if (spv && specDirty) { drawSpec(*spv, true); specDirty = false; }
+        }
         needsDraw = false;
 
         const bool moved = upd_.interactAt > 0 && wall - upd_.interactAt < 1000;
@@ -490,14 +507,14 @@ private:
         u.uSharp = (float)v->sharp; u.uContrast = (float)v->contrast;
         u.uMoLo = (float)moLo_; u.uMoHi = (float)moHi_; u.uRowPx = (float)v->rowPx; u.uColPx = (float)v->colPx;
         u.uZA = (float)pace_.uZA; u.uZB = (float)pace_.uZB; u.scale = (float)v->scale;
-        u.viewH = (float)v->hPx; u.texH = (float)(ringH_ ? ringH_ : 1);
+        u.viewH = (float)v->wfHPx(); u.texH = (float)(ringH_ ? ringH_ : 1);
         return u;
     }
 
     /** Each stamp onto its row's top edge and its fade — VGView placeStamps (wfStamps.ts stampLine / stampAlpha). Returns
      *  true when anything moved or faded (the waterfall must be drawn again: the stamps are drawn into it). */
     bool placeStamps(View& v, double head, double frac, double quant) {
-        double rowPt, band;
+        double rowPt, band, viewH;
         {
             std::lock_guard<std::mutex> lk(v.mx);
             if (v.stampsNew) {
@@ -506,9 +523,9 @@ private:
                 v.stampsMoved = true;
             }
             rowPt = v.stampRowPt; band = v.stampBand > 0 ? v.stampBand : 13;
+            viewH = v.wfHPx() / v.scale;
         }
         if (v.stamps.empty() || !(rowPt > 0)) { const bool m = v.stampsMoved; v.stampsMoved = false; return m; }
-        const double viewH = v.hPx / v.scale;
         const bool q = quant > 0.5;
         const double R = q ? std::floor(frac + 0.0001) : frac;
         bool moved = v.stampsMoved; v.stampsMoved = false;
@@ -526,10 +543,12 @@ private:
         return moved;
     }
 
-    void drawWaterfall(View& v, const WfU& u) {
-        if (!makeCurrent(v.surf)) return;
+    void drawWaterfall(View& v, const WfU& u, bool own) {
+        if (own && !makeCurrent(v.surf)) return;
+        int hPx;
         {
             std::lock_guard<std::mutex> lk(v.mx);
+            hPx = v.wfHPx();
             if (v.lutDirty || !lutTex_) {
                 if (v.lut.size() < 1024) return;
                 if (!lutTex_) {
@@ -547,7 +566,7 @@ private:
                 v.lutDirty = false;
             }
         }
-        glViewport(0, 0, v.wPx, v.hPx);
+        glViewport(0, 0, v.wPx, hPx);   // (from the bottom: gl_FragCoord starts there in both cases)
         glDisable(GL_BLEND);
         glUseProgram(wfProg_);
         const float* f = &u.uHeadF;
@@ -557,13 +576,13 @@ private:
         glActiveTexture(GL_TEXTURE0);
         glBindVertexArray(vao_);
         glDrawArrays(GL_TRIANGLES, 0, 3);
-        drawStamps(v);
-        eglSwapBuffers(dpy_, v.surf);
+        drawStamps(v, hPx);
+        if (own) eglSwapBuffers(dpy_, v.surf);
     }
 
-    void drawStamps(View& v) {
+    void drawStamps(View& v, int hPx) {
         if (v.stamps.empty()) return;
-        const float wPt = (float)(v.wPx / v.scale), hPt = (float)(v.hPx / v.scale);
+        const float wPt = (float)(v.wPx / v.scale), hPt = (float)(hPx / v.scale);
         glEnable(GL_BLEND);
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         glUseProgram(stampProg_);
@@ -590,18 +609,19 @@ private:
         glDisable(GL_BLEND);
     }
 
-    void drawSpec(View& v) {
-        if (!makeCurrent(v.surf)) return;
+    void drawSpec(View& v, bool own) {
+        if (own && !makeCurrent(v.surf)) return;
+        int y0 = 0, hPx = v.hPx;
         double specTop, base, opacity; bool show, peakHold; float stops[36], pk[4]; bool haveStops;
         {
             std::lock_guard<std::mutex> lk(v.mx);
+            if (!own) { y0 = v.wfHPx(); hPx = std::max(1, v.hPx - y0); }
             specTop = v.specTop; base = v.wfTop; opacity = v.fillOpacity; show = v.specShow; peakHold = v.peakHold;
             std::memcpy(stops, v.stops, sizeof stops); std::memcpy(pk, v.peak, sizeof pk); haveStops = v.haveStops;
         }
-        const double w = v.wPx / v.scale, hPt = v.hPx / v.scale, sh = base - specTop;
-        glViewport(0, 0, v.wPx, v.hPx);
-        glClearColor(0, 0, 0, 0);
-        glClear(GL_COLOR_BUFFER_BIT);
+        const double w = v.wPx / v.scale, hPt = hPx / v.scale, sh = base - specTop;
+        glViewport(0, y0, v.wPx, hPx);
+        if (own) { glClearColor(0, 0, 0, 0); glClear(GL_COLOR_BUFFER_BIT); }
         glEnable(GL_BLEND);
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         glBindVertexArray(vao_);
@@ -658,7 +678,7 @@ private:
             glDrawArrays(GL_TRIANGLE_STRIP, 0, (GLsizei)(scratch_.size() / 3));
         }
         glDisable(GL_BLEND);
-        eglSwapBuffers(dpy_, v.surf);
+        if (own) eglSwapBuffers(dpy_, v.surf);
     }
 };
 

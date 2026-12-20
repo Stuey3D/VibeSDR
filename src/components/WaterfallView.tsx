@@ -40,6 +40,7 @@
  *   - Needle: 3-layer LED glow (28/16/6 blur), needleScale = clamp(.25,1,pxPerHz×4000)
  */
 
+import { oneSurface } from '../services/oneSurface';
 import { newRowTargetState, stepRowTarget, rowTargetUnderCap, scrollForCap, rowsForArrival, type WfScroll } from '../assets/wfRowTarget';
 import { newRowCombiner, combineInto, dbPerUnit, COMBINE_MAX_FRAMES, type CombFrame } from '../assets/wfCombine';
 import { boostActive, boostNote, boostRowRate, boostTaper, BOOST_TAIL_MS, clockArrive, clockIdle, clockNextAt, clockRateUnderCap, clockReset, clockRowRate, clockRun, clockSetRate, newBoost, newRowClock }
@@ -48,7 +49,7 @@ import { avHold, avNoteAudio, clockOwnMs, newAvSync } from '../assets/wfAvSync';
 import { audioPlayoutMs } from '../utils/audioPlayout';
 import { noteFault } from '../services/faultLog';
 import { installSpectrumEngine, onEngineUi } from '../services/nativeSpecSocket';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useSyncExternalStore, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, AppState, Easing, Image as RNImage, NativeModules, PixelRatio, Platform, StyleSheet, Text, UIManager, View, processColor, requireNativeComponent, type PointerEvent as RNPointerEvent } from 'react-native';
 import {
   Canvas,
@@ -591,7 +592,7 @@ const GPU_VIEW_OK = (() => {
   catch { return false; }
 })();
 type GpuViewProps = {
-  part: 'wf' | 'spec'; solid?: boolean; style?: object; pointerEvents?: 'none';
+  part: 'wf' | 'spec' | 'both'; solid?: boolean; style?: object; pointerEvents?: 'none';
   lut?: number[]; visibleRows?: number; rowPx?: number; colPx?: number; sharp?: number; contrast?: number; drawH?: number;
   specTop?: number; wfTop?: number; fillOpacity?: number; stops?: number[]; peakColor?: number[]; specShow?: boolean; peakHold?: boolean; capHz?: number;
   stamps?: NativeStamp[]; stampRowPt?: number; stampBand?: number; stampFontPt?: number; stampColor?: number[];
@@ -3802,6 +3803,8 @@ function WaterfallView({
   const labelItems = useMemo(() => (labelItemsJson ? JSON.parse(labelItemsJson) as LabelItem[] : []), [labelItemsJson]);
 
   const specSolid = !(bgImageUrl != null && bgOpacity > 0 && specShow && specH > 8);
+  // ★★ 12-20 both on one surface (oneSurface.ts): only with nothing behind the trace — a SurfaceView shows nothing of React's through it
+  const oneSurf = useSyncExternalStore(oneSurface.subscribe, oneSurface.get, oneSurface.get) && Platform.OS === 'android' && specSolid;
   // ── Render ──────────────────────────────────────────────────────────────────
   // Canvas 1 (bottom): waterfall texture only — the ONLY thing the 120Hz
   // Reanimated scroll repaints. Canvas 2 (top): everything else, repainted at
@@ -3827,7 +3830,9 @@ function WaterfallView({
         {/* Skia canvases render ONLY while foreground — unmounted in the
             background so the render/present loop fully stops (see `active`). */}
         {active && gpuOn && VibeGpuWaterfall && (
-          <VibeGpuWaterfall part="wf" pointerEvents="none" style={{ position: 'absolute', left: 0, top: wfTop, width, height: wfH }}
+          <VibeGpuWaterfall key={oneSurf ? 'both' : 'wf'} part={oneSurf ? 'both' : 'wf'} pointerEvents="none"
+                            style={{ position: 'absolute', left: 0, top: oneSurf ? 0 : wfTop, width, height: oneSurf ? wfTop + wfH : wfH }}
+                            {...(oneSurf ? { specTop, wfTop, fillOpacity: specFillPct / 100, stops: gpuStops, peakColor: gpuPeakColor, specShow, peakHold } : null)}
                             capHz={gpuCapHz}
                             lut={gpuLut} visibleRows={shaderRows} rowPx={uRowPxV} colPx={uColPxV} drawH={wfRenderH}
                             stamps={NATIVE_STAMPS ? gpuStampList : undefined} stampRowPt={stampRowPt} stampBand={STAMP_BAND}
@@ -3890,7 +3895,7 @@ function WaterfallView({
         {/* Canvas: LIVE spectrum trace — isolated so the ~30Hz tween repaints
             ONLY these two paths, not the band plan/ticks/needle/acrylics
             (sharing one canvas redrew the whole overlay per tween tick). */}
-        {active && gpuOn && VibeGpuWaterfall && (
+        {active && gpuOn && !oneSurf && VibeGpuWaterfall && (
           <VibeGpuWaterfall part="spec" pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, width, height: wfTop + 1 }}
                             /* ★★ 12-18 Android: with nothing behind it the trace is a SurfaceView (no window redraw at 60) */
                             key={specSolid ? 'spec-solid' : 'spec-see-through'} solid={specSolid}

@@ -175,8 +175,9 @@ class VibeGpuWaterfallView(context: Context) : FrameLayout(context), TextureView
         /* ★ ONLY the waterfall. 12-18 the trace as a SURFACEVIEW too (`solid`) HALVED IT on the Moto G35: two SurfaceViews
          *  swapped from the one render thread ran both at 30 fps on a 60 Hz panel (SurfaceFlinger timestats: 30.3 fps each;
          *  with one SurfaceView the loop ran at 60) — eglSwapInterval(0) or not. The trace must run at 60, the waterfall at
-         *  30 (Stuart), so the trace stays a TextureView. `solid` is kept (the JS sends it) for when both draw into ONE surface. */
-        val v: View = if (part == "wf") SurfaceView(context).also { sv ->
+         *  30 (Stuart), so the trace stays a TextureView. `solid` is kept (the JS sends it).
+         *  ★★ 12-20 part "both" = that one surface: the trace above wfTop, the waterfall below it (WaterfallView oneSurface). */
+        val v: View = if (part == "wf" || part == "both") SurfaceView(context).also { sv ->
             sv.holder.setFormat(PixelFormat.OPAQUE)
             sv.holder.addCallback(this)
         } else TextureView(context).also { tv -> tv.isOpaque = false; tv.surfaceTextureListener = this }
