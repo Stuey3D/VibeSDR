@@ -2013,6 +2013,10 @@ Java_com_vibesdr_app_VibeLocalSDR_nativeSetLandingLinks(JNIEnv* env, jobject, js
     vibe::LocalSdrShim::setLandingLinks(jstr(env, what), jstr(env, where));   // ★★ V12 beta98 (vibe_landing_viewers.h)
 }
 extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeLocalSDR_nativeSetOtherServers(JNIEnv* env, jobject, jstring list) {
+    vibe::LocalSdrShim::setOtherServers(jstr(env, list));   // ★★★ "Other servers I host" (vibe_other_servers.h)
+}
+extern "C" JNIEXPORT void JNICALL
 Java_com_vibesdr_app_VibeLocalSDR_nativeSetCommunityModesOff(JNIEnv* env, jobject, jstring csv) {
     vibe::LocalSdrShim::setCommunityModesOff(jstr(env, csv));
 }

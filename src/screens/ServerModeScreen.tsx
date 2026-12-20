@@ -272,6 +272,7 @@ const ICOM_NEVER_MODES = ['wfm', 'dab', 'dabScan', 'dabOwn', 'rds', 'spotsband',
  *  FM demodulator, stereo and RDS ARE what it serves. Everything else that needs IQ is impossible on its line-out. */
 const TEF_NEVER_MODES = ICOM_NEVER_MODES.filter((m) => m !== 'wfm' && m !== 'rds');
 import {
+  Image,
   View, Text, TouchableOpacity, ScrollView, ActivityIndicator,
   StyleSheet, Platform, PermissionsAndroid, Switch, Alert, NativeModules, BackHandler, Pressable,
   unstable_batchedUpdates,
@@ -337,6 +338,8 @@ import DeviceReset from '../components/DeviceReset';
 import { saveAdminPasswordOnDevice, savePinOnDevice, setChoice, storeFacts } from '../services/serverChoiceStore';
 import { mdnsLabel, SIMPLE_LIST_HEAD, SIMPLE_LIST_TEXT, SIMPLE_TO_FULL_KEY } from '../utils/serverChoice';
 import ServerKey from '../components/ServerKey';
+import { OTHER_SERVERS_MAX, OTHER_SERVER_TYPES, otherServerName, otherServerRowWhy, otherServersOf, otherServersText } from '../utils/otherServers';   // ★★★ "Other servers I host"
+import { SERVER_LOGOS } from '../components/serverLogos';
 import { LANDING_LINKS_OPTIONS, LANDING_WHERE_OPTIONS, landingLinksNote, landingLinksSummary, normLandingLinks, normLandingWhere, type LandingLinks, type LandingLinksWhere } from '../utils/landingLinks';   // ★★ V12 beta98
 // ★★★ beta96 b96-setupux the screen in collapsible sections, in Stuart's order (src/utils/setupSections.ts)
 import SetupSection, { SectionAllRow, SetupGroupHead, SetupTabs } from '../components/SetupSection';
@@ -499,7 +502,7 @@ const K = {
   proto: 'vs_proto', advertise: 'vs_advertise', pinMode: 'vs_pinmode',
   pin: 'vs_pin', rate: 'vs_rate', fps: 'vs_fps', compress: 'vs_compress',
   webServer: 'vs_webserver',
-  landingMsg: 'vs_landingmsg', landingUrl: 'vs_landingurl', landingLbl: 'vs_landinglbl',
+  landingMsg: 'vs_landingmsg', landingUrl: 'vs_landingurl', landingLbl: 'vs_landinglbl', otherServers: 'vs_otherservers',
   idleKick: 'vs_idlekick', limitSoft: 'vs_limitsoft', askFirst: 'vs_askfirst',
   batteryPauseAt: 'vs_batpause',
   keepAlive: 'vs_keepalive',
@@ -707,6 +710,12 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   const [landingMsg, setLandingMsg] = useState('');
   const [landingUrl, setLandingUrl] = useState('');
   const [landingLbl, setLandingLbl] = useState('');
+  /* ★★★ "OTHER SERVERS I HOST" (Stuart 12-20) — the editor's rows as typed; otherServersText() is what is stored and sent. */
+  const [otherRows, setOtherRows] = useState<{ type: string; url: string; desc: string }[]>([]);
+  const [otherTypeFor, setOtherTypeFor] = useState(-1);   // the row whose type list is open
+  const otherServers = otherServersText(otherRows);
+  const setOtherRow = (i: number, p: Partial<{ type: string; url: string; desc: string }>) =>
+    setOtherRows((v) => v.map((x, j) => (j === i ? { ...x, ...p } : x)));
   const [eibiBusy, setEibiBusy]     = useState(false);
   const [eibiMsg, setEibiMsg]       = useState('');
   /** The time limit as a GUARANTEE rather than a deadline, and the optional idle release. */
@@ -2154,6 +2163,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
           setLandingMsg(s(K.landingMsg));
           setLandingUrl(s(K.landingUrl));
           setLandingLbl(s(K.landingLbl));
+          setOtherRows(otherServersOf(s(K.otherServers)));
           setLimitSoft(s(K.limitSoft) === '1');
           setAskFirst(s(K.askFirst) === '1');
           setIdleKick(Number(s(K.idleKick)) || 0);
@@ -2955,7 +2965,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   live.current = {
     limitSoft, askFirst, idleKick, lockedCentre, zoomSpec, spectrogram, idleGrace, alwaysOn,
     dcRepair, sharedExtras, dabOwnStation,   // ★★★ b101-setup-parity
-    antenna, antennaIcon, landingMsg, landingUrl, landingLbl, rawIq, rawIqMax, rawIqLanMaxHz,
+    antenna, antennaIcon, landingMsg, landingUrl, landingLbl, otherServers, rawIq, rawIqMax, rawIqLanMaxHz,
     landingDabCh, landingDabSid, landingDabSvc, radioLabel, decoderMax, rttySkimWorkers, antSwitch, antRanges, antFilters, antNames, antCover,
     landingAdsb, adsbKeep, fmDef, mapOn, mapModes, mapKeep, mapWhich, bgWhole, singleSend: singleEff || singleMode,
     bgJson, bgProblem, galleryMb, galleryPublic, gallerySaveLive, communityMap, communityOff, rspVibeAgc, nbWide,   // ★★ V12 — read here, never stale
@@ -3085,6 +3095,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     antennaNames: live.current.antNames,   // ★ V12 — VibeServerBoot applies it (setAntennaPortNames)
     antennaPorts: live.current.antCover,   // ★★ b101 — VibeServerBoot applies it (setAntennaPorts)
     landingMessage: live.current.landingMsg, landingLinkUrl: live.current.landingUrl, landingLinkLabel: live.current.landingLbl,
+    otherServers: live.current.otherServers,
     // ★★ Locked mode only. In single-user mode the centre follows the listener, which is what
     //    the phone has always done and is right for one person retuning the radio themselves.
     ...(advanced && radioUseEff === 'locked'
@@ -3200,6 +3211,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       [K.adminPw, adminPw], [K.adminPwCleared, adminPwEmptyIsOwners(adminPw, adminPwCleared) ? '1' : ''], [K.uncomp, String(uncomp)], [K.limitMin, String(limitMin)],
       [K.advanced, advanced ? '1' : '0'], [K.maxUsers, String(maxUsers)],
       [K.landingMsg, live.current.landingMsg], [K.landingUrl, live.current.landingUrl], [K.landingLbl, live.current.landingLbl],
+      [K.otherServers, live.current.otherServers],
       [K.limitSoft, live.current.limitSoft ? '1' : '0'], [K.askFirst, live.current.askFirst ? '1' : '0'], [K.idleKick, String(live.current.idleKick)], [K.batteryPauseAt, String(batteryPauseAt)],
       [K.keepAlive, keepAlive ? '1' : '0'],
       [K.rawIq, String(live.current.rawIq)], [K.rawIqMax, String(live.current.rawIqMax)], [K.rawIqLanMaxHz, String(live.current.rawIqLanMaxHz)],
@@ -4701,6 +4713,47 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                 Shown to everybody who opens this server, so nothing private here.
                 {'\n'}Only http:// and https:// links are kept — the server drops anything else.
               </Text>
+              {/* ★★★ "OTHER SERVERS I HOST" — the setup page's rows: type, link, what it serves; + adds another. */}
+              <Text style={[styles.value, { color: C.text, fontFamily: F, marginTop: 16 }]}>Other servers you host</Text>
+              <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 4 }]}>
+                Any SDR servers you run, on this device or anywhere else. Visitors see the description and the server’s logo
+                under your radio, here and on VibeSDR.net, and a tap opens that server.
+              </Text>
+              {otherRows.map((o, i) => {
+                const why = otherServerRowWhy(o), t = otherServersOf([{ type: o.type, url: 'https://x' }])[0].type;
+                return (
+                  <View key={i} style={{ marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: C.border }} testID={`otherRow${i}`}>
+                    <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }} accessibilityRole="button"
+                      accessibilityLabel={`Server type: ${otherServerName(t)}. Change`} onPress={() => setOtherTypeFor(otherTypeFor === i ? -1 : i)}>
+                      <Image source={SERVER_LOGOS[t]} style={{ width: 30, height: 30 }} />
+                      <Text style={[styles.value, { color: C.text, fontFamily: F, flex: 1 }]}>{otherServerName(t)}</Text>
+                      <Text style={{ color: C.textDim }}>{otherTypeFor === i ? '▲' : '▼'}</Text>
+                    </TouchableOpacity>
+                    {otherTypeFor === i && OTHER_SERVER_TYPES.map(([k, label]) => (
+                      <OptRow key={k} C={C} F={F} active={t === k} label={label}
+                        onPress={() => { setOtherRow(i, { type: k }); setOtherTypeFor(-1); }} />
+                    ))}
+                    <TextInput value={o.url} onChangeText={(v) => setOtherRow(i, { url: v })} placeholder="https://…" maxLength={300}
+                      placeholderTextColor={C.placeholderDim} autoCapitalize="none" autoCorrect={false} keyboardType="url"
+                      style={[styles.input, { marginTop: 8, color: C.text, fontFamily: F, borderColor: C.border }]} />
+                    <TextInput value={o.desc} onChangeText={(v) => setOtherRow(i, { desc: v })} placeholder="What it serves — e.g. 0-30MHz RX888"
+                      placeholderTextColor={C.placeholderDim} maxLength={80}
+                      style={[styles.input, { marginTop: 8, color: C.text, fontFamily: F, borderColor: C.border }]} />
+                    {!!why && <Text style={[styles.hint, { color: C.text, fontFamily: F, marginTop: 6 }]}>{why}</Text>}
+                    <TouchableOpacity style={{ alignSelf: 'flex-start', paddingVertical: 8 }} accessibilityRole="button"
+                      onPress={() => { setOtherRows((v) => v.filter((_, j) => j !== i)); setOtherTypeFor(-1); }}>
+                      <Text style={{ color: C.textDim, fontFamily: F, textDecorationLine: 'underline' }}>Remove</Text>
+                    </TouchableOpacity>
+                  </View>
+                );
+              })}
+              {otherRows.length < OTHER_SERVERS_MAX && (
+                <TouchableOpacity testID="otherServersAdd" accessibilityRole="button"
+                  style={{ marginTop: 12, borderWidth: 1, borderColor: C.border, borderRadius: 8, paddingVertical: 11, paddingHorizontal: 12 }}
+                  onPress={() => { setOtherRows((v) => [...v, { type: 'ubersdr', url: '', desc: '' }]); setOtherTypeFor(-1); }}>
+                  <Text style={{ color: C.text, fontFamily: F, textAlign: 'center' }}>+ Add link to your other online SDR servers</Text>
+                </TouchableOpacity>
+              )}
             </View>
   </>);
   const secBody_eibi = (<>
@@ -6700,7 +6753,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     { key: 'connections', title: 'Connections', body: vs ? (<>{secBody_proxy}{secBody_connections}</>) : null,
       summary: [proxies.trim() ? 'Proxy ' + proxies.trim() : 'No proxy', oneRadioPerIp ? '1 per browser' : 'several per browser'].join(' · '), must: '' },
     { key: 'landingMsg', title: 'Landing screen message', body: vs ? secBody_landingMsg : null,
-      summary: landingMsg.trim() ? landingMsg.trim().slice(0, 60) : 'None', must: '' },
+      summary: [landingMsg.trim().slice(0, 60), otherServers ? (otherServersOf(otherServers).length === 1 ? '1 other server' : `${otherServersOf(otherServers).length} other servers`) : ''].filter(Boolean).join(' · ') || 'None', must: '' },
     { key: 'battery', title: 'Battery', body: vs ? secBody_battery : null,
       summary: batteryPauseAt > 0 ? `Suspend at ${batteryPauseAt}%` : 'Never suspend', must: '' },
   ];

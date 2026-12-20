@@ -106,6 +106,7 @@ const TABLE = [
   P(['dirList', 'dirName', 'dirPublicUrl', 'tunnelResume', 'dirShareSec'], 'ADVERTISE ON VIBESDR.NET'),
   P(['batteryPauseAt', 'batteryResumeAt'], 'batteryPauseAt', 'batteryPauseAt'),
   P(['landingMessage', 'landingLinkUrl', 'landingLinkLabel'], "title: 'Landing screen message'", 'landingMessage'),
+  P(['otherServers'], 'Other servers you host', 'otherServers'),   // ★★★ "Other servers I host"
   P(['trustedProxies'], "title: 'Connections', body: vs ? (<>{secBody_proxy}", 'trustedProxies'),   // ★★ b100 the CONNECTIONS card (Stuart 11-30)
   P(['maxRadiosPerIp'], 'oneRadioPerIp', 'oneRadioPerIp'),
   P(['decoderMax'], 'DECODERS', 'decoderMax'),

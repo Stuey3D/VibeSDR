@@ -23,6 +23,7 @@
 #pragma once
 
 #include "vibe_landing_viewers.h"   // ★★ V12 beta98 maps + gallery on the landing / directory (the words)
+#include "vibe_other_servers.h"    // ★★★ "Other servers I host" (the rule)
 #include "vibe_antenna_ports.h"   // ★ b101 each aerial port's coverage + preference + the auto toggle (normalise)
 #include "vibe_keep_store.h"   // ★★★ beta96 the landing map + keep-running modes (migration, the mirrored ADS-B pair)
 
@@ -276,6 +277,7 @@ inline const std::vector<Control>& controlTable() {
         // ── the server tab ──
         { "name mdns",                                   D_ANY,   0 },
         { "landingMessage landingLinkUrl landingLinkLabel", D_ANY, 0 },
+        { "otherServers",                                D_ANY,   0 },   // ★★★ "Other servers I host" (vibe_other_servers.h)
         { "uncompressed",                                D_ANY,   0 },
         { "trustedProxies",                              D_ANY,   P_ADV },
         { "maxRadiosPerIp",                              D_ANY,   0 },
@@ -496,6 +498,7 @@ inline std::string pageConfig(const std::string& raw) {
     out.set("landingMessage", J::str(strOr(S("landingMessage"), "")));
     out.set("landingLinkUrl", J::str(strOr(S("landingLinkUrl"), "")));
     out.set("landingLinkLabel", J::str(strOr(S("landingLinkLabel"), "")));
+    out.set("otherServers", J::str(otherservers::normalise(strOr(S("otherServers"), ""))));
     out.set("uncompressed", J::num(numOr(S("uncompressedAudio"), 0)));
     out.set("trustedProxies", J::str(strOr(S("trustedProxies"), "")));
     const bool oneIp = boolOr(S("oneRadioPerIp"), true);
@@ -779,6 +782,7 @@ inline bool settingsPatch(const std::string& body, const std::string& current, s
     str(&b, "landingMessage", "landingMessage", 500);
     str(&b, "landingLinkUrl", "landingLinkUrl", 300);
     str(&b, "landingLinkLabel", "landingLinkLabel", 60);
+    if (const J* v = b.get("otherServers"); v && v->t == J::Str) p.set("otherServers", J::str(otherservers::normalise(v->s)));
     num(&b, "uncompressed", "uncompressedAudio", 0, 2);
     str(&b, "trustedProxies", "trustedProxies", 400);
     if (const J* v = b.get("maxRadiosPerIp"); v && v->t == J::Num) p.set("oneRadioPerIp", J::boolean(v->n != 0));

@@ -45,6 +45,7 @@ export const REMOTE_KEYS: RemoteKey[] = [
   { native: 'landingMessage',   storage: 'vs_landingmsg',      enc: 'str' },
   { native: 'landingLinkUrl',   storage: 'vs_landingurl',      enc: 'str' },
   { native: 'landingLinkLabel', storage: 'vs_landinglbl',      enc: 'str' },
+  { native: 'otherServers',     storage: 'vs_otherservers',    enc: 'str' },      // ★★★ "Other servers I host" (utils/otherServers.ts)
   { native: 'uncompressedAudio', storage: 'vs_uncompressed',   enc: 'uncomp' },
   { native: 'trustedProxies',   storage: 'vs_proxies',         enc: 'str' },
   { native: 'oneRadioPerIp',    storage: 'vs_oneradioperip',   enc: 'bool01' },

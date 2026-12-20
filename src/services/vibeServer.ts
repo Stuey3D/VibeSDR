@@ -138,6 +138,8 @@ export type VibeServerConfig = {
   landingMessage?: string;
   landingLinkUrl?: string;
   landingLinkLabel?: string;
+  /** ★★★ "Other servers I host": a JSON list as text, '' = none (utils/otherServers.ts otherServersText). */
+  otherServers?: string;
   /** Where listeners may tune. Block always wins over allow. */
   allowRanges?: string;
   blockRanges?: string;
@@ -440,6 +442,7 @@ export function nativeServerConfig(cfg: VibeServerConfig): Record<string, unknow
     landingMessage: cfg.landingMessage ?? '',
     landingLinkUrl: cfg.landingLinkUrl ?? '',
     landingLinkLabel: cfg.landingLinkLabel ?? '',
+    otherServers: cfg.otherServers ?? '',   // ★★★ VibeServerBoot: setOtherServers
     allowRanges: cfg.allowRanges ?? '',
     blockRanges: cfg.blockRanges ?? '',
     blockedModes: cfg.blockedModes ?? '',

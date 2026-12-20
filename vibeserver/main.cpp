@@ -21,6 +21,7 @@
 #include "local_sdr_shim.h"
 #include "vibe_beast.h"   // ★★ V12 beta96 the flight-tracker settings are validated at the save
 #include "vibe_feeds.h"   // ★★ V12 beta96 server-level aircraft feed sources (validated at the save)
+#include "vibe_other_servers.h"    // ★★★ "Other servers I host" (the rule)
 #include "fd_passing.h"   // ★ vibe::fdListen — the hand-off socket is proved before a radio port goes local-only
 #include "directory.h"
 #include <functional>
@@ -2799,6 +2800,7 @@ static void applyRadioLive(const vsconfig::ServerConfig& srv, const vsconfig::Ra
     // ★★ b101 the aerial as listeners and /vibeserver.json see it (set once at start until now), and the session
     //    etiquette — plain setters, read at the next request.
     vibe::LocalSdrShim::instance().setLandingInfo(r.antenna, srv.landingMessage, srv.landingLinkUrl, srv.landingLinkLabel);
+    vibe::LocalSdrShim::setOtherServers(srv.otherServers);   // ★★★ "Other servers I host"
     vibe::LocalSdrShim::instance().setAntennaIcon(r.antennaIcon);
     vibe::LocalSdrShim::instance().setAntennaBands(r.antennaRanges, r.antennaFilters);
     vibe::LocalSdrShim::instance().setSessionLimitSoft(r.sessionLimitSoft);
@@ -2827,7 +2829,7 @@ static const vsconfig::RadioConfig* liveRadioOf(const vsconfig::ServerConfig& c,
  *  landing message and link, the AIR & SEA map's limits. */
 static std::string serverLiveKey(const vsconfig::ServerConfig& c) {
     return c.name + "\x1f" + c.place + "\x1f" + c.country + "\x1f" + c.locator + "\x1f" + c.lat + "\x1f" + c.lon + "\x1f"
-         + c.landingMessage + "\x1f" + c.landingLinkUrl + "\x1f" + c.landingLinkLabel + "\x1f"
+         + c.landingMessage + "\x1f" + c.landingLinkUrl + "\x1f" + c.landingLinkLabel + "\x1f" + c.otherServers + "\x1f"
          + std::to_string(c.mapViewers) + "/" + std::to_string(c.mapTimeMin) + "/" + std::to_string(c.galleryLiveViewers) + "\x1f"
          + (c.heatShed ? "h" : "-") + std::to_string(c.heatShedC);   // ★ b101 the owner's heat rule
 }
@@ -2862,6 +2864,7 @@ static void applyServerLive(const vsconfig::ServerConfig& c, const vsconfig::Rad
     }
     // ★ The landing message belongs to the machine; the aerial beside it to this radio (none on a front door).
     vibe::LocalSdrShim::instance().setLandingInfo(mine ? mine->antenna : std::string(), c.landingMessage, c.landingLinkUrl, c.landingLinkLabel);
+    vibe::LocalSdrShim::setOtherServers(c.otherServers);
     vibe::LocalSdrShim::setAirSeaViewers(c.mapViewers, c.mapTimeMin);
     vibe::LocalSdrShim::setGalleryLiveViewers(c.galleryLiveViewers);   // ★★ b101 LIVE NOW's limit
     g_serverConfig.heatShed = c.heatShed; g_serverConfig.heatShedC = c.heatShedC;
@@ -5000,6 +5003,7 @@ int main(int argc, char** argv) {
             if (!srv.landingLinkLabel.empty())
                 j += ",\"landingLinkLabel\":\"" + jsonEscape(srv.landingLinkLabel) + "\"";
         }
+        j += vibe::otherservers::field(srv.otherServers);   // ★★★ "Other servers I host" — links, never radios
         // ★★ V12 beta98 maps + gallery on the landing screen (vibe_landing_viewers.h): the door's landing reads this file
         j += LocalSdrShim::landingLinksJson();
         j += ",\"radios\":[";
@@ -6889,6 +6893,7 @@ int main(int argc, char** argv) {
                                                 g_serverConfig.landingMessage,
                                                 g_serverConfig.landingLinkUrl,
                                                 g_serverConfig.landingLinkLabel);
+        LocalSdrShim::setOtherServers(g_serverConfig.otherServers);
     }
     if (!g_myRadioSerial.empty() && !g_handheldChild) {
         std::string label = g_myRadioSerial;

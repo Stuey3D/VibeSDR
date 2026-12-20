@@ -227,6 +227,12 @@ input, textarea, [contenteditable],
 /* ★ The cards get the same ground. They had none — only a border — so over a strong band the text
    inside them sat directly on the picture. */
 #splash .radioCard { background: rgba(8,6,1,.85); }
+/* ★★★ "Other servers I host": pressed, so they get the cards' outline — and no state, because this server knows none. */
+#splash #splashOthers .osHead { color: #fff; opacity: .85; font-size: 11px; margin-bottom: 6px; text-shadow: 0 0 4px #000, 0 0 10px #000; }
+#splash #splashOthers .osLink { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 8px;
+  padding: 8px 14px; border: 1px solid var(--amber); border-radius: 8px; background: rgba(8,6,1,.85); color: var(--amber);
+  text-decoration: none; text-align: left; overflow-wrap: anywhere; box-sizing: border-box; }
+#splash #splashOthers .osLink img { flex: none; border-radius: 7px; }
 .connPager { margin: 6px 0; display: flex; align-items: center; gap: 10px; font-size: 12px; }
 .adminQueue { margin: 8px 0 4px; font-size: 12px; }
 .adminQueue .qHead { letter-spacing: .18em; opacity: .7; margin-bottom: 4px; }
@@ -4436,6 +4442,11 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
   <div id="splashBands" class="sub" style="margin:2px auto 0;max-width:560px;font-size:11px;opacity:0.7;display:none"></div>
   <!-- ★ DAB+ badge for a single-radio server (see loadOwnerNotice); multi-radio doors badge per card. -->
   <div id="splashDab" style="margin-top:8px;display:none;justify-content:center"></div>
+  <!-- ★★ THE OWNER'S PERMANENT MESSAGE. ABOVE the radio list since 12-20 (Stuart's order for the landing and the directory:
+       message, this server's radios, the owner's other servers) — as the app and the directory already drew it.
+       The transient maintenance notice is a different mechanism and appears over the receiver. -->
+  <div id="splashOwnerMsg" class="sub" style="margin-top:14px;max-width:340px;font-size:12px;
+       line-height:1.6;opacity:0.85;text-align:center;display:none"></div>
   <div id="splashRadios" style="margin-top:14px"></div>
   <!-- ★★ V12 beta96 THE STANDALONE AIR & SEA MAP (openAirSeaViewer in main.ts): the server's aircraft and ships, live, with no
        radio taken — drawn only when the server has something to show (aircraft or an aircraft feed). -->
@@ -4456,11 +4467,9 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <button type="submit" id="splashViewPinGo" style="flex:none;height:32px;padding:0 14px;box-sizing:border-box;font-size:12px;line-height:30px">OPEN</button>
     <span id="splashViewPinMsg" class="sub" style="flex-basis:100%;text-align:center;font-size:11px;opacity:.75"></span>
   </form>
-  <!-- ★★ THE OWNER'S PERMANENT MESSAGE. Deliberately BELOW the radio list: it is standing context
-       (rules, why the waterfall slows, a donation link), not something to read before choosing.
-       The transient maintenance notice is a different mechanism and appears over the receiver. -->
-  <div id="splashOwnerMsg" class="sub" style="margin-top:14px;max-width:340px;font-size:12px;
-       line-height:1.6;opacity:0.85;text-align:center;display:none"></div>
+  <!-- ★★★ "OTHER SERVERS I HOST" (Stuart 12-20), under this server's own radios — lazy/otherServersLazy.ts fills it where the
+       owner has linked any. -->
+  <div id="splashOthers" style="margin:14px auto 0;max-width:560px;width:100%;display:none"></div>
   <!-- Band conditions: predicted (NOAA-derived) beside what this receiver measures. Empty and
        invisible when the profile covers no HF band — see showSplashConditions(). -->
   <div id="splashConditions" class="sub" style="margin-top:10px;font-size:11px;line-height:1.5"></div>

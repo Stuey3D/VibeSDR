@@ -32,6 +32,7 @@ export type ChooserItem =
   | { k: 'radio'; id: string }
   | { k: 'airsea' }
   | { k: 'gallery' }
+  | { k: 'other'; i: number }
   | { k: 'pin' } | { k: 'pinGo' }
   | { k: 'admin' } | { k: 'adminGo' };
 
@@ -40,17 +41,19 @@ export type ChooserAct =
   | { do: 'choose'; id: string }
   | { do: 'airsea' }
   | { do: 'gallery' }
+  | { do: 'other'; index: number }
   | { do: 'focus'; index: number }
   | { do: 'field'; which: 'pin' | 'admin' }
   | { do: 'unlock'; which: 'pin' | 'admin' }
   | { do: 'none' };
 
 /** The focus order, top to bottom as drawn. `showPin` = the PIN row is on screen; `airSea` = the AIR & SEA MAP key is. */
-export function chooserItems(radios: readonly ChooserRadio[], showPin: boolean, airSea = false, gallery = false): ChooserItem[] {
+export function chooserItems(radios: readonly ChooserRadio[], showPin: boolean, airSea = false, gallery = false, others = 0): ChooserItem[] {
   const out: ChooserItem[] = [{ k: 'back' }];
   for (const r of radios) out.push({ k: 'radio', id: r.id });
   if (airSea) out.push({ k: 'airsea' });
   if (gallery) out.push({ k: 'gallery' });
+  for (let i = 0; i < others; i++) out.push({ k: 'other', i });   // ★★★ "Other servers I host"
   if (showPin) out.push({ k: 'pin' }, { k: 'pinGo' });
   out.push({ k: 'admin' }, { k: 'adminGo' });
   return out;
@@ -94,6 +97,7 @@ export function chooserActivate(items: readonly ChooserItem[], radios: readonly 
     case 'back': return { do: 'back' };
     case 'airsea': return { do: 'airsea' };
     case 'gallery': return { do: 'gallery' };
+    case 'other': return { do: 'other', index: it.i };
     case 'pin': return { do: 'field', which: 'pin' };
     case 'admin': return { do: 'field', which: 'admin' };
     case 'pinGo': return { do: 'unlock', which: 'pin' };

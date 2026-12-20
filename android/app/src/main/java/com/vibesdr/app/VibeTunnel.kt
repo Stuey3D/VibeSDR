@@ -706,6 +706,8 @@ object VibeTunnel {
             //   from the directory still sees it (Stuart, 2026-09-28). The Worker caps and checks them.
             for (k in listOf("landingMessage", "landingLinkUrl", "landingLinkLabel"))
                 j.optString(k).takeIf { it.isNotEmpty() }?.let { out.put(k, it) }
+            // ★★★ "Other servers I host" — the server already cleaned the list; the Worker checks each row again.
+            j.optJSONArray("otherServers")?.takeIf { it.length() > 0 }?.let { out.put("otherServers", it) }
             // ★ The machine — CPU, cores, clock, RAM, instruction set — as the server measured it (vibe_hwinfo.h).
             j.optJSONObject("hw")?.let { out.put("hw", it) }
             /* ★★ V12 beta98 THE DIRECTORY'S MAPS / GALLERY LINKS (vibe_landing_viewers.h) — the server's resolved answer, copied as
