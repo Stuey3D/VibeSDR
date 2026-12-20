@@ -174,6 +174,8 @@ export interface MenuSheetProps {
 
   signalMode?:     'snr' | 'smeter' | 'dbfs';
   onSignalMode?:   (m: 'snr' | 'smeter' | 'dbfs') => void;
+  /** ★ 12-20 why SNR cannot be chosen on this server (OpenWebRX, KiwiSDR) — greys the key and is shown under it. */
+  snrWhyNot?:      string;
   displayStyle?:   'amber' | 'white';
   onDisplayStyle?: (s: 'amber' | 'white') => void;
   drumMode?:       'normal' | 'precise';
@@ -548,7 +550,9 @@ function BtnRow({ children, col }: { children: React.ReactNode; col?: boolean })
   );
 }
 
-function Btn({ label, active, danger, onPress, full, style, icon, skipNav, pip, a11y }: {
+function Btn({ label, active, danger, onPress, full, style, icon, skipNav, pip, a11y, disabled }: {
+  /** Greyed, unpressable and out of the keyboard order — say WHY in a note beside it. */
+  disabled?: boolean;
   /** '' with an `icon` = an icon-only key (give it `a11y`). */
   label: string; active?: boolean; danger?: boolean;
   /** What a screen reader says — required in practice for an icon-only key. */
@@ -568,12 +572,12 @@ function Btn({ label, active, danger, onPress, full, style, icon, skipNav, pip, 
   // (revealIn, inside useNavButton) rather than estimated as `row * 46`, which
   // assumed a uniform row height and was wrong for anything nested or unevenly
   // sized.
-  const { focused, viewRef } = useNavButton(onPress, skipNav);
+  const { focused, viewRef } = useNavButton(onPress, skipNav || disabled);
   if (pt.metal) {
     // ★ §10.3: a dome key; selection shows by its LED pip and a lit legend, never a gold fill.
     return (
       <PopupKey ref={viewRef as any} label={label} active={!!active} pip={pip ?? active !== undefined}
-        danger={danger} onPress={onPress} focused={focused} height={36} fontSize={12}
+        danger={danger} onPress={onPress} disabled={disabled} focused={focused} height={36} fontSize={12}
         style={[{ minWidth: 58 }, full && styles.btnFull, style]} accessibilityLabel={a11y ?? label}
         icon={icon ? (c: string) => <SectionIcon name={icon} size={label ? 15 : 20} color={c} /> : undefined} />
     );
@@ -583,9 +587,9 @@ function Btn({ label, active, danger, onPress, full, style, icon, skipNav, pip, 
       ref={viewRef as any}
       style={[styles.btn, active && styles.btnActive, danger && styles.btnDanger, full && styles.btnFull,
               icon && { flexDirection: 'row', gap: 7 }, style,
-              focused && styles.btnFocused]}
-      onPress={onPress} hitSlop={4} activeOpacity={0.7}
-      accessibilityRole="button" accessibilityLabel={a11y ?? label}
+              disabled && { opacity: 0.4 }, focused && styles.btnFocused]}
+      onPress={disabled ? undefined : onPress} disabled={disabled} hitSlop={4} activeOpacity={0.7}
+      accessibilityRole="button" accessibilityLabel={a11y ?? label} accessibilityState={{ disabled: !!disabled }}
     >
       {icon && <SectionIcon name={icon} size={label ? 15 : 20} color={active ? pt.gold.sel : C.key} />}
       {!!label && <Text style={[styles.btnText, active && styles.btnTextActive, danger && styles.btnTextDanger]}>
@@ -1253,7 +1257,7 @@ function MenuSheetBody({
   serverLabel = null, onOwrxSquelch, onOwrxNr, owrxDspDefaults,
   serverDspEnabled = false, serverDspFilter = '', serverDspParams = {},
   dspFilters = [], dspError = null, onServerDsp, onServerDspFilter, onServerDspParam,
-  signalMode = 'snr', onSignalMode,
+  signalMode = 'snr', onSignalMode, snrWhyNot,
   displayStyle = 'amber', onDisplayStyle,
   drumMode = 'normal', onDrumMode, onCentreVfo, vfoLocked = true, onToggleVfoLock, onHideControls, onKeyHelp, onPadGuide, onControllers,
   mediaSkip = 'step', onMediaSkip,
@@ -2069,9 +2073,11 @@ function MenuSheetBody({
                   <BtnRow>
                     {(['snr','smeter','dbfs'] as const).map(sm => (
                       <Btn key={sm} label={sm==='smeter' ? 'S-METER' : sm.toUpperCase()}
-                        active={signalMode===sm} onPress={() => onSignalMode?.(sm)} />
+                        active={signalMode===sm} onPress={() => onSignalMode?.(sm)}
+                        disabled={sm === 'snr' && !!snrWhyNot} />
                     ))}
                   </BtnRow>
+                  {!!snrWhyNot && <Text style={styles.wfNote}>{snrWhyNot}</Text>}
                 </>)}
 
               </View>

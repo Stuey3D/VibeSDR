@@ -20410,6 +20410,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         onNb={onNb}
         onRec={toggleRecording}
         // OWRX/Kiwi have no SNR meter — skip 'snr' in the cycle, stay on S-meter/dBFS.
+        snrWhyNot={isOwrx ? 'SNR is not available on OpenWebRX servers.' : isKiwi ? 'SNR is not available on KiwiSDR servers.' : undefined}
         onSignalMode={(m: 'snr' | 'smeter' | 'dbfs') => setSignalMode((isOwrx || isKiwi) && m === 'snr' ? 'smeter' : m)}
         onDisplayStyle={handleDisplayStyle}
         onBack={onBackToPicker}
