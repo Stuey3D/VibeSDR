@@ -408,7 +408,7 @@ import {
 import { getBandsAtRegion, bandTuneDefaults, bandJumpDefaults, BAND_PLAN, type Band } from '../constants/bandPlan';
 import { loadActiveEibi, eibiLanguagesAt } from '../services/eibi';
 import { buildSignalIndex } from '../utils/signalSearch';
-import { knownSignalList, eibiKnownSignals, bookmarkSignals, knownTapPlan, dxDialSignals, dxServerNow, DX_DIAL_FETCH_MS, type KnownSignal, type KnownAvail, type DxDialEntry, parseSigTags, sigTagSignals, withSigTags, SIGTAG_STALE_MS, type SigTagEntry, parseSatLabels, satLabelSignals, withSatLabels, SATLABEL_STALE_MS, type SatLabelEntry } from '../utils/knownSignals';
+import { knownSignalList, eibiKnownSignals, bookmarkSignals, knownTapPlan, dxDialSignals, dxServerNow, DX_DIAL_FETCH_MS, type KnownSignal, type KnownAvail, type DxDialEntry, parseSigTags, sameSatLabels, sigTagSignals, withSigTags, SIGTAG_STALE_MS, type SigTagEntry, parseSatLabels, satLabelSignals, withSatLabels, SATLABEL_STALE_MS, type SatLabelEntry } from '../utils/knownSignals';
 import { dabBlockSignals, dabMuxNames, dabFreshGrades, type DabBlockGrade } from '../utils/dabBlockView';   // ★★ V12 DAB block labels + the block swapper
 import { tunedPassband, TUNED_SETTLE_MS } from '../utils/tunedStation';
 import { languagesNear, countryNear } from '../services/regionLanguages';
@@ -9512,8 +9512,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         const es = parseSatLabels(m);
         satLabelsAtRef.current = Date.now();
         setSatLabels((cur) => {
-          const key = (t: SatLabelEntry[]) => t.map((x) => `${x.norad}:${x.tx}:${x.hz}`).join(',');
-          return key(cur) === key(es) ? cur : es;
+          return sameSatLabels(cur, es) ? cur : es;
         });
       },
       // ★★★ b101 the HF voice skimmer's list: kept only when what is drawn (or what the scanner reads) changes
