@@ -203,3 +203,21 @@ Nets: n1 = width 64, n2 = width 96, trained on 12200026 + 12200126 (16,564 of OU
 Ours 377 decodes, `wsprd -C 500 -o 4 -d` (the decoder UberSDR builds in) 412 on the same audio; about half of the difference is hashed calls
 neither can name. Ours finds ~96 % of what can be spotted. So the 14 % fewer WSPR stations seen live is mostly NOT the decoder: look at the
 live path and the bands / FST4W first.
+
+## 12-20 morning: the net the server carries (n4)
+
+`decoders/ft8_nn_weights.cpp` = n4, width 96, a byte a weight (200 KB), from `tools/ft8-nn/embed.py`. Trained on OUR decodes of ten half-hours of 40 m
+and 80 m (00:26–05:56 UTC, 12-20); 00:56 chose nothing but the epoch curve, 03:56 and 06:26 were never trained on. Scored against UberSDR (its net on,
+same aerial) with exactly the live options of `deepPlus()`:
+
+| unseen | | live today | n3 (6 half-hours) | **n4 (10)** |
+|---|---|---|---|---|
+| 03:56 | 40 m | 79.5 % | 93.0 % | **93.4 %** |
+| | 80 m | 82.8 % | 92.9 % | **93.4 %** |
+| 06:26 | 40 m | 80.9 % · 278 stations | 94.0 % · 296 | **94.7 % · 295 of 302** |
+| | 80 m | 85.7 % · 226 stations | 93.3 % · 230 | **94.0 % · 231 of 233** |
+
+0 false in noise and in the same audio reversed, every other slot. 40 m ~125 ms a slot on an M5 Pro (24 ms today).
+
+**The gate.** Those extras cost up to 6–7 × the dig-deeper tier, so `ft8deep::plus()` runs them only where the box's stored dig-deeper figure × 7 is
+under 25 % of a core. Everywhere else the tier is what it was.
