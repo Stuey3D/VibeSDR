@@ -545,6 +545,8 @@
     <!-- ★★ V12 beta94 THE COMMUNITY MAP (Stuart, 2026-11-25: "A link to the map can show on the directory page and the main
          website too"). -->
     <p class="fine" style="margin-top:12px">The <a href="https://vibeserver.vibesdr.net/community-map">community map</a>: aircraft (ADS-B, ACARS, VDL2, HFDL, NDB and VOR beacons), shipping (AIS, DSC, NAVTEX warnings, forecasts and messages) and radiosondes, APRS, MeshCore and Meshtastic, from every VibeServer whose owner chose to share, on one world map.</p>
+    <!-- ★ 12-20 a thank-you link: their map reads our /api/directory live (servers[].lat/lon/url/name/address/antenna/radios). -->
+    <p class="fine" style="margin-top:12px">These receivers are also on the <a href="https://rx.signabroam.ovh" target="_blank" rel="noopener">Signabroam Radio Map</a>, beside the world's KiwiSDR, WebSDR, OpenWebRX, UberSDR and other online receivers. Our thanks to the people behind it for including VibeSDR.</p>
   </div>
 </section>
 
@@ -959,7 +961,9 @@ function radioState(r, s) {
              : `${said} of ${max} listening`;
   const extras = [];
   if (r.restricted && !r.locked && !(Array.isArray(r.allowedNames) && r.allowedNames.length)) extras.push('restricted range');
-  if (s && Number(s.limitMin) > 0) extras.push(`${s.limitMin} minute limit`);
+  // ★★ 12-20 the RADIO's own limit (0 = none), as the directory page (12-19); the machine's only from an older server.
+  const limit = Number.isFinite(r.limitMin) ? r.limitMin : Number(s && s.limitMin) || 0;
+  if (limit > 0) extras.push(`${limit} minute limit`);
   return { kind, text, cls: down ? 'unk' : inUse || isFull ? 'full' : said === null ? 'unk' : 'free', extras };
 }
 /** The directory's own segment rule, reduced: free beats temporary-free beats unknown beats busy. */
