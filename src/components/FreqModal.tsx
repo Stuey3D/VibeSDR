@@ -454,8 +454,14 @@ export default function FreqModal({
    *     let the next digit replace the first. A hardware keyboard raises no on-screen one. */
   const typedActive = useRef(false);
   const typedFocus = useRef(false);
+  /* ★★ ONE TYPED ENTRY IS USED ONCE (Stuart, 12-20 on the Mac: "every new frequency entry after that has a leading
+   *  number left over"). `typed` stays set in the screen after its card closes, and this effect runs again on every
+   *  `visible` — so the NEXT opening, by a click on the readout, put the last entry's first digit back in the field
+   *  with the cursor after it. Only a NEW seq is a new entry. */
+  const typedSeqUsed = useRef(-1);
   useEffect(() => {
-    if (!visible || !typed) return;
+    if (!visible || !typed || typed.seq === typedSeqUsed.current) return;
+    typedSeqUsed.current = typed.seq;
     typedActive.current = true;
     typedFocus.current = true;
     setCardMode('tune');
