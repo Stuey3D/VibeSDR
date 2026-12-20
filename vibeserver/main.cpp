@@ -72,6 +72,9 @@
 #include <sys/wait.h>   // ★ Windows: processes via vibeproc (CreateProcess + a Job Object) — see proc.h
 #endif
 #include <fcntl.h>
+#ifndef _WIN32
+#include <sys/resource.h>   // getrlimit: closeInheritedFdsForExec
+#endif
 #include <cerrno>
 #include <sys/file.h>
 #include <dirent.h>
@@ -1239,9 +1242,26 @@ static const vsconfig::RadioConfig* tefRadioFor(const Opts& o, bool frontDoor, c
     if (pi >= 0 && pi < (int)cfg.radios.size() && cfg.radios[(size_t)pi].driver == "tef") return &cfg.radios[(size_t)pi];
     return nullptr;
 }
+#ifndef _WIN32
+/* ★★★ A RADIO PROCESS INHERITS NOTHING BUT 0–2 (Stuart 12-20: "the M1 Air has dropped off the directory").
+ *  fork() copies EVERY descriptor, and the engine is many threads: the directory worker had a popen() pipe open to
+ *  curl at the moment the radio was forked at start-up, so the radio process held that pipe's WRITE end for ever.
+ *  curl finished, the read never saw end-of-file, and the worker sat in its first publish from 19:03 on — never
+ *  loaded the directory key, so vibeserver.json gave no dirProof, verification failed and the listing expired. A
+ *  race at start-up only, so it came and went (the Mac is where the engine forks its radios itself). The radio needs
+ *  nothing inherited: connections arrive over a NAMED unix socket (fd_passing.h). fcntl is async-signal-safe, so
+ *  this is allowed between fork and exec in a threaded process. */
+static void closeInheritedFdsForExec() {
+    struct rlimit rl {};
+    long top = (::getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) ? (long)rl.rlim_cur : 4096;
+    if (top > 65536) top = 65536;
+    for (int fd = 3; fd < top; fd++) ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+}
+#endif
 #ifdef __APPLE__
 static constexpr int kRadioAbsentExitMac = 3;   // = kRadioAbsentExit (static_assert beside it, further down)
 /** ★★★ 12-12 see g_radioKidSerialsMac above. One background thread for the front door's life. */
+
 static void superviseRadiosMac(const char* self) {
     const std::string me = selfExePath().empty() ? std::string(self) : selfExePath();   // ★ before any fork: no malloc in the child
     std::thread([me] {
@@ -1291,6 +1311,7 @@ static void superviseRadiosMac(const char* self) {
                 const pid_t np = ::fork();
                 if (np < 0) { dead[i].nextTry = t + 10; continue; }
                 if (np == 0) {
+                    closeInheritedFdsForExec();
                     ::execl(me.c_str(), "vibeserver", "--radio-serial", serial.c_str(), "--serve", (char*)nullptr);
                     ::_exit(127);
                 }
@@ -1373,6 +1394,7 @@ static void superviseRadios(const char* self, const vsconfig::ServerConfig& srv)
             // ★ selfExePath() is /proc/self/exe on Linux and _NSGetExecutablePath on macOS — the
             //   same guarantee on both, rather than Linux being exact and the Mac silently
             //   falling through to the argv[0] path this was fixed not to trust.
+            closeInheritedFdsForExec();
             const std::string me = selfExePath();
             if (!me.empty())
                 ::execl(me.c_str(), "vibeserver", "--radio-serial", serial.c_str(), "--serve",
