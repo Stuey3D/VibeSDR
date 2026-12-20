@@ -17800,7 +17800,7 @@ function skimBandSync() {
     const at = skimBandAtDial(bands, width, dial);
     const exact = at.exact && at.point && list.some((x) => x.points.some((q) => q.hz === at.point!.hz)) ? at.point : null;
     const want = (exact ? '' : '<option value="">' + skimOffLabel(at) + '</option>')
-      + list.map((x) => `<option value="${x.band.id}">${x.band.name}</option>`).join('');
+      + list.map((x) => `<option value="${escapeHtml(x.band.id)}">${escapeHtml(x.band.name)}</option>`).join('');
     if (sel.dataset.html !== want) { sel.innerHTML = want; sel.dataset.html = want; }
     sel.value = exact ? exact.band.id : '';
     sel.onchange = () => {   // ★ a band pick goes to its first window
@@ -17813,7 +17813,7 @@ function skimBandSync() {
     const cur = at.band ? list.find((x) => x.band.id === at.band!.id) : undefined;
     win.hidden = !cur || cur.points.length < 2;
     if (!cur || cur.points.length < 2) continue;
-    const wantW = (exact ? '' : '<option value="">\u2014</option>') + cur.points.map((q) => `<option value="${q.hz}">${skimPointLabel(q)}</option>`).join('');
+    const wantW = (exact ? '' : '<option value="">\u2014</option>') + cur.points.map((q) => `<option value="${q.hz}">${escapeHtml(skimPointLabel(q))}</option>`).join('');
     if (win.dataset.html !== wantW) { win.innerHTML = wantW; win.dataset.html = wantW; }
     win.value = exact ? String(exact.hz) : '';
     win.onchange = () => { const hz = Number(win.value); if (hz > 0 && spec) { decTune(clampTune(hz)); renderFreq(); } };
@@ -21783,6 +21783,8 @@ function slider(
  *  /stations — its comment carries the schedule's time and language codes), handed to the waterfall, which lays them out
  *  and draws them. Off = null: nothing is computed or drawn. */
 let knownLabelsOn = true;
+/** ★★★ 12-18 VOICE LABELS, their own switch (Stuart, as the app's): off = no voice marks and no voice skimmer asked for. */
+let voiceLabelsOn = true;
 function applyKnownSignals() {
   if (!wf) return;
   /* ★★ beta92 THE BAND SKIMMER'S MARKS (Stuart: "show where CW has been detected on the waterfall, like the real CW
@@ -21791,7 +21793,7 @@ function applyKnownSignals() {
   // ★★ b98 + the ISM decoder's channels while ISM runs (ismChSync) — the decoder's own, so whether or not SIGNAL LABELS is on
   const marks0 = withIsmChannels(bandSpots ? bandSkimLabels(bandSkim) : [], sdLabelList.length ? [...ismChList, ...sdLabelList].sort((a, b) => a.hz - b.hz) : ismChList) ?? [];
   // ★★★ b101 + THE VOICE SKIMMER's marks ("SSB Voice" → "LSB Voice 87%"), with SIGNAL LABELS on — tap = its carrier, its sideband
-  const vMarks = knownLabelsOn ? voiceMarks(voiceList) : [];
+  const vMarks = voiceLabelsOn ? voiceMarks(voiceList) : [];
   const marks = vMarks.length ? [...marks0, ...vMarks].sort((a, b) => a.hz - b.hz) : marks0;
   if (!knownLabelsOn) { wf.knownSignals = marks.length ? marks : null; wf.knownGen++; if (dxDialList.length) { dxDialList = []; dabBlocksSync(); } return; }
   const d = new Date();
@@ -21879,8 +21881,8 @@ let voiceList: VoiceList | null = null;
 let voiceSig = '';
 let voiceStaleTimer: number | null = null;
 function voiceSkimAsk() {
-  spec?.send(voiceSkimMsg(knownLabelsOn));
-  if (!knownLabelsOn && voiceList) { voiceList = null; voiceSig = ''; applyKnownSignals(); }
+  spec?.send(voiceSkimMsg(voiceLabelsOn));
+  if (!voiceLabelsOn && voiceList) { voiceList = null; voiceSig = ''; applyKnownSignals(); }
 }
 function voicesReceived(d: unknown) {
   const l = parseVoices(d);
@@ -22486,7 +22488,9 @@ function buildMenu() {
     (v) => { wf!.specAlpha = v / 100; }, 'specAlpha');
   toggle('peakHold', (on) => wf!.applySettings({ peakHold: on }), 'peakHold', true);
   // ★★ KNOWN-SIGNAL LABELS (src/utils/knownSignals.ts) — this browser's choice, ON by default.
-  toggle('knownLabels', (on) => { knownLabelsOn = on; applyKnownSignals(); dxDialArm(); voiceSkimAsk(); }, 'knownLabels', true);   // ★★★ b101 + the voice marks   // ★★ V12 + the DX catches
+  toggle('knownLabels', (on) => { knownLabelsOn = on; applyKnownSignals(); dxDialArm(); }, 'knownLabels', true);
+  // ★★★ 12-18 the HF voice skimmer's marks, a switch of their own (the app's VOICE LABELS)
+  toggle('voiceLabels', (on) => { voiceLabelsOn = on; applyKnownSignals(); voiceSkimAsk(); }, 'voiceLabels', true);   // ★★★ b101 + the voice marks   // ★★ V12 + the DX catches
 
   applyCoarse((prefs().wfCoarse as string) || 'auto');
 
@@ -22607,7 +22611,7 @@ function buildMenu() {
     for (const k of ['autoContrast', 'minDb', 'maxDb', 'wfBrightness', 'wfBrightV', 'wfContrast',
                      'wfSharpness', 'smoothingFrames', 'specFloor', 'specPeakScale',
                      'specAlpha', 'specRatio', 'spatialSmooth', 'peakHold', 'specShow',
-                     'wfCoarse', 'palette', 'knownLabels',
+                     'wfCoarse', 'palette', 'knownLabels', 'voiceLabels',
                      ...VIEW_KEYS.filter((k) => k.startsWith('tef'))]) {   // ★ a TEF's colours back to the ink
       const p = localPrefs();
       delete p[k];

@@ -273,10 +273,12 @@ export function amMapNotes(o: { othersOff: boolean; sessionT0: number }): string
   if (o.sessionT0) n.push(`Only what was first heard since ${new Date(o.sessionT0 * 1000).toISOString().slice(11, 16)} UTC (this session)`);
   return n.join(' · ');
 }
-/** ★ The clock under them (the web's amClock): "UTC hh:mm:ss · <local hh:mm:ss>". */
+/** ★ The clock under them (the web's amClock): "UTC 18 Dec hh:mm:ss · <local hh:mm:ss>". ★★★ 12-18 with the UTC DATE (Stuart:
+ *  a 24H window read against a dateless UTC clock looked like "from that minute to that minute" — Mac Ha, UTC+7). */
 export function amClockText(nowMs: number, local: (d: Date) => string = (d) => d.toLocaleTimeString()): string {
   const d = new Date(nowMs);
-  return `UTC ${d.toISOString().slice(11, 19)} · ${local(d)}`;
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return `UTC ${d.getUTCDate()} ${MON[d.getUTCMonth()]} ${d.toISOString().slice(11, 19)} · ${local(d)}`;
 }
 /** ★ The empty map's words (the web's render): nothing shown in the window. '' = something is on the map. */
 export function amEmptyMapWords(shown: number, o: { windowWords: string; srvOk: boolean; aprsOnly: boolean }): string {

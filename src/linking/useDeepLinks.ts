@@ -11,6 +11,7 @@
  * paths) are de-duped within a short window.
  */
 
+import { oneSurface } from '../services/oneSurface';
 import { allocProbeRun } from '../services/allocProbe';
 import { useEffect, useRef } from 'react';
 import { Linking, NativeModules, ToastAndroid, Platform, Settings } from 'react-native';
@@ -238,7 +239,11 @@ export function useDeepLinks(ready: boolean) {
         return { nativeMeters: NATIVE_METERS, gpuMetersOk: GPU_METERS_OK, nativeMeterAvailable: nativeMeterAvailable(), settingsOff: off,
                  clients: (globalThis as unknown as { __vibeGateDiag?: unknown }).__vibeGateDiag ?? null };
       };
-      setTimeout(() => { void FileSystem.writeAsStringAsync(dir + 'gate.json', JSON.stringify({ seconds: secs, ...G(true), ...diag() })).catch(() => {}); }, secs * 1000);
+      setTimeout(() => {
+        const json = JSON.stringify({ seconds: secs, ...G(true), ...diag() });
+        if (Platform.OS === 'android') console.log('[gate] ' + json);   // ★ 12-18 a release APK's files are not readable over adb
+        void FileSystem.writeAsStringAsync(dir + 'gate.json', json).catch(() => {});
+      }, secs * 1000);
       return;
     }
     const rm = /^vibesdr:\/\/dev\/renders(?:\?s=(\d+))?$/i.exec(url);
@@ -249,6 +254,8 @@ export function useDeepLinks(ready: boolean) {
       return;
     }
     // ★ 12-18 TEST HOOK (services/tuneTrace): the last 2 minutes of tuning → Documents/tunetrace.json at once
+    const os1 = /^vibesdr:\/\/dev\/onesurface\?on=([01])$/i.exec(url);   // ★ 12-20 oneSurface.ts (Android)
+    if (os1) { oneSurface.set(os1[1] === '1'); return; }
     if (/^vibesdr:\/\/dev\/tunetrace\/?$/i.test(url)) {
       const dir = FileSystem.documentDirectory ?? '';
       if (dir) void FileSystem.writeAsStringAsync(dir + 'tunetrace.json', tuneTraceJson()).catch(() => {});

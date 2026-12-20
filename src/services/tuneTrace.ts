@@ -8,12 +8,12 @@
  * A push into an array while nobody reads it; nothing else. Remove with the other test hooks before a release.
  */
 type Ev = { t: number; k: string } & Record<string, unknown>;
-const KEEP_MS = 120_000;
+const KEEP_MS = 600_000;   // ★ 12-18 10 min (was 2): a repro told a few minutes late was already gone
 const ring: Ev[] = [];
 export function ttr(k: string, d: Record<string, unknown> = {}): void {
   const t = Date.now();
   ring.push({ t, k, ...d });
-  while (ring.length && (t - ring[0].t > KEEP_MS || ring.length > 4000)) ring.shift();
+  while (ring.length && (t - ring[0].t > KEEP_MS || ring.length > 20000)) ring.shift();
 }
 export function tuneTraceJson(): string {
   const t0 = ring.length ? ring[0].t : Date.now();

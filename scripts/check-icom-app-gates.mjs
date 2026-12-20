@@ -31,8 +31,8 @@ has(S, 'onFmWspOff={vibeFmDsp && !icom && fmReach && fmWspOn ? askWrap(onFmWspOf
 //   ★ 12-14 (f50a07581) and never on WFM, where the pipeline runs the Broadcast FM row's NB instead
 has(S, "onNbx={vibeFmDsp && !icom && (nbxOffered || fmReach) && status.mode !== 'wfm' ? askWrap(onFmNbx)", 'NBX (server-offered or FM reach, not WFM)');
 has(S, 'onNfmVoice={nfmVoiceKnown && !icom', 'NFM voice');
-has(S, 'onDeemph={icom || !fmReach ? undefined', 'de-emphasis');
-has(S, 'onStereo={icom || !fmReach ? undefined', 'stereo');
+has(S, 'onDeemph={!isLocal || icom || !fmReach ? undefined', 'de-emphasis');
+has(S, ': !isLocal || icom || !fmReach ? undefined : askWrap(onHwStereo)', 'stereo');
 has(S, '&& !dabOn && !icom ? onBinaural', 'binaural');
 has(S, "rawIqMode !== 'off' && !sharedDial && !icom ?", 'raw IQ out');
 // ★ b7471c73d (DATA · LOW · AUTO · FULL): also hidden where the server has no data control (OWRX) — icom still first.

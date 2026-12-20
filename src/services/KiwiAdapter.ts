@@ -58,6 +58,7 @@ const WF_BINS = 1024;              // Kiwi waterfall is a fixed 1024-bin row
 import { receiverPlaceLine } from './grid';
 import { bytesToBase64 } from './base64';   // ★ the shared pair-table encoder
 import { ExtAudioOut } from './extAudioOut';   // ★ V12 two servers: main player or second voice
+import { cleanServerName } from '../utils/safeText';
 import { toWsUrl } from '../utils/serverUrl';
 
 // SND flags (audio.js)
@@ -262,7 +263,7 @@ export class KiwiAdapter implements SDRBackend {
   private async fetchReceiverLon(): Promise<void> {
     try {
       const http = this.wsBase.replace(/^wss:\/\//, 'https://').replace(/^ws:\/\//, 'http://');
-      const r = await fetch(http + '/status', { signal: AbortSignal.timeout(8000) });
+      const r = await fetch(http + '/status', { headers: { 'User-Agent': KIWI_UA }, signal: AbortSignal.timeout(8000) });
       if (!r.ok) return;
       const text = await r.text();
       /* ★ THE SAME PAGE NAMES THE RECEIVER — read it here rather than asking the Kiwi twice (we are a
@@ -272,14 +273,14 @@ export class KiwiAdapter implements SDRBackend {
         const v = new RegExp('^' + k + '=(.*)$', 'm').exec(text)?.[1] ?? '';
         try { return decodeURIComponent(v).trim(); } catch { return v.trim(); }
       };
-      const kName = field('name'), kLoc = field('loc');
+      const kName = cleanServerName(field('name')), kLoc = cleanServerName(field('loc'));
       const m = /gps=\(([-\d.]+),\s*([-\d.]+)\)/.exec(text);
       // ★ Place · coordinates · locator, as a VibeServer's badge reads (2026-10-05) — from the gps= on this same page.
       const kLine = receiverPlaceLine(kLoc, m ? Number(m[1]) : null, m ? Number(m[2]) : null);
       if (kName) this.cb.onReceiverIdent?.({ name: kName, location: kLine || undefined });
       if (m) {
         const lat = Number(m[1]); const lon = Number(m[2]);
-        if (Number.isFinite(lon)) this.cb.onReceiverLon?.(lon);
+        if (Number.isFinite(lon)) this.cb.onReceiverLon?.(lon, Number.isFinite(lat) ? lat : undefined);
         // Full receiver position → spot distances + FT8 map (on-device decoder).
         if (Number.isFinite(lat) && Number.isFinite(lon)) this.cb.onReceiverLoc?.(lat, lon);
       }

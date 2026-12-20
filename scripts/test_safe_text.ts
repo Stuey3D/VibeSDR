@@ -1,5 +1,5 @@
 // Untrusted station / bookmark text (src/utils/safeText) — run: node --no-warnings scripts/test_safe_text.ts
-import { cleanText, cleanMode } from '../src/utils/safeText.ts';
+import { cleanText, cleanMode, cleanServerName } from '../src/utils/safeText.ts';
 let fails = 0, passes = 0;
 const eq = (what: string, got: unknown, want: unknown) => {
   if (JSON.stringify(got) === JSON.stringify(want)) passes++; else { fails++; console.log(`✗ ${what}: got ${JSON.stringify(got)} want ${JSON.stringify(want)}`); }
@@ -23,5 +23,11 @@ eq('emoji ZWJ sequence kept', cleanText('👨\u200d👩\u200d👧'), '👨\u200d
 eq('mode', cleanMode('WFM'), 'wfm');
 eq('mode junk', cleanMode('am"><script>'), 'amscript');
 eq('mode non-string', cleanMode(3), '');
+eq('a coloured name (live, 12-20)', cleanServerName('<font color=gold>Vos RX   **Antenne richting:  220\u00b0** </font>'), 'Vos RX **Antenne richting: 220\u00b0**');
+eq('nested tags cannot rebuild one', /[<>]/.test(cleanServerName('<<a>script>x<</b>/script>')), false);
+eq('a plain name is untouched', cleanServerName('0-30 MHz & 6m, Bob\'s'), "0-30 MHz & 6m, Bob's");
+eq('a lone bracket keeps its words', cleanServerName('LF <5 MHz'), 'LF 5 MHz');
+eq('entities', cleanServerName('Tom &amp; Jo&#39;s&nbsp;SDR'), "Tom & Jo's SDR");
+eq('server name non-string', cleanServerName({}), '');
 console.log(`safe text: ${passes} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);

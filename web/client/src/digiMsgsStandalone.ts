@@ -37,7 +37,7 @@ export function rowHtml(m: DigiMsg, o: { me: { lat: number; lon: number } | null
   return `<div class="trkRow kvRow dmRow${o.expand ? ' dmX' : ''}" role="button" tabindex="0" data-nofocus="1" data-key="${r.key}" data-call="${esc(m.call)}">`
     + `<span class="id"><b><i class="sw" style="background:${r.colour}"></i><span class="nmT">${esc(m.call)}</span>`
     + `<span class="kv">${r.pill.map((t) => `<span>${esc(t)}</span>`).join('<i></i>')}</span></b>${r.second ? `<small class="dmSec">${esc(r.second)}</small>` : ''}${more}</span>`
-    + `<span class="rg"></span><span class="ag"><span class="agL">${esc(r.time)}</span><span class="agS">${esc(r.time.slice(0, 5))}</span></span></div>`;
+    + `<span class="rg"></span><span class="ag"><span class="agL">${r.day ? `${esc(r.day)} ` : ''}${esc(r.time)}</span><span class="agS">${esc(r.day || r.time.slice(0, 5))}</span></span></div>`;   // ★★★ 12-18 an older day says which
 }
 
 export { DigiLogFollower, digiMsgWindowS, DIGI_MSGS_PATH, avMsgInWindow, avMsgLabel, avLogCount, avLogEndWords };

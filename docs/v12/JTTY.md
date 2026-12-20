@@ -119,6 +119,8 @@ and 14.0915–14.0917 MHz — i.e. dials 7.090 / 14.090 with the audio around 1.
    position is decoded directly, even if its sync never crossed the threshold (7 of the 20 real 40 m frames came this way).
 8. **Messages and signals**: frames on one frequency in sequence are one message, "… " where frames were lost, closed by
    the EOM frame (or two lost frames' time). A signal row per station; call atoms are spots (CQ / TU…CQ → "CQ", else "QSO").
+   ★ 12-20: a "QSO" call waits for a second good frame on its signal within a minute, or for the same call again within
+   half an hour (a lone frame now and then reads as a call that was never sent); its text is shown at once either way.
 
 ## 3. Measured (vibeserver/test-jtty.cpp; scripts/test-jtty.sh)
 

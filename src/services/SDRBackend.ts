@@ -148,6 +148,7 @@ export interface BackendMode {
   id:    string;            // wire modulation name (usb, wfm, dmr, dab…)
   label: string;            // display name ("Broadcast FM")
   digital?: boolean;        // true for DMR/DStar/DAB/etc. (no SSB sideband concept)
+  stereoChoice?: boolean;   // ★ 12-20 OpenWebRX+ WFM: the server has a stereo and a mono one → the WFM STEREO switch is drawn
 }
 
 export interface BackendCapabilities {
@@ -453,6 +454,8 @@ export interface StationMeta {
   rdsFlags?: { tp: boolean; ta: boolean; af: boolean };
   /** ★★ 12-12 RadioVIS for this FM station, relayed by a VibeServer (the broadcaster's picture + text, from the internet). */
   prog?: { img: string; text: string };
+  /** ★ 12-20 RDS programme type in words, as OpenWebRX sends it (`prog_type`). */
+  pty?: string;
 }
 
 /** Additive callbacks for v3 backends — UI ignores when absent. */
@@ -525,7 +528,9 @@ export interface BackendCallbacks extends SDRCallbacks {
   /** The receiver's own longitude, if the server advertises it (OWRX /status.json
    *  receiver.gps.lon). Drives the ITU region (MW 9/10 kHz) for custom/OWRX hosts
    *  that don't come through the directory with a known longitude. */
-  onReceiverLon?: (lon: number) => void;
+  /** Broadcast FM is in stereo, from a server that does not say so itself (OpenWebRX, judged from the sound). */
+  onFmStereo?: (on: boolean) => void;
+  onReceiverLon?: (lon: number, lat?: number) => void;   // ★ 12-20 with the latitude: the receiver's time zone (zoneForCoord.ts)
   /** Full receiver lat/lon (Kiwi `gps=(lat,lon)`) — drives FT8 spot distances and
    *  the on-device-decoder map for Local/Kiwi. */
   onReceiverLoc?: (lat: number, lon: number) => void;

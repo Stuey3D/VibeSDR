@@ -15,6 +15,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 object VibeBinaural {
     private val h: Long = try { System.loadLibrary("vibelocalsdr"); nCreate() } catch (_: Throwable) { 0L }
 
+    init {
+        // ★★★ 12-18 the native binaural tracker (cpp/spectrum/binaural_sink.cpp) drives THIS object when the native meters
+        //     run — as iOS registers its engine's. No vibespectrum (VibeServer Lite) = nothing to register with.
+        if (h != 0L) try { VibeSpectrum.nativeRegisterBinaural(h) } catch (_: Throwable) {}
+    }
+
     /** The listener's setting. Off = the writers' original path exactly (mono tracks stay mono). */
     @Volatile var on = false
         private set

@@ -16,6 +16,9 @@
 #include <map>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace vibe {
 namespace jtty {
@@ -673,6 +676,7 @@ struct Decoder::Impl {
         std::deque<std::string> msgs;     // finished messages
         bool open = false; std::string cur; int64_t nextSample = 0;
         std::map<std::string, int64_t> spotted;
+        std::vector<Spot> held;           // ★ calls waiting for a second good frame here (accept)
     };
     std::vector<Sig> sigs;
     int nextId = 1;
@@ -1206,6 +1210,15 @@ struct Decoder::Impl {
     }
 
     // ── frames → messages, signals and spots ──
+    static constexpr int64_t kCompanyMs = 60000, kAgainMs = 1800000;
+    std::deque<std::pair<std::string, int64_t>> lone;         // calls heard once, in one frame on its own
+    void spotCall(Sig& s, const Spot& sp) {
+        const std::string key = sp.call + "|" + sp.how;
+        auto it = s.spotted.find(key);
+        if (it != s.spotted.end() && sp.utcMs - it->second <= 600000) return;
+        s.spotted[key] = sp.utcMs;
+        if (onSpot && *onSpot) (*onSpot)(sp);
+    }
     void accept(Frame& f) {
         ++nFrames;
         done.push_back({ f.sample, f.audioHz });
@@ -1217,10 +1230,13 @@ struct Decoder::Impl {
         }
         f.signalId = s->id;
         s->f = s->frames ? 0.7 * s->f + 0.3 * f.audioHz : f.audioHz;
+        const bool company = s->frames > 0 && f.utcMs - s->lastMs < kCompanyMs;   // ★ another good frame just before, on this signal
         s->lastMs = f.utcMs; ++s->frames;
         s->snr = s->frames > 1 ? 0.6f * s->snr + 0.4f * f.snrDb : f.snrDb;
         s->q = s->frames > 1 ? 0.6f * s->q + 0.4f * f.quality : f.quality;
         if (onFrame && *onFrame) (*onFrame)(f);
+        if (company) for (auto& h : s->held) if (f.utcMs - h.utcMs < kCompanyMs) spotCall(*s, h);
+        if (company || (!s->held.empty() && f.utcMs - s->held.back().utcMs >= kCompanyMs)) s->held.clear();
         // the message
         const int64_t tol = 1500;                               // 0.125 s
         if (s->open) {
@@ -1239,13 +1255,19 @@ struct Decoder::Impl {
             if (cq) { s->cqCall = f.atom.text; s->msgCq = f.atom.text; }
             s->call = !s->cqCall.empty() ? s->cqCall : f.atom.text;
             const std::string how = cq ? "CQ" : "QSO";
-            const std::string key = f.atom.text + "|" + how;
-            auto it = s->spotted.find(key);
-            if (it == s->spotted.end() || f.utcMs - it->second > 600000) {
-                s->spotted[key] = f.utcMs;
-                Spot sp; sp.call = f.atom.text; sp.audioHz = f.audioHz; sp.snrDb = f.snrDb; sp.how = how;
-                sp.utcMs = f.utcMs; sp.signalId = s->id;
-                if (onSpot && *onSpot) (*onSpot)(sp);
+            Spot sp; sp.call = f.atom.text; sp.audioHz = f.audioHz; sp.snrDb = f.snrDb; sp.how = how;
+            sp.utcMs = f.utcMs; sp.signalId = s->id;
+            /* ★★ 12-20 A CALL IN AN EXCHANGE NEEDS COMPANY (Mac Ha: one "8I5UZG", QSO, −13 dB, never heard again). One frame
+             *  is 34 bits behind a 12-bit check, and round the clock on every band a wrong one now and then reads as a call.
+             *  A CQ frame says more (its own form) and is spotted at once; a lone call waits for a second good frame on its
+             *  signal within a minute, or for the same call again within half an hour. Its text is shown either way. */
+            bool again = false;
+            for (auto& l : lone) if (l.first == sp.call && f.utcMs - l.second < kAgainMs) again = true;
+            if (cq || company || again) spotCall(*s, sp);
+            else {
+                s->held.push_back(sp);
+                lone.push_back({ sp.call, sp.utcMs });
+                while (lone.size() > 64) lone.pop_front();
             }
         }
         // ★ the CQ caller's own grid: a GRID4 frame (no "599" role) after its CQ, in the same message on this signal

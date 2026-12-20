@@ -29,10 +29,10 @@ function pointsOf(c: SnapCand | null, a: number): GeoJSON.FeatureCollection {
  *  breath flipped one every 0.6 s for as long as a glow lived. The web's glow is an element over the map that the
  *  compositor fades; this is that, natively — a Marker (an annotation view the map places) holding a view whose layer the
  *  system animates on the GPU. Same look: radius 26 (30 on a station), blur 0.8, 0.35 ↔ 0.85 over 0.6 s each way; rings
- *  13 → 39 px, 0.8 → 0, SNAP_RING_MS − 34 ms, SNAP_RING_REPEATS times. No VibePulse (Android for now, an older binary) →
+ *  13 → 39 px, 0.8 → 0, SNAP_RING_MS − 34 ms, SNAP_RING_REPEATS times. No VibePulse (an older binary) →
  *  the MapLibre paint path below, as before. */
 const hasView = (n: string) => { try { return !!(UIManager as unknown as { hasViewManagerConfig?: (x: string) => boolean }).hasViewManagerConfig?.(n); } catch { return false; } };
-export const PULSE_OK = Platform.OS === 'ios' && hasView('VibePulse');
+export const PULSE_OK = (Platform.OS === 'ios' || Platform.OS === 'android') && hasView('VibePulse');   // ★ 12-18 Android: VibePulse.kt
 type PulseProps = { rgb: string; mode: 'glow' | 'rings'; radius?: number; seq?: number; ringMs?: number; repeats?: number; halfMs?: number; animate: boolean;
                     pointerEvents?: 'none'; style?: unknown };
 const NativePulse = PULSE_OK ? requireNativeComponent<PulseProps>('VibePulse') : null;

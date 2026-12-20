@@ -14,7 +14,8 @@ import React from 'react';
 import { Platform, UIManager, requireNativeComponent, type NativeSyntheticEvent, type StyleProp, type ViewStyle } from 'react-native';
 
 function hasView(name: string): boolean {
-  if (Platform.OS !== 'ios') return false;
+  // ★ 12-18 Android too: VibeGpuMeters.kt + cpp/spectrum/gles_meters.cpp (registered only where OpenGL ES 3.0 is)
+  if (Platform.OS !== 'ios' && Platform.OS !== 'android') return false;
   try { return !!(UIManager as unknown as { hasViewManagerConfig?: (n: string) => boolean }).hasViewManagerConfig?.(name); }
   catch { return false; }
 }

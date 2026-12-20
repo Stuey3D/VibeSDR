@@ -15,6 +15,7 @@
  */
 
 import { ttr } from '../services/tuneTrace';   // ★ 12-18 TEST HOOK
+import { jsActive } from '../services/jsPriority';
 import { setAmSyncShown } from '../services/amSyncStore';
 import { gateDiag } from '../services/gateDiag';
 import { lastCall } from '../utils/lastCall';
@@ -34,7 +35,7 @@ import { liveChrome, livePresent, liveChips, liveProfile, liveTabs, liveTabPick,
          AV_ID, SHIP_ID, TAB_LABEL, LIVE_CHIP_COLOUR, type LiveLayerId, type LiveMode, type LiveTab, type AircraftSort, type LiveMsg } from '../services/liveMaps';   // ★ V12 2026-11-16 the AVIATION MAP
 import { setClientMapRows, mapRowsFromDeviceClass, shownOfWords } from '../utils/mapCeiling';   // ★★ beta98-2 the map ceiling from this device's RAM
 import { ownerLocked, antennaOwnerLocked } from '../utils/ownerOnly';   // ★★★ b101 the owner-only controls, from the server's hwinfo list
-import { digiStationsSanitise, digiStationsMerge, digiStationRows, digiTotalsOf, type StoredStation, type DigiTotals } from '../services/digiStations';   // ★ beta90 the DIGI MODES MAP
+import { digiStationsSanitise, digiStationsMerge, digiStationRows, digiNoLocRows, digiTotalsOf, type StoredStation, type DigiTotals } from '../services/digiStations';   // ★ beta90 the DIGI MODES MAP
 import type { LogRadio } from '../utils/logRadio';   // ★ beta92 the logs' radio filter
 import { digiAprsPoints, digiOverlayClean, type DigiMapOverlay } from '../utils/digiMapShared';
 import { setDigiModesMapOpener, openDigiModesMap } from '../services/digiModesMap';
@@ -92,7 +93,11 @@ import { splashBridge }                 from '../../App';
 import { MODE_BANDWIDTHS, type SDRStatus, type SDRMode, type RdsExt, type RadioCaps } from '../services/UberSDRClient';
 import { modeDefaultPassband } from '../services/sdrProtocol';   // ★ V12 FreeDV's side follows the dial
 import AdvRdsPanel from '../components/AdvRdsPanel';
-import DabPanel from '../components/DabPanel';
+import { zoneForCoord } from '../services/zoneForCoord';
+import { clientOffsetMin } from '../utils/serverZone';
+import RdsInfoPanel from '../components/RdsInfoPanel';   // ★ 12-20 OpenWebRX's RDS box
+import { DabPanelLive } from '../components/DabPanel';
+import { DabLive, dabScreenSame } from '../services/dabLive';
 import IsmPanel from '../components/IsmPanel';
 import AvdataPanel from '../components/AvdataPanel';   // ★ V12 the aircraft datalink box
 import SondesPanel from '../components/SondesPanel';   // ★ V12 the radiosondes box
@@ -2415,6 +2420,14 @@ export default function SDRScreen({ route, navigation }: Props) {
     const rc = hwClient();
     if (rc) rc.setStereo?.(on); else LocalHw?.setStereoEnabled?.(on);
   }, [LocalHw, hwClient]);
+  /* ★★★ 12-20 OpenWebRX+ (Stuart: "a mono toggle in the audio menu which is the switch between their WFM (mono) and BCFM
+   *  (stereo)"). Kept apart from hwStereo, which is a radio's own saved setting; remembered on this device. */
+  const [owrxStereo, setOwrxStereo] = useTrackedState(true);
+  useEffect(() => { AsyncStorage.getItem('vibe.owrxWfmStereo').then((v) => { if (v === '0') setOwrxStereo(false); }).catch(() => {}); }, []);
+  const onOwrxStereo = useCallback((on: boolean) => {
+    setOwrxStereo(on);
+    AsyncStorage.setItem('vibe.owrxWfmStereo', on ? '1' : '0').catch(() => {});
+  }, []);
   /* ★★★ THE SIX FM TREATMENTS WENT THROUGH hwClient(), AND ON A DONGLE THAT IS NULL.
    *
    *  hwClient() answers only for a shim on ANOTHER device (`isRemoteShim`), so with the radio
@@ -3181,7 +3194,18 @@ export default function SDRScreen({ route, navigation }: Props) {
    *     it has none of the measurement this does. Folding VibeServer's DAB into those two fields
    *     would have meant every reader guessing which server it was looking at, which is the very
    *     shape of bug the VibeServer/UberSDR split was done to end. */
-  const [dabState, setDabState] = useTrackedState<DabState | null>(null);
+  /* ★★★ 12-20 `dabState` IS THE SCREEN'S PART OF THE REPORT, NOT EVERY REPORT (dabLive.ts): the panel and the quality meter read
+   *  each one from dabLive; this copy is replaced only when a field the screen itself uses changed. */
+  const [dabState, setDabScreen] = useTrackedState<DabState | null>(null);
+  const dabLiveRef = useRef<DabLive | null>(null);
+  const dabLive = dabLiveRef.current ?? (dabLiveRef.current = new DabLive());
+  const dabScreenRef = useRef<DabState | null>(null);
+  const setDabState = useCallback((next: DabState | null) => {
+    dabLive.publish(next);
+    if (dabScreenSame(dabScreenRef.current, next)) return;
+    dabScreenRef.current = next;
+    setDabScreen(next);
+  }, [dabLive, setDabScreen]);
   /** ★★★ b101 the RTL DAB AGC's last readout and when it came (the SIGNAL pane's AGC row; only where the server runs it). */
   const [dabAgc, setDabAgc] = useTrackedState<{ r: DabAgcReadout; at: number } | null>(null);
   /** ★★ b101 the RX888's AGC STATUS line (the web's SDR HARDWARE row — utils/rx888Status.ts), RX888 only. */
@@ -3577,6 +3601,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const dabAskGuard = useRef(new DabAskGuard());
   const serverDabBlockRef = useRef(-1);
   const dabBlockKeyRef = useRef('lsv_dab_block');
+  const dabBlockSavedRef = useRef('');   // what the report's writer stored last
   useEffect(() => { dabOnRef.current = dabOn; if (dabOn) client.current?.dabScanGet?.(); }, [dabOn]);   // ★ V12: the kept list (MULTIPLEXES) on entering DAB
   useEffect(() => { dabBoxOpenRef.current = dabBoxOpen; }, [dabBoxOpen]);
   useEffect(() => { dabBlockRef.current = dabBlock; }, [dabBlock]);
@@ -3966,7 +3991,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   // ★ `name` is the STABILISED name (see psStab); `psRaw` is the PS exactly as it arrived, for the
   //   Advanced RDS instrument, which must show what is on air rather than what we display.
   const [liveStation, setLiveStation] = useTrackedState<{ name?: string; psRaw?: string; text?: string; badge?: string; countryIso?: string; pi?: string; ecc?: number; sid?: string;
-    rdsFlags?: { tp: boolean; ta: boolean; af: boolean }; dabPlus?: boolean | null; call?: string; progImg?: string; progText?: string }>({});
+    rdsFlags?: { tp: boolean; ta: boolean; af: boolean }; dabPlus?: boolean | null; call?: string; progImg?: string; progText?: string; pty?: string }>({});
   const liveBadgeRef = useRef<string | undefined>(undefined);
   const liveStationRef = useRef<string>('');
   /* ★★★ THE RDS NAME GOES THROUGH A STABILISER BEFORE ANYTHING SEES IT (Stuart, 2026-09-29: "the
@@ -4382,7 +4407,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     markMove();
     dabStepper.current?.cancel();             // ★ a bookmark is a pick — a pending burst must not override it
     const svc = sid >= 0 ? sid : undefined;   // ★ no service id = the block, whatever plays
-    AsyncStorage.setItem(dabBlockKeyRef.current, DAB_BLOCKS[idx].name).catch(() => {});
+    dabBlockSavedRef.current = ''; AsyncStorage.setItem(dabBlockKeyRef.current, DAB_BLOCKS[idx].name).catch(() => {});
     setDabBlock(idx);
     setDabBoxOpen(true);
     setDabError(undefined);
@@ -4408,7 +4433,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (askGate()) return;                     // ★★ ask before tuning
     setDabBlock(i);
     setDabState(null);                         // ★ the last mux's numbers are not this one's
-    AsyncStorage.setItem(dabBlockKeyRef.current, DAB_BLOCKS[i].name).catch(() => {});
+    dabBlockSavedRef.current = ''; AsyncStorage.setItem(dabBlockKeyRef.current, DAB_BLOCKS[i].name).catch(() => {});
     dabAskGuard.current.sent(i, serverDabBlockRef.current, Date.now());   // ★ no snap-back — see dabAskGuard
     c.dab(true, i);
   }, []);
@@ -4420,14 +4445,20 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  that changes nothing on screen keeps the old object, so the controls do not re-render for it. */
   useEffect(() => {
     if (!dabOn) { dabMeterRef.current?.reset(); setDabQuality(null); return; }
-    if (!dabState) { setDabQuality(null); return; }   // between multiplexes: the bar says searching
-    const m = dabMeterRef.current ?? (dabMeterRef.current = new DabQualityMeter());
-    // ★ And whether audio is REACHING this phone (dabWithPlayback): bytes arriving, from onBytes. Muted: cannot judge.
-    const q = dabWithPlayback(m.push(dabState, Date.now()), dabState.sid,
-      isMutedRef.current ? undefined : lastAudioAtRef.current ? Date.now() - lastAudioAtRef.current : Infinity);
-    setDabQuality(p => (p && p.level === q.level && p.label === q.label && p.advice === q.advice
-                        && p.detail === q.detail ? p : q));
-  }, [dabOn, dabState]);
+    // ★★★ 12-20 from the store, once per report — not through a render of the screen (dabLive.ts)
+    const step = () => {
+      const st = dabLive.get();
+      if (!st) { setDabQuality(null); return; }   // between multiplexes: the bar says searching
+      const m = dabMeterRef.current ?? (dabMeterRef.current = new DabQualityMeter());
+      // ★ And whether audio is REACHING this phone (dabWithPlayback): bytes arriving, from onBytes. Muted: cannot judge.
+      const q = dabWithPlayback(m.push(st, Date.now()), st.sid,
+        isMutedRef.current ? undefined : lastAudioAtRef.current ? Date.now() - lastAudioAtRef.current : Infinity);
+      setDabQuality(p => (p && p.level === q.level && p.label === q.label && p.advice === q.advice
+                          && p.detail === q.detail ? p : q));
+    };
+    step();
+    return dabLive.subscribe(step);
+  }, [dabOn, dabLive]);
   /* ★★ 12-12 THE DAB GAIN'S STAGE IN THE METER'S LINE (the web's mobile.ts paintDab + main.ts dabGainLine, c200ae5cd /
    *  9bda74bdc): "Setting the gain…" while the server's DAB AGC moves it, then "Gain set 1.4 dB" / "Saved gain 1.4 dB" for
    *  6 s — FIRST in the detail slot, so a long detail cannot push it off. Searching too (the pre-lock climb is when it moves).
@@ -4496,6 +4527,11 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (!isRemoteShim || !connected) return;
     (client.current as { setClientNrWfm?: (on: boolean) => void } | null)?.setClientNrWfm?.(status.mode === 'wfm' && !dabOn);
   }, [isRemoteShim, connected, status.mode, dabOn]);
+  // ★ 12-20 the listener's WFM STEREO choice to an OpenWebRX+, on every (re)connect and at each press
+  useEffect(() => {
+    if (route.params.serverType !== 'owrx') return;
+    (client.current as { setStereo?: (on: boolean) => void } | null)?.setStereo?.(owrxStereo);
+  }, [connected, owrxStereo]);   // eslint-disable-line react-hooks/exhaustive-deps
   /* ★★★ 12-12 NO NR ON ANY DIGITAL MODE — DAB, DRM, FreeDV, M17, DV (Stuart: "NR should not be active on any digital mode no
    *  DAB DRM FREEDV etc"; the web's 8ee78bcb2 / 067530a89, utils/digitalAudio.ts). Their audio arrives decoded — finished.
    *  While one plays: NR / auto notch / electric notch / hiss shelf held OFF to the server and the phone's own engine
@@ -4680,7 +4716,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       /* ★★ 12-12 Tune steps whatever the screen's ONE FINE state says (onVfoStep): a tenth of the step while a FINE button
        *  (vfo:fine below — held, or toggled), the FINE key, the drum's double tap or SELECT has it on. No fine by speed. */
       { id: 'tune', label: 'Tune', category: 'TUNING', kind: 'step', radio: true, keywords: 'tuning frequency dial wheel',
-        step: (n) => reps(n, F.onVfoStep) },
+        step: (n) => { ttr('ctl', { n }); reps(n, F.onVfoStep); } },   // ★ 12-18 TEST HOOK
       { id: 'tune:coarse', label: 'Tune fast (step × 10)', category: 'TUNING', kind: 'step', radio: true, step: (n) => reps(n * 10, F.onVfoStep), keywords: 'coarse' },
       /* ★★ 12-11 the web's encoder targets the app never registered — presets.ts and the wizard name tune:fine, so a mapped
        *  fine wheel did NOTHING here. Fine = a tenth of the step on its own grid (onVfoStep with kbFineRef, as Shift + , .). */
@@ -5254,6 +5290,15 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** ★★ KNOWN-SIGNAL LABELS (utils/knownSignals.ts — Stuart, 2026-10-30): Display settings' SIGNAL LABELS, ON by default,
    *  remembered with the rest of the display prefs on this device. */
   const [knownLabels,   setKnownLabels]   = useTrackedState(true);
+  /* ★★★ 12-18 VOICE LABELS, their own Display switch (Stuart: "people might not want the labels on and displayed, the voice
+   *  skimmer will then only be triggered when in scan mode"). Off: the server's voice skimmer is asked for only while a scan
+   *  runs (the scanner reads voiceListRef) and nothing it sends re-renders this screen — its list arrived every ~2 s with a
+   *  new confidence figure, and each one re-rendered SDRScreen and rebuilt every waterfall label (12-18 render trace). */
+  const [voiceLabels,   setVoiceLabels]   = useTrackedState(true);
+  const voiceLabelsRef = useRef(true); voiceLabelsRef.current = voiceLabels;
+  /** ★★★ 12-18 the server RUNS a voice skimmer (its list said on) — the scanner's VOICE ONLY offer, set only when it flips. */
+  const [voiceSkimAvail, setVoiceSkimAvail] = useTrackedState(false);
+  const voiceSkimAvailRef = useRef(false);
   // ★★★ b101 THE HF VOICE SKIMMER's list (services/voiceSkim.ts): the drawn copy (state) and the scanner's (refs, every message)
   const [voiceList, setVoiceList] = useTrackedState<VoiceList | null>(null);
   const voiceListRef = useRef<VoiceList | null>(null);
@@ -6084,7 +6129,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           num('specRatioFrontPortrait', setSpecRatioFrontPortrait);
           num('specRatioFrontLandscape', setSpecRatioFrontLandscape);
           bool('specShow', setSpecShow);          bool('peakHold', setPeakHold);
-          bool('knownLabels', setKnownLabels);
+          bool('knownLabels', setKnownLabels);    bool('voiceLabels', setVoiceLabels);
           bool('spatialSmooth', setSpatialSmooth);
           if (p.wfCoarse === 'auto' || p.wfCoarse === 'manual') setWfCoarse(p.wfCoarse);
           if (p.signalMode === 'snr' || p.signalMode === 'smeter' || p.signalMode === 'dbfs') setSignalMode(p.signalMode);
@@ -6107,7 +6152,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       dbMin, dbMax, colormap, specShow, specSmoothing, specFloor, visualGain,
       specPeakScale, specFillPct, peakHold, wfBrightness, wfContrast, wfSharpness,
       autoContrast, spatialSmooth, wfCoarse, vfoNeedle, vfoNeedleB, vfoIntensity, vfoFrost, bgOpacity, signalMode, step,
-      specRatioPortrait, specRatioLandscape, specRatioFrontPortrait, specRatioFrontLandscape, avgFrames, knownLabels,
+      specRatioPortrait, specRatioLandscape, specRatioFrontPortrait, specRatioFrontLandscape, avgFrames, knownLabels, voiceLabels,
       wfBrightV: WF_BRIGHT_V,   // ★★ 12-02 this blob's wfBrightness is already in the new reading (utils/wfBright.ts)
     });
     latestPrefsJson.current = json;
@@ -6121,7 +6166,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [dbMin, dbMax, colormap, specShow, specSmoothing, specFloor, visualGain,
       specPeakScale, specFillPct, peakHold, wfBrightness, wfContrast, wfSharpness,
       autoContrast, spatialSmooth, wfCoarse, vfoNeedle, vfoNeedleB, vfoIntensity, vfoFrost, bgOpacity, signalMode, step,
-      specRatioPortrait, specRatioLandscape, specRatioFrontPortrait, specRatioFrontLandscape, avgFrames, knownLabels, baseUrl]);
+      specRatioPortrait, specRatioLandscape, specRatioFrontPortrait, specRatioFrontLandscape, avgFrames, knownLabels, voiceLabels, baseUrl]);
 
   // Display-panel save row (skin parity): RESET = defaults + drop the server
   // override; THIS SERVER = per-instance override; GLOBAL = the shared blob.
@@ -6131,7 +6176,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     prefsTarget.current = 'global';
     setDbMin(-120); setDbMax(-20); setColormap('Jet');
     setSpecShow(true); setSpecSmoothing(5); setSpecFloor(0);
-    setSpecPeakScale(10); setSpecFillPct(85); setPeakHold(true); setKnownLabels(true);
+    setSpecPeakScale(10); setSpecFillPct(85); setPeakHold(true); setKnownLabels(true); setVoiceLabels(true);
     setWfBrightness(WF_BRIGHT_BASE); setWfContrast(0); setWfSharpness(5);
     setAutoContrast(5); setSpatialSmooth(true); setWfCoarse('auto');
     setVfoNeedle('#ffffff'); setVfoNeedleB(VFO_B_AUTO); setVfoIntensity(5); setVfoFrost(5); setBgOpacity(3); setSignalMode('snr'); setStep(1000);
@@ -9477,9 +9522,11 @@ export default function SDRScreen({ route, navigation }: Props) {
         const l = parseVoices(d);
         if (!l) return;
         voiceListRef.current = l;
+        if (l.on !== voiceSkimAvailRef.current) { voiceSkimAvailRef.current = l.on; setVoiceSkimAvail(l.on); }
         const key = l.on ? l.v.map((r) => `${r.id}:${r.st}:${r.conf}:${r.sb}${r.sure ? 1 : 0}:${r.on ? 1 : 0}:${Math.round(r.lo / 50)}`).join(',') : 'off';
         // ★★★ 12-17 under a full-screen map the marks wait (voiceListRef has them; the effect below shows them on its close)
-        if (key !== voiceKeyRef.current && !mapCoversRef.current) { voiceKeyRef.current = key; setVoiceList(l); }
+        // ★★★ 12-18 and only while the VOICE LABELS are shown: a scan alone reads the ref, never this screen's state
+        if (voiceLabelsRef.current && key !== voiceKeyRef.current && !mapCoversRef.current) { voiceKeyRef.current = key; setVoiceList(l); }
       },
       onScanAct: (d: unknown) => { if (!destroyed.current) scanActRef.current = parseScanAct(d); },
       onLightning: (rate, ago) => {
@@ -9555,7 +9602,8 @@ export default function SDRScreen({ route, navigation }: Props) {
         /* ★ And an UNCHANGED list keeps its array (and each unchanged service its object) — every
          *  report is freshly parsed, so without this `services` was new every second and no memo
          *  keyed on it could hold (dabShareServices.ts, audit 2026-10-03). */
-        setDabState(prev => (st && prev && prev.channel === st.channel && st.services.length === 0
+        const prev = dabLive.get();
+        setDabState((st && prev && prev.channel === st.channel && st.services.length === 0
                              && prev.services.length > 0 && (st.eid === prev.eid || !st.eid))
           ? { ...st, services: prev.services, label: st.label || prev.label, eid: st.eid || prev.eid, held: true }
           : st && prev && prev.channel === st.channel
@@ -9616,7 +9664,12 @@ export default function SDRScreen({ route, navigation }: Props) {
               setDabBlock(i);
               // ★ Remembered from the SERVER's report, as the web client does (savePref) — so a
               //   block the server chose for us is offered back next time, not just one we chose.
-              AsyncStorage.setItem(dabBlockKeyRef.current, st.channel).catch(() => {});
+              // ★ 12-20 on a change only: it was a storage write with every report, twice a second
+              const saved = `${dabBlockKeyRef.current}=${st.channel}`;
+              if (dabBlockSavedRef.current !== saved) {
+                dabBlockSavedRef.current = saved;
+                AsyncStorage.setItem(dabBlockKeyRef.current, st.channel).catch(() => {});
+              }
             }
           }
         } else {
@@ -10105,7 +10158,14 @@ export default function SDRScreen({ route, navigation }: Props) {
         setServerBusy(true);
         stopOwnExternal();
       },
-      onReceiverLon: (lon) => { if (!destroyed.current) setRecvLon(lon); },
+      onReceiverLon: (lon, lat) => {
+        if (destroyed.current) return;
+        setRecvLon(lon);
+        /* ★★★ 12-20 the receiver's clock on a server that names no zone (OpenWebRX, Kiwi, UberSDR): from where it is. One that
+         *  does say (onServerClock, a VibeServer) always wins, whichever comes first. */
+        const id = zoneForCoord(lat, lon), off = id ? clientOffsetMin(id, new Date()) : null;
+        if (off !== null) setSrvTz((cur) => (cur.offsetMin === null ? { offsetMin: off, abbr: '', id } : cur));
+      },
       onReceiverLoc: (lat, lon) => { recvLocRef.current = { lat, lon }; if (!destroyed.current) setRecvLoc({ lat, lon }); },
       /* ★★ KIWI AND OPENWEBRX NAME THEMSELVES TOO — in the same top-right badge UberSDR, FM-DX and
        *  VibeServer fill (MacHa's request, Stuart 2026-10-04: "we need to show the same for all servers").
@@ -10368,7 +10428,14 @@ export default function SDRScreen({ route, navigation }: Props) {
           }
         }
       },
-      onStatus:     (s) => { if (!destroyed.current) setStatus(s); },
+      /* ★★★ 12-18 (Stuart's tunetrace 10:04:59): a sweep's LAST steps are held for the trailing send (SWEEP_SEND_MS), and a
+       *  status from the client in that gap carried the last SENT frequency — the readout went 630 → back to 648 for 1.1 s,
+       *  then 630 ("landed on 648 then jumped to 630"). While a step's send is still pending, the readout keeps OUR target. */
+      onStatus:     (s) => {
+        if (destroyed.current) return;
+        const sw = sweepTune.current;
+        setStatus(sw.timer && sw.hz != null && s.frequency !== sw.hz ? { ...s, frequency: sw.hz } : s);
+      },
       onSMeter:     (dbm) => { if (!destroyed.current) { owrxSmeterRef.current = dbm; if (NATIVE_METERS) meterExternal('smeter', dbm); if (isKiwi) evalKiwiSquelch(dbm); } },
       onProfiles:   (list) => { if (!destroyed.current) setProfiles(list); },
       onSdrUsage:   (m) => { if (!destroyed.current) setSdrUsage(m); },
@@ -10870,6 +10937,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           setAdminNote('Admin moved to a more recent login — unlock again to take it back.');
         }
       },
+      onFmStereo:   (on) => { if (!destroyed.current) { fmStereoSeenRef.current = true; setFmStereo(on); } },
       onMetadata:   (meta) => {
         if (destroyed.current) return;
         // RDS (FM) / DAB labels feed the SAME station display as bookmarks (VTS),
@@ -10900,7 +10968,7 @@ export default function SDRScreen({ route, navigation }: Props) {
          *  rebuilt this object every second and re-rendered the whole screen with it, for the
          *  entire time anyone listened to FM (power audit, 2026-10-01). */
         const nextLive = { name: stationName, psRaw: meta.stationName, text: meta.text, badge: meta.badge, countryIso: meta.countryIso, pi: meta.pi, ecc: (meta as any).ecc, call: (meta as any).call as string | undefined,
-                           rdsFlags: meta.rdsFlags, progImg: meta.prog?.img, progText: meta.prog?.text };
+                           rdsFlags: meta.rdsFlags, progImg: meta.prog?.img, progText: meta.prog?.text, pty: meta.pty };
         setLiveStation((cur) => keepIfSameStation(cur, nextLive));
         if (typeof meta.stereo === 'boolean') { fmStereoSeenRef.current = true; setFmStereo(meta.stereo); }
         // meta.programmes is the full cached list (DAB) or [] (explicit clear);
@@ -12507,7 +12575,9 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  this has proven itself … the CPU savings are too great to allow classic to ever be used again"). Android keeps the
    *  Skia path until its GLES / Vulkan renderer lands (docs/v12/NATIVE-GPU-RENDERER.md); an Apple binary without the view
    *  (Apple TV) falls back inside WaterfallView. */
-  const gpuRenderer = Platform.OS === 'ios';
+  // ★★★ 12-18 ANDROID TOO (Stuart: "get the android app upto the level of the iOS app using OGL/Vulkan") — OpenGL ES 3.0;
+  //     WaterfallView keeps the Skia path where the view is missing (a phone without ES 3.0, an older binary).
+  const gpuRenderer = Platform.OS === 'ios' || Platform.OS === 'android';
   const onFrameRate = useCallback((v: '10fps'|'20fps'|'30fps') => {
     setFrameRate(v);
     AsyncStorage.setItem('lsv_frame_rate', v).catch(() => {});
@@ -12606,6 +12676,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, []);
 
   const onVfoDelta = useCallback((pxDelta: number, finger?: DrumFinger) => {
+    jsActive();   // ★★★ 12-18 the drum under a still-down finger — see onVfoStep
     // ★★ 12-12 the thumb on / off the drum: a drum-owned FINE stays on while it is there, ends DRUM_FINE_LIFT_MS after the lift
     if (finger?.down) { fineRun((l, n) => l.touchDown(n)); return 0; }
     if (finger?.lift) { fineRun((l, n) => l.lift(n)); return 0; }
@@ -12648,6 +12719,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       const [loF, hiF] = tuneBoundsOf(c);
       const fHz = Math.max(loF, Math.min(hiF, Math.round((Math.round(cur / fs) + n) * fs)));
       if (fHz === cur) return 0;
+      userTuneSeq.current++;   // ★★★★ 12-18 a PERSON asked (drum FINE) — see onVfoStep's note (the zoomed-out dropped tune)
       c.tune(fHz);
       keepVfoAtEdge(fHz);
       setStatus((prev: SDRStatus) => ({ ...prev, frequency: fHz }));
@@ -12680,6 +12752,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     const newHz   = Math.max(loHz, Math.min(hiHz,
       stepTarget(cur, s, steps, 'round', String(c.getStatus().mode))));
     if (newHz === cur) return;
+    userTuneSeq.current++;         // ★★★★ 12-18 a PERSON asked (drum) — see onVfoStep's note (the zoomed-out dropped tune)
     c.tune(newHz);
     keepVfoAtEdge(newHz);          // same edge-follow as the keys — one behaviour
     setStatus((prev: SDRStatus) => ({ ...prev, frequency: newHz }));
@@ -12816,6 +12889,8 @@ export default function SDRScreen({ route, navigation }: Props) {
     { hz: null, sentAt: 0, timer: null });
 
   const onVfoStep = useCallback((dir: -1 | 1) => {
+    jsActive();   // ★★★ 12-18 Stuart: "bump up the priority of the tune controls" — a HELD key / wheel / pad is no new touch, so
+                  //   jsPriority dropped the JS thread to UTILITY 2.5 s into a sweep. Every step (any input) keeps it at full class.
     if (askGate()) return;   // ★★ ask before tuning — see askGate
     markMove();
     /* ★★★ IN DAB THE MAIN TUNING ARROWS STEP THE MULTIPLEX. Stuart, 2026-09-08: "the main tuning
@@ -12859,6 +12934,13 @@ export default function SDRScreen({ route, navigation }: Props) {
     ttr('step', { dir, s, fine, base: st.hz, live: c.getStatus().frequency, to: hz, mode: String(c.getStatus().mode) });   // ★ 12-18 TEST HOOK
     if (hz === st.hz) return;                    // already against the band edge
     st.hz = hz;
+    /* ★★★★ 12-18 THE ZOOMED-OUT TUNING BUG (Stuart's tunetrace, 09:46): a PERSON asked — and the step keys never said
+     *  so. The audio socket forwards a tune only if it is not "the server's own dial" (shouldForwardTune), judged by the
+     *  last config the server sent. ZOOMED OUT the server sends no config per tune, so that dial goes stale: stepping
+     *  648 → 639 → back to 648 (more than 1.2 s after the last send) matched the stale 648 and was DROPPED — the readout
+     *  said 648, the radio stayed on 639 until a zoom-in brought a config (vfo 639, adopted). Last night's constant
+     *  ~1.1 kHz offset is the same drop after FINE steps (648.9… → back to 648). The drag and entry paths bump this. */
+    userTuneSeq.current++;
     setStatus((prev: SDRStatus) => ({ ...prev, frequency: hz }));   // readout is immediate
 
     const flush = () => {
@@ -14449,6 +14531,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     return () => { live = false; if (t) clearTimeout(t); };
   }, [digiStorePolling, digiWin, connectBase]);   // eslint-disable-line react-hooks/exhaustive-deps
   const digiSpots = useMemo(() => (digiStore.size ? [...digiStationRows(digiStore), ...spots] : spots), [digiStore, spots]);
+  const digiNoLoc = useMemo(() => (digiStore.size ? digiNoLocRows(digiStore) : []), [digiStore]);   // ★★★ 12-18 listed, never drawn
   /* ★★ b101 THE REMEMBERED APRS (src/utils/aprsStored.ts; Stuart 12-03: "HF APRS stations on the map, like the VHF ones"):
    *  the server's APRS day cards — one per channel per day, background decoding's and every listener's, any radio — over
    *  the HEARD IN window, read with the mesh nodes (same loader, same 2-minute beat, only while the map is open). */
@@ -15952,12 +16035,12 @@ export default function SDRScreen({ route, navigation }: Props) {
   useEffect(() => {
     if (mapCovers) return;
     const l = voiceListRef.current;
-    if (!l) return;
+    if (!l || !voiceLabels) return;
     const key = l.on ? l.v.map((r) => `${r.id}:${r.st}:${r.conf}:${r.sb}${r.sure ? 1 : 0}:${r.on ? 1 : 0}:${Math.round(r.lo / 50)}`).join(',') : 'off';
     if (key !== voiceKeyRef.current) { voiceKeyRef.current = key; setVoiceList(l); }
-  }, [mapCovers]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const knownWithSkim = useMemo(() => withSkimLabels(knownWithSats, [...(spotsBandOn ? bandSkimLabels(bandSkim) : []), ...(knownLabels ? voiceMarks(voiceListRef.current ?? voiceList) : [])].sort((a, b) => a.hz - b.hz)),
-    [knownWithSats, spotsBandOn, bandSkim, knownLabels, voiceList]);
+  }, [mapCovers, voiceLabels]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const knownWithSkim = useMemo(() => withSkimLabels(knownWithSats, [...(spotsBandOn ? bandSkimLabels(bandSkim) : []), ...(voiceLabels ? voiceMarks(voiceListRef.current ?? voiceList) : [])].sort((a, b) => a.hz - b.hz)),
+    [knownWithSats, spotsBandOn, bandSkim, voiceLabels, voiceList]);
   /* ★★ b98 + THE ISM DECODER'S CHANNELS (utils/ismChannels.ts — Stuart 11-28: "the ism band could do with the frequency
    *  labels that the mini waterfall gets"): each running channel named at its frequency, brighter where a packet was decoded
    *  in the last minute — from the report's own channel list (the drawer's waterfall reads the same), only while ISM runs,
@@ -16147,6 +16230,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  runs — with the scan's range (or each tag ±3 kHz) as extra windows for the server to search beyond the amateur
    *  segments — and the channel check of a band scan's raster while it runs. A VibeServer only; others never answer. */
   const scanEngagedNow = scanner.engaged;
+  const scanPanelOpen = activeDecoder === 'scanner';
   const scanSrc = scanner.ctl.source, scanBandNow = scanner.ctl.band, scanTagsNow = scanner.ctl.tags;
   useEffect(() => {
     const c = client.current as unknown as { voiceSkim?: (m: Record<string, unknown>) => void; scanWatch?: (m: Record<string, unknown>) => void } | null;
@@ -16154,12 +16238,13 @@ export default function SDRScreen({ route, navigation }: Props) {
     const watch: [number, number][] = [];
     if (scanEngagedNow && scanSrc === 'band' && scanBandNow && scanBandNow.hiHz < 30.5e6) watch.push([scanBandNow.loHz - 3000, scanBandNow.hiHz + 3000]);
     if (scanEngagedNow && scanSrc !== 'band') for (const t of scanTagsNow.slice(0, 8)) if (t.frequency < 30.5e6) watch.push([t.frequency - 3000, t.frequency + 3000]);
-    c.voiceSkim(voiceSkimMsg(knownLabels || scanEngagedNow, { watch }));
+    // ★★★ 12-18 the VOICE LABELS switch, or a scan (running, or its panel open — its VOICE ONLY offer needs the answer)
+    c.voiceSkim(voiceSkimMsg(voiceLabels || scanEngagedNow || scanPanelOpen, { watch }));
     if (scanEngagedNow && scanSrc === 'band' && scanBandNow) {
       const [pbLo, pbHi] = scanBandPassband(scanBandNow.mode, scanBandNow.stepHz);
       c.scanWatch?.(scanWatchMsg(true, { lo: scanBandNow.loHz, hi: scanBandNow.hiHz, step: scanBandNow.stepHz, pbLo, pbHi }));
     } else c.scanWatch?.(scanWatchMsg(false));
-  }, [connected, knownLabels, scanEngagedNow, scanSrc, scanBandNow, scanTagsNow]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [connected, voiceLabels, scanEngagedNow, scanPanelOpen, scanSrc, scanBandNow, scanTagsNow]);   // eslint-disable-line react-hooks/exhaustive-deps
   scannerFeedRef.current = scanner.feed;
   scannerRecIdleRef.current = scanner.recIdle;
   useEffect(() => { setScanEngaged(scanner.engaged); }, [scanner.engaged]);
@@ -16635,17 +16720,15 @@ export default function SDRScreen({ route, navigation }: Props) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restHz, status.frequency, vtsNotif, liveStation.name, searchBookmarks, status.mode, status.bandwidthLow, status.bandwidthHigh]);
 
-  /* ★★ 12-12 RadioDNS PROGRAMME INFO ON OPENWEBRX / OWRX+ — WIRED, NOT SHOWN (Stuart: "the RadioDNS for OWRX hasn't been
-   *  designed yet … we have no way of displaying it (yet)"). redsea's PI (+ ECC) reach liveStation always (OwrxAdapter,
-   *  utils/owrxRds.ts — the strip's "PI:" and the logo); with OWRX_RADIODNS_PROG on, `owrxProg` holds the programme on air (useRadioDnsProg: stable PI,
-   *  cached per station, backed off, cleared on a retune / mode change). Nothing draws it yet — not the strip, not the lock
-   *  screen. OFF (today): no watcher, no requests. */
-  const owrxProgOn = isOwrx && OWRX_RADIODNS_PROG;
+  /* ★★ 12-20 RadioDNS PROGRAMME INFO ON OPENWEBRX / OWRX+ — shown in its RDS box (RdsInfoPanel), and asked for only while that is
+   *  open. redsea's PI (+ ECC) reach liveStation always (OwrxAdapter, utils/owrxRds.ts — the strip's "PI:" and the logo);
+   *  useRadioDnsProg: stable PI, cached per station, backed off, cleared on a retune / mode change. */
+  const owrxProgOn = isOwrx && OWRX_RADIODNS_PROG && advRdsOpen;
   const owrxProgInput: ProgInput | null = !owrxProgOn || status.mode !== 'wfm' || dabOn || !status.frequency ? null
     // ★ On FM with no PI this moment (a fade, the name still assembling): hold — the watcher lets go itself on a retune.
     : liveStation.badge !== 'RDS' || !liveStation.pi ? { pi: '', freqHz: status.frequency }
     : { pi: liveStation.pi, ecc: liveStation.ecc, stationIso: liveStation.countryIso, receiverIso: receiverIso(), freqHz: status.frequency };
-  const owrxProg = useRadioDnsProg(owrxProgInput, owrxProgOn);   // eslint-disable-line @typescript-eslint/no-unused-vars -- for the coming OWRX display
+  const owrxProg = useRadioDnsProg(owrxProgInput, owrxProgOn);
 
   // Live RDS/DAB station name arrives async (no frequency change to trigger
   // vtsCheck), so react to it directly: drive the VTS station readout + popup,
@@ -17688,7 +17771,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     // mid-keypress and orphans its timers (the same reason useHoldSweep does this).
     if (!kbRef.current) {
       kbRef.current = {
-        vfo:  createHoldSweep((d) => kbActions.current.onVfoStep(d),
+        vfo:  createHoldSweep((d) => { ttr('kbd', { d }); kbActions.current.onVfoStep(d); },   // ★ 12-18 TEST HOOK
                               () => kbActions.current.vfoSweepRate()),
         zoom: createHoldSweep((d) => kbActions.current.onZoomStep(d), undefined, undefined,
                               (d) => kbActions.current.onZoomSweep(d)),
@@ -17748,6 +17831,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     const scroll = emitter.addListener('VibeScroll',
                                        (e: { dx: number; dy: number; x: number; y: number }) => {
       if (overlayOpenNow()) return;      // a sheet's own scrolling wins
+      jsActive();                        // ★★★ 12-18 a wheel / trackpad is input too (it never reached inputSource) — see onVfoStep
       const a = kbActions.current;
       // Which control is the pointer over, if any?
       const inRect = (r?: { x: number; y: number; w: number; h: number }) =>
@@ -17762,7 +17846,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       // Over a control, BOTH axes drive it — a wheel-only mouse and a trackpad swipe
       // must both work, and while hovering there is no second control to assign.
       const act = (dir: -1 | 1) => {
-        if (over === 'vfo')  { a.onVfoStep(dir);  return; }
+        if (over === 'vfo')  { ttr('wheel', { dir, dx: e.dx, dy: e.dy }); a.onVfoStep(dir);  return; }   // ★ 12-18 TEST HOOK
         if (over === 'zoom') { a.onZoomStep(dir); return; }
         a.onZoomStep(dir);
       };
@@ -17770,13 +17854,13 @@ export default function SDRScreen({ route, navigation }: Props) {
         const dir = (scrollAcc.y > 0 ? -1 : 1) as -1 | 1;   // scroll up = in / up-band
         scrollAcc.y -= Math.sign(scrollAcc.y) * NOTCH;
         if (over) act(dir);
-        else if (vertIsZoom) a.onZoomStep(dir); else a.onVfoStep(dir);
+        else if (vertIsZoom) a.onZoomStep(dir); else { ttr('wheel', { dir, dx: e.dx, dy: e.dy, off: 1 }); a.onVfoStep(dir); }
       }
       while (Math.abs(scrollAcc.x) >= NOTCH) {
         const dir = (scrollAcc.x > 0 ? 1 : -1) as -1 | 1;   // scroll right = up / in
         scrollAcc.x -= Math.sign(scrollAcc.x) * NOTCH;
         if (over) act(dir);
-        else if (vertIsZoom) a.onVfoStep(dir); else a.onZoomStep(dir);
+        else if (vertIsZoom) { ttr('wheel', { dir, dx: e.dx, dy: e.dy, off: 1 }); a.onVfoStep(dir); } else a.onZoomStep(dir);
       }
     });
 
@@ -19188,7 +19272,7 @@ export default function SDRScreen({ route, navigation }: Props) {
             onTagHere: onScanTagHere, onTune: onScanTune, onBookmark: onScanBookmark, onTagFound: onScanTagFound,
             nameFor: scanNameFor,
             canRecord: !!(VibePowerModule as { startRecording?: unknown } | undefined)?.startRecording,
-            voiceSkim: !!voiceList?.on,   // ★★★ b101 VOICE ONLY offered where the server runs the voice skimmer
+            voiceSkim: voiceSkimAvail,   // ★★★ b101 VOICE ONLY offered where the server runs the voice skimmer (12-18: not from the drawn list — off with the labels)
           } : null}
           onOpenFreq={() => kbActions.current.onFreqOpen()}
           imageRef={decoderImageRef}
@@ -19885,7 +19969,19 @@ export default function SDRScreen({ route, navigation }: Props) {
           vertical space landscape does not have, and the rotate banner below says where it
           went. A tablet has the room. */}
       <RotateFade>
-      {advRdsOpen && status.mode === 'wfm' && (!isLandscape || isTablet) && (
+      {advRdsOpen && isOwrx && status.mode === 'wfm' && (!isLandscape || isTablet) && (
+        <PanelBoundary name="RDS" onClose={() => setAdvRdsOpen(false)}>
+        <RdsInfoPanel
+          ps={liveStation.psRaw ?? liveStation.name} rt={liveStation.text} pi={liveStation.pi} pty={liveStation.pty}
+          countryIso={liveStation.countryIso} ecc={liveStation.ecc} logoUri={liveLogo}
+          progImg={owrxProg?.img} progText={owrxProg?.text}
+          maxHeight={Math.round(screenH * 0.5)}
+          bottomOffset={halfSide ? bottomInset + 8 : pillBottom + 8 + (!controlsHidden && vtsBarH ? vtsBarH + 6 : 0) + noticeStackH}
+          onClose={() => setAdvRdsOpen(false)}
+        />
+        </PanelBoundary>
+      )}
+      {advRdsOpen && !isOwrx && status.mode === 'wfm' && (!isLandscape || isTablet) && (
         <PanelBoundary name="Advanced RDS" onClose={() => setAdvRdsOpen(false)}>
         <AdvRdsPanel
           bus={advRdsBus}
@@ -19917,8 +20013,8 @@ export default function SDRScreen({ route, navigation }: Props) {
       <RotateFade>
       {dabBoxOpen && (!isLandscape || isTablet) && (
         <PanelBoundary name="DAB" onClose={() => setDabBoxOpen(false)}>
-        <DabPanel
-          d={dabState}
+        <DabPanelLive
+          live={dabLive}
           error={dabError}
           agcText={dabAgc ? dabAgcSignalText(dabAgc.r) : ''}
           agcAt={dabAgc?.at ?? 0}
@@ -20335,6 +20431,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         onNb={onNb}
         onRec={toggleRecording}
         // OWRX/Kiwi have no SNR meter — skip 'snr' in the cycle, stay on S-meter/dBFS.
+        snrWhyNot={isOwrx ? 'SNR is not available on OpenWebRX servers.' : isKiwi ? 'SNR is not available on KiwiSDR servers.' : undefined}
         onSignalMode={(m: 'snr' | 'smeter' | 'dbfs') => setSignalMode((isOwrx || isKiwi) && m === 'snr' ? 'smeter' : m)}
         onDisplayStyle={handleDisplayStyle}
         onBack={onBackToPicker}
@@ -20346,7 +20443,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           setDbMin(-120); setDbMax(-20); setColormap('Jet');
           setStep(1000);
           setSpecShow(true); setSpecSmoothing(5); setSpecFloor(0);
-          setSpecPeakScale(10); setSpecFillPct(85); setPeakHold(true); setKnownLabels(true);
+          setSpecPeakScale(10); setSpecFillPct(85); setPeakHold(true); setKnownLabels(true); setVoiceLabels(true);
           setWfBrightness(WF_BRIGHT_BASE); setWfContrast(0); setWfSharpness(5);
           setAutoContrast(5); setSpatialSmooth(true);
           setWfCoarse('auto'); setFrameRate('20fps'); setVfoNeedle('#ffffff'); setVfoNeedleB(VFO_B_AUTO); setVfoIntensity(5); setVfoFrost(5); setBgOpacity(3);
@@ -20394,6 +20491,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         specFillPct={specFillPct}       onSpecFillPct={setSpecFillPct}
         peakHold={peakHold}             onPeakHold={setPeakHold}
         knownLabels={knownLabels}       onKnownLabels={setKnownLabels}
+        voiceLabels={voiceLabels}       onVoiceLabels={isVibeServer ? setVoiceLabels : undefined}
         frameRate={frameRate}           onFrameRate={onFrameRate}
         /* ★ LOW / ECO only where the SERVER can be asked for fewer frames (VibeServer, UberSDR, Kiwi/Web-888).
            OpenWebRX has no rate lever, so there they would save nothing (and ECO on its ~9 fps feed IS native) — hidden
@@ -20660,7 +20758,8 @@ export default function SDRScreen({ route, navigation }: Props) {
           },
           // ★ Offered only where it works: a VibeServer, in WFM. An UberSDR has no analyser,
           // and outside WFM there is no RDS to analyse.
-          advRdsAvail: !!(client.current as any)?.isVibe && status.mode === 'wfm',
+          advRdsAvail: (!!(client.current as any)?.isVibe || isOwrx) && status.mode === 'wfm',
+          advRdsBasic: isOwrx,   // ★ 12-20 the plain RDS box (RdsInfoPanel): the key says RDS
           advRdsOn: advRdsOpen,
           // ★ Opening it is an interaction: the saver may ALREADY be engaged, and the
           // exemption above only stops it re-engaging — it cannot undo a slowdown in progress.
@@ -21122,8 +21221,12 @@ export default function SDRScreen({ route, navigation }: Props) {
                             ...(dspBRep.nbx !== undefined ? { nbx: nbxB, onNbx: onNbxB } : {}) } : undefined,
         } : undefined}
         /* ★★ V12 11-30 none of the BROADCAST FM keys on a radio that cannot reach FM (the RX888's 0–32 MHz) — reachesFmBand */
-        deemph={hwDeemph}   onDeemph={icom || !fmReach ? undefined : askWrap(onHwDeemph)}   /* ★ an Icom has no WFM chain to de-emphasise */
-        stereo={hwStereo}   onStereo={icom || !fmReach ? undefined : askWrap(onHwStereo)}
+        deemph={hwDeemph}   onDeemph={!isLocal || icom || !fmReach ? undefined : askWrap(onHwDeemph)}   /* ★ an Icom has no WFM chain to de-emphasise */
+        /* ★★ 12-20 isLocal (our own receivers): these two were drawn on every other server type too, where nothing heard them.
+         *  OpenWebRX+ has a stereo switch of its own — only on a server with both modes, and only in WFM. */
+        stereo={isOwrx ? owrxStereo : hwStereo}
+        onStereo={isOwrx ? (status.mode === 'wfm' && serverModes.some((m) => m.stereoChoice) ? onOwrxStereo : undefined)
+          : !isLocal || icom || !fmReach ? undefined : askWrap(onHwStereo)}
         /* ★★★ 12-12 the FM 'NR' as an OFF-SWITCH only — drawn while the server reports it ON for us (an older server, an
          *  owner default), behind the same ask gate as IMS / CEQ on a shared dial (listenerDsp WspOffSwitch) */
         onFmWspOff={vibeFmDsp && !icom && fmReach && fmWspOn ? askWrap(onFmWspOff) : undefined}
@@ -21256,6 +21359,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         rxLat={(serverPos ?? recvLoc)?.lat ?? 0}
         rxLon={(serverPos ?? recvLoc)?.lon ?? 0}
         spots={digiSpots}
+        spotsNoLoc={digiNoLoc}
         /* ★★ beta90 THE DIGI MODES MAP: the server's windows, its kept stations (digiSpots) and the APRS layer */
         storeWindows={digiStorePolling}
         onDigiWindow={(w) => { setDigiWin(w); setDigiStore(new Map()); }}

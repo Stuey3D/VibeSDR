@@ -146,6 +146,59 @@ export class OwrxAudioDecoder {
   }
 }
 
+/**
+ * ★★★ 12-20 HD STEREO (message type 6, OpenWebRX+ from between 1.2.131 and 1.2.134 — Stuart heard it on a live server): its
+ * broadcast FM now comes this way INSTEAD of type 4, so an app that only knew types 2 and 4 played nothing at all.
+ * One stream for both sides: "SYNC" · left index, predictor · right index, predictor (int16 LE each) · 1001 pairs of data
+ * bytes, left then right, two codes each. Returns interleaved L R L R…, what the players take as 2 channels.
+ * Like the mono stream it may be cut anywhere, even between a left byte and its right one.
+ */
+export class OwrxStereoDecoder {
+  private l = new Channel();
+  private r = new Channel();
+  private stage = Stage.Marker;
+  private matched = 0;
+  private head = new Uint8Array(2 * HEADER_BYTES);
+  private headN = 0;
+  private dataLeft = 0;
+  private left = -1;                           // a left byte waiting for its right one (-1 = none)
+
+  reset(): void {
+    this.l.clear(); this.r.clear();
+    this.stage = Stage.Marker; this.matched = 0; this.headN = 0; this.dataLeft = 0; this.left = -1;
+  }
+
+  decode(data: Uint8Array): Int16Array {
+    const out = new Int16Array(2 * data.length + 2);   // 4 samples per pair; + a left byte carried in
+    const { l, r, head } = this;
+    let o = 0;
+    for (let i = 0; i < data.length; i++) {
+      const b = data[i];
+      if (this.stage === Stage.Data) {
+        if (this.left < 0) this.left = b;
+        else {
+          const a = this.left; this.left = -1;
+          out[o] = l.code(a & 0x0f); out[o + 2] = l.code(a >> 4);
+          out[o + 1] = r.code(b & 0x0f); out[o + 3] = r.code(b >> 4);
+          o += 4;
+        }
+        if (--this.dataLeft === 0) { this.stage = Stage.Marker; this.matched = 0; }
+      } else if (this.stage === Stage.Marker) {
+        this.matched = b === MARKER[this.matched] ? this.matched + 1 : 0;
+        if (this.matched === MARKER.length) { this.stage = Stage.Header; this.headN = 0; }
+      } else {
+        head[this.headN++] = b;
+        if (this.headN === head.length) {
+          const v = (k: number) => (head[k] | (head[k + 1] << 8)) << 16 >> 16;
+          l.load(v(0), v(2)); r.load(v(4), v(6));
+          this.stage = Stage.Data; this.dataLeft = 2 * DATA_BYTES; this.left = -1;
+        }
+      }
+    }
+    return out.slice(0, o);
+  }
+}
+
 /** Samples at the start of every FFT row that are the encoder's warm-up (5 pad bytes). */
 const FFT_PAD = 10;
 const fftChannel = new Channel();

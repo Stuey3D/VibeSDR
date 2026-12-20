@@ -46,7 +46,7 @@ export const VIEW_KEYS = [
   'ctlBg', 'ctlBtn', 'ctlFont', 'ctlSolid',
   // ★★ 2026-11-12, when SAVE FOR ALL moved under the categories to carry the whole menu: the rest of DISPLAY (speed up
   //    while tuning, DATA, signal labels) and of CONTROLS (mouse wheel, frequency at pointer, tuck away tune and zoom).
-  'wfBoost', 'wfData', 'knownLabels', 'wheelAction', 'ptrFreq', 'padTuck',
+  'wfBoost', 'wfData', 'knownLabels', 'voiceLabels', 'wheelAction', 'ptrFreq', 'padTuck',
   // ★★ 12-02 the marker that says wfBrightness is in the new reading (src/utils/wfBright.ts) — travels WITH it
   'wfBrightV',
 ] as const;

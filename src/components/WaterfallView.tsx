@@ -40,6 +40,7 @@
  *   - Needle: 3-layer LED glow (28/16/6 blur), needleScale = clamp(.25,1,pxPerHz×4000)
  */
 
+import { oneSurface } from '../services/oneSurface';
 import { newRowTargetState, stepRowTarget, rowTargetUnderCap, scrollForCap, rowsForArrival, type WfScroll } from '../assets/wfRowTarget';
 import { newRowCombiner, combineInto, dbPerUnit, COMBINE_MAX_FRAMES, type CombFrame } from '../assets/wfCombine';
 import { boostActive, boostNote, boostRowRate, boostTaper, BOOST_TAIL_MS, clockArrive, clockIdle, clockNextAt, clockRateUnderCap, clockReset, clockRowRate, clockRun, clockSetRate, newBoost, newRowClock }
@@ -48,8 +49,8 @@ import { avHold, avNoteAudio, clockOwnMs, newAvSync } from '../assets/wfAvSync';
 import { audioPlayoutMs } from '../utils/audioPlayout';
 import { noteFault } from '../services/faultLog';
 import { installSpectrumEngine, onEngineUi } from '../services/nativeSpecSocket';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, AppState, Easing, Image as RNImage, NativeModules, PixelRatio, Platform, StyleSheet, Text, UIManager, View, requireNativeComponent, type PointerEvent as RNPointerEvent } from 'react-native';
+import React, { useSyncExternalStore, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, AppState, Easing, Image as RNImage, NativeModules, PixelRatio, Platform, StyleSheet, Text, UIManager, View, processColor, requireNativeComponent, type PointerEvent as RNPointerEvent } from 'react-native';
 import {
   Canvas,
   Fill,
@@ -95,6 +96,7 @@ import { useScreenCovered } from '../hooks/useScreenCovered';
 import { cadenceGap, uiDisplayMaxHz, uiFrameCapHz, uiPanelMaxHz } from '../services/uiCadence';
 import { useFaceplateSettings } from '../contexts/FaceplateContext';
 import { frameRateCapHz } from '../constants/faceplate';
+import { setMarqueeBeat } from '../services/marqueeClock';
 import StormBadge, { type StormInfo } from './StormBadge';
 import { useLiveSelect, type LiveValue } from '../utils/liveValue';
 import { watchProvider } from '../services/watchProvider';
@@ -583,12 +585,14 @@ const WF_EFFECT = Skia.RuntimeEffect.Make(WF_SKSL);
  *  Metal where Canvas A's shader was, part "spec" the trace fill + peak where the trace canvas's paths were. Absent from a
  *  binary built before it — then the Skia path runs, whatever the switch says. */
 const GPU_VIEW_OK = (() => {
-  if (Platform.OS !== 'ios') return false;
+  // ★★★ 12-18 Android too: its OpenGL ES 3.0 port (cpp/spectrum/gles_renderer.cpp + VibeGpuWaterfallView.kt), registered
+  //     only on a phone with ES 3.0 — a phone without it has no view manager and keeps the Skia path.
+  if (Platform.OS !== 'ios' && Platform.OS !== 'android') return false;
   try { return !!(UIManager as unknown as { hasViewManagerConfig?: (n: string) => boolean }).hasViewManagerConfig?.('VibeGpuWaterfall'); }
   catch { return false; }
 })();
 type GpuViewProps = {
-  part: 'wf' | 'spec'; style?: object; pointerEvents?: 'none';
+  part: 'wf' | 'spec' | 'both'; solid?: boolean; style?: object; pointerEvents?: 'none';
   lut?: number[]; visibleRows?: number; rowPx?: number; colPx?: number; sharp?: number; contrast?: number; drawH?: number;
   specTop?: number; wfTop?: number; fillOpacity?: number; stops?: number[]; peakColor?: number[]; specShow?: boolean; peakHold?: boolean; capHz?: number;
   stamps?: NativeStamp[]; stampRowPt?: number; stampBand?: number; stampFontPt?: number; stampColor?: number[];
@@ -618,6 +622,26 @@ function nativeStampsOf(stamps: readonly WfStamp[], width: number, rowPt: number
   });
 }
 const VibeGpuWaterfall = GPU_VIEW_OK ? requireNativeComponent<GpuViewProps>('VibeGpuWaterfall') : null;
+/* ★★★ 12-18 THE SIGNAL LABELS ARE DRAWN NATIVELY (Stuart: "put all labels on the GPU like I thought they were" — every pan
+ *  step re-laid out and re-drew dozens of RN <Text> boxes; on a slow phone RN text is among the dearest things the app does,
+ *  and the voice list re-rendered them every ~2 s). Laid out here exactly as before; the boxes, ticks and span bars go to
+ *  VibeGpuLabels as plain data (only when it changed), which draws each box ONCE into an image (cached by its look) and
+ *  moves layers. Colours as processColor ints (0xAARRGGBB). A build without it: the RN views, as before. */
+type LabelLine = { s: string; c: number; sk?: 1; sh?: 1 };
+type LabelItem =
+  | { k: string; t: 'r'; x: number; y: number; w: number; h: number; c: number; o: number }
+  | { k: string; t: 'b'; x: number; y: number; w: number; h: number; bg: number; lh: number; lines: LabelLine[]; bar?: number };
+type GpuLabelsProps = { style?: object; pointerEvents?: 'none'; items?: LabelItem[]; fontFamily?: string };
+const NATIVE_LABELS = (() => {
+  try {
+    const cfg = (UIManager as unknown as { getViewManagerConfig?: (n: string) => { NativeProps?: Record<string, unknown> } | undefined })
+      .getViewManagerConfig?.('VibeGpuLabels');
+    return !!cfg?.NativeProps && 'items' in cfg.NativeProps;
+  } catch { return false; }
+})();
+const VibeGpuLabels = NATIVE_LABELS ? requireNativeComponent<GpuLabelsProps>('VibeGpuLabels') : null;
+/** A CSS colour → 0xAARRGGBB for the native label layer. */
+function colInt(c: string): number { const v = processColor(c); return typeof v === 'number' ? v >>> 0 : 0xffffffff; }
 /** '#rrggbb' (or '#rgb') → [r, g, b, a] 0..1 for the native view. */
 function hexToRgbaF(hex: string, a: number): number[] {
   let h = (hex || '#ffffff').replace('#', '');
@@ -662,7 +686,7 @@ interface SpectrumEngineHost {
   rowGeom?(frame: number): [number, number] | null;
   /** ★★★ 12-17 GPU mode (made with {gpu: true}): the native renderer draws; [uHead, uFrac, uQuant] it is SHOWING. */
   isGpu?(): boolean;
-  gpuShown?(): [number, number, number];
+  gpuShown?(): [number, number, number, number?];   // ★ 12-20 [3] = its last tick's frame time, ms (Android)
   liveRange(): [number, number] | null;
   poll(): {
     image?: SkImage; head: number; texReady: boolean; quant: number; avgMs: number;
@@ -1007,7 +1031,7 @@ function WaterfallView({
       const g = globalThis as unknown as { __vibeSpectrumCreate?: (o?: { gpu?: boolean }) => SpectrumEngineHost };
       if (!g.__vibeSpectrumCreate) installSpectrumEngine();
       // ★★★ 12-17 the native GPU renderer — only where its view exists (an older binary: the Skia path, as before)
-      const gpu = gpuRenderer && Platform.OS === 'ios' && GPU_VIEW_OK;
+      const gpu = gpuRenderer && GPU_VIEW_OK;   // ★★★ 12-18 iOS (Metal) and Android (GLES)
       return g.__vibeSpectrumCreate ? g.__vibeSpectrumCreate({ gpu }) : null;
     } catch { return null; }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1020,6 +1044,8 @@ function WaterfallView({
   const gpuCapHz = frameRateCapHz(fpSettings, frameRateAutoHz);
   /** ★★★ 12-17 the native GPU renderer draws the waterfall and the trace (see gpuRenderer). */
   const gpuOn = useMemo(() => { try { return !!engine?.isGpu?.(); } catch { return false; } }, [engine]);
+  // ★ 12-20 Android: the app's scrolling text draws on the trace's frames (marqueeClock.ts)
+  useEffect(() => (Platform.OS === 'android' && gpuOn && engine ? setMarqueeBeat(engine) : undefined), [gpuOn, engine]);
   useEffect(() => {
     if (!engine) return;
     liveEngine = engine;
@@ -3652,11 +3678,15 @@ function WaterfallView({
       </Group>
   </>), [width, height, needle, needleStrip, edgeStrip, needleColor, needleFrost,
       wallOverlay, edgeOverlay, centerMarker, centerMarkerColor, second, secondCol, secondOpacity, mainOpacity, nominalPath, parkedHatch]);
-  const needleCanvas = useMemo(() => (Platform.OS === 'android' ? null : (
+  // ★★★ 12-18 ANDROID's merged canvases (the needle inside the waterfall's and the trace's) are its SKIA layout only: with
+  //     the GPU renderer the trace and waterfall are native views, so the needle and the static overlay get their own
+  //     canvases as on iOS (androidMerged false).
+  const androidMerged = Platform.OS === 'android' && !gpuOn;
+  const needleCanvas = useMemo(() => (androidMerged ? null : (
     <Canvas style={{ position: 'absolute', left: 0, top: 0, width, height }}>{needleEls}</Canvas>
-  )), [width, height, needleEls]);
-  const needleInWaterfall = useMemo(() => (Platform.OS === 'android'
-    ? <Group transform={[{ translateY: -wfTop }]}>{needleEls}</Group> : null), [needleEls, wfTop]);
+  )), [width, height, needleEls, androidMerged]);
+  const needleInWaterfall = useMemo(() => (androidMerged
+    ? <Group transform={[{ translateY: -wfTop }]}>{needleEls}</Group> : null), [needleEls, wfTop, androidMerged]);
 
   // Static overlay (band plan/ticks/dB lines) memoised as ELEMENTS — when the
   // component re-renders for unrelated reasons React reuses the subtree and
@@ -3705,6 +3735,76 @@ function WaterfallView({
     </Canvas>
   ), [width, height, wfTop, staticOverlayEls]);
 
+  /* ★★★ 12-18 THE SIGNAL LABELS AS DATA for the native layer (VibeGpuLabels) — the same marks, places and colours as the RN
+   *  views below draw on a build without it (keep the two in step). Kept as the same array while nothing in it changed. */
+  const labelItemsJson = (() => {
+    if (!VibeGpuLabels || !knownPlaced) return '';
+    const items: LabelItem[] = [];
+    const base = colInt(KNOWN_LABEL_COLOUR);
+    const tickCol = (s: KnownSignal, hi: boolean, dabTick: boolean): number => {
+      let c = base;
+      if (isDxLabel(s) && dabTick) c = colInt(DX_LABEL_COLOUR);
+      if (isSatLabel(s)) c = colInt(SAT_LABEL_COLOUR);
+      if (s.sat?.guess) c = colInt(SAT_GUESS_COLOUR);
+      if (isSkimLabel(s) || isVoiceLabel(s) || isIsmLabel(s)) c = colInt(knownLabelColour(s));
+      if (hi) c = colInt(stampCol);
+      return c;
+    };
+    knownPlaced.forEach((p, i) => {
+      const s = p.sig;
+      const bx0 = s.lo != null ? Math.max(0, hzToX(s.lo)) : 0, bx1 = s.hi != null ? Math.min(width, hzToX(s.hi)) : 0;
+      if (knownStems) {
+        const st = knownStems.get(p);
+        if (!st) return;
+        items.push({ k: 'kt' + i, t: 'r', x: st.x, y: Math.min(st.y0, st.y1), w: 1, h: Math.max(1, Math.abs(st.y1 - st.y0)), c: tickCol(s, false, true), o: 0.8 });
+        if (bx1 - bx0 >= 3 && specShow && specH > 40) {
+          let c = base; if (isSatLabel(s)) c = colInt(SAT_LABEL_COLOUR); if (s.sat?.guess) c = colInt(SAT_GUESS_COLOUR); if (isIsmLabel(s)) c = colInt(knownLabelColour(s));
+          items.push({ k: 'kb' + i, t: 'r', x: bx0, y: wfTop - 2, w: bx1 - bx0, h: 2, c, o: 0.55 });
+        }
+      } else {
+        const top = rowTop(p.row + (p.span ?? 1) - 1);
+        const tickBot = specShow && specH > 40 ? wfTop : rowTop(p.row) + 13;
+        const hi = i === tunedHi || (isDabBlockSignal(s) && !!s.dabCurrent);
+        items.push({ k: 'kt' + i, t: 'r', x: Math.round(p.x), y: top, w: 1, h: Math.max(1, tickBot - top), c: tickCol(s, hi, !isDabBlockSignal(s)), o: hi ? 1 : 0.8 });
+        if (bx1 - bx0 >= 3) {
+          let c = base; if (isSatLabel(s)) c = colInt(SAT_LABEL_COLOUR); if (s.sat?.guess) c = colInt(SAT_GUESS_COLOUR);
+          items.push({ k: 'kb' + i, t: 'r', x: bx0, y: tickBot - 2, w: bx1 - bx0, h: 2, c, o: 0.55 });
+        }
+      }
+    });
+    knownPlaced.forEach((p, i) => {
+      if (i === vfoIdx) return;
+      const span = Math.max(1, p.span ?? 1);
+      const s = p.sig;
+      const dab = isDabBlockSignal(s) ? s : null;
+      const hi = i === tunedHi || !!dab?.dabCurrent;
+      const dx = isDxLabel(s);
+      const line = (t: string, li: number, multi: boolean): LabelLine => {
+        let c = base; let sk = false;
+        if (dx && (!dab || li >= 1)) { c = colInt(DX_LABEL_COLOUR); sk = true; }
+        if (!multi && isSatLabel(s)) c = colInt(SAT_LABEL_COLOUR);
+        if (!multi && s.sat?.guess) c = colInt(SAT_GUESS_COLOUR);
+        if (!multi && (isSkimLabel(s) || isVoiceLabel(s))) c = colInt(knownLabelColour(s));
+        if (isIsmLabel(s)) c = colInt(knownLabelColour(s));
+        if (hi) c = colInt(stampCol);
+        const l: LabelLine = { s: t, c };
+        if (sk) l.sk = 1;
+        if (hi) l.sh = 1;
+        return l;
+      };
+      const lines = p.lines ? p.lines.map((t, li) => line(t, li, true)) : [line(s.label, 0, false)];
+      const it: LabelItem = { k: 'ks' + i, t: 'b', x: p.lx, y: rowTop(p.row + span - 1), w: p.w, h: dab ? 13 + 14 * (span - 1) : 13,
+                              bg: colInt(KNOWN_LABEL_BOX), lh: p.lines ? 14 : 0, lines };
+      if (dab?.grade) it.bar = colInt(DAB_GRADE_COLOUR[dab.grade.g]);
+      items.push(it);
+    });
+    return JSON.stringify(items);
+  })();
+  const labelItems = useMemo(() => (labelItemsJson ? JSON.parse(labelItemsJson) as LabelItem[] : []), [labelItemsJson]);
+
+  const specSolid = !(bgImageUrl != null && bgOpacity > 0 && specShow && specH > 8);
+  // ★★ 12-20 both on one surface (oneSurface.ts): only with nothing behind the trace — a SurfaceView shows nothing of React's through it
+  const oneSurf = useSyncExternalStore(oneSurface.subscribe, oneSurface.get, oneSurface.get) && Platform.OS === 'android' && specSolid;
   // ── Render ──────────────────────────────────────────────────────────────────
   // Canvas 1 (bottom): waterfall texture only — the ONLY thing the 120Hz
   // Reanimated scroll repaints. Canvas 2 (top): everything else, repainted at
@@ -3730,7 +3830,9 @@ function WaterfallView({
         {/* Skia canvases render ONLY while foreground — unmounted in the
             background so the render/present loop fully stops (see `active`). */}
         {active && gpuOn && VibeGpuWaterfall && (
-          <VibeGpuWaterfall part="wf" pointerEvents="none" style={{ position: 'absolute', left: 0, top: wfTop, width, height: wfH }}
+          <VibeGpuWaterfall key={oneSurf ? 'both' : 'wf'} part={oneSurf ? 'both' : 'wf'} pointerEvents="none"
+                            style={{ position: 'absolute', left: 0, top: oneSurf ? 0 : wfTop, width, height: oneSurf ? wfTop + wfH : wfH }}
+                            {...(oneSurf ? { specTop, wfTop, fillOpacity: specFillPct / 100, stops: gpuStops, peakColor: gpuPeakColor, specShow, peakHold } : null)}
                             capHz={gpuCapHz}
                             lut={gpuLut} visibleRows={shaderRows} rowPx={uRowPxV} colPx={uColPxV} drawH={wfRenderH}
                             stamps={NATIVE_STAMPS ? gpuStampList : undefined} stampRowPt={stampRowPt} stampBand={STAMP_BAND}
@@ -3738,7 +3840,8 @@ function WaterfallView({
                             sharp={Math.min(2.0, (wfSharpness / 10) * 1.5 * ((wfScroll === 'smooth' ? 3 : wfScroll === 'default' ? 2 : wfScroll === 'eco' ? 1.75 : 1.5) / 1.5))}
                             contrast={Math.max(-1, Math.min(1, wfContrast / 10))} />   /* ★ uSharpSv / uContrastSv's own formulas */
         )}
-        {active && (
+        {/* ★★ 12-18 not mounted on Android in GPU mode: it would be an empty Skia TextureView (a surface + a composite pass) */}
+        {active && !(gpuOn && Platform.OS === 'android') && (
         <Canvas style={{ position: 'absolute', left: 0, top: wfTop, width, height: wfH }}>
           {/* GPU waterfall: intensity ring + LUT sampled by the runtime
               shader; scroll/slide/sharpness/contrast are uniforms (UI-thread,
@@ -3776,7 +3879,7 @@ function WaterfallView({
           </StampBoundary>
         )}
 
-        {active && Platform.OS !== 'android' && staticOverlayCanvas}
+        {active && !androidMerged && staticOverlayCanvas}
 
         {/* Init splash — the spectrum WS takes 1-2s to deliver its first
             frame; show intent instead of a black void. texReady flips on the
@@ -3792,8 +3895,10 @@ function WaterfallView({
         {/* Canvas: LIVE spectrum trace — isolated so the ~30Hz tween repaints
             ONLY these two paths, not the band plan/ticks/needle/acrylics
             (sharing one canvas redrew the whole overlay per tween tick). */}
-        {active && gpuOn && VibeGpuWaterfall && (
+        {active && gpuOn && !oneSurf && VibeGpuWaterfall && (
           <VibeGpuWaterfall part="spec" pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, width, height: wfTop + 1 }}
+                            /* ★★ 12-18 Android: with nothing behind it the trace is a SurfaceView (no window redraw at 60) */
+                            key={specSolid ? 'spec-solid' : 'spec-see-through'} solid={specSolid}
                             specTop={specTop} wfTop={wfTop} fillOpacity={specFillPct / 100} stops={gpuStops}
                             peakColor={gpuPeakColor} specShow={specShow} peakHold={peakHold} />
         )}
@@ -3899,7 +4004,11 @@ function WaterfallView({
             box on the waterfall when the spectrum is hidden), a bar along a digital mode's span, and the decoder's name on
             RF CENTRE's dark box in a fixed pale lilac — never the VFO colour, which LISTEN uses on the same row. */}
         {/* ★ the ticks and span bars first, every box after — an upper row's tall tick never crosses another's text */}
-        {knownPlaced && knownStems && knownPlaced.map((p, i) => {
+        {/* ★★★ 12-18 drawn natively where the build can (labelItems) — the RN ticks, bars and text below only without it */}
+        {VibeGpuLabels && knownPlaced && (
+          <VibeGpuLabels style={StyleSheet.absoluteFill} pointerEvents="none" items={labelItems} fontFamily={fontFamily} />
+        )}
+        {!VibeGpuLabels && knownPlaced && knownStems && knownPlaced.map((p, i) => {
           const st = knownStems.get(p);
           if (!st) return null;
           const s = p.sig;
@@ -3914,7 +4023,7 @@ function WaterfallView({
             </React.Fragment>
           );
         })}
-        {knownPlaced && !knownStems && knownPlaced.map((p, i) => {
+        {!VibeGpuLabels && knownPlaced && !knownStems && knownPlaced.map((p, i) => {
           const top = rowTop(p.row + (p.span ?? 1) - 1);   // ★ a two-line DAB box's top
           const tickBot = specShow && specH > 40 ? wfTop : rowTop(p.row) + 13;
           const s = p.sig;
@@ -3957,7 +4066,10 @@ function WaterfallView({
                     accessibilityHint={tapLabel ? (dab ? 'Goes to this multiplex' : s.dec ? 'Tunes to it and opens its decoder' : 'Tunes to it') : undefined}
                     onAccessibilityTap={tapLabel}
                     ref={tapLabel ? screenNavRef('known' + i, tapLabel) : undefined}
-                    style={[styles.knownBox, { left: p.lx, top, width: p.w, alignItems: 'center' }, dab && { height: 13 + 14 * (span - 1) }]}>
+                    style={VibeGpuLabels
+                      ? { position: 'absolute', left: p.lx, top, width: p.w, height: dab ? 13 + 14 * (span - 1) : 13 }   // ★★★ 12-18 a11y/nav stand-in only
+                      : [styles.knownBox, { left: p.lx, top, width: p.w, alignItems: 'center' }, dab && { height: 13 + 14 * (span - 1) }]}>
+                {!VibeGpuLabels && (<>
                 {/* ★★ a DAB block's box is laid out CENTRED on its own block (dabBlockBoxX) at the estimated width — so it is drawn
                     at that width with the text centred, or an estimate wider than the text would shift it right again. A named
                     block is TWO lines, the block over its name ("taller instead of wider", dabBlockView.ts). */}
@@ -3970,6 +4082,7 @@ function WaterfallView({
                 )) : (
                   <Text numberOfLines={1} style={[styles.knownText, { fontFamily }, dxLine(0) && styles.knownDxText, isSatLabel(s) && styles.knownSatText, s.sat?.guess && styles.knownSatGuessText, (isSkimLabel(s) || isVoiceLabel(s)) && { color: knownLabelColour(s) }, isIsmLabel(s) && { color: knownLabelColour(s) }, hi && [styles.knownHiText, { color: stampCol }]]}>{s.label}</Text>
                 )}
+                </>)}
               </View>
             </React.Fragment>
           );

@@ -1,7 +1,7 @@
 /**
  * OwrxAdapter — OpenWebRX / OpenWebRX+ behind the SDRBackend contract
  * (v3 brief §6). Single multiplexed WebSocket: JSON text control + binary FFT
- * (type 1) + binary audio (type 2/4). Verified against the OpenWebRX+ source in
+ * (type 1) + binary audio (type 2/4/6). Verified against the OpenWebRX+ source in
  * reference/openwebrx-master (htdocs/openwebrx.js, lib/Demodulator.js).
  *
  * PHASE 2 MILESTONE 1 (this file): connect + handshake + config + waterfall, with
@@ -19,13 +19,14 @@ import type { SDRMode, SDRStatus } from './UberSDRClient';
 import type {
   SDRBackend, BackendCallbacks, BackendCapabilities, BackendKind, ProfileInfo, Aircraft,
 } from './SDRBackend';
-import { decodeOwrxFftFrame, OwrxAudioDecoder } from './owrxAdpcm';
+import { OWRX_STEREO_FM, owrxFmChoice, owrxFmWire, owrxFoldFm, owrxModeIn, owrxStereoCuts, StereoLight } from '../utils/owrxFm';
+import { decodeOwrxFftFrame, OwrxAudioDecoder, OwrxStereoDecoder } from './owrxAdpcm';
 import { USER_AGENT } from '../constants/version';
 import { guard, noteFault, msgKind } from './faultLog';
 
 import { bytesToBase64 } from './base64';   // ★ the shared pair-table encoder
 import { ExtAudioOut } from './extAudioOut';   // ★ V12 two servers: main player or second voice
-import { cleanText } from '../utils/safeText';
+import { cleanText, cleanServerName } from '../utils/safeText';
 import { owrxRdsIdentity } from '../utils/owrxRds';
 import { resolveStationIso } from './rdsCountry';
 import { countryForCoord } from './countryLookup';
@@ -232,6 +233,8 @@ export class OwrxAdapter implements SDRBackend {
    *  RadioDNS programme info (radioDnsProg.ts). Cleared with the PS. */
   private rdsPi = '';
   private rdsEcc = 0;
+  private rdsPty = '';
+  private rdsRt = '';   // ★ 12-20 held like the name: RadioText comes in its own messages, and the RDS box would blink without it
   /** the receiver's country from its GPS (status.json) — the station's country when no ECC is sent (resolveStationIso) */
   private rxIso = '';
   private owrxBookmarks: { name: string; frequency: number; mode?: string; repeater?: boolean }[] = [];
@@ -267,6 +270,7 @@ export class OwrxAdapter implements SDRBackend {
   readonly audioOut = new ExtAudioOut();
   private audioDec = new OwrxAudioDecoder();    // type-2 (output_rate, 12k)
   private hdAudioDec = new OwrxAudioDecoder();   // type-4 (hd_output_rate, 48k — WFM)
+  private hdStereoDec = new OwrxStereoDecoder(); // ★★★ 12-20 type-6 (hd_output_rate, stereo — newer OpenWebRX+)
 
   constructor(baseUrl: string, uuid: string, callbacks: BackendCallbacks) {
     this.uuid = uuid;
@@ -286,16 +290,16 @@ export class OwrxAdapter implements SDRBackend {
    *  status.json source name that prefixes a group's profile names. */
   private async pollStatus(): Promise<void> {
     try {
-      const res = await fetch(this.httpBase + '/status.json');
+      const res = await fetch(this.httpBase + '/status.json', { headers: { 'User-Agent': USER_AGENT } });
       if (!res.ok) return;
       const j: any = await res.json();
       // Receiver location → ITU region (MW 9/10 kHz). Emit once.
       const lon = j?.receiver?.gps?.lon;
-      if (typeof lon === 'number' && !this.lonSent) { this.lonSent = true; this.cb.onReceiverLon?.(lon); }
+      if (typeof lon === 'number' && !this.lonSent) { this.lonSent = true; const la = j?.receiver?.gps?.lat; this.cb.onReceiverLon?.(lon, typeof la === 'number' ? la : undefined); }
       // ★ The receiver's own name and place, for the top-right badge — from this same poll, once.
       if (!this.identSent) {
-        const rn = typeof j?.receiver?.name === 'string' ? j.receiver.name.trim() : '';
-        const rl = typeof j?.receiver?.location === 'string' ? j.receiver.location.trim() : '';
+        const rn = cleanServerName(j?.receiver?.name);
+        const rl = cleanServerName(j?.receiver?.location);
         // ★ Place · coordinates · locator, as a VibeServer's badge reads (2026-10-05) — receiver.gps, same poll.
         const line = receiverPlaceLine(rl, j?.receiver?.gps?.lat, j?.receiver?.gps?.lon);
         if (rn) { this.identSent = true; this.cb.onReceiverIdent?.({ name: rn, location: line || undefined }); }
@@ -372,7 +376,7 @@ export class OwrxAdapter implements SDRBackend {
   // ── lifecycle ────────────────────────────────────────────────────────────
   connect(frequency?: number, mode?: SDRMode): Promise<void> {
     if (frequency != null) this.freq = frequency;
-    if (mode) this.mode = mode;
+    if (mode) this.mode = owrxModeIn(String(mode)) as SDRMode;
     return new Promise((resolve, reject) => {
       let settled = false;
       let ws: WebSocket;
@@ -502,7 +506,7 @@ export class OwrxAdapter implements SDRBackend {
         typeof json.color === 'string' ? json.color.slice(0, 32) : undefined); break;
       case 'modes': {
         const arr = (json.value || []) as any[];
-        this.serverModes = arr.map((m) => ({
+        const listed = arr.map((m) => ({
           id: m.modulation ?? m.id ?? String(m),
           name: m.name ?? String(m.modulation ?? m.id ?? m).toUpperCase(),
           digital: (m.type ?? 'analog') !== 'analog',
@@ -513,9 +517,13 @@ export class OwrxAdapter implements SDRBackend {
           ifRate: typeof m.ifRate === 'number' ? m.ifRate : undefined,
           bandpass: m.bandpass,
         }));
-        this.modes = this.serverModes.map((m) => m.id);
+        this.modes = listed.map((m) => m.id);          // what the WIRE knows (bcfm included)
+        this.stereoCuts = owrxStereoCuts(listed.find((m) => m.id === OWRX_STEREO_FM));
+        this.monoFmCuts = listed.find((m) => m.id === 'wfm')?.bandpass ?? null;
+        this.serverModes = owrxFoldFm(listed);         // what the APP shows: one broadcast FM (utils/owrxFm.ts)
         this.buildBandwidthCaps();   // per-mode slider caps from each mode's bandpass
-        this.cb.onModes?.(this.serverModes.map((m) => ({ id: m.id, label: m.name, digital: m.digital })));
+        this.cb.onModes?.(this.serverModes.map((m) => ({ id: m.id, label: m.name, digital: m.digital,
+          ...(m.id === 'wfm' && owrxFmChoice(this.modes) ? { stereoChoice: true } : {}) })));
         // If the modes list lands after config (so the start_mod passband wasn't
         // known yet), apply it now and resend so the filter widens to match.
         //
@@ -551,14 +559,14 @@ export class OwrxAdapter implements SDRBackend {
           .filter((b) => b && typeof b.frequency === 'number')
           // Repeater-DB entries carry an auto-generated "On-air, Nkm away. Last
           // updated …" description — use that signature to tag them vs user bookmarks.
-          .map((b) => ({ name: String(b.name ?? b.modulation ?? b.frequency), frequency: b.frequency, mode: b.modulation,
+          .map((b) => ({ name: String(b.name ?? b.modulation ?? b.frequency), frequency: b.frequency, mode: b.modulation && owrxModeIn(String(b.modulation)),
                          repeater: /\bkm away\b|on[- ]air|repeater/i.test(String(b.description ?? '')) }));
         this.emitBookmarks();
         break;
       case 'dial_frequencies': // auto-detected mode markers (FT8 etc.) — also tunable
         this.owrxDials = ((json.value || []) as any[])
           .filter((d) => d && typeof d.frequency === 'number')
-          .map((d) => ({ name: String(d.mode ?? d.frequency).toUpperCase(), frequency: d.frequency, mode: d.mode }));
+          .map((d) => ({ name: String(d.mode ?? d.frequency).toUpperCase(), frequency: d.frequency, mode: d.mode && owrxModeIn(String(d.mode)) }));
         this.emitBookmarks();
         break;
       case 'sdr_error':
@@ -578,7 +586,8 @@ export class OwrxAdapter implements SDRBackend {
    *  list had arrived). Remember the mode and re-apply it when the list lands. */
   private pendingStartMod: string | null = null;
 
-  private applyStartMod(id: string): void {
+  private applyStartMod(startMod: string): void {
+    const id = owrxModeIn(startMod);
     const sm = this.serverModes.find((m) => m.id === id);
     if (!sm) {
       // Modes haven't arrived yet — replay this the moment they do.
@@ -654,9 +663,9 @@ export class OwrxAdapter implements SDRBackend {
       this.viewInit = true;
       this.lastRow = null;   // clear stale waterfall on profile change
       if (profileSwitch) {
-        this.audioDec.reset(); this.hdAudioDec.reset();   // ADPCM restarts per profile
+        this.audioDec.reset(); this.hdAudioDec.reset(); this.hdStereoDec.reset();   // ADPCM restarts per profile
         this.gapHist = []; this.lastFrameAt = 0;          // frame rate may change — reset link timing
-        this.audioServiceId = 0; this.dabProgrammes = []; this.dabEnsemble = ''; this.lastDabSig = ''; this.rdsPs = ''; this.rdsPi = ''; this.rdsEcc = 0; this.lastVoiceSpeaker = '';  // new ensemble/station
+        this.audioServiceId = 0; this.dabProgrammes = []; this.dabEnsemble = ''; this.lastDabSig = ''; this.rdsPs = ''; this.rdsPi = ''; this.rdsEcc = 0; this.rdsPty = ''; this.rdsRt = ''; this.lastVoiceSpeaker = '';  // new ensemble/station
         // A decoder you turned on BY HAND doesn't carry across profiles.
         //
         // But this ran AFTER the new profile's start_mod was adopted and BEFORE the
@@ -731,7 +740,9 @@ export class OwrxAdapter implements SDRBackend {
   private clearLiveMeta(): void {
     if (this.voiceTimer) { clearTimeout(this.voiceTimer); this.voiceTimer = null; }
     if (this.rdsPs || this.rdsPi || this.lastVoiceSpeaker) {
-      this.rdsPs = ''; this.rdsPi = ''; this.rdsEcc = 0;
+      this.rdsPs = ''; this.rdsPi = ''; this.rdsEcc = 0; this.rdsPty = ''; this.rdsRt = '';
+      if (this.stereoLight.on) this.cb.onFmStereo?.(false);
+      this.stereoLight.reset();
       this.lastVoiceSpeaker = '';
       this.cb.onMetadata?.({});
     }
@@ -787,7 +798,7 @@ export class OwrxAdapter implements SDRBackend {
         if (this.dabProgrammes.length && !this.dabProgrammes.some((p) => p.id === this.audioServiceId)) {
           this.audioServiceId = this.dabProgrammes[0].id;
           this.dbg('DAB adopt service ' + this.audioServiceId + ' (' + this.dabProgrammes[0].name + ')');
-          this.audioDec.reset(); this.hdAudioDec.reset();
+          this.audioDec.reset(); this.hdAudioDec.reset(); this.hdStereoDec.reset();
           this.sendDemod();
         }
       }
@@ -813,19 +824,22 @@ export class OwrxAdapter implements SDRBackend {
     // Messages are incremental (ps and radiotext arrive separately), so cache ps
     // — a radiotext-only update must not blank the station name (which would
     // dismiss the held popup). Cleared on mode/profile change.
-    if (v && (v.protocol === 'WFM' || 'ps' in v || 'radiotext' in v)) {
+    if (v && (v.protocol === 'WFM' || v.protocol === 'RDS' || 'ps' in v || 'radiotext' in v)) {
       if (typeof v.ps === 'string' && v.ps.trim()) this.rdsPs = v.ps.trim();
       // ★★ 12-12 the PI + ECC redsea sends alongside (utils/owrxRds.ts). A new PI is a new station: its ECC starts again.
       // ★ Always read (Stuart 12-12: "logos are fine on OWRX and PI code too") — only the programme lookup waits for its design.
       const id = owrxRdsIdentity(v);
-      if (id.pi && id.pi !== this.rdsPi) { this.rdsPi = id.pi; this.rdsEcc = 0; }
+      if (id.pi && id.pi !== this.rdsPi) { this.rdsPi = id.pi; this.rdsEcc = 0; this.rdsPty = ''; this.rdsRt = ''; }
+      if (typeof v.prog_type === 'string') this.rdsPty = /^(no|none|no pty|no program.*)$/i.test(v.prog_type.trim()) ? '' : cleanText(v.prog_type, 40);
       if (id.ecc && this.rdsPi) this.rdsEcc = id.ecc;
+      if (typeof v.radiotext === 'string' && v.radiotext.trim()) this.rdsRt = v.radiotext.trim();
       const ecc = this.rdsEcc || undefined;
       this.cb.onMetadata?.({
         stationName: this.rdsPs || undefined,
-        text: typeof v.radiotext === 'string' ? v.radiotext.trim() || undefined : undefined,
+        text: this.rdsRt || undefined,
         badge: this.rdsPs || this.rdsPi ? 'RDS' : undefined,
         pi: this.rdsPi || undefined,
+        pty: this.rdsPty || undefined,
         ecc,
         countryIso: this.rdsPi ? resolveStationIso(ecc, this.rdsPi, this.rxIso || undefined) || undefined : undefined,
       });
@@ -1012,6 +1026,11 @@ export class OwrxAdapter implements SDRBackend {
       case 4:
         this.fftBytes += buf.length;
         this.onAudio(payload, OWRX_HD_RATE, this.hdAudioDec); break;     // HD / WFM (48k)
+      // ★★★ 12-20 HD STEREO: newer OpenWebRX+ (1.2.134 seen) sends broadcast FM as this INSTEAD of type 4. It fell to
+      //     `default` below and was dropped, so WFM on those servers was silent in the app.
+      case 6:
+        this.fftBytes += buf.length;
+        this.onAudio(payload, OWRX_HD_RATE, this.hdStereoDec, 2); break;
       case 3: break;                                    // secondary FFT — ignored in v3
       default: this.dbg('unknown binary type ' + type);
     }
@@ -1020,8 +1039,8 @@ export class OwrxAdapter implements SDRBackend {
   /** Decode an audio frame (ADPCM or raw s16 LE) and push the PCM to the native
    *  player at its rate. Foreground-first: socket+decode live here in JS, the
    *  native engine just plays — audio stops if JS suspends (native engine later).
-   *  type-2 = output_rate (12k); type-4 = hd_output_rate (48k), used for WFM. */
-  private onAudio(payload: Uint8Array, rate: number, dec: OwrxAudioDecoder): void {
+   *  type-2 = output_rate (12k); type-4 = hd_output_rate (48k), used for WFM; type-6 = the same in stereo. */
+  private onAudio(payload: Uint8Array, rate: number, dec: OwrxAudioDecoder | OwrxStereoDecoder, channels: 1 | 2 = 1): void {
     // DAB speed correction (the dablin/OWRX chipmunk: UK DAB+ stations whose true
     // sample rate is misread, played 1.5×/1.07× fast). We can't know the true rate
     // from the headerless type-4 stream, so the user picks a ratio; we under-state
@@ -1033,13 +1052,16 @@ export class OwrxAdapter implements SDRBackend {
     if (this.cfg?.audioCompression === 'adpcm') {
       pcm = dec.decode(payload);
     } else {
-      const m = payload.byteLength & ~1;
+      const m = payload.byteLength & ~(2 * channels - 1);   // whole frames (stereo is L R interleaved)
       pcm = new Int16Array(m / 2);
       const dv = new DataView(payload.buffer, payload.byteOffset, m);
       for (let i = 0; i < pcm.length; i++) pcm[i] = dv.getInt16(i * 2, true);
     }
     if (!pcm.length) return;
-    this.audioOut.push(bytesToBase64(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength)), playRate, 1);
+    // ★★ 12-20 the stereo light, judged from the sound (utils/owrxFm.ts StereoLight); one-channel audio is mono
+    if (channels === 2) { const st = this.stereoLight.feed(pcm); if (st !== null) this.cb.onFmStereo?.(st); }
+    else if (this.stereoLight.on) { this.stereoLight.reset(); this.cb.onFmStereo?.(false); }
+    this.audioOut.push(bytesToBase64(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength)), playRate, channels);
   }
 
   /** DAB speed correction factor (1 = off). e.g. 0.6667 plays a 32 kHz-as-48 kHz
@@ -1163,6 +1185,7 @@ export class OwrxAdapter implements SDRBackend {
       if (mod === 'sam') mod = 'am';                 // clamp per brief §4
       else if (mod === 'nfm' && this.modes.includes('fm')) mod = 'fm';
     }
+    mod = owrxFmWire(mod, this.modes, this.stereoFm);   // ★★★ 12-20 stereo FM where the server has it
     const params: Record<string, unknown> = {
       offset_freq: Math.round(offset), mod, squelch_level: Math.round(this.squelchLevel),
       secondary_mod: secondaryMod,
@@ -1176,8 +1199,10 @@ export class OwrxAdapter implements SDRBackend {
     const decDef = this.secondaryDecoder ? this.serverModes.find((m) => m.id === this.secondaryDecoder) : undefined;
     const rawIf = ['dab', 'drm'].includes(mod)
       || !!(decDef && (decDef.underlying?.includes('empty') || (decDef.ifRate ?? 0) > 0));
-    params.low_cut = rawIf ? null : this.bwLow;
-    params.high_cut = rawIf ? null : this.bwHigh;
+    // ★★★ 12-20 the stereo mode at its full width = no filter at all, as their own page asks for it; narrowed by hand = real cuts.
+    const whole = mod === OWRX_STEREO_FM && this.bwLow <= this.stereoCuts.low_cut && this.bwHigh >= this.stereoCuts.high_cut;
+    params.low_cut = rawIf || whole ? null : this.bwLow;
+    params.high_cut = rawIf || whole ? null : this.bwHigh;
     // DAB: which programme (audio service) within the ensemble to decode.
     if (mod === 'dab') params.audio_service_id = this.audioServiceId;
     this.send({ type: 'dspcontrol', params });
@@ -1232,7 +1257,7 @@ export class OwrxAdapter implements SDRBackend {
   setAudioServiceId(id: number): void {
     if (id === this.audioServiceId) return;
     this.audioServiceId = id;
-    this.audioDec.reset(); this.hdAudioDec.reset();   // audio service swap = new stream
+    this.audioDec.reset(); this.hdAudioDec.reset(); this.hdStereoDec.reset();   // audio service swap = new stream
     this.sendDemod();
     // Re-emit metadata so the UI's station name follows the new selection. Carry
     // the live-data badge too, else switching programme via the picker clears it.
@@ -1240,8 +1265,10 @@ export class OwrxAdapter implements SDRBackend {
     if (selName) this.cb.onMetadata?.({ stationName: selName, programmes: this.dabProgrammes, badge: 'RDS' });
   }
 
-  tune(frequency: number, mode?: SDRMode, opts?: { recenter?: boolean }): void {
-    if (mode) this.mode = mode;
+  tune(frequency: number, modeIn?: SDRMode, opts?: { recenter?: boolean }): void {
+    const mode = modeIn && (owrxModeIn(String(modeIn)) as SDRMode);
+    // ★ 12-20 a new mode brings its own filter: FM reached by a tune kept the last mode's few kHz, and played as noise.
+    if (mode && mode !== this.mode) { this.mode = mode; this.applyModeBandpass(); }
     const recenter = this.followVfo || !!opts?.recenter;
     // Retune to a different frequency = a different station/signal → drop the held
     // RDS name / digital-voice caller so the VTS falls back to bookmarks for the
@@ -1271,7 +1298,7 @@ export class OwrxAdapter implements SDRBackend {
   }
 
   syncFrequency(frequency: number, mode?: SDRMode): void {
-    this.freq = frequency; if (mode) this.mode = mode;
+    this.freq = frequency; if (mode) this.mode = owrxModeIn(String(mode)) as SDRMode;
   }
 
   setFollowMode(follow: boolean): void { this.followVfo = follow; }
@@ -1305,7 +1332,8 @@ export class OwrxAdapter implements SDRBackend {
   /** Adopt the server's default passband for the current demodulator, if known. */
   private applyModeBandpass(): void {
     const info = this.serverModes.find((m) => m.id === (this.mode as string));
-    if (info?.bandpass) { this.bwLow = info.bandpass.low_cut; this.bwHigh = info.bandpass.high_cut; }
+    if (String(this.mode) === 'wfm' && !this.stereoFm && this.monoFmCuts) { this.bwLow = this.monoFmCuts.low_cut; this.bwHigh = this.monoFmCuts.high_cut; }
+    else if (info?.bandpass) { this.bwLow = info.bandpass.low_cut; this.bwHigh = info.bandpass.high_cut; }
     else if (String(this.mode) === 'dab') {
       // DAB has no mode bandpass (server-controlled, ~1.536 MHz channel). Show a
       // wide span so the UI/VFO overlay matches what's actually decoded — the
@@ -1314,7 +1342,8 @@ export class OwrxAdapter implements SDRBackend {
     }
   }
 
-  setMode(mode: SDRMode): void {
+  setMode(modeIn: SDRMode): void {
+    const mode = owrxModeIn(String(modeIn)) as SDRMode;
     // Leaving ADS-B: clear the aircraft table. The watch routes on the presence of
     // that table (the wire mode is `empty`+secondary, so the mode string can't be
     // trusted), so a stale list would strand it on the aircraft screen.
@@ -1345,7 +1374,7 @@ export class OwrxAdapter implements SDRBackend {
         this.mode = sel.id as SDRMode;
       }
       this.applyModeBandpass();
-      this.audioDec.reset(); this.hdAudioDec.reset();
+      this.audioDec.reset(); this.hdAudioDec.reset(); this.hdStereoDec.reset();
       this.sendDemod();
       this.cb.onStatus(this.getStatus());
       return;
@@ -1362,13 +1391,13 @@ export class OwrxAdapter implements SDRBackend {
     }
     // Leaving DAB/WFM: the RDS/DAB labels no longer apply, clear them.
     if (String(mode) !== 'dab' && String(mode) !== 'wfm') {
-      this.dabProgrammes = []; this.dabEnsemble = ''; this.lastDabSig = ''; this.rdsPs = ''; this.rdsPi = ''; this.rdsEcc = 0; this.lastVoiceSpeaker = '';
+      this.dabProgrammes = []; this.dabEnsemble = ''; this.lastDabSig = ''; this.rdsPs = ''; this.rdsPi = ''; this.rdsEcc = 0; this.rdsPty = ''; this.rdsRt = ''; this.lastVoiceSpeaker = '';
       this.cb.onMetadata?.({ programmes: [] });
     }
     this.applyModeBandpass();
     // The audio stream restarts on a mode change (e.g. NFM type-2 ↔ WFM type-4) —
     // reset both ADPCM decoders so stale state doesn't corrupt the new stream.
-    this.audioDec.reset(); this.hdAudioDec.reset();
+    this.audioDec.reset(); this.hdAudioDec.reset(); this.hdStereoDec.reset();
     this.sendDemod();
     this.cb.onStatus(this.getStatus());
   }
@@ -1483,7 +1512,7 @@ export class OwrxAdapter implements SDRBackend {
   private async detectServerName(): Promise<void> {
     let plus = false;
     try {
-      const res = await fetch(this.httpBase + '/');
+      const res = await fetch(this.httpBase + '/', { headers: { 'User-Agent': USER_AGENT } });
       if (res.ok) { const html = await res.text(); plus = /openwebrx\+/i.test(html); }
     } catch { /* offline — fall back to plain OpenWebRX */ }
     this.cb.onServerInfo?.({ name: plus ? 'OpenWebRX+' : 'OpenWebRX', version: this.serverVersion });
@@ -1501,6 +1530,23 @@ export class OwrxAdapter implements SDRBackend {
    *  once, on a press (openwebrx.js setSquelchToAuto: getLogSmeterValue(smeter_level) + 10). Our own tracking auto
    *  squelch was tried on OWRX and would not settle there (Stuart, 2026-10-13: "use theirs"). Press it on the noise,
    *  as on their page. Raw, because that is the scale their server gates on; the slider is told the calibrated value. */
+  /** ★★★ 12-20 WFM STEREO on / off = the server's `bcfm` or its mono `wfm` (utils/owrxFm.ts). A filter the listener set is kept;
+   *  an untouched one becomes the other mode's own (±96 kHz stereo, ±75 kHz mono). */
+  private stereoFm = true;
+  private stereoLight = new StereoLight();
+  private stereoCuts = owrxStereoCuts(undefined);
+  private monoFmCuts: { low_cut: number; high_cut: number } | null = null;
+  setStereo(on: boolean): void {
+    if (on === this.stereoFm) return;
+    const was = on ? this.monoFmCuts : this.stereoCuts;   // the width the mode being left opens with
+    const untouched = !!was && this.bwLow === was.low_cut && this.bwHigh === was.high_cut;
+    this.stereoFm = on;
+    if (String(this.mode) !== 'wfm' || !owrxFmChoice(this.modes)) return;   // sent with the next WFM
+    if (untouched) { this.applyModeBandpass(); this.cb.onStatus(this.getStatus()); }
+    this.audioDec.reset(); this.hdAudioDec.reset(); this.hdStereoDec.reset();
+    this.sendDemod();
+  }
+
   autoSquelch(): void {
     if (!Number.isFinite(this.lastRawSmeter)) return;
     this.squelchLevel = Math.round(this.lastRawSmeter + 10);
@@ -1545,7 +1591,7 @@ export class OwrxAdapter implements SDRBackend {
     try {
       const ctl = new AbortController();
       const t = setTimeout(() => ctl.abort(), 6000);
-      const res = await fetch(this.httpBase + '/static/plugins/receiver/init.js', { signal: ctl.signal });
+      const res = await fetch(this.httpBase + '/static/plugins/receiver/init.js', { headers: { 'User-Agent': USER_AGENT }, signal: ctl.signal });
       clearTimeout(t);
       if (!res.ok) return;
       const js = await res.text();

@@ -300,8 +300,8 @@ export class VibeServerAdapter implements SDRBackend {
       const http = toHttpUrl(this.baseUrl);   // ★ scheme + port as given — utils/serverUrl.ts
       const r = await fetch(http + '/status.json', { signal: AbortSignal.timeout(8000) });
       if (!r.ok) return;
-      const lon = (await r.json())?.receiver?.gps?.lon;
-      if (typeof lon === 'number') this.cb.onReceiverLon?.(lon);
+      const gps = (await r.json())?.receiver?.gps, lon = gps?.lon;
+      if (typeof lon === 'number') this.cb.onReceiverLon?.(lon, typeof gps?.lat === 'number' ? gps.lat : undefined);
     } catch {}
   }
 

@@ -11,7 +11,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
-import { OwrxAudioDecoder, decodeOwrxFftFrame } from '../src/services/owrxAdpcm';
+import { OwrxAudioDecoder, OwrxStereoDecoder, decodeOwrxFftFrame } from '../src/services/owrxAdpcm';
 
 let pass = 0, fail = 0, golden = false;
 const ok = (c: boolean, what: string) => { c ? pass++ : fail++; console.log(`  ${c ? 'ok  ' : 'FAIL'} ${what}`); };
@@ -109,6 +109,33 @@ ok(run([new Uint8Array([1, 2, 3, 0x53, 0x59, 9]), all]).every((v, i) => v === wh
   const row = new Uint8Array(5 + 8); row.fill(0x00); row.set([0xff, 0xff, 0xff, 0xff, 0x0a], 0);
   ok(decodeOwrxFftFrame(row).length === 16, 'FFT: 5 pad bytes → 10 values dropped, 2 bins per byte after');
   ok(decodeOwrxFftFrame(row).every((v, i, a) => v === a[i]) && decodeOwrxFftFrame(row).join() === decodeOwrxFftFrame(row).join(), 'FFT: every row starts from a fresh codec (same row → same bins)');
+}
+
+// ── 3. HD stereo (type 6) ───────────────────────────────────────────────────────────────────────────────
+// Each side must equal the proven mono decoder fed that side alone: same blocks, same header, same data bytes.
+{
+  let seed = 7; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) >> 16 & 0xff;
+  const sync = [0x53, 0x59, 0x4e, 0x43], st: number[] = [1, 2], L: number[] = [], R: number[] = [];
+  for (let k = 0; k < 3; k++) {
+    const hl = [10 + k, 0, 0x34, 0x12], hr = [40 + k, 0, 0x00, 0xf0];
+    st.push(...sync, ...hl, ...hr); L.push(...sync, ...hl); R.push(...sync, ...hr);
+    for (let i = 0; i < 1001; i++) { const a = rnd(), b = rnd(); st.push(a, b); L.push(a); R.push(b); }
+  }
+  const wl = new OwrxAudioDecoder().decode(Uint8Array.from(L)), wr = new OwrxAudioDecoder().decode(Uint8Array.from(R));
+  const all = Uint8Array.from(st);
+  const right = (g: Int16Array) => g.length === 2 * wl.length && wl.every((v, i) => g[2 * i] === v && g[2 * i + 1] === wr[i]);
+  ok(wl.length === 3 * 2002 && right(new OwrxStereoDecoder().decode(all)), 'stereo: three blocks, left and right each equal the mono decoder on that side');
+  let bad = 0;
+  for (const size of [1, 2, 3, 7, 11, 1000, 2014]) {
+    const d = new OwrxStereoDecoder(), got: number[] = [];
+    for (let i = 0; i < all.length; i += size) got.push(...d.decode(all.subarray(i, i + size)));
+    if (!right(Int16Array.from(got))) bad++;
+  }
+  ok(bad === 0, 'stereo: cut into messages anywhere, even between a left byte and its right — the same samples');
+  const d = new OwrxStereoDecoder(); d.decode(all.subarray(0, 600)); d.reset();
+  ok(right(d.decode(all)), 'stereo: reset starts clean');
+  const src = readFileSync(join(__dirname, '..', 'src/services/OwrxAdapter.ts'), 'utf8');
+  ok(/case 6:[\s\S]{0,120}this\.onAudio\(payload, OWRX_HD_RATE, this\.hdStereoDec, 2\)/.test(src), 'the adapter plays type 6 as two channels');
 }
 
 console.log(`test_owrx_adpcm: ${pass} passed, ${fail} failed${golden ? '' : ' (golden part NOT RUN)'}`);

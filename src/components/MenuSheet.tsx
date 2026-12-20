@@ -174,6 +174,8 @@ export interface MenuSheetProps {
 
   signalMode?:     'snr' | 'smeter' | 'dbfs';
   onSignalMode?:   (m: 'snr' | 'smeter' | 'dbfs') => void;
+  /** ★ 12-20 why SNR cannot be chosen on this server (OpenWebRX, KiwiSDR) — greys the key and is shown under it. */
+  snrWhyNot?:      string;
   displayStyle?:   'amber' | 'white';
   onDisplayStyle?: (s: 'amber' | 'white') => void;
   drumMode?:       'normal' | 'precise';
@@ -372,6 +374,9 @@ export interface MenuSheetProps {
   /** ★★ KNOWN-SIGNAL LABELS (utils/knownSignals.ts) — the decoder's name on well-known signals in view. */
   knownLabels?:       boolean;
   onKnownLabels?:     (v: boolean) => void;
+  /** ★★★ 12-18 the HF voice skimmer's labels (a VibeServer's) — off: the skimmer runs only for a scan. */
+  voiceLabels?:       boolean;
+  onVoiceLabels?:     (v: boolean) => void;
   frameRate?:         '10fps' | '20fps' | '30fps';
   onFrameRate?:       (v: '10fps' | '20fps' | '30fps') => void;
   wfScroll?:          WfSpeedSetting;
@@ -545,7 +550,9 @@ function BtnRow({ children, col }: { children: React.ReactNode; col?: boolean })
   );
 }
 
-function Btn({ label, active, danger, onPress, full, style, icon, skipNav, pip, a11y }: {
+function Btn({ label, active, danger, onPress, full, style, icon, skipNav, pip, a11y, disabled }: {
+  /** Greyed, unpressable and out of the keyboard order — say WHY in a note beside it. */
+  disabled?: boolean;
   /** '' with an `icon` = an icon-only key (give it `a11y`). */
   label: string; active?: boolean; danger?: boolean;
   /** What a screen reader says — required in practice for an icon-only key. */
@@ -565,12 +572,12 @@ function Btn({ label, active, danger, onPress, full, style, icon, skipNav, pip, 
   // (revealIn, inside useNavButton) rather than estimated as `row * 46`, which
   // assumed a uniform row height and was wrong for anything nested or unevenly
   // sized.
-  const { focused, viewRef } = useNavButton(onPress, skipNav);
+  const { focused, viewRef } = useNavButton(onPress, skipNav || disabled);
   if (pt.metal) {
     // ★ §10.3: a dome key; selection shows by its LED pip and a lit legend, never a gold fill.
     return (
       <PopupKey ref={viewRef as any} label={label} active={!!active} pip={pip ?? active !== undefined}
-        danger={danger} onPress={onPress} focused={focused} height={36} fontSize={12}
+        danger={danger} onPress={onPress} disabled={disabled} focused={focused} height={36} fontSize={12}
         style={[{ minWidth: 58 }, full && styles.btnFull, style]} accessibilityLabel={a11y ?? label}
         icon={icon ? (c: string) => <SectionIcon name={icon} size={label ? 15 : 20} color={c} /> : undefined} />
     );
@@ -580,9 +587,9 @@ function Btn({ label, active, danger, onPress, full, style, icon, skipNav, pip, 
       ref={viewRef as any}
       style={[styles.btn, active && styles.btnActive, danger && styles.btnDanger, full && styles.btnFull,
               icon && { flexDirection: 'row', gap: 7 }, style,
-              focused && styles.btnFocused]}
-      onPress={onPress} hitSlop={4} activeOpacity={0.7}
-      accessibilityRole="button" accessibilityLabel={a11y ?? label}
+              disabled && { opacity: 0.4 }, focused && styles.btnFocused]}
+      onPress={disabled ? undefined : onPress} disabled={disabled} hitSlop={4} activeOpacity={0.7}
+      accessibilityRole="button" accessibilityLabel={a11y ?? label} accessibilityState={{ disabled: !!disabled }}
     >
       {icon && <SectionIcon name={icon} size={label ? 15 : 20} color={active ? pt.gold.sel : C.key} />}
       {!!label && <Text style={[styles.btnText, active && styles.btnTextActive, danger && styles.btnTextDanger]}>
@@ -1250,7 +1257,7 @@ function MenuSheetBody({
   serverLabel = null, onOwrxSquelch, onOwrxNr, owrxDspDefaults,
   serverDspEnabled = false, serverDspFilter = '', serverDspParams = {},
   dspFilters = [], dspError = null, onServerDsp, onServerDspFilter, onServerDspParam,
-  signalMode = 'snr', onSignalMode,
+  signalMode = 'snr', onSignalMode, snrWhyNot,
   displayStyle = 'amber', onDisplayStyle,
   drumMode = 'normal', onDrumMode, onCentreVfo, vfoLocked = true, onToggleVfoLock, onHideControls, onKeyHelp, onPadGuide, onControllers,
   mediaSkip = 'step', onMediaSkip,
@@ -1294,7 +1301,7 @@ function MenuSheetBody({
   specFloor = 0, onSpecFloor, visualGain = 0, onVisualGain,
   specPeakScale = 10, onSpecPeakScale, specFillPct = 85, onSpecFillPct,
   peakHold = false, onPeakHold,
-  knownLabels = true, onKnownLabels,
+  knownLabels = true, onKnownLabels, voiceLabels = true, onVoiceLabels,
   frameRate = '20fps', onFrameRate, wfScroll = 'sharp', onWfScroll, wfBoost = true, onWfBoost, wfSpeedNums = null, linkMode = 'adaptive', onLinkMode,
   smoothTune = true, onSmoothTune,
   onSpecRatio,
@@ -1983,6 +1990,7 @@ function MenuSheetBody({
                   <SubLabel label="Signal labels" />
                   <BtnRow>
                     <Btn label="SIGNAL LABELS" active={knownLabels} onPress={() => onKnownLabels(!knownLabels)} />
+                    {!!onVoiceLabels && <Btn label="VOICE LABELS" active={voiceLabels} onPress={() => onVoiceLabels(!voiceLabels)} />}
                   </BtnRow>
                   <Text style={styles.kbSkipNote}>
                     Names the decoder for well-known signals in view — RTTY on DWD's 4583 kHz, WEFAX on Northwood's 4610,
@@ -1993,6 +2001,7 @@ function MenuSheetBody({
                     the foot of the spectrum, or at the top of the waterfall when the spectrum is hidden. Tap a label to
                     tune to it and open its decoder with that signal's settings (a drag still pans). EiBi's broadcast
                     schedule stays in the station strip.
+                    {onVoiceLabels ? ' VOICE LABELS marks speech the server\'s HF voice skimmer has found — “USB Voice 87%”. Off, the skimmer runs only while you scan.' : ''}
                   </Text>
                 </>)}
 
@@ -2064,9 +2073,11 @@ function MenuSheetBody({
                   <BtnRow>
                     {(['snr','smeter','dbfs'] as const).map(sm => (
                       <Btn key={sm} label={sm==='smeter' ? 'S-METER' : sm.toUpperCase()}
-                        active={signalMode===sm} onPress={() => onSignalMode?.(sm)} />
+                        active={signalMode===sm} onPress={() => onSignalMode?.(sm)}
+                        disabled={sm === 'snr' && !!snrWhyNot} />
                     ))}
                   </BtnRow>
+                  {!!snrWhyNot && <Text style={styles.wfNote}>{snrWhyNot}</Text>}
                 </>)}
 
               </View>

@@ -28,6 +28,8 @@ export interface LiveStationLike {
   dabPlus?: boolean | null;
   /** ★★ 12-12 RadioVIS relayed by a VibeServer for this FM station (ADVANCED RDS's NOW · RADIODNS row): picture URL, text. */
   progImg?: string; progText?: string;
+  /** ★ 12-20 programme type in words (OpenWebRX's RDS box). */
+  pty?: string;
 }
 
 /** True when two live-station labels would draw identically. Every field is compared, so adding
@@ -38,7 +40,8 @@ export function sameLiveStation(a: LiveStationLike, b: LiveStationLike): boolean
     && a.countryIso === b.countryIso && a.pi === b.pi && a.ecc === b.ecc && a.sid === b.sid
     && a.rdsFlags?.tp === b.rdsFlags?.tp && a.rdsFlags?.ta === b.rdsFlags?.ta && a.rdsFlags?.af === b.rdsFlags?.af
     && !!a.rdsFlags === !!b.rdsFlags && (a.dabPlus ?? null) === (b.dabPlus ?? null)
-    && (a.progImg ?? '') === (b.progImg ?? '') && (a.progText ?? '') === (b.progText ?? '');
+    && (a.progImg ?? '') === (b.progImg ?? '') && (a.progText ?? '') === (b.progText ?? '')
+    && (a.pty ?? '') === (b.pty ?? '');
 }
 
 /** Hand back `prev` when `next` says nothing new — for a functional setState. */

@@ -240,7 +240,7 @@ export interface AmAprsIn { key: string; call: string; age: number; km: number |
   band?: string }
 export interface AmListIn { spots?: readonly AmSpotIn[] | null; aprs?: readonly AmAprsIn[] | null; mesh?: readonly AmMeshPoint[] | null; beacons?: readonly AmBeaconPoint[] | null }
 /** One row (services/tracks.ts TrackRow's shape — TrackLiveList draws it). */
-export interface AmRow { key: string; colour: string; flag: string; name: string; second: string; sp: string; trend: 0; range: string; brg: string; noPos: false; age: string; em: false;
+export interface AmRow { key: string; colour: string; flag: string; name: string; second: string; sp: string; trend: 0; range: string; brg: string; noPos: boolean; age: string; em: false;
   /** ★★ 12-14 the SPOTS row's SNR beside its km (the web row's pill: km · SNR) */
   gs?: string }
 /** "45 s" · "12 min" · "3 h" · "2 days" — the row's age (the list adds "heard … ago" for a screen reader). */

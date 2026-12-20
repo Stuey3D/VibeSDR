@@ -59,7 +59,7 @@ import { PACK_READ_JS } from '../services/mapPackRead';
 import { DETAIL_BYTES, detailInstalled, detailOutdated, readDetailRange } from '../services/mapglDetail';
 import { pickDetailSource, type DetailSource } from '../services/mapglDetailSource';
 import { dropServerDetailCache, probeServerDetail, readServerDetailRange, serverDetailUrl } from '../services/mapglServerDetail';
-import { jsStringLiteral, isAllowedHostFetchPath } from '../utils/pageSafety';
+import { jsJson, jsStringLiteral, isAllowedHostFetchPath } from '../utils/pageSafety';
 import { wsOriginFor } from '../utils/safeUrl';
 // ★ The GPU map's style — embedded into the page, because the page creates its map synchronously.
 import VIBEMAP_STYLE from '../../assets/mapgl/vibemap-style.json';
@@ -124,7 +124,7 @@ import { MESH_ROUTE_JS } from '../utils/meshRoute';   // ★★ beta96 a mesh no
 import { legAv as legAvHtml, legVor as legVorHtml, legSd as legSdHtml, legShip as legShipHtml, legNdb as legNdbHtml, legAprs as legAprsHtml, legIsm as legIsmHtml } from '../mapkit/trackLegend';   // ★★★ 12-15 the KEY's HTML, one copy (page + native)
 import { AMATEUR_JS, AM_TAB_LABEL, AM_LAYER_COLOUR, amTabs, amTabNow, amCountsOf, amListRows, amEmptyWords, amSpotsIn, amSpotKey, amRadioOk, amKeep, type AmAprsIn, type AmMeshPoint, type AmBeaconPoint, type AmLayer } from '../utils/amateurMap';
 import { FirstSeen, scopeList, scopeSessionOk, sessionWindow, OTHER_RADIOS_LABEL, OTHER_RADIOS_WORDS, SESSION_ID, SESSION_RANGE, type MapScope } from '../services/mapScope';   // ★★★ beta96 the maps' scope   // ★★★ beta96 stage 7 THE AMATEUR MAP
-import type { DigiTotals } from '../services/digiStations';   // ★ beta92 the window and panel keys (the pad reaches them)
+import { digiSinceWords, type DigiTotals } from '../services/digiStations';   // ★ beta92 the window and panel keys (the pad reaches them)
 /* ★★★ beta92 ONE AUTO FIT FOR EVERY MAP (Stuart 11-23: "all maps to have an auto fit that gently glides the zoom in and out
  *  like the adsb maps") — the ADS-B map's camera, shared: src/utils/mapAutoFit.ts. Every kind but HFDL (its SNAP follows
  *  the latest flight) and ADS-B (the reference, its own AUTO key). */
@@ -1228,7 +1228,7 @@ if(KIND==='hfdl'){
     var t=acTone(lastSeen||0), c='rgba('+t.rgb+','+t.a+')';
     var f=glow?'filter:drop-shadow(0 0 5px rgba('+t.rgb+',0.85));':'';
     return'<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 26 26" style="'+f+'">'
-    +'<g transform="rotate('+(bearing||0)+',13,13)">'
+    +'<g transform="rotate('+numOr(bearing,0)+',13,13)">'
     +'<ellipse cx="13" cy="13" rx="2.5" ry="9" fill="'+c+'" stroke="rgba(0,0,0,0.3)" stroke-width="0.5"/>'
     +'<polygon points="13,10 24,17 24,19 13,15 2,19 2,17" fill="'+c+'" stroke="rgba(0,0,0,0.3)" stroke-width="0.5"/>'
     +'<polygon points="13,20 17,24 17,25 13,23 9,25 9,24" fill="'+c+'" stroke="rgba(0,0,0,0.3)" stroke-width="0.5"/>'
@@ -1558,7 +1558,7 @@ if(KIND==='hfdl'){
       ac.forEach(function(a){
         if(!a.key||a.lat==null||a.lon==null)return;
         cur[a.key]=1;
-        var hdg=(a.true_trk_valid&&a.true_trk_deg!=null)?a.true_trk_deg:(a.bearing||0);
+        var hdg=numOr((a.true_trk_valid&&a.true_trk_deg!=null)?a.true_trk_deg:a.bearing,0);   // ★ a number or nothing: it is written into the marker's SVG
         var pop=buildACPopup(a,a.lat,a.lon,hdg);
         // icon signature: only swap the icon when its rendering changes —
         // otherwise setLatLng alone rides the CSS transition (GPU glide)
@@ -1626,7 +1626,7 @@ if(KIND==='airsea'){
 var legLive={};
 function legShow(k,on){if(!!legLive[k]===!!on)return;legLive[k]=!!on;var els=document.querySelectorAll('.lgLive[data-l="'+k+'"]');for(var i=0;i<els.length;i++)els[i].style.display=on?'':'none';}
 if(KIND==='airsea'){
-  var NDB_PREFS=${JSON.stringify(opts?.ndbPrefs ?? null)};
+  var NDB_PREFS=${jsJson(opts?.ndbPrefs ?? null)};
   var ndbLayer=null;
   function ndbMake(){
     if(ndbLayer||!window.VibeNdbLayer)return ndbLayer;
@@ -1778,7 +1778,7 @@ if(KIND==='ais'||KIND==='aprs'||KIND==='dsc'||KIND==='ism'||KIND==='navtex'||KIN
    *  hear its state (onCtl → cardsState) */
   /* ★★ beta96 stage 6 the ADS-B layer's toggles (AUTO · FIT · RINGS · RANGE · LABELS) on the AIR & SEA map, remembered per
    *  device as the ADS-B map's were (adsbPrefs → React Native → storage, never back into the page's source) */
-  var ADSB_PREFS=${JSON.stringify(opts?.adsbPrefs ?? null)};
+  var ADSB_PREFS=${jsJson(opts?.adsbPrefs ?? null)};
   function acMake(){
     if(acLayer||(KIND!=='avdata'&&KIND!=='airsea')||!window.VibeAdsbLayer)return acLayer;
     /* ★ beta91 the owner's logos / silhouettes on this server, as on the ADS-B map (adsbMake) — the datalink's aircraft carry
@@ -1786,7 +1786,7 @@ if(KIND==='ais'||KIND==='aprs'||KIND==='dsc'||KIND==='ism'||KIND==='navtex'||KIN
     try{acLayer=VibeAdsbLayer.create(GLVM?GLVM.map:map,{keys:false,onCtl:function(){if(window.__cardsTell)window.__cardsTell(true);},receiver:(RX_LAT||RX_LON)?{lat:RX_LAT,lon:RX_LON}:null,theme:'dark',sparseLegend:true,drawReceiver:false,
       prefs:KIND==='airsea'&&ADSB_PREFS?ADSB_PREFS:undefined,
       onPrefs:KIND==='airsea'?function(p){trkPost({t:'adsbPrefs',prefs:p});}:undefined,
-      imageBase:${JSON.stringify(opts?.local ? null : (opts?.radioUrl || baseUrl).replace(/\/+$/, '') + '/adsb/')},
+      imageBase:${jsJson(opts?.local ? null : (opts?.radioUrl || baseUrl).replace(/\/+$/, '') + '/adsb/')},
       onSelect:function(h){trkPost({t:'trkSel',key:h&&acHexKey[h]?acHexKey[h]:null});}});window.__acLayer=acLayer;
       if(acObst&&acLayer.setObstacle)acLayer.setObstacle(acObst);
       if(KIND==='airsea')trkCameraApply();}
@@ -2527,8 +2527,8 @@ export default function MapOverlay(
   { visible, kind, baseUrl, radioUrl, sessionUuid, onClose, local, wsBaseOverride, rxLat, rxLon, onPickCity, spots,
     disconnected, onBackToList, onRetry, adsbAircraft, adsbList, adsbStarted, adsbCapture, adsbFeedWarn, adsbGain, ndb, trk, safeInsets: safeInsetsProp, spotModes, overlay, only,
     shared, tune, dialLock, servers, leaveServer = false, cards, detailServer,
-    storeWindows, onDigiWindow, aprsPoints, aprsFocus, amateur, amScope, amHttp, digiOverlay, digiRadios, digiWindow, digiTotals }:
-    MapOverlayProps & { spots?: SpotRow[]; spotModes?: string[] },
+    storeWindows, onDigiWindow, aprsPoints, aprsFocus, amateur, amScope, amHttp, digiOverlay, digiRadios, digiWindow, digiTotals, spotsNoLoc }:
+    MapOverlayProps & { spots?: SpotRow[]; spotModes?: string[]; spotsNoLoc?: SpotRow[] },
 ) {
   const webRef = useRef<WebView>(null);
   const winDim = useWindowDimensions();
@@ -3100,9 +3100,18 @@ export default function MapOverlay(
   };
   useEffect(() => { if (visible) pushOff(); }, [visible, kind, amOn, amBandOff, amModeOff]);   // eslint-disable-line react-hooks/exhaustive-deps
   const amWinNow = amSc.t0 ? 'all' : digiWinShown;
-  const amFacetsNow = useMemo(() => amFacets(amSpotsIn(amData.spots, amWinNow, Date.now()), amFams), [amData.spots, amWinNow, amFams, amTick]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /** ★★★ 12-18 the window's no-locator stations under the RADIO pick (and THIS SESSION) — before BAND / MODE: the chips count
+   *  them as the web's do (Mac Ha's "JTTY 1" was one), and the SPOTS list shows them (amNoLocShown) */
+  const amNoLocAll = useMemo(() => (spotsNoLoc ?? []).filter((x) => amRadioOk(x.radios, amFilter.radio) && (!amSc.t0 || (x.first ?? x.time) >= amSc.t0 * 1000)),
+    [spotsNoLoc, amFilter.radio, amSc.t0]);
+  const amFacetsNow = useMemo(() => amFacets(amSpotsIn(amNoLocAll.length ? amData.spots.concat(amNoLocAll) : amData.spots, amWinNow, Date.now()), amFams), [amData.spots, amNoLocAll, amWinNow, amFams, amTick]);   // eslint-disable-line react-hooks/exhaustive-deps
   const amSpotsShown = useMemo(() => (amBandOff.size || amModeOff.size ? amData.spots.filter((x) => facetOk(x, amBandOff, amModeOff, amFams)) : amData.spots),
     [amData.spots, amBandOff, amModeOff, amFams]);
+  /** ★★★ 12-18 HEARD WITHOUT A LOCATOR, IN THE SPOTS LIST (Stuart, after Mac Ha's lost first JTTY — counted by the MODE chip,
+   *  on no map and in no list): the window's no-locator stations (the RADIO pick, BAND / MODE honoured) — rows, never drawn.
+   *  A row opens the station's card and its messages (amOpenStation); there is nowhere on the map to fly to. */
+  const amNoLocShown = useMemo(() => (amBandOff.size || amModeOff.size ? amNoLocAll.filter((x) => facetOk(x, amBandOff, amModeOff, amFams)) : amNoLocAll),
+    [amNoLocAll, amBandOff, amModeOff, amFams]);
 
   // ── MESSAGES: one follower of this server's log (DigiLogFollower — the web window's; the 5 s floor, one call at a time) ──
   const amHttpRef = useRef(amHttp); amHttpRef.current = amHttp;
@@ -3225,6 +3234,12 @@ export default function MapOverlay(
     const now = Date.now(), win = amSc.t0 ? 'all' : digiWinShown;
     const d = { spots: amSpotsShown, aprs: amData.aprs, mesh: amData.mesh, beacons: amData.beacons };   // ★ digiAprsPoints' rows (DigiAprsPoint), through the scope; ★ b101 the spots through BAND / MODE
     const n = amCountsOf(d, win, now);
+    const onMapSpots = n.spots;
+    const noLocSt = amSpotsIn(amNoLocShown, win, now);   // ★ amListRows' own order (both walk amSpotsIn)
+    const noLocRows = amListRows('spots', { spots: amNoLocShown }, win, now, (m) => digiModeStyle(m).colour)
+      .map((r, i) => ({ ...r, key: `noloc:${r.name}`, noPos: true,
+        second: [String(noLocSt[i]?.mode || '').toUpperCase(), noLocSt[i]?.band, noLocSt[i]?.country, 'no locator \u00b7 not on the map'].filter(Boolean).join(' \u00b7 ') }));
+    n.spots += noLocRows.length;   // ★★★ 12-18 the SPOTS tab counts (and lists) them too
     const tabs: Array<AmLayer | 'messages'> = amTabs(n, amateur.live, amateur.opened ?? '');
     // ★★★ b101 MESSAGES beside the stations, wherever this server keeps the log (its first answer came back)
     if (dmView) tabs.splice(Math.max(0, tabs.indexOf('spots') + 1), 0, 'messages');
@@ -3232,13 +3247,14 @@ export default function MapOverlay(
     const label = (t: AmLayer | 'messages') => (t === 'messages' ? `MESSAGES \u00b7 ${dmView!.words}` : `${amateur.live === t ? '\u25cf ' : ''}${AM_TAB_LABEL[t]}`);
     const cnt = (t: AmLayer | 'messages') => (t === 'messages' ? dmView!.count : n[t]);
     return { tabs: tabs.map((t) => ({ id: t, label: label(t), n: cnt(t) })), tab,
-             rows: tab === 'messages' ? [] : amListRows(tab, d, win, now, (m) => digiModeStyle(m).colour), empty: tab === 'messages' ? '' : amEmptyWords(tab),
+             rows: tab === 'messages' ? [] : tab === 'spots' ? amListRows(tab, d, win, now, (m) => digiModeStyle(m).colour).concat(noLocRows) : amListRows(tab, d, win, now, (m) => digiModeStyle(m).colour),
+             empty: tab === 'messages' ? '' : amEmptyWords(tab),
              noun: tab === 'messages' ? 'messages' : AM_TAB_LABEL[tab].toLowerCase(),   // ★★★ 11-30 every row, a page of 100 drawn (MapChrome) — the bar says the total
-             status: amListStatus((amShow.spots ? n.spots : 0) + (amShow.aprs ? n.aprs : 0) + (amShow.mesh ? n.mesh : 0) + (amShow.beacons ? n.beacons : 0), amShow.spots ? amUnplacedN : 0,
+             status: amListStatus((amShow.spots ? onMapSpots : 0) + (amShow.aprs ? n.aprs : 0) + (amShow.mesh ? n.mesh : 0) + (amShow.beacons ? n.beacons : 0), amShow.spots ? amUnplacedN : 0,
                      [amScope?.offered && !amScope.others ? 'Only this radio\u2019s own decodes' : '',
-                      amSc.t0 ? `First heard since ${new Date(amSc.t0 * 1000).toISOString().slice(11, 16)} UTC (this session)` : `Heard in ${DIGI_WINDOWS.find((w) => w.id === win)?.words ?? 'this window'}`,
+                      amSc.t0 ? `First heard since ${new Date(amSc.t0 * 1000).toISOString().slice(11, 16)} UTC (this session)` : `Heard in ${DIGI_WINDOWS.find((w) => w.id === win)?.words ?? 'this window'}${digiSinceWords(win, now)}`,
                       'background decoding and every listener', amBandOff.size || amModeOff.size ? 'BAND / MODE filtered' : '']) };
-  }, [amOn, amateur, amData, amSpotsShown, amSc, amScope?.offered, amScope?.others, digiWinShown, amPick, amTick, dmView, amBandOff, amModeOff, amShow, amUnplacedN]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [amOn, amateur, amData, amSpotsShown, amNoLocShown, amSc, amScope?.offered, amScope?.others, digiWinShown, amPick, amTick, dmView, amBandOff, amModeOff, amShow, amUnplacedN]);   // eslint-disable-line react-hooks/exhaustive-deps
   /** ★★ 12-14 the empty map's words (the web's render — amCards.ts amEmptyMapWords): the cards' notice while nothing shows */
   const amEmptyNote = (() => {
     if (!amList || !amCounts) return '';
@@ -3776,7 +3792,7 @@ export default function MapOverlay(
             list={{ ...amListIn!, onKey: dmKey, tabs: amListIn!.tabs ?? amList.tabs, tab: amLive && skOk ? 'live' : amList.tab, onTab: (id) => { setAmPick(id as AmLayer | 'messages'); },
                     selected: amSel,
                     /* ★★★ b101 a SPOTS row: its station's card (and its messages follow it), the map centred on it */
-                    onPick: (row) => { amFocus(row.key); if (amList.tab === 'spots') amOpenStation(row.name, false, true); },
+                    onPick: (row) => { if (!row.key.startsWith('noloc:')) amFocus(row.key); if (amList.tab === 'spots') amOpenStation(row.name, false, true); },   // ★★★ 12-18 a no-locator row: its card, nothing to fly to
                     card: amCardEl,
                     route: amSel && amateur?.mesh.some((x) => x.key === amSel && !!x.rt) ? { name: amateur.mesh.find((x) => x.key === amSel)?.name ?? '', on: amRouteKey === amSel, heard: amateur.mesh.find((x) => x.key === amSel)?.rt?.label === 'HEARD BY' } : null,
                     onRoute: () => { if (amSel) pageCall('__amRoute', String(amSel).slice(0, 120)); } }}

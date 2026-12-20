@@ -188,7 +188,7 @@ function useThrottledPoints(src: number[] | undefined, ms = 320): number[] {
   return held;
 }
 
-const Row = React.memo(function Row({ label, value, colour, conf, raw, reserve }: {
+export const Row = React.memo(function Row({ label, value, colour, conf, raw, reserve }: {
   label: string; value: string; colour?: string; conf?: boolean; raw: boolean;
   /** ★ The LONGEST string this row can ever show. Rendered invisibly underneath to
    *  reserve the height, so the row cannot change size when the value does. */
@@ -253,7 +253,7 @@ const Row = React.memo(function Row({ label, value, colour, conf, raw, reserve }
  *  old one's place only on its own onLoad (the space stays through the change); a picture that FAILS leaves whatever is
  *  showing; no picture at all closes the space at once. */
 const PROG_PIC = { width: 200, height: 150, borderRadius: 6 } as const;
-function ProgPic({ uri }: { uri: string }) {
+export function ProgPic({ uri }: { uri: string }) {
   const [shown, setShown] = React.useState('');
   const want = useRef(uri);
   want.current = uri;
@@ -1537,7 +1537,7 @@ const palette = (T: DecoderTokens) => ({
 });
 
 /** ★ Built once per setting (useDecoderStyles), never per render. */
-const makeStyles = (T: DecoderTokens) => { const C: Palette = palette(T); const s = StyleSheet.create({
+export const makeStyles = (T: DecoderTokens) => { const C: Palette = palette(T); const s = StyleSheet.create({
   // ★★ CENTRED, AND CAPPED BY ITS CONTENT — the panel used to stretch to whatever was available,
   //   so on a Mac it was a column of text against a metre of empty box (Stuart: "needs to be
   //   centre justified so the box doesn't end up huge like this"). Same rule as the control

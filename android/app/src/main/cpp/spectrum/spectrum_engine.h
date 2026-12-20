@@ -173,8 +173,9 @@ public:
     /** The renderer lost its texture (a new view): the next rows come with the whole image. Any thread. */
     void gpuRequestFull() { gpuWantFull_ = true; }
     /** What the renderer is SHOWING (uHead, uFrac, uQuant) — a tap on an old row and the scale stamps read it. */
-    void setGpuShown(double head, double frac, double quant) { std::lock_guard<std::mutex> lk(mx_); gpuShown_[0] = head; gpuShown_[1] = frac; gpuShown_[2] = quant; }
-    void gpuShown(double out[3]) { std::lock_guard<std::mutex> lk(mx_); out[0] = gpuShown_[0]; out[1] = gpuShown_[1]; out[2] = gpuShown_[2]; }
+    /** ★ 12-20 and WHEN it last ticked (the display frame's timestamp, ms): the app's own scrolling text draws on the same beat (marqueeClock.ts). */
+    void setGpuShown(double head, double frac, double quant, double ts = 0) { std::lock_guard<std::mutex> lk(mx_); gpuShown_[0] = head; gpuShown_[1] = frac; gpuShown_[2] = quant; gpuShown_[3] = ts; }
+    void gpuShown(double out[4]) { std::lock_guard<std::mutex> lk(mx_); for (int i = 0; i < 4; i++) out[i] = gpuShown_[i]; }
     static void* gpuMakePath(const float* xy, int n, bool) { return new std::vector<float>(xy, xy + 2 * (size_t)n); }
     static void  gpuReleasePath(void* p) { delete static_cast<std::vector<float>*>(p); }
     static void* gpuMakeImage(const uint8_t*, int, int, size_t) { return nullptr; }
@@ -289,7 +290,7 @@ private:
     double gpuFrame_ = 0;           // frames already handed over
     int gpuRows_ = 0, gpuRegen_ = -1, gpuDispGen_ = -1;
     bool gpuFromDisp_ = false, gpuNeedFull_ = true, gpuHidden_ = false;
-    double gpuShown_[3] = { 0, 1, 1 };
+    double gpuShown_[4] = { 0, 1, 1, 0 };
     std::atomic<bool> gpuWantFull_{false};
     void gpuPublishRing();
     struct TraceItem { double at = 0; std::vector<float> spec; void* peak = nullptr; };

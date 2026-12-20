@@ -21,6 +21,7 @@ import { nrMsg, notchMsg, type ClientNrWant } from './clientNr';
 import { parseWide, WIDE_MAGIC, type WideRow } from './wfWide';
 import { guard, guardCallbacks, noteFault, msgKind } from '../../../src/services/faultLog';
 import { mapRows } from './memBudget';
+import { DabWideJoin } from '../../../src/services/dabWideJoin';
 import { DabAssembler } from '../../../src/services/dabAssemble';
 import { AdsbInfoStore, type AdsbInfo } from '../../../src/services/adsbInfo';
 import { AdsbDeltaStore } from '../../../src/services/adsbDelta';   // ★★ V12 beta96 ADS-B as deltas
@@ -1512,11 +1513,15 @@ export class SpectrumClient {
           this.dabScopesSaidAt = now;
           this._send({ type: 'dab_scopes', on: 1 });
         }
+        // ★★★ 12-20 a wide range opens whole: our own landing tune may have narrowed the view just before DAB held it
+        //     (Stuart: "the web client sometimes does it too but a refresh fixes it" — dabWideJoin.ts, the app's rule)
+        if (this.dabWideJoin.ask(now, this.captureBandwidth(), this.cfg.binBandwidth * this.cfg.binCount, this.cfgShared)) this._send({ type: 'reset' });
         this.cb.onDab?.((r.report ?? msg) as unknown as DabState);
         return;
       }
       case 'dab_off': {
         this.dabAsm.reset();
+        this.dabWideJoin.clear();
         const now = Date.now();
         if (this.dabQuietUntil > now) this.dabQuietUntil = Math.min(this.dabQuietUntil, now + 1500);
         this.cb.onDab?.(null as unknown as DabState);
@@ -1745,6 +1750,7 @@ export class SpectrumClient {
           }
         }
         this.cfg = cfg;
+        if (typeof msg.shared === 'boolean') this.cfgShared = msg.shared;
         // ★ Never let the view be WIDER than the capture. On a sample-rate DROP the device span
         // shrinks, but our old (wider) view span would persist and over-spread the axis — signals
         // bunch toward the VFO and the ticker reads a span the dongle can't actually see (Stuart
@@ -2990,6 +2996,8 @@ export class SpectrumClient {
     return true;
   }
   private dabAsm = new DabAssembler();
+  private dabWideJoin = new DabWideJoin();
+  private cfgShared = false;   // the last config's `shared`
   private dabOwnOn = false;   // ★★ V12 own station — the last report's own.on
   private drmScopesOn = false;
   private drmScopesSaidAt = 0;

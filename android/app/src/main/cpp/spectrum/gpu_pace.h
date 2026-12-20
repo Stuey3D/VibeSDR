@@ -261,4 +261,10 @@ struct TraceGlide {
     }
 };
 
+/** ★★★ 12-20 DOES A ROW UPDATE CHANGE THE PICTURE BY ITSELF? Only a whole image (or the first). A delta's rows are newer than any row
+ *  shown — the pacer's head never passes the rows it was given — and they come into view when the head moves, which redraws anyway; so
+ *  does motion (uMoLo / uMoHi). Drawing on arrival as well drew the waterfall twice a row whenever the row clock and the display
+ *  drifted out of step: 30 rows a second flipped between 30 and 60 draws every ~10 s (Moto G35, nobody touching it). */
+inline bool rowsRedraw(bool whole) { return whole; }
+
 }  // namespace vibegpu

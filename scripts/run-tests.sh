@@ -1077,6 +1077,9 @@ if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notr
 #    Edge, --mute-audio, the real server. Same VIBESERVER_BIN rule.
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node --max-old-space-size=512 scripts/test-web-waterfall-history.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ 12-20 the browser takes the GPU away from a long-lived tab: the waterfall comes back, nothing paints over itself (test-web-wf-lost)
+node --max-old-space-size=512 scripts/test-web-wf-lost.mjs; rc=$?
+if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 THE TUNED STATION'S LABEL on the web waterfall (headless Edge, --mute-audio, no server): drawn at phone, tablet
 #    and desktop widths, spectrum on and off, beside the needle, on screen at both edges, never over LISTEN's readout.
 node scripts/test-web-tuned-label.mjs; rc=$?
@@ -1219,6 +1222,10 @@ if node --no-warnings scripts/test_tune_window.ts; then pass=$((pass+1)); else f
 # ★★★ THE RECEIVER'S CLOCK FROM OUR OWN TZ RULES (serverZone.ts, 2026-11-12): the server's "tz" name, offset worked out here —
 #    Kiko's pre-2019 box sent -120 "BRST" in November; Sao_Paulo is -03 all year. No tz / unknown zone = the old figures.
 if node --no-warnings scripts/test_server_zone.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★ 12-20 OpenWebRX+ stereo FM: BCFM as WFM, its width, the switch, RDS, the stereo light.
+if node scripts/test-owrx-stereo-fm.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★ 12-20 …and the zone worked out from the receiver's position when the server names none (zoneForCoord.ts).
+if npx tsx scripts/test_zone_for_coord.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ THE APP'S LISTENER ID (listenerIdCore.ts): the web's `bid`, one per install, on every VibeServer socket — so the server's
 #    radios-per-listener rule judges the app exactly as a browser (Stuart 2026-10-27, two radios on one server).
 if node --no-warnings scripts/test_listener_id.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
@@ -1678,6 +1685,8 @@ if node --no-warnings scripts/test_logo_cache_web.ts; then pass=$((pass+1)); els
 if node --no-warnings scripts/test_dab_share_services.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ DAB tuning keys: a burst of presses is ONE block change on the server (the one stopped on), and
 #    leaving DAB drops the DAB station from the VTS (Stuart, 2026-10-05 — both).
+if npx tsx scripts/test_dab_live.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+if npx tsx scripts/test_dab_wide_join.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if node --no-warnings scripts/test_dab_stepper.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 DAB on a wide radio: block labels with the multiplex names the receiver knows, and a click inside a block goes
 #    to that multiplex — only while the view holds two whole blocks (Stuart, 2026-11-15, the Almere B210).
