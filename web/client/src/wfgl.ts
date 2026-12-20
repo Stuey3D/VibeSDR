@@ -373,6 +373,22 @@ export class WaterfallGL {
     this.ring = next;
     this.ringW = cols;
     this.ringH = h;
+    this.copy = this.keepCopy ? new Uint8Array(cols * h) : null;
+  }
+
+  /** ★★ 12-20 the ring's rows again in ordinary memory (a byte a texel, ~2.6 MB): the browser may take the GPU's away at any
+   *  time, and the waterfall's history is never lost (Stuart's hard rule). Off on a small-memory browser. */
+  keepCopy = false;
+  private copy: Uint8Array | null = null;
+  /** A lost renderer's history into this new one: true = the rows are back where they were. */
+  adopt(from: WaterfallGL): boolean {
+    if (!from.copy || !from.ringW) return false;
+    this.ensureRing(from.ringW, from.ringH);
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.ring);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.ringW, this.ringH, gl.LUMINANCE, gl.UNSIGNED_BYTE, from.copy);
+    this.copy = from.copy;
+    return !gl.isContextLost();
   }
 
   get rows(): number { return this.ringH; }
@@ -386,6 +402,7 @@ export class WaterfallGL {
     gl.bindTexture(gl.TEXTURE_2D, this.ring);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, this.ringW, this.ringH, 0,
       gl.LUMINANCE, gl.UNSIGNED_BYTE, null);
+    this.copy?.fill(0);
     if (this.floorT) this.layerH = 0;   // ★ re-made (zeroed) by the next ensureLayer
   }
 
@@ -434,6 +451,7 @@ export class WaterfallGL {
     if (!this.ringW || row.length !== this.ringW) return;
     gl.bindTexture(gl.TEXTURE_2D, this.ring);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, headRow, this.ringW, 1, gl.LUMINANCE, gl.UNSIGNED_BYTE, row);
+    if (this.copy && headRow < this.ringH) this.copy.set(row, headRow * this.ringW);
   }
 
   /** Render the waterfall into this renderer's canvas at outW×outH. `head` is the newest row and
@@ -523,6 +541,10 @@ export class WaterfallGL {
     }
     gl.disable(gl.SCISSOR_TEST);
   }
+
+  /** ★ 12-20 the browser has taken the GPU away from this canvas (a long-lived tab, a driver reset, a sleep): every GL call
+   *  is then silently ignored. The owner (waterfall.ts) makes a new renderer on a new canvas. */
+  get lost(): boolean { return this.gl.isContextLost(); }
 
   get element(): HTMLCanvasElement { return this.canvas; }
 }

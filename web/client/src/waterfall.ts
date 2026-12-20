@@ -429,13 +429,41 @@ export class Waterfall {
     this.lut = getColorLUT(this.paletteName);
     // Try the GPU path. If WebGL isn't available (ancient browser/device) we silently keep the 2D
     // path, which is the right fallback anyway — those devices don't want a heavy sharp waterfall.
+    this._makeGl();
+    this.resize();
+  }
+
+  private _makeGl(): boolean {
     try {
       this.glCanvas = document.createElement('canvas');
       this.gl = new WaterfallGL(this.glCanvas);
+      if (this.gl.lost) throw new Error('context lost');
+      this.gl.keepCopy = memClass() === 'full';
       this.gl.sharpness = this.proc.getSettings().wfSharpness;   // a saved pref must apply at start
+      this.gl.contrast = this.proc.getSettings().wfContrast;
       this.gl.setLUT(this.lut);
-    } catch { this.gl = null; this.glCanvas = null; }
-    this.resize();
+      return true;
+    } catch { this.gl = null; this.glCanvas = null; return false; }
+  }
+
+  /* ★★★ 12-20 THE BROWSER CAN TAKE THE GPU AWAY (Mac Ha, a tab left skimming for 24 h+, three times: "refreshing returns
+   *  everything to normal"). The GL canvas then draws nothing, and everything laid over the waterfall — the passband's
+   *  tint, the scale stamps — was painted on top of itself every frame until the passband was a solid red block. Now:
+   *  the waterfall's area is always cleared first, and a lost renderer is replaced by a new one with the
+   *  rows on screen put back from its copy (only what lay beyond the view, for a zoom-out, starts afresh). Not given
+   *  back yet → tried again every two seconds, black meanwhile. */
+  private glRetryAt = 0;
+  private _reviveGl() {
+    const now = Date.now();
+    if (now < this.glRetryAt) return;
+    this.glRetryAt = now + 2000;
+    const old = this.gl, oldCv = this.glCanvas;
+    if (!this._makeGl()) { this.gl = old; this.glCanvas = oldCv; return; }
+    this.glRetryAt = 0;
+    if (old && this.gl!.adopt(old)) { this.xfX.fill(0); return; }   // the rows, their maps and the scale stamps all still stand
+    this.glCols = 0; this.head = 0;                     // no copy (a small-memory browser): the next row allocates the ring
+    this.xfA = new Float64Array(0);                     // …and its maps (_ensureXf)
+    stampReset(this.stamps);
   }
 
   setPalette(name: string) {
@@ -1189,8 +1217,9 @@ export class Waterfall {
     const ctx = this.ctx;
     const specH = H - this.wf.height;
 
+    if (this.gl && this.gl.lost) this._reviveGl();
     ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, W, specH);
+    ctx.fillRect(0, 0, W, H);   // ★ the waterfall's part too: never an overlay on the last frame's overlay
     // ★★★ THE HARD RULE (Stuart, 2026-10-27, verbatim): "the waterfall is what I always wanted to make sure was perfect, it
     //     was a fully buffered waterfall which when rotated or resized never lost any content it expanded or shrunk as
     //     needed. Zooming and tuning also never lost the history and it was seemless to the history too so signals always
@@ -1217,7 +1246,10 @@ export class Waterfall {
     // The ring is unwrapped HERE, at present time, with two blits: head→bottom, then top→head.
     // Two GPU-side draws of untouched texture, versus the old full-canvas self-copy every frame.
     const wfH = this.wf.height;
-    if (this.gl && this.glCanvas && this.glCols > 0) {
+    if (this.gl && this.gl.lost) {
+      // ★ Nothing to show until the browser gives a context back — and NOT drawn from the lost canvas: Chromium drops what came
+      //   before a picture that covers the whole canvas (the clear above), then paints nothing for it.
+    } else if (this.gl && this.glCanvas && this.glCols > 0) {
       // GPU path: the shader unwraps the ring from `head` and colours it on the GPU. One draw into
       // the GL canvas, one blit onto the visible canvas — no per-row CPU work, dpr scaling is free.
       // ★ The zoom fan: runs of rows sharing one map (one run, the identity, until somebody zooms).

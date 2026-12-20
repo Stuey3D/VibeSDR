@@ -1077,6 +1077,9 @@ if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notr
 #    Edge, --mute-audio, the real server. Same VIBESERVER_BIN rule.
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node --max-old-space-size=512 scripts/test-web-waterfall-history.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ 12-20 the browser takes the GPU away from a long-lived tab: the waterfall comes back, nothing paints over itself (test-web-wf-lost)
+node --max-old-space-size=512 scripts/test-web-wf-lost.mjs; rc=$?
+if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 THE TUNED STATION'S LABEL on the web waterfall (headless Edge, --mute-audio, no server): drawn at phone, tablet
 #    and desktop widths, spectrum on and off, beside the needle, on screen at both edges, never over LISTEN's readout.
 node scripts/test-web-tuned-label.mjs; rc=$?
