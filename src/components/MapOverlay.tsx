@@ -59,7 +59,7 @@ import { PACK_READ_JS } from '../services/mapPackRead';
 import { DETAIL_BYTES, detailInstalled, detailOutdated, readDetailRange } from '../services/mapglDetail';
 import { pickDetailSource, type DetailSource } from '../services/mapglDetailSource';
 import { dropServerDetailCache, probeServerDetail, readServerDetailRange, serverDetailUrl } from '../services/mapglServerDetail';
-import { jsStringLiteral, isAllowedHostFetchPath } from '../utils/pageSafety';
+import { jsJson, jsStringLiteral, isAllowedHostFetchPath } from '../utils/pageSafety';
 import { wsOriginFor } from '../utils/safeUrl';
 // ★ The GPU map's style — embedded into the page, because the page creates its map synchronously.
 import VIBEMAP_STYLE from '../../assets/mapgl/vibemap-style.json';
@@ -1228,7 +1228,7 @@ if(KIND==='hfdl'){
     var t=acTone(lastSeen||0), c='rgba('+t.rgb+','+t.a+')';
     var f=glow?'filter:drop-shadow(0 0 5px rgba('+t.rgb+',0.85));':'';
     return'<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 26 26" style="'+f+'">'
-    +'<g transform="rotate('+(bearing||0)+',13,13)">'
+    +'<g transform="rotate('+numOr(bearing,0)+',13,13)">'
     +'<ellipse cx="13" cy="13" rx="2.5" ry="9" fill="'+c+'" stroke="rgba(0,0,0,0.3)" stroke-width="0.5"/>'
     +'<polygon points="13,10 24,17 24,19 13,15 2,19 2,17" fill="'+c+'" stroke="rgba(0,0,0,0.3)" stroke-width="0.5"/>'
     +'<polygon points="13,20 17,24 17,25 13,23 9,25 9,24" fill="'+c+'" stroke="rgba(0,0,0,0.3)" stroke-width="0.5"/>'
@@ -1558,7 +1558,7 @@ if(KIND==='hfdl'){
       ac.forEach(function(a){
         if(!a.key||a.lat==null||a.lon==null)return;
         cur[a.key]=1;
-        var hdg=(a.true_trk_valid&&a.true_trk_deg!=null)?a.true_trk_deg:(a.bearing||0);
+        var hdg=numOr((a.true_trk_valid&&a.true_trk_deg!=null)?a.true_trk_deg:a.bearing,0);   // ★ a number or nothing: it is written into the marker's SVG
         var pop=buildACPopup(a,a.lat,a.lon,hdg);
         // icon signature: only swap the icon when its rendering changes —
         // otherwise setLatLng alone rides the CSS transition (GPU glide)
@@ -1626,7 +1626,7 @@ if(KIND==='airsea'){
 var legLive={};
 function legShow(k,on){if(!!legLive[k]===!!on)return;legLive[k]=!!on;var els=document.querySelectorAll('.lgLive[data-l="'+k+'"]');for(var i=0;i<els.length;i++)els[i].style.display=on?'':'none';}
 if(KIND==='airsea'){
-  var NDB_PREFS=${JSON.stringify(opts?.ndbPrefs ?? null)};
+  var NDB_PREFS=${jsJson(opts?.ndbPrefs ?? null)};
   var ndbLayer=null;
   function ndbMake(){
     if(ndbLayer||!window.VibeNdbLayer)return ndbLayer;
@@ -1778,7 +1778,7 @@ if(KIND==='ais'||KIND==='aprs'||KIND==='dsc'||KIND==='ism'||KIND==='navtex'||KIN
    *  hear its state (onCtl → cardsState) */
   /* ★★ beta96 stage 6 the ADS-B layer's toggles (AUTO · FIT · RINGS · RANGE · LABELS) on the AIR & SEA map, remembered per
    *  device as the ADS-B map's were (adsbPrefs → React Native → storage, never back into the page's source) */
-  var ADSB_PREFS=${JSON.stringify(opts?.adsbPrefs ?? null)};
+  var ADSB_PREFS=${jsJson(opts?.adsbPrefs ?? null)};
   function acMake(){
     if(acLayer||(KIND!=='avdata'&&KIND!=='airsea')||!window.VibeAdsbLayer)return acLayer;
     /* ★ beta91 the owner's logos / silhouettes on this server, as on the ADS-B map (adsbMake) — the datalink's aircraft carry
@@ -1786,7 +1786,7 @@ if(KIND==='ais'||KIND==='aprs'||KIND==='dsc'||KIND==='ism'||KIND==='navtex'||KIN
     try{acLayer=VibeAdsbLayer.create(GLVM?GLVM.map:map,{keys:false,onCtl:function(){if(window.__cardsTell)window.__cardsTell(true);},receiver:(RX_LAT||RX_LON)?{lat:RX_LAT,lon:RX_LON}:null,theme:'dark',sparseLegend:true,drawReceiver:false,
       prefs:KIND==='airsea'&&ADSB_PREFS?ADSB_PREFS:undefined,
       onPrefs:KIND==='airsea'?function(p){trkPost({t:'adsbPrefs',prefs:p});}:undefined,
-      imageBase:${JSON.stringify(opts?.local ? null : (opts?.radioUrl || baseUrl).replace(/\/+$/, '') + '/adsb/')},
+      imageBase:${jsJson(opts?.local ? null : (opts?.radioUrl || baseUrl).replace(/\/+$/, '') + '/adsb/')},
       onSelect:function(h){trkPost({t:'trkSel',key:h&&acHexKey[h]?acHexKey[h]:null});}});window.__acLayer=acLayer;
       if(acObst&&acLayer.setObstacle)acLayer.setObstacle(acObst);
       if(KIND==='airsea')trkCameraApply();}

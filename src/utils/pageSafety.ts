@@ -7,8 +7,11 @@
  *  server or a link; written raw between quotes, a `'` ended the string and the rest ran as code in a page
  *  that can read files. JSON.stringify makes a valid literal; '<' is escaped so `</script>` cannot close the
  *  block, and U+2028/2029 because they are legal in JSON but end a line in older JavaScript. */
-export function jsStringLiteral(v: unknown): string {
-  return JSON.stringify(typeof v === 'string' ? v : '')
+export function jsStringLiteral(v: unknown): string { return jsJson(typeof v === 'string' ? v : ''); }
+
+/** The same for any plain value (an object of settings, null): JSON that cannot end the <script> it is written into. */
+export function jsJson(v: unknown): string {
+  return (JSON.stringify(v) ?? 'null')
     .replace(/</g, '\\u003c')
     .replace(new RegExp(String.fromCharCode(0x2028), 'g'), '\\u2028')
     .replace(new RegExp(String.fromCharCode(0x2029), 'g'), '\\u2029');

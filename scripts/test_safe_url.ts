@@ -1,7 +1,7 @@
 // Untrusted URLs and the map page's helpers (src/utils/safeUrl, src/utils/pageSafety)
 // run: node --no-warnings scripts/test_safe_url.ts
 import { parseUrlStrict, safeUrl, wsOriginFor, HTTP_SCHEMES, SERVER_SCHEMES } from '../src/utils/safeUrl.ts';
-import { jsStringLiteral, isAllowedHostFetchPath } from '../src/utils/pageSafety.ts';
+import { jsJson, jsStringLiteral, isAllowedHostFetchPath } from '../src/utils/pageSafety.ts';
 let fails = 0, passes = 0;
 const eq = (what: string, got: unknown, want: unknown) => {
   if (JSON.stringify(got) === JSON.stringify(want)) passes++; else { fails++; console.log(`✗ ${what}: got ${JSON.stringify(got)} want ${JSON.stringify(want)}`); }
@@ -54,6 +54,17 @@ eq('backslash', isAllowedHostFetchPath('/addon/hfdl/\\evil'), false);
 eq('dotdot', isAllowedHostFetchPath('/addon/hfdl/../admin'), false);
 eq('no leading slash', isAllowedHostFetchPath('@evil.c/addon/hfdl/'), false);
 eq('non-string', isAllowedHostFetchPath(null), false);
+
+// ★ 12-20 (after OpenWebRX+'s CVE-2026-150242) — settings and addresses written into the map page as JSON cannot end its script
+eq('jsJson cannot close the script', /</.test(jsJson({ a: '</script><script>alert(1)</script>' })), false);
+eq('jsJson still reads back', JSON.parse(jsJson({ a: '</b>', n: 1 })).a, '</b>');
+eq('jsJson null / undefined', jsJson(null) + jsJson(undefined), 'nullnull');
+{
+  const { readFileSync } = await import('node:fs');
+  const m = readFileSync(new URL('../src/components/MapOverlay.tsx', import.meta.url), 'utf8');
+  eq('no bare JSON.stringify written into the map page', /^\s*(?:var \w+=|imageBase:)\$\{JSON\.stringify/m.test(m), false);
+  eq('a plane heading is made a number before it is drawn', m.includes("rotate('+numOr(bearing,0)+',13,13)"), true);
+}
 
 console.log(`safe url: ${passes} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);

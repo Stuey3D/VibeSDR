@@ -17800,7 +17800,7 @@ function skimBandSync() {
     const at = skimBandAtDial(bands, width, dial);
     const exact = at.exact && at.point && list.some((x) => x.points.some((q) => q.hz === at.point!.hz)) ? at.point : null;
     const want = (exact ? '' : '<option value="">' + skimOffLabel(at) + '</option>')
-      + list.map((x) => `<option value="${x.band.id}">${x.band.name}</option>`).join('');
+      + list.map((x) => `<option value="${escapeHtml(x.band.id)}">${escapeHtml(x.band.name)}</option>`).join('');
     if (sel.dataset.html !== want) { sel.innerHTML = want; sel.dataset.html = want; }
     sel.value = exact ? exact.band.id : '';
     sel.onchange = () => {   // ★ a band pick goes to its first window
@@ -17813,7 +17813,7 @@ function skimBandSync() {
     const cur = at.band ? list.find((x) => x.band.id === at.band!.id) : undefined;
     win.hidden = !cur || cur.points.length < 2;
     if (!cur || cur.points.length < 2) continue;
-    const wantW = (exact ? '' : '<option value="">\u2014</option>') + cur.points.map((q) => `<option value="${q.hz}">${skimPointLabel(q)}</option>`).join('');
+    const wantW = (exact ? '' : '<option value="">\u2014</option>') + cur.points.map((q) => `<option value="${q.hz}">${escapeHtml(skimPointLabel(q))}</option>`).join('');
     if (win.dataset.html !== wantW) { win.innerHTML = wantW; win.dataset.html = wantW; }
     win.value = exact ? String(exact.hz) : '';
     win.onchange = () => { const hz = Number(win.value); if (hz > 0 && spec) { decTune(clampTune(hz)); renderFreq(); } };
