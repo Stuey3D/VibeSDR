@@ -591,10 +591,15 @@ export interface WatchView {
   movable: boolean;
   /** After the capture moves, how long before its list stands for the new place (voices ~1.5 s, a raster ~0.6 s). */
   settleMs: number;
+  /** ★ How long an empty capture is watched before the next (default WATCH_WINDOW_DWELL_MS). The channel check answers ~5 times
+   *  a second, so a raster scan sets ~1.2 s: airband on an RTL is ten widths, a pass in ~18 s, not ~31 (Stuart 12-20: "it
+   *  needs to feel like a real scanner"). */
+  dwellMs?: number;
 }
 /** A watched stop ends this long after its channel drops off the live list (the list's own ~2 s "on air" covers pauses). */
 export const WATCH_GONE_MS = 1000;
-/** On a stepped capture, nothing active for this long after it settled → the next capture width. */
+/** On a stepped capture, nothing active for this long after it settled → the next capture width — unless the list says
+ *  its own (WatchView.dwellMs): voices need this long to confirm, a raster's channel check far less. */
 export const WATCH_WINDOW_DWELL_MS = 2500;
 
 export interface ScanHost {
@@ -1224,7 +1229,7 @@ export class ScannerController {
     if (!this.sendTune(step)) return false;
     this.watchStepping = true;
     this.watchSettledAt = now + v.settleMs;
-    this.watchUntil = this.watchSettledAt + WATCH_WINDOW_DWELL_MS;
+    this.watchUntil = this.watchSettledAt + (v.dwellMs ?? WATCH_WINDOW_DWELL_MS);
     this.host.changed?.();
     return true;
   }

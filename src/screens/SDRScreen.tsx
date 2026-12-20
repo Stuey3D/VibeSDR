@@ -16225,7 +16225,7 @@ export default function SDRScreen({ route, navigation }: Props) {
                  active: v.v.filter((r) => r.on).map((r) => ({ hz: r.hz, mode: (r.sb === 'U' ? 'usb' : 'lsb') as SDRMode, snr: r.snr, key: `v${r.id}`, confirmed: r.st === 2 })) };
       }
       if (ctl?.source === 'band' && a && now - a.at < 3000 && a.cap[1] > a.cap[0])
-        return { capLo: a.cap[0], capHi: a.cap[1], movable: !hwLockedCentre, settleMs: 600,
+        return { capLo: a.cap[0], capHi: a.cap[1], movable: !hwLockedCentre, settleMs: 600, dwellMs: 1200,
                  active: a.ch.filter((c) => c.snr >= (ctl.config.marginDb ?? 6)).map((c) => ({ hz: c.hz, snr: c.snr, key: `c${c.hz}`, confirmed: true })) };
       return null;
     },
