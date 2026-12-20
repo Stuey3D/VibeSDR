@@ -188,6 +188,11 @@ build_remote() {   # build_remote <arch>
   NAME="vibe-build-$A$SUF"
   RJOBS="${VIBE_REMOTE_JOBS:-4}"   # ★★ 12-19 Stuart: "its got 4 cores 8 threads just use 4 for builds that leave 4 for VibeSDR" (was 8)
   # ★ Two WHOLE cores (2 and 3: threads 2,3,6,7), not any four threads: a build sharing a core with the B210 still cost it samples
+  # ★★★ AND SCHED_IDLE (chrt --idle, inherited by every compiler it starts). Pinned at nice 0 the build still cost the B210
+  #     ~70 overruns an hour (12-20 22:50: "IQ overrun — the DSP thread is behind", 194 in 2 min): the six radios were left
+  #     two cores. In the idle class the build runs only on what no radio thread wants, and the radios' threads may use
+  #     2,3,6,7 again (the kernel counts a CPU running only idle-class work as free). Switched live at 22:52:31: 0 overruns
+  #     in the next 3 min, still 4 jobs (Stuart: "keep at 4 threads").
   RCPUS="${VIBE_REMOTE_CPUS:-2,3,6,7}"
   ENVS="-e JOBS=$RJOBS -e VIBE_PGO=$(printf %q "$PGO") -e VIBE_EXTRA_CFLAGS=$(printf %q "${VIBE_EXTRA_CFLAGS:-}")"
   ENVS="$ENVS -e VIBE_X86_32_FLAGS=$(printf %q "${VIBE_X86_32_FLAGS:-}")"
@@ -195,7 +200,7 @@ build_remote() {   # build_remote <arch>
        rm -rf ~/$RO && mkdir -p ~/$RO && \
        docker run --rm --name $NAME --platform $PLAT --cpus $RJOBS --cpuset-cpus $RCPUS \
          -v \$HOME/$RSRC:/work/VibeSDR:ro -v \$HOME/$RO:/out $PGOMNT $ENVS \
-         $IMAGE nice -n ${VIBE_REMOTE_NICE:-0} bash /work/VibeSDR/vibeserver/linux/build-deb.sh $A $(printf %q "$REV") /out" || return 1
+         $IMAGE chrt --idle 0 nice -n ${VIBE_REMOTE_NICE:-0} bash /work/VibeSDR/vibeserver/linux/build-deb.sh $A $(printf %q "$REV") /out" || return 1
   if [ "$PGO" = generate ]; then
     echo "==> [$A] instrumented binaries in $HOST:~/$RO/pgogen/ — train them (counters -> ~/$PGO_DIR), then VIBE_PGO=use"
     return 0
