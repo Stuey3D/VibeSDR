@@ -44,6 +44,11 @@ for (const [what, msgs, mode] of [['modes after config', [config('bcfm'), modes(
 { const s = session([config('nfm'), modes(NEW)]);
   ok(!s.got.modes.some((m) => m.id === 'bcfm') && s.got.modes.filter((m) => m.id === 'wfm').length === 1, 'the menu lists one broadcast FM, and no BCFM among the decoders');
   s.a.setMode('wfm'); ok(s.last().mod === 'bcfm' && wide(s.last()), 'the WFM button asks for the stereo mode');
+  ok(s.got.modes.find((m) => m.id === 'wfm')?.stereoChoice === true, 'a server with both FM modes offers the WFM STEREO switch');
+  s.a.setStereo(false); ok(s.last().mod === 'wfm' && wide(s.last()) && s.a.getStatus().mode === 'wfm', 'STEREO off asks for their mono WFM, same filter, still WFM in the app');
+  s.a.setStereo(true); ok(s.last().mod === 'bcfm', 'STEREO on goes back to BCFM');
+  s.a.setMode('am'); { const n = sock.sent.length; s.a.setStereo(false); ok(sock.sent.length === n, 'pressed in another mode, nothing is sent'); }
+  s.a.setMode('wfm'); ok(s.last().mod === 'wfm', '…and the next WFM is mono'); s.a.setStereo(true);
   s.a.setMode('am'); ok(s.last().mod === 'am', 'AM is still AM');
   s.a.tune(89e6, 'wfm'); ok(s.last().mod === 'bcfm' && wide(s.last()), 'a tune that lands on FM brings the wide filter, not AM\'s 4 kHz');
   s.a.setBandwidth(-60000, 60000); s.a.tune(90e6, 'wfm'); ok(s.last().high_cut === 60000, 'a filter set by hand stays while tuning in FM');
@@ -51,6 +56,6 @@ for (const [what, msgs, mode] of [['modes after config', [config('bcfm'), modes(
   const m = s.got.meta.at(-1); ok(m?.stationName === 'RADIO 2' && m?.badge === 'RDS' && m?.pi === '8202', 'RDS arrives, labelled for an app in WFM');
   s.bin([6, 1, 0, 2, 0, 3, 0, 4, 0]); ok(played.at(-1)?.c === 2 && played.at(-1)?.r === 48000 && played.at(-1)?.n === 4, 'message type 6 plays as two channels at 48 kHz');
   s.bin([4, 1, 0, 2, 0]); ok(played.at(-1)?.c === 1, 'message type 4 is still one channel'); s.a.destroy?.(); }
-{ const s = session([config('wfm'), modes(OLD)]); ok(s.last().mod === 'wfm' && wide(s.last()), 'an older server is asked for wfm, as ever'); s.a.destroy?.(); }
+{ const s = session([config('wfm'), modes(OLD)]); ok(s.last().mod === 'wfm' && wide(s.last()), 'an older server is asked for wfm, as ever'); ok(!s.got.modes.some((m) => m.stereoChoice), '…and has no switch'); s.a.destroy?.(); }
 rmSync(dir, { recursive: true, force: true });
 console.log(`test-owrx-stereo-fm: ${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

@@ -2417,6 +2417,14 @@ export default function SDRScreen({ route, navigation }: Props) {
     const rc = hwClient();
     if (rc) rc.setStereo?.(on); else LocalHw?.setStereoEnabled?.(on);
   }, [LocalHw, hwClient]);
+  /* ★★★ 12-20 OpenWebRX+ (Stuart: "a mono toggle in the audio menu which is the switch between their WFM (mono) and BCFM
+   *  (stereo)"). Kept apart from hwStereo, which is a radio's own saved setting; remembered on this device. */
+  const [owrxStereo, setOwrxStereo] = useTrackedState(true);
+  useEffect(() => { AsyncStorage.getItem('vibe.owrxWfmStereo').then((v) => { if (v === '0') setOwrxStereo(false); }).catch(() => {}); }, []);
+  const onOwrxStereo = useCallback((on: boolean) => {
+    setOwrxStereo(on);
+    AsyncStorage.setItem('vibe.owrxWfmStereo', on ? '1' : '0').catch(() => {});
+  }, []);
   /* ★★★ THE SIX FM TREATMENTS WENT THROUGH hwClient(), AND ON A DONGLE THAT IS NULL.
    *
    *  hwClient() answers only for a shim on ANOTHER device (`isRemoteShim`), so with the radio
@@ -4516,6 +4524,11 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (!isRemoteShim || !connected) return;
     (client.current as { setClientNrWfm?: (on: boolean) => void } | null)?.setClientNrWfm?.(status.mode === 'wfm' && !dabOn);
   }, [isRemoteShim, connected, status.mode, dabOn]);
+  // ★ 12-20 the listener's WFM STEREO choice to an OpenWebRX+, on every (re)connect and at each press
+  useEffect(() => {
+    if (route.params.serverType !== 'owrx') return;
+    (client.current as { setStereo?: (on: boolean) => void } | null)?.setStereo?.(owrxStereo);
+  }, [connected, owrxStereo]);   // eslint-disable-line react-hooks/exhaustive-deps
   /* ★★★ 12-12 NO NR ON ANY DIGITAL MODE — DAB, DRM, FreeDV, M17, DV (Stuart: "NR should not be active on any digital mode no
    *  DAB DRM FREEDV etc"; the web's 8ee78bcb2 / 067530a89, utils/digitalAudio.ts). Their audio arrives decoded — finished.
    *  While one plays: NR / auto notch / electric notch / hiss shelf held OFF to the server and the phone's own engine
@@ -21185,8 +21198,12 @@ export default function SDRScreen({ route, navigation }: Props) {
                             ...(dspBRep.nbx !== undefined ? { nbx: nbxB, onNbx: onNbxB } : {}) } : undefined,
         } : undefined}
         /* ★★ V12 11-30 none of the BROADCAST FM keys on a radio that cannot reach FM (the RX888's 0–32 MHz) — reachesFmBand */
-        deemph={hwDeemph}   onDeemph={icom || !fmReach ? undefined : askWrap(onHwDeemph)}   /* ★ an Icom has no WFM chain to de-emphasise */
-        stereo={hwStereo}   onStereo={icom || !fmReach ? undefined : askWrap(onHwStereo)}
+        deemph={hwDeemph}   onDeemph={!isLocal || icom || !fmReach ? undefined : askWrap(onHwDeemph)}   /* ★ an Icom has no WFM chain to de-emphasise */
+        /* ★★ 12-20 isLocal (our own receivers): these two were drawn on every other server type too, where nothing heard them.
+         *  OpenWebRX+ has a stereo switch of its own — only on a server with both modes, and only in WFM. */
+        stereo={isOwrx ? owrxStereo : hwStereo}
+        onStereo={isOwrx ? (status.mode === 'wfm' && serverModes.some((m) => m.stereoChoice) ? onOwrxStereo : undefined)
+          : !isLocal || icom || !fmReach ? undefined : askWrap(onHwStereo)}
         /* ★★★ 12-12 the FM 'NR' as an OFF-SWITCH only — drawn while the server reports it ON for us (an older server, an
          *  owner default), behind the same ask gate as IMS / CEQ on a shared dial (listenerDsp WspOffSwitch) */
         onFmWspOff={vibeFmDsp && !icom && fmReach && fmWspOn ? askWrap(onFmWspOff) : undefined}

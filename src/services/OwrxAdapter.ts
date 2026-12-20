@@ -19,7 +19,7 @@ import type { SDRMode, SDRStatus } from './UberSDRClient';
 import type {
   SDRBackend, BackendCallbacks, BackendCapabilities, BackendKind, ProfileInfo, Aircraft,
 } from './SDRBackend';
-import { owrxFmWire, owrxFoldFm, owrxModeIn } from '../utils/owrxFm';
+import { owrxFmChoice, owrxFmWire, owrxFoldFm, owrxModeIn } from '../utils/owrxFm';
 import { decodeOwrxFftFrame, OwrxAudioDecoder, OwrxStereoDecoder } from './owrxAdpcm';
 import { USER_AGENT } from '../constants/version';
 import { guard, noteFault, msgKind } from './faultLog';
@@ -518,7 +518,8 @@ export class OwrxAdapter implements SDRBackend {
         this.modes = listed.map((m) => m.id);          // what the WIRE knows (bcfm included)
         this.serverModes = owrxFoldFm(listed);         // what the APP shows: one broadcast FM (utils/owrxFm.ts)
         this.buildBandwidthCaps();   // per-mode slider caps from each mode's bandpass
-        this.cb.onModes?.(this.serverModes.map((m) => ({ id: m.id, label: m.name, digital: m.digital })));
+        this.cb.onModes?.(this.serverModes.map((m) => ({ id: m.id, label: m.name, digital: m.digital,
+          ...(m.id === 'wfm' && owrxFmChoice(this.modes) ? { stereoChoice: true } : {}) })));
         // If the modes list lands after config (so the start_mod passband wasn't
         // known yet), apply it now and resend so the filter widens to match.
         //
@@ -1172,7 +1173,7 @@ export class OwrxAdapter implements SDRBackend {
       if (mod === 'sam') mod = 'am';                 // clamp per brief §4
       else if (mod === 'nfm' && this.modes.includes('fm')) mod = 'fm';
     }
-    mod = owrxFmWire(mod, this.modes);   // ★★★ 12-20 stereo FM where the server has it
+    mod = owrxFmWire(mod, this.modes, this.stereoFm);   // ★★★ 12-20 stereo FM where the server has it
     const params: Record<string, unknown> = {
       offset_freq: Math.round(offset), mod, squelch_level: Math.round(this.squelchLevel),
       secondary_mod: secondaryMod,
@@ -1514,6 +1515,16 @@ export class OwrxAdapter implements SDRBackend {
    *  once, on a press (openwebrx.js setSquelchToAuto: getLogSmeterValue(smeter_level) + 10). Our own tracking auto
    *  squelch was tried on OWRX and would not settle there (Stuart, 2026-10-13: "use theirs"). Press it on the noise,
    *  as on their page. Raw, because that is the scale their server gates on; the slider is told the calibrated value. */
+  /** ★★★ 12-20 WFM STEREO on / off = the server's `bcfm` or its mono `wfm` (utils/owrxFm.ts). The filter is the listener's: kept. */
+  private stereoFm = true;
+  setStereo(on: boolean): void {
+    if (on === this.stereoFm) return;
+    this.stereoFm = on;
+    if (String(this.mode) !== 'wfm' || !owrxFmChoice(this.modes)) return;   // sent with the next WFM
+    this.audioDec.reset(); this.hdAudioDec.reset(); this.hdStereoDec.reset();
+    this.sendDemod();
+  }
+
   autoSquelch(): void {
     if (!Number.isFinite(this.lastRawSmeter)) return;
     this.squelchLevel = Math.round(this.lastRawSmeter + 10);

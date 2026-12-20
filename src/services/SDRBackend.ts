@@ -148,6 +148,7 @@ export interface BackendMode {
   id:    string;            // wire modulation name (usb, wfm, dmr, dab…)
   label: string;            // display name ("Broadcast FM")
   digital?: boolean;        // true for DMR/DStar/DAB/etc. (no SSB sideband concept)
+  stereoChoice?: boolean;   // ★ 12-20 OpenWebRX+ WFM: the server has a stereo and a mono one → the WFM STEREO switch is drawn
 }
 
 export interface BackendCapabilities {
