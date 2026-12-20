@@ -454,6 +454,8 @@ export interface StationMeta {
   rdsFlags?: { tp: boolean; ta: boolean; af: boolean };
   /** ★★ 12-12 RadioVIS for this FM station, relayed by a VibeServer (the broadcaster's picture + text, from the internet). */
   prog?: { img: string; text: string };
+  /** ★ 12-20 RDS programme type in words, as OpenWebRX sends it (`prog_type`). */
+  pty?: string;
 }
 
 /** Additive callbacks for v3 backends — UI ignores when absent. */

@@ -250,9 +250,9 @@ const HEART = { pi: 'C363', freqHz: 96_600_000, stationIso: 'GB' };
   const ad = readFileSync('src/services/FmdxAdapter.ts', 'utf8');
   ok('wire: FM-DX adapter marks the PI sure / unsure and passes the ECC', ad.includes('piSure:') && ad.includes('ecc:'));
   const sd = readFileSync('src/screens/SDRScreen.tsx', 'utf8');
-  ok('wire: OWRX holds it in state behind the switch', sd.includes('const owrxProgOn = isOwrx && OWRX_RADIODNS_PROG') && sd.includes('useRadioDnsProg(owrxProgInput, owrxProgOn)'));
-  ok('wire: OWRX shows nothing (strip untouched)', !sd.includes('NOW · ${owrxProg') && sd.includes('const rt = liveStation.text || undefined;'));
-  ok('wire: the OWRX switch is OFF', /export const OWRX_RADIODNS_PROG = false;/.test(readFileSync('src/services/radioDnsProg.ts', 'utf8')));
+  ok('wire: OWRX asks only while its RDS box is open', sd.includes('const owrxProgOn = isOwrx && OWRX_RADIODNS_PROG && advRdsOpen') && sd.includes('useRadioDnsProg(owrxProgInput, owrxProgOn)'));
+  ok('wire: OWRX shows it in the RDS box, the strip untouched', !sd.includes('NOW · ${owrxProg') && sd.includes('progImg={owrxProg?.img} progText={owrxProg?.text}') && sd.includes('const rt = liveStation.text || undefined;'));
+  ok('wire: the OWRX switch is ON', /export const OWRX_RADIODNS_PROG = true;/.test(readFileSync('src/services/radioDnsProg.ts', 'utf8')));
   const ow = readFileSync('src/services/OwrxAdapter.ts', 'utf8');
   ok('wire: OWRX reads PI / ECC regardless of the switch (strip PI + logos)', ow.includes('const id = owrxRdsIdentity(v);') && !ow.includes('OWRX_RADIODNS_PROG')
      && ow.includes("badge: this.rdsPs || this.rdsPi ? 'RDS' : undefined") && ow.includes('pi: this.rdsPi || undefined'));

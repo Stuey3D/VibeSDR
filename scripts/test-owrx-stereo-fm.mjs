@@ -58,6 +58,9 @@ for (const [what, msgs, mode] of [['modes after config', [config('bcfm'), modes(
   s.a.setBandwidth(-60000, 60000); s.a.tune(90e6, 'wfm'); ok(s.last().high_cut === 60000, 'a filter set by hand stays while tuning in FM');
   s.say({ type: 'metadata', value: { protocol: 'RDS', pi: '0x8202', ps: 'RADIO 2' } });
   const m = s.got.meta.at(-1); ok(m?.stationName === 'RADIO 2' && m?.badge === 'RDS' && m?.pi === '8202', 'RDS arrives, labelled for an app in WFM');
+  s.say({ type: 'metadata', value: { protocol: 'RDS', pi: '0x8202', radiotext: 'ON AIR NOW', prog_type: 'Pop music' } }); s.say({ type: 'metadata', value: { protocol: 'RDS', pi: '0x8202', ps: 'RADIO 2' } });
+  { const k = s.got.meta.at(-1); ok(k.text === 'ON AIR NOW' && k.pty === 'Pop music', 'RadioText and the programme type stay while other RDS messages arrive'); }
+  s.say({ type: 'metadata', value: { protocol: 'RDS', pi: '0x83E1', ps: 'VERONICA' } }); { const k = s.got.meta.at(-1); ok(!k.text && !k.pty && k.pi === '83E1', 'a new station starts clean'); }
   s.bin([6, 1, 0, 2, 0, 3, 0, 4, 0]); ok(played.at(-1)?.c === 2 && played.at(-1)?.r === 48000 && played.at(-1)?.n === 4, 'message type 6 plays as two channels at 48 kHz');
   s.bin([4, 1, 0, 2, 0]); ok(played.at(-1)?.c === 1, 'message type 4 is still one channel'); s.a.destroy?.(); }
 { const s = session([config('wfm'), modes(OLD)]); ok(s.last().mod === 'wfm' && wide(s.last()), 'an older server is asked for wfm, as ever'); ok(!s.got.modes.some((m) => m.stereoChoice), '…and has no switch'); s.a.destroy?.(); }

@@ -93,6 +93,7 @@ import { splashBridge }                 from '../../App';
 import { MODE_BANDWIDTHS, type SDRStatus, type SDRMode, type RdsExt, type RadioCaps } from '../services/UberSDRClient';
 import { modeDefaultPassband } from '../services/sdrProtocol';   // ★ V12 FreeDV's side follows the dial
 import AdvRdsPanel from '../components/AdvRdsPanel';
+import RdsInfoPanel from '../components/RdsInfoPanel';   // ★ 12-20 OpenWebRX's RDS box
 import { DabPanelLive } from '../components/DabPanel';
 import { DabLive, dabScreenSame } from '../services/dabLive';
 import IsmPanel from '../components/IsmPanel';
@@ -3988,7 +3989,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   // ★ `name` is the STABILISED name (see psStab); `psRaw` is the PS exactly as it arrived, for the
   //   Advanced RDS instrument, which must show what is on air rather than what we display.
   const [liveStation, setLiveStation] = useTrackedState<{ name?: string; psRaw?: string; text?: string; badge?: string; countryIso?: string; pi?: string; ecc?: number; sid?: string;
-    rdsFlags?: { tp: boolean; ta: boolean; af: boolean }; dabPlus?: boolean | null; call?: string; progImg?: string; progText?: string }>({});
+    rdsFlags?: { tp: boolean; ta: boolean; af: boolean }; dabPlus?: boolean | null; call?: string; progImg?: string; progText?: string; pty?: string }>({});
   const liveBadgeRef = useRef<string | undefined>(undefined);
   const liveStationRef = useRef<string>('');
   /* ★★★ THE RDS NAME GOES THROUGH A STABILISER BEFORE ANYTHING SEES IT (Stuart, 2026-09-29: "the
@@ -10957,7 +10958,7 @@ export default function SDRScreen({ route, navigation }: Props) {
          *  rebuilt this object every second and re-rendered the whole screen with it, for the
          *  entire time anyone listened to FM (power audit, 2026-10-01). */
         const nextLive = { name: stationName, psRaw: meta.stationName, text: meta.text, badge: meta.badge, countryIso: meta.countryIso, pi: meta.pi, ecc: (meta as any).ecc, call: (meta as any).call as string | undefined,
-                           rdsFlags: meta.rdsFlags, progImg: meta.prog?.img, progText: meta.prog?.text };
+                           rdsFlags: meta.rdsFlags, progImg: meta.prog?.img, progText: meta.prog?.text, pty: meta.pty };
         setLiveStation((cur) => keepIfSameStation(cur, nextLive));
         if (typeof meta.stereo === 'boolean') { fmStereoSeenRef.current = true; setFmStereo(meta.stereo); }
         // meta.programmes is the full cached list (DAB) or [] (explicit clear);
@@ -16709,17 +16710,15 @@ export default function SDRScreen({ route, navigation }: Props) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restHz, status.frequency, vtsNotif, liveStation.name, searchBookmarks, status.mode, status.bandwidthLow, status.bandwidthHigh]);
 
-  /* ★★ 12-12 RadioDNS PROGRAMME INFO ON OPENWEBRX / OWRX+ — WIRED, NOT SHOWN (Stuart: "the RadioDNS for OWRX hasn't been
-   *  designed yet … we have no way of displaying it (yet)"). redsea's PI (+ ECC) reach liveStation always (OwrxAdapter,
-   *  utils/owrxRds.ts — the strip's "PI:" and the logo); with OWRX_RADIODNS_PROG on, `owrxProg` holds the programme on air (useRadioDnsProg: stable PI,
-   *  cached per station, backed off, cleared on a retune / mode change). Nothing draws it yet — not the strip, not the lock
-   *  screen. OFF (today): no watcher, no requests. */
-  const owrxProgOn = isOwrx && OWRX_RADIODNS_PROG;
+  /* ★★ 12-20 RadioDNS PROGRAMME INFO ON OPENWEBRX / OWRX+ — shown in its RDS box (RdsInfoPanel), and asked for only while that is
+   *  open. redsea's PI (+ ECC) reach liveStation always (OwrxAdapter, utils/owrxRds.ts — the strip's "PI:" and the logo);
+   *  useRadioDnsProg: stable PI, cached per station, backed off, cleared on a retune / mode change. */
+  const owrxProgOn = isOwrx && OWRX_RADIODNS_PROG && advRdsOpen;
   const owrxProgInput: ProgInput | null = !owrxProgOn || status.mode !== 'wfm' || dabOn || !status.frequency ? null
     // ★ On FM with no PI this moment (a fade, the name still assembling): hold — the watcher lets go itself on a retune.
     : liveStation.badge !== 'RDS' || !liveStation.pi ? { pi: '', freqHz: status.frequency }
     : { pi: liveStation.pi, ecc: liveStation.ecc, stationIso: liveStation.countryIso, receiverIso: receiverIso(), freqHz: status.frequency };
-  const owrxProg = useRadioDnsProg(owrxProgInput, owrxProgOn);   // eslint-disable-line @typescript-eslint/no-unused-vars -- for the coming OWRX display
+  const owrxProg = useRadioDnsProg(owrxProgInput, owrxProgOn);
 
   // Live RDS/DAB station name arrives async (no frequency change to trigger
   // vtsCheck), so react to it directly: drive the VTS station readout + popup,
@@ -19960,7 +19959,19 @@ export default function SDRScreen({ route, navigation }: Props) {
           vertical space landscape does not have, and the rotate banner below says where it
           went. A tablet has the room. */}
       <RotateFade>
-      {advRdsOpen && status.mode === 'wfm' && (!isLandscape || isTablet) && (
+      {advRdsOpen && isOwrx && status.mode === 'wfm' && (!isLandscape || isTablet) && (
+        <PanelBoundary name="RDS" onClose={() => setAdvRdsOpen(false)}>
+        <RdsInfoPanel
+          ps={liveStation.psRaw ?? liveStation.name} rt={liveStation.text} pi={liveStation.pi} pty={liveStation.pty}
+          countryIso={liveStation.countryIso} ecc={liveStation.ecc} logoUri={liveLogo}
+          progImg={owrxProg?.img} progText={owrxProg?.text}
+          maxHeight={Math.round(screenH * 0.5)}
+          bottomOffset={halfSide ? bottomInset + 8 : pillBottom + 8 + (!controlsHidden && vtsBarH ? vtsBarH + 6 : 0) + noticeStackH}
+          onClose={() => setAdvRdsOpen(false)}
+        />
+        </PanelBoundary>
+      )}
+      {advRdsOpen && !isOwrx && status.mode === 'wfm' && (!isLandscape || isTablet) && (
         <PanelBoundary name="Advanced RDS" onClose={() => setAdvRdsOpen(false)}>
         <AdvRdsPanel
           bus={advRdsBus}
@@ -20737,7 +20748,8 @@ export default function SDRScreen({ route, navigation }: Props) {
           },
           // ★ Offered only where it works: a VibeServer, in WFM. An UberSDR has no analyser,
           // and outside WFM there is no RDS to analyse.
-          advRdsAvail: !!(client.current as any)?.isVibe && status.mode === 'wfm',
+          advRdsAvail: (!!(client.current as any)?.isVibe || isOwrx) && status.mode === 'wfm',
+          advRdsBasic: isOwrx,   // ★ 12-20 the plain RDS box (RdsInfoPanel): the key says RDS
           advRdsOn: advRdsOpen,
           // ★ Opening it is an interaction: the saver may ALREADY be engaged, and the
           // exemption above only stops it re-engaging — it cannot undo a slowdown in progress.

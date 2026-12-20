@@ -498,7 +498,7 @@ interface ModeSelectorProps {
      *  and it appears only on a VibeServer in WFM, where it is the only place it means
      *  anything. Offering a dead button elsewhere reads as broken support, not as
      *  "unavailable here". */
-    advRdsAvail?: boolean; advRdsOn?: boolean; onAdvRds?: () => void;
+    advRdsAvail?: boolean; advRdsBasic?: boolean; advRdsOn?: boolean; onAdvRds?: () => void;
     /** ★★★ DAB, and it belongs beside the decoders rather than in the mode grid. It is not a
      *  demodulator you point at a frequency: the SERVER retunes to a block, sets its own sample
      *  rate and refuses tune and zoom for as long as it runs. Offered only when the server says it
@@ -782,7 +782,7 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
   /* ★★ "ADV RDS" (as the web's key has always said). It was ADVANCED RDS where the button spanned a whole row (Stuart,
    *  2026-07-28); since every key is ONE size (utils/decoderKeyGrid), the full legend was the widest on the panel and held
    *  every phone to two keys a row (2026-10-29: "DIGI SPOTS" so phones fit three — ADVANCED RDS was as wide as DIGITAL SPOTS). */
-  const advRdsLabel = 'ADV RDS';
+  const advRdsLabel = decoderControls?.advRdsBasic ? 'RDS' : 'ADV RDS';   // ★ 12-20 OpenWebRX: the plain box
   const txShown = !!transcribeControls && !isBlocked('transcribe');
   /* ★★ THE SERVER'S OWN MAPS (an UberSDR's HFDL / digital spots / CW spots) are VIEWS like any other (Stuart,
    *  2026-10-29) — HFDL only where it is not already in HF Aviation. */

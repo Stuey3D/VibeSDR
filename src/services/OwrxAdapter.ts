@@ -233,6 +233,8 @@ export class OwrxAdapter implements SDRBackend {
    *  RadioDNS programme info (radioDnsProg.ts). Cleared with the PS. */
   private rdsPi = '';
   private rdsEcc = 0;
+  private rdsPty = '';
+  private rdsRt = '';   // ★ 12-20 held like the name: RadioText comes in its own messages, and the RDS box would blink without it
   /** the receiver's country from its GPS (status.json) — the station's country when no ECC is sent (resolveStationIso) */
   private rxIso = '';
   private owrxBookmarks: { name: string; frequency: number; mode?: string; repeater?: boolean }[] = [];
@@ -663,7 +665,7 @@ export class OwrxAdapter implements SDRBackend {
       if (profileSwitch) {
         this.audioDec.reset(); this.hdAudioDec.reset(); this.hdStereoDec.reset();   // ADPCM restarts per profile
         this.gapHist = []; this.lastFrameAt = 0;          // frame rate may change — reset link timing
-        this.audioServiceId = 0; this.dabProgrammes = []; this.dabEnsemble = ''; this.lastDabSig = ''; this.rdsPs = ''; this.rdsPi = ''; this.rdsEcc = 0; this.lastVoiceSpeaker = '';  // new ensemble/station
+        this.audioServiceId = 0; this.dabProgrammes = []; this.dabEnsemble = ''; this.lastDabSig = ''; this.rdsPs = ''; this.rdsPi = ''; this.rdsEcc = 0; this.rdsPty = ''; this.rdsRt = ''; this.lastVoiceSpeaker = '';  // new ensemble/station
         // A decoder you turned on BY HAND doesn't carry across profiles.
         //
         // But this ran AFTER the new profile's start_mod was adopted and BEFORE the
@@ -738,7 +740,7 @@ export class OwrxAdapter implements SDRBackend {
   private clearLiveMeta(): void {
     if (this.voiceTimer) { clearTimeout(this.voiceTimer); this.voiceTimer = null; }
     if (this.rdsPs || this.rdsPi || this.lastVoiceSpeaker) {
-      this.rdsPs = ''; this.rdsPi = ''; this.rdsEcc = 0;
+      this.rdsPs = ''; this.rdsPi = ''; this.rdsEcc = 0; this.rdsPty = ''; this.rdsRt = '';
       this.lastVoiceSpeaker = '';
       this.cb.onMetadata?.({});
     }
@@ -825,14 +827,17 @@ export class OwrxAdapter implements SDRBackend {
       // ★★ 12-12 the PI + ECC redsea sends alongside (utils/owrxRds.ts). A new PI is a new station: its ECC starts again.
       // ★ Always read (Stuart 12-12: "logos are fine on OWRX and PI code too") — only the programme lookup waits for its design.
       const id = owrxRdsIdentity(v);
-      if (id.pi && id.pi !== this.rdsPi) { this.rdsPi = id.pi; this.rdsEcc = 0; }
+      if (id.pi && id.pi !== this.rdsPi) { this.rdsPi = id.pi; this.rdsEcc = 0; this.rdsPty = ''; this.rdsRt = ''; }
+      if (typeof v.prog_type === 'string') this.rdsPty = /^(no|none|no pty|no program.*)$/i.test(v.prog_type.trim()) ? '' : cleanText(v.prog_type, 40);
       if (id.ecc && this.rdsPi) this.rdsEcc = id.ecc;
+      if (typeof v.radiotext === 'string' && v.radiotext.trim()) this.rdsRt = v.radiotext.trim();
       const ecc = this.rdsEcc || undefined;
       this.cb.onMetadata?.({
         stationName: this.rdsPs || undefined,
-        text: typeof v.radiotext === 'string' ? v.radiotext.trim() || undefined : undefined,
+        text: this.rdsRt || undefined,
         badge: this.rdsPs || this.rdsPi ? 'RDS' : undefined,
         pi: this.rdsPi || undefined,
+        pty: this.rdsPty || undefined,
         ecc,
         countryIso: this.rdsPi ? resolveStationIso(ecc, this.rdsPi, this.rxIso || undefined) || undefined : undefined,
       });
@@ -1381,7 +1386,7 @@ export class OwrxAdapter implements SDRBackend {
     }
     // Leaving DAB/WFM: the RDS/DAB labels no longer apply, clear them.
     if (String(mode) !== 'dab' && String(mode) !== 'wfm') {
-      this.dabProgrammes = []; this.dabEnsemble = ''; this.lastDabSig = ''; this.rdsPs = ''; this.rdsPi = ''; this.rdsEcc = 0; this.lastVoiceSpeaker = '';
+      this.dabProgrammes = []; this.dabEnsemble = ''; this.lastDabSig = ''; this.rdsPs = ''; this.rdsPi = ''; this.rdsEcc = 0; this.rdsPty = ''; this.rdsRt = ''; this.lastVoiceSpeaker = '';
       this.cb.onMetadata?.({ programmes: [] });
     }
     this.applyModeBandpass();
