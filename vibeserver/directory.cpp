@@ -1,6 +1,7 @@
 #include "directory.h"
 #include "solar.h"   // ★ gridToLatLon — the locator is validated HERE, see worker()
 #include "vibe_hwinfo.h"   // ★ the machine, for the listing
+#include "vibe_other_servers.h"    // ★★★ "Other servers I host" (the rule)
 #include "tunnel_url.h"    // ★ which cloudflared line is the address (never its error lines)
 
 #include <atomic>
@@ -709,6 +710,7 @@ std::string buildStatus(int port) {
         const std::string raw = jsonRawStr(ident, k);
         if (!raw.empty()) j += std::string(",\"") + k + "\":\"" + raw + "\"";
     }
+    j += vibe::otherservers::fieldFromIdent(ident);   // ★★★ "Other servers I host" (the Worker checks each row again)
     /* ★★ V12 beta94 THE COMMUNITY MAP (docs/v12/COMMUNITY-MAP.md): a server whose owner shares says so, with the layers it
      *  carries, so the directory can list it as a contributor. Absent when it does not share — copied only when true, and
      *  only the known layer words (the Worker checks them again). */

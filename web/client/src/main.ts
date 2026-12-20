@@ -394,6 +394,7 @@ import { WholeModeResume, holdLapsed, WHOLE_LABEL, type WholeKind, type ResumeSt
 // ★★ beta98 EXPLAIN for every amateur messaging mode (FT8 … WSPR, JS8, CW / RTTY / PSK): ONE explainer, the app's too
 /** ★★ b100 main.ts split: EXPLAIN's readers (cwVocab + amateurExplain, lazy/explainText.ts) come the first time a box
  *  EXPLAIN can read shows (syncCwPlain → explainNow). Until they land a line shows as sent — then every view redraws. */
+const otherServersMod = lazyModule(() => import('./lazy/otherServersLazy'), 'the other servers');   // ★★★ "Other servers I host"
 const explainMod = lazyModule(() => import('./lazy/explainText'), 'EXPLAIN');
 const tefDialMod = lazyModule(() => import('./lazy/tefDialLazy'), 'the TEF dial');
 import { cwHasWpmRange, cwWpmText, cwAgeText } from '../../../src/utils/cwFormat';
@@ -8074,6 +8075,14 @@ function antIcon(key?: unknown): string {
        + `style="vertical-align:-2px;margin-right:5px;opacity:.9">${d}</svg>`;
 }
 
+/** ★★★ "OTHER SERVERS I HOST" (Stuart 12-20) — links under this server's radios; the code and logos are fetched only where
+ *  the owner has linked any (lazy/otherServersLazy.ts). */
+function showOtherServers(list: unknown): void {
+  const host = document.getElementById('splashOthers');
+  if (!host) return;
+  if (!Array.isArray(list) || !list.length) { host.style.display = 'none'; return; }
+  otherServersMod.when((m) => m.drawOtherServers(host, list));
+}
 /** ★★★ THE OWNER'S PERMANENT MESSAGE ON THE LANDING SCREEN — house rules, why the waterfall
  *  slows down, or a link if people can chip in.
  *
@@ -8597,6 +8606,7 @@ async function showSplashRadios(): Promise<void> {
   //    because a machine with ONE radio has no picker and still has something to say.
   if (dir?.landingMessage || dir?.landingLinkUrl)
     showLandingMessage(dir.landingMessage, dir.landingLinkUrl, dir.landingLinkLabel);
+  showOtherServers(dir?.otherServers);
 
   // ★★ BOUNCED BACK FROM A RADIO THAT WAS TAKEN — see showBusy. Say which one and why, above the
   //    cards, once; the URL is cleaned so a reload does not repeat it.
@@ -15039,6 +15049,7 @@ async function loadOwnerNotice() {
              + `until somebody else wants it.`, 11000);
     }
     showLandingMessage(j?.landingMessage, j?.landingLinkUrl, j?.landingLinkLabel);
+    showOtherServers(j?.otherServers);
     const ant = typeof j?.antenna === 'string' ? j.antenna.trim() : '';
     const ael = document.getElementById('splashAntenna');
     if (ael) {

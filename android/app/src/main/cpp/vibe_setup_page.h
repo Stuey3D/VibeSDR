@@ -1632,6 +1632,16 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         </div>
         <div class="hint" id="landingLinkHint">Only <code>http://</code> and <code>https://</code>
           links are accepted &mdash; anything else is dropped when you save.</div>
+        <!-- ★★★ "OTHER SERVERS I HOST" (Stuart 12-20) — ServerConfig::otherServers, a JSON list (vibe_other_servers.h). Each press
+             of + adds a row: type, link, description. Links only: none of these is a radio of this server. -->
+        <div style="margin-top:14px">
+          <input type="hidden" id="otherServers">
+          <div class="lbl">Other servers you host</div>
+          <div class="hint">Any SDR servers you run, on this machine or anywhere else. Visitors see the description and the
+            server&rsquo;s logo under your radios, here and on VibeSDR.net, and a click opens that server&rsquo;s own page.</div>
+          <div id="otherServersRows"></div>
+          <button type="button" class="ghost" id="otherServersAdd" style="margin-top:8px">+ Add link to your other online SDR servers</button>
+        </div>
         <p class="why">Shown to strangers on the landing screen, so nothing private here.</p>
       </div>
       </div>
@@ -11047,6 +11057,64 @@ function stashRadio() {
  *
  *  ★ Distinct values only, and never this radio's own: offering you what you have already got is
  *    noise, and it is the one entry that cannot help. */
+/* ── ★★★ "OTHER SERVERS I HOST" (vibe_other_servers.h; the words are also in src/utils/otherServers.ts — scripts/
+ *  test_other_servers.ts fails until they agree). The model is the rows as typed; the server cleans and caps them. ── */
+const OTHER_SERVER_TYPES = [["ubersdr", "UberSDR"], ["owrx", "OpenWebRX+"], ["kiwi", "KiwiSDR"], ["web888", "Web-888"],
+  ["fmdx", "FM-DX"], ["vibeserver", "VibeServer"], ["websdr", "WebSDR"], ["phantomsdr", "PhantomSDR"],
+  ["novasdr", "NovaSDR"], ["fernsdr", "FernSDR"], ["vertexsdr", "VertexSDR"], ["nosdr", "no-sdr"], ["other", "Other SDR server"]];
+const OTHER_SERVERS_MAX = 12;
+let otherServersModel = [];
+function otherServersFrom(text) {
+  let v = [];
+  try { v = text ? JSON.parse(text) : []; } catch (e) { v = []; }
+  return (Array.isArray(v) ? v : []).filter((s) => s && typeof s === "object").slice(0, OTHER_SERVERS_MAX)
+    .map((s) => ({ type: OTHER_SERVER_TYPES.some(([k]) => k === s.type) ? s.type : "other", url: String(s.url || ""), desc: String(s.desc || "") }));
+}
+function otherServerRowWhy(s) {
+  const u = s.url.trim();
+  if (!u) return s.desc.trim() ? "This one needs its link." : "";
+  return u.length <= 300 && /^https?:\/\/[^\s"'<>\\/?#][^\s"'<>\\]*$/i.test(u) ? "" : "This link will not be saved. It has to start with https:// or http://.";
+}
+/** The rows → what is saved (the hidden #otherServers: the one value the save, the summary and the phone's checks read). */
+function otherServersStore() {
+  const v = otherServersModel.filter((s) => s.url.trim() && !otherServerRowWhy(s)).map((s) => ({ type: s.type, url: s.url.trim(), desc: s.desc.trim() }));
+  $("otherServers").value = v.length ? JSON.stringify(v) : "";
+}
+function otherServersWhy() {
+  const n = otherServersModel.filter(otherServerRowWhy).length;
+  return n ? (n === 1 ? "One other server has no usable link" : n + " other servers have no usable link") : "";
+}
+function otherServersDraw() {
+  const box = $("otherServersRows"); if (!box) return;
+  box.textContent = ""; otherServersStore();
+  otherServersModel.forEach((s, i) => {
+    const row = document.createElement("div");
+    row.className = "osRow"; row.style.cssText = "margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,.12)";
+    row.innerHTML = '<div class="row"><label><span class="lbl">Server type</span><select data-k="type">'
+      + OTHER_SERVER_TYPES.map(([k, n]) => `<option value="${k}">${n}</option>`).join("") + "</select></label>"
+      + '<label><span class="lbl">Link</span><input type="url" data-k="url" maxlength="300" placeholder="https://\u2026"></label></div>'
+      + '<div class="row"><label><span class="lbl">What it serves</span><input type="text" data-k="desc" maxlength="80" placeholder="e.g. 0-30MHz RX888"></label></div>'
+      + '<div class="hint" data-why style="color:#ffb833"></div><button type="button" class="ghost" data-rm style="margin-top:10px;padding:6px 14px;font-size:13px">Remove</button>';
+    const why = row.querySelector("[data-why]");
+    const say = () => { why.textContent = otherServerRowWhy(s); why.hidden = !why.textContent; };
+    for (const el of row.querySelectorAll("[data-k]")) {
+      el.value = s[el.dataset.k];
+      const set = () => { s[el.dataset.k] = el.value; otherServersStore(); say(); };
+      el.addEventListener("input", set); el.addEventListener("change", set);
+    }
+    const rm = row.querySelector("[data-rm]");
+    rm.setAttribute("aria-label", "Remove " + (s.desc || "this server"));
+    rm.onclick = () => { otherServersModel.splice(i, 1); otherServersDraw(); $("otherServersAdd").dispatchEvent(new Event("change", { bubbles: true })); };
+    say();
+    box.appendChild(row);
+  });
+  $("otherServersAdd").hidden = otherServersModel.length >= OTHER_SERVERS_MAX;
+  $("otherServersAdd").onclick = () => {
+    otherServersModel.push({ type: "ubersdr", url: "", desc: "" }); otherServersDraw();
+    const sel = $("otherServersRows").lastElementChild; if (sel) sel.querySelector("select").focus();
+  };
+}
+
 /** ★★ SAY SO HERE, WHERE IT CAN STILL BE FIXED. The server drops any link that is not http(s) —
  *  that check is the real one and it stays — but a value that silently disappears on save reads as
  *  the server losing settings. This is the same rule the setup page follows elsewhere: tell the
@@ -11885,6 +11953,7 @@ function fill() {
   $("landingLinkUrl").value   = cfg.landingLinkUrl || "";
   $("landingLinkLabel").value = cfg.landingLinkLabel || "";
   landingLinkCheck();
+  otherServersModel = otherServersFrom(cfg.otherServers); otherServersDraw();
   // ★ Blank rather than 48000 when unset, so the placeholder can say what the default IS. Filling
   //   the box with the default makes it look like a deliberate choice the owner made.
   $("srvPort").value = cfg.port > 0 ? cfg.port : "";
@@ -14670,6 +14739,7 @@ function stashServer() {
   cfg.landingMessage = $("landingMessage").value.trim();
   cfg.landingLinkUrl = $("landingLinkUrl").value.trim();
   cfg.landingLinkLabel = $("landingLinkLabel").value.trim();
+  cfg.otherServers = $("otherServers").value;
   cfg.port = parseInt($("srvPort").value, 10) > 0 ? parseInt($("srvPort").value, 10) : 0;
   // ★ The waterfall rate is per radio (radio().maxFps / fftRate, set by its own control) — beta96: or the machine's.
   if ($("fpsDefault")) cfg.fpsDefault = fpsServerNow();
@@ -14734,6 +14804,7 @@ function collect() {
     //   below is only so the owner finds out here rather than wondering why it vanished.
     landingLinkUrl:   $("landingLinkUrl").value.trim(),
     landingLinkLabel: $("landingLinkLabel").value.trim(),
+    otherServers: $("otherServers").value,   // ★★★ "Other servers I host" (the server cleans it: vibe_other_servers.h)
     // ★ 0 means "no preference", which is what an empty box means. Sending NaN would be written
     //   out as a port and the server would fail to bind with nothing to point at.
     port: parseInt($("srvPort").value, 10) > 0 ? parseInt($("srvPort").value, 10) : 0,
@@ -17249,7 +17320,7 @@ const SEC_SUM = {
   "server:shortwave-schedule": () => secShort(secTx("eibiState"), 70),
   "server:web-client": () => secOnOff(secC("androidWebServer"), "Browsers and the app", "The app only"),   // ★ b100 the phone's
   "server:start-with-windows": () => secOnOff(secC("winAutoOn"), "On"),
-  "server:message-on-the-landing-screen": () => secShort(secV("landingMessage"), 50) || "None",
+  "server:message-on-the-landing-screen": () => [secShort(secV("landingMessage"), 50), otherServersModel.length ? otherServersModel.length + (otherServersModel.length === 1 ? " other server" : " other servers") : ""].filter(Boolean).join(" · ") || "None",
   "radio:sdr-display-name": () => secV("radioName") || (radio().label || radio().driver || ""),
   "radio:operating-mode": () => { const r = radio(); const s = r.singleMode && r.singleMode !== "general" ? r.singleMode : "";
     if (s) return "Single use · " + singleWords(s); return r.mode === "locked" ? "Locked" + (secRange() ? " " + secRange() : "") : "Unlocked"; },
@@ -17312,6 +17383,7 @@ const SEC_BLOCK = {
   "server:aircraft-feeds-from-other-receivers": () => feedsWhy(),
 };
 const SEC_ADVISE = {
+  "server:message-on-the-landing-screen": () => otherServersWhy(),
   "server:where-this-receiver-is": secLocationWhy,
   "server:psk-reporter": () => { const w = pskrWhy(); return w.box && !w.blocking ? w.short : ""; },
   "radio:radio": () => SDR_ALARM.has(radio().serial) ? "Not detected: see the notice above" : "",

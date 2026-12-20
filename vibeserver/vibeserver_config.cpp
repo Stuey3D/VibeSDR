@@ -5,6 +5,7 @@
 #include "vibe_serial.h"       // ★ configSerial — a serial with a space (an Icom's) migrated on read
 #include "vibe_keep_store.h"   // ★★★ beta96 the landing map + keep-running modes (header-only, no DSP)
 #include "vibe_landing_viewers.h"   // ★★ V12 beta98 maps + gallery on the landing / directory (the rule)
+#include "vibe_other_servers.h"    // ★★★ "Other servers I host" (the rule)
 #include "vibe_feeds.h"        // ★★ beta96 server-level aircraft feeds + the flight-tracker hub (the migration from feed radios)
 #include <vector>
 #include <algorithm>
@@ -1046,6 +1047,7 @@ std::string toJson(const ServerConfig& c) {
     // ★ The owner's standing message for the landing screen, and its link. See ServerConfig.
     S("landingMessage", c.landingMessage);
     S("landingLinkUrl", c.landingLinkUrl); S("landingLinkLabel", c.landingLinkLabel);
+    S("otherServers", c.otherServers);   // ★★★ "Other servers I host" (vibe_other_servers.h)
     N("port", c.port); B("web", c.web);
     N("fpsDefault", c.fpsDefault);   // ★★★ beta96 b96-setupux the machine's frame rate
     // ★★★ Top-level keys a newer version wrote, kept as written (see RadioConfig::unknownKeys) — after every key this
@@ -1265,9 +1267,11 @@ bool fromJson(const std::string& j, ServerConfig& c, std::string& err) {
     if (c.pskrAntenna.size() > 64) c.pskrAntenna.resize(64);
     S("landingMessage", c.landingMessage);
     S("landingLinkUrl", c.landingLinkUrl); S("landingLinkLabel", c.landingLinkLabel);
+    S("otherServers", c.otherServers);   // ★★★ "Other servers I host" (vibe_other_servers.h)
     // ★★★ WHATEVER THE SOURCE, IT PASSES THROUGH HERE — a hand-edited file, a restored backup or
     //     an older build that had no check all arrive by this path. See safeLinkUrl().
     c.landingLinkUrl = safeLinkUrl(c.landingLinkUrl);
+    c.otherServers = vibe::otherservers::normalise(c.otherServers);
     I("uncompressed", c.uncompressed);
     I("port", c.port); B("web", c.web);
     // ★★★ beta96 b96-setupux the machine's frame rate — a sane rate or the default (a hand-edited 0 / 500 never runs)

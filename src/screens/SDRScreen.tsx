@@ -60,6 +60,7 @@ import { setSessionTeardown } from '../services/crashGuard';
 import { guardJson } from '../services/faultLog';
 import { vagcIfOwner, RspAgcWatch, rspAgcSampleOf } from '../services/rspAgcReadout';
 import {
+  Image,
   Animated,
   AppState,
   Dimensions,
@@ -282,6 +283,8 @@ import FkaSplash from '../components/FkaSplash';
 import { shortcutsSuppressed, regionCaptured, noteTouchInteraction, useKeyboardMode, noteKeyForFka, useNavFocus, useListNav, NavRing, revealIn, useOverlay, useOverlayOpen, overlayOpenNow } from '../components/PanelNav';
 import { chooserItems, chooserRowOf, chooserStart, chooserActivate, type ChooserRadio } from '../utils/radioChooserNav';
 import { airSeaOffer, type AirSeaOffer } from '../services/airSeaViewer';
+import { OTHER_SERVERS_HEAD, OTHER_SERVERS_SUB, nativeServerType, otherServerName, otherServerText, type OtherServer } from '../utils/otherServers';   // ★★★ "Other servers I host"
+import { SERVER_LOGOS } from '../components/serverLogos';
 import { landingButtonOn } from '../utils/landingLinks';   // ★★ V12 beta98 the owner's "Show maps and gallery on the landing screen"
 import { galleryOffer, type GalleryOffer } from '../services/galleryOffer';   // ★★★ beta96 the chooser's GALLERY
 import { AircraftDeltaStore } from '../services/aircraftDelta';   // ★★ beta96 the shared aircraft table as deltas   // ★★★ beta96 the landing's AIR & SEA MAP (the standalone map)
@@ -998,7 +1001,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         if (namesRadio) setRadioBase(baseUrl);
         // ★★★ beta96 the server behind it: its other radios, for the Servers menu (never holds the connect)
         if (namesRadio && doorOf(baseUrl)) fetchFrontDoor(doorOf(baseUrl)).then((d2) => { if (!cancelled) setSiblingRadios(d2?.radios.length ?? 0); }).catch(() => {});
-        if (occ && (occ.antenna || occ.landingMessage)) {
+        if (occ && (occ.antenna || occ.landingMessage || occ.otherServers?.length)) {
           setDoor({
             name: instanceName || 'VibeServer',
             /* ★★★ THE SERVER'S OWN FIGURES, NOT `users: 1`. This invented a radio with a cap of
@@ -1020,6 +1023,7 @@ export default function SDRScreen({ route, navigation }: Props) {
             landingMessage: occ.landingMessage,
             landingLinkUrl: occ.landingLinkUrl,
             landingLinkLabel: occ.landingLinkLabel,
+            otherServers: occ.otherServers,
           });
         }
         setDoorPending(false);
@@ -1029,7 +1033,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       // ★★ A LIST OF ONE IS NOISE, not a choice — UNLESS the owner has written something to read.
       //    A single-radio V3 still needs the prefix, so it is resolved silently in the usual case
       //    and the user sees no difference from today.
-      const worthReading = !!d.landingMessage || d.radios.some((r) => !!r.antenna);
+      const worthReading = !!d.landingMessage || !!d.otherServers?.length || d.radios.some((r) => !!r.antenna);
       /* ★★ …AND NOT WHEN THAT ONE RADIO HAS A PIN OF ITS OWN (2026-10-09). Adopting it here connected without the
        *  radio's PIN — the door has none, so nothing asked — and every socket was refused: a blank SDR screen. Left
        *  unadopted, the card shows it locked with the PIN box, exactly as for a door of several. */
@@ -17604,7 +17608,25 @@ export default function SDRScreen({ route, navigation }: Props) {
     return () => { live = false; };
   }, [pickOn, baseUrl, door?.landingGallery, !!galleryTicketQuery(adminAuthQ)]);   // eslint-disable-line react-hooks/exhaustive-deps
   const openGalleryViewer = useCallback(() => { setGalleryViewer(true); setGalleryOpen(true); }, []);
-  const pickItems = chooserItems(pickRadios, pickShowPin, !!asOffer, !!galOffer);
+  /* ★★★ "OTHER SERVERS I HOST" (Stuart 12-20): the owner's links to their other SDR servers, under their radios. A server this
+   *  app speaks to opens on our own screens, through the picker (it owns the Kiwi name, the PIN and the password boxes);
+   *  any other is its own web page, and that is said first: none of VibeSDR's processing is in it. tvOS has no web view,
+   *  so only the servers it can really open are listed there. */
+  const doorOthers = (door?.otherServers ?? []).filter((o) => !IS_TV || !!nativeServerType(o.type));
+  const openOtherServer = useCallback((o: OtherServer) => {
+    const type = nativeServerType(o.type), name = otherServerText(o);
+    if (type) {
+      navigation.reset({ index: 0, routes: [{ name: 'InstancePicker', params: { noAutoConnect: true,
+        ...(type === 'vibeserver' ? { linkVibe: { url: o.url, name } } : { linkServer: { url: o.url, name, serverType: type } }) } }] });
+      return;
+    }
+    const soft = o.type === 'other' ? 'This server' : otherServerName(o.type);
+    appAlert('Opens as a web page',
+      `${soft} is not one VibeSDR can connect to itself, so its own page opens here inside the app. You use that page's controls, and none of VibeSDR's audio or waterfall processing.`,
+      [{ text: 'Cancel', style: 'cancel' }, { text: 'Open', onPress: () => setOtherPage({ url: o.url, title: name }) }]);
+  }, [navigation]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const [otherPage, setOtherPage] = useTrackedState<{ url: string; title: string } | null>(null);
+  const pickItems = chooserItems(pickRadios, pickShowPin, !!asOffer, !!galOffer, doorOthers.length);
   const pickScrollRef = useRef<ScrollView | null>(null);
   const pickScrollY = useRef(0);
   const pickRowViews = useRef<Record<string, View | null>>({});
@@ -17642,6 +17664,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       switch (a.do) {
         case 'back': navigation.goBack(); return;
         case 'airsea': openAirSea(); return;   // ★★★ beta96 the standalone AIR & SEA map
+        case 'other': { const o = doorOthers[a.index]; if (o) openOtherServer(o); return; }
         case 'gallery': openGalleryViewer(); return;   // ★★★ beta96 the landing's GALLERY (no radio)
         case 'choose': {
           const r = door?.radios.find((x) => x.id === a.id);
@@ -17661,7 +17684,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     },
     (i) => {
       const it = pickNavRef.current.items[i];
-      if (it?.k === 'radio') revealIn(pickScrollRef, { current: pickRowViews.current[it.id] ?? null }, -1, 120, pickScrollY);
+      if (it?.k === 'radio' || it?.k === 'other') revealIn(pickScrollRef, { current: pickRowViews.current[it.k === 'radio' ? it.id : `other:${it.i}`] ?? null }, -1, 120, pickScrollY);
     },
     undefined,
     // ★ BACK = ‹ SERVERS: the one way out, the same call the button makes. Before this Back reached `closeAll`, which
@@ -18819,6 +18842,33 @@ export default function SDRScreen({ route, navigation }: Props) {
                   <Text style={sdrMs.radioPickDetail}>{galOffer.line ? `${galOffer.line} · ` : ''}no radio used</Text>
                 </Pressable>
                 <NavRing on={pickItems[pickFocus]?.k === 'gallery'} color={navRing.ring} />
+              </View>
+            )}
+            {/* ★★★ "OTHER SERVERS I HOST" — see openOtherServer. Links: no occupancy, nothing claimed about whether they are up. */}
+            {doorOthers.length > 0 && (
+              <View style={{ marginTop: 6 }}>
+                <Text style={[sdrMs.radioPickDetail, { marginTop: 0, marginBottom: 8 }]}>
+                  <Text style={{ fontWeight: '700' }}>{OTHER_SERVERS_HEAD}</Text>{`, ${OTHER_SERVERS_SUB}`}
+                </Text>
+                {doorOthers.map((o, oi) => {
+                  const it = pickItems[pickFocus];
+                  return (
+                    <View key={`${oi}:${o.url}`} ref={(v) => { pickRowViews.current[`other:${oi}`] = v; }} style={{ marginBottom: 10 }}>
+                      <Pressable /* nav-registered: the chooser list (pickItems 'other') */
+                        style={[sdrMs.radioPickRow, { marginBottom: 0, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 12 }]}
+                        onPress={() => openOtherServer(o)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${otherServerText(o)}, ${otherServerName(o.type)}. ${nativeServerType(o.type) ? 'Opens in VibeSDR' : 'Opens its own web page'}`}
+                        testID={`otherServer${oi}`}
+                      >
+                        <Image source={SERVER_LOGOS[o.type]} style={{ width: 36, height: 36 }} />
+                        <Text style={[sdrMs.radioPickName, { fontWeight: '700' }]}>{otherServerName(o.type)}</Text>
+                        {!!o.desc && <Text style={[sdrMs.radioPickDetail, { flex: 1, marginTop: 0, fontSize: 14 }]}>{o.desc}</Text>}
+                      </Pressable>
+                      <NavRing on={it?.k === 'other' && it.i === oi} color={navRing.ring} />
+                    </View>
+                  );
+                })}
               </View>
             )}
             {/* ★ Predicted vs actual band conditions and where the receiver is — the web's block. */}
@@ -21407,6 +21457,12 @@ export default function SDRScreen({ route, navigation }: Props) {
       />
       </PanelBoundary>
 
+      {/* ★★★ One of the owner's other servers that this app does not speak to: its own page, over the chooser. */}
+      {!IS_TV && !!otherPage && <BrowserOverlay
+        url={otherPage.url} title={otherPage.title} backLabel="← VibeSDR"
+        topInset={insets.top} bottomInset={insets.bottom}
+        onClose={() => setOtherPage(null)}
+      />}
       {/* Admin pages — in-app browser with ← SDR bar */}
       {/* ★ NOT ON tvOS — no WKWebView. Also the route Kiwi compatibility mode uses, which is why
           restricted receivers are hidden entirely in the picker on that platform. */}

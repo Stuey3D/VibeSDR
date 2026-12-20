@@ -123,6 +123,15 @@
   .ownerMsgHead { font-size: 10px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--dim); margin-bottom: 4px; }
   .ownerMsgText { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); font-size: 13px; line-height: 1.45; }
   .ownerMsgLink { display: inline-block; margin-top: 6px; color: var(--accent); }
+  /* ★★★ "Other servers I host" — see otherServers(). Links, so unlike the radios above they carry no state at all. */
+  .otherSrv { margin: 12px 0 6px; }
+  .otherSrvHead { font-size: 11px; color: var(--dim); margin-bottom: 6px; }
+  .otherSrvHead b { color: var(--text); }
+  .otherSrv a { display: flex; align-items: center; gap: 12px; margin-top: 6px; padding: 8px 12px;
+                border: 1px solid var(--line); border-radius: 8px; color: var(--text); text-decoration: none; font-size: 13px; overflow-wrap: anywhere; }
+  .otherSrv a:hover, .otherSrv a:focus-visible { border-color: var(--accent); }
+  .otherSrv a b { flex: none; }
+  .otherSrv img { width: 34px; height: 34px; border-radius: 7px; flex: none; }
   main { padding: 16px 20px 60px; max-width: 900px; margin: 0 auto; }
 
   .legend { display: flex; gap: 18px; flex-wrap: wrap; color: var(--dim);
@@ -1800,7 +1809,7 @@ function serverBlock(s) {
       <span class="meta">${esc(s.grid)}${s.unreachable ? ' · not responding' : ''}</span>
     </summary>
     <div class="body">
-      ${pinBox(s)}${ownerMessage(s)}${lanNote(s)}${radios}${extra}
+      ${pinBox(s)}${ownerMessage(s)}${lanNote(s)}${radios}${otherServers(s)}${extra}
       ${s.demo ? '<div class="radio cap">Simulated receiver — nothing to listen to.</div>'
                : serverLocked(s)
                // ★★★ ON A SINGLE-RADIO HOST THIS BUTTON IS THE ONLY WAY IN, so while the server is
@@ -1904,6 +1913,26 @@ function ownerMessage(s) {
     + (url ? `<a class="ownerMsgLink" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : '')
     + `</div>`;
 }
+
+/* ── otherServers:start ── ★★★ "OTHER SERVERS I HOST" (Stuart 12-20), under the server's own radios: the owner's links to their
+ *  other SDR servers, logo and description, never the raw link. Not counted, not filtered, no state: the directory does not
+ *  know whether they are up. The Worker checked each row (otherServersOf); the link is tested again where it becomes an href. */
+const OTHER_SERVER_NAMES = { ubersdr: 'UberSDR', owrx: 'OpenWebRX+', kiwi: 'KiwiSDR', web888: 'Web-888', fmdx: 'FM-DX',
+  vibeserver: 'VibeServer', websdr: 'WebSDR', phantomsdr: 'PhantomSDR', novasdr: 'NovaSDR', fernsdr: 'FernSDR',
+  vertexsdr: 'VertexSDR', nosdr: 'no-sdr', other: 'Other SDR server' };
+function otherServers(s) {
+  const rows = (Array.isArray(s.otherServers) ? s.otherServers : [])
+    .filter((o) => o && typeof o.url === 'string' && /^https?:\/\/[^\s"'<>]+$/i.test(o.url)).slice(0, 12);
+  if (!rows.length) return '';
+  return `<div class="otherSrv"><div class="otherSrvHead"><b>Other servers I host</b>, clicking these will take you to the servers own page</div>`
+    + rows.map((o) => {
+      const type = Object.hasOwn(OTHER_SERVER_NAMES, o.type) ? o.type : 'other', name = OTHER_SERVER_NAMES[type];
+      return `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer" title="Opens this ${esc(name)} in a new tab">`
+        + `<img src="/server-logos/${type}.png" alt="" width="34" height="34" loading="lazy"><b>${esc(name)}</b>`
+        + (typeof o.desc === 'string' && o.desc.trim() ? `<span>${esc(o.desc.trim())}</span>` : '') + '</a>';
+    }).join('') + '</div>';
+}
+/* ── otherServers:end ── */
 
 /* ══ FILTERING ═══════════════════════════════════════════════════════════════════════════════
  * ★★★ EVERY BAND NAME ON THIS PAGE COMES FROM A SERVER. There is no band table here and there

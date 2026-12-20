@@ -1,3 +1,4 @@
+import { otherServersOf, type OtherServer } from '../utils/otherServers';
 import { APP_PROTO } from '../constants/version';
 import { cleanText } from '../utils/safeText';
 import { cleanLines } from '../utils/cleanLines';
@@ -98,6 +99,8 @@ export interface VibeFrontDoor {
   landingMessage?: string;
   landingLinkUrl?: string;
   landingLinkLabel?: string;
+  /** ★★★ "Other servers I host" (utils/otherServers.ts) — links, never radios of this server. */
+  otherServers?: OtherServer[];
   /** ★★ V12 beta98 the owner's "Show maps and gallery on the landing screen…" resolved by the server (vibe_landing_viewers.h):
    *  false = no AIR & SEA MAP / GALLERY on the chooser; absent = an older server (the offers alone, as before). */
   landingMaps?: boolean;
@@ -164,6 +167,7 @@ export async function fetchFrontDoor(
       //    app's scheme a server chose for us (security, 2026-10-03).
       landingLinkUrl: safeUrl(j.landingLinkUrl, HTTP_SCHEMES) || undefined,
       landingLinkLabel: cleanText(j.landingLinkLabel, 80) || undefined,
+      otherServers: otherServersOf(j.otherServers),
       ...(typeof j.landingMaps === 'boolean' ? { landingMaps: j.landingMaps } : {}),   // ★★ V12 beta98
       ...(typeof j.landingGallery === 'boolean' ? { landingGallery: j.landingGallery } : {}),
     };

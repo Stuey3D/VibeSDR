@@ -1074,6 +1074,8 @@ async function list(env, url, request) {
       landingLinkUrl:   typeof status.landingLinkUrl === 'string' && /^https?:\/\/[^\s"'<>]{3,300}$/i.test(status.landingLinkUrl.trim())
                           ? status.landingLinkUrl.trim() : '',
       landingLinkLabel: typeof status.landingLinkLabel === 'string' ? status.landingLinkLabel.trim().slice(0, 60) : '',
+      // ★★★ THE OWNER'S LINKS TO THEIR OTHER SDR SERVERS — links, never radios (see otherServersOf).
+      ...otherServersOf(status),
       // ★ THE MACHINE, as the server measured it (vibe_hwinfo.h) — shown so a listener can see a DAB receiver
       //   running on a 900 MHz Pi 2 or a TV (Stuart, 2026-09-19). Each field checked and bounded; text stays text.
       hw: (status.hw && typeof status.hw === 'object') ? {
@@ -1154,6 +1156,20 @@ export function communityOf(status) {
   if (!status || status.communityMap !== true) return {};
   const said = Array.isArray(status.communityLayers) ? status.communityLayers : [];
   return { communityMap: true, communityLayers: COMMUNITY_LAYERS.filter((l) => said.includes(l)) };
+}
+/** ★★★ "OTHER SERVERS I HOST" (Stuart 12-20; the server's rule is vibe_other_servers.h): {otherServers:[{type,url,desc}]}, or {}.
+ *  Each link becomes an href on our page, so each is checked again here; a type we do not know is shown as "other". */
+export const OTHER_SERVER_TYPES = ['ubersdr', 'owrx', 'kiwi', 'web888', 'fmdx', 'vibeserver', 'websdr', 'phantomsdr',
+  'novasdr', 'fernsdr', 'vertexsdr', 'nosdr', 'other'];
+export function otherServersOf(status) {
+  const out = [];
+  for (const e of (Array.isArray(status && status.otherServers) ? status.otherServers : []).slice(0, 12)) {
+    const url = e && typeof e.url === 'string' ? e.url.trim() : '';
+    if (url.length > 300 || !/^https?:\/\/[^\s"'<>\\/?#][^\s"'<>\\]*$/i.test(url)) continue;
+    out.push({ type: OTHER_SERVER_TYPES.includes(e.type) ? e.type : 'other', url,
+               desc: typeof e.desc === 'string' ? e.desc.replace(/\s+/g, ' ').trim().slice(0, 80) : '' });
+  }
+  return out.length ? { otherServers: out } : {};
 }
 /* ★★ beta98 THE LANDING'S VIEWERS AS DIRECTORY LINKS (Stuart 11-28: "sharing and maps need an option for showing the gallery
  *  and map buttons on the landing screen, and I am thinking of adding a direct link in the directory too"). The server says,

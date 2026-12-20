@@ -603,6 +603,8 @@ deps_for() {
     test-config-keep)   echo "$SRC/vibeserver_config.cpp" ;;
     # ★★ "Also give it a vibesdr.net address" (dirAlias) round-trips, and an older config keeps the alias.
     test-config-alias)  echo "$SRC/vibeserver_config.cpp" ;;
+    # ★★★ "Other servers I host": the list is cleaned once, round-trips through config.json, and the directory gets exactly it.
+    test-other-servers) echo "$SRC/vibeserver_config.cpp" ;;
     # ★★ b101 ON TOUR: the home location and the "List it as On tour" switch round-trip; an older config is at home.
     test-config-ontour) echo "$SRC/vibeserver_config.cpp" ;;
     # ★★ V12 beta90 the PSK Reporter / WSPRnet / DMR ID lookup settings round-trip, OFF by default.
@@ -3499,6 +3501,11 @@ if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notr
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node --max-old-space-size=512 scripts/test-setup-landing-links.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node --max-old-space-size=512 scripts/test-web-landing-links.mjs; rc=$?
+if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+printf '\n\033[1m── "Other servers I host": the owner'"'"'s links, Setup → landing, app, directory (vibe_other_servers.h) ──\033[0m\n'
+npx tsx scripts/test_other_servers.ts; rc=$?
+if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+VIBESERVER_BIN="${VIBESERVER_BIN:-}" node --max-old-space-size=512 scripts/test-web-other-servers.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 printf '\n\033[1m── beta96: map packs read straight out of the APK (test-apk-pack, VibeApkPack.kt) ──\033[0m\n'
 bash scripts/test-apk-pack.sh; rc=$?

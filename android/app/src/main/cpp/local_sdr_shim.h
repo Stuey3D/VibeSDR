@@ -369,6 +369,9 @@ public:
     void setAntennaPorts(const std::string& json);
     void setLandingInfo(const std::string& antenna, const std::string& message,
                         const std::string& linkUrl, const std::string& linkLabel);
+    /** ★★★ "Other servers I host" — ServerConfig::otherServers' text (vibe_other_servers.h). Live; published in
+     *  vibeserver.json as `otherServers`; "" = none, and no field. */
+    static void setOtherServers(const std::string& listText);
     void setOccupancyRegistry(const std::string& dir, const std::string& serial,
                               const std::string& label);
     /** Refresh this radio's registry entry. Called from the daemon's 1 Hz loop — a heartbeat, so a

@@ -358,6 +358,7 @@ static void vsSendSetupPage(const std::shared_ptr<net::Socket>& sock) {
 #include "vibe_mapgl.h"     // the GPU map's files (renderer, style, glyphs, PMTiles) — see the header
 #include "vibe_proxy.h"
 #include "vibe_landing_viewers.h"  // ★★ V12 beta98 maps + gallery on the landing screen and the directory (the rule)
+#include "vibe_other_servers.h"    // ★★★ "Other servers I host" (the rule)
 #include "vibe_community.h"     // ★ V12 beta94 the COMMUNITY MAP: what this server shares, when the owner says so
 #include "vibe_cors.h"          // ★ beta93: who may read this server cross-origin (the page reads direct)
 #include "vibe_admin_ticket.h"
@@ -5652,6 +5653,7 @@ static std::atomic<int>    g_vsMaxRadiosPerIp{1};
 //   down. Two different meanings of "landing" in one file; this one is the site blurb.
 static std::mutex          g_vsSiteMtx;
 static std::string         g_vsAntenna, g_vsAntennaIcon, g_vsLandingMsg, g_vsLandingUrl, g_vsLandingLabel;
+static std::string         g_vsOtherServers;   // ★★★ "Other servers I host": `,"otherServers":[…]` ready to send, or "" (same lock)
 /** ★★★ b101 the config POST's answer — see setConfigSaveOutcome. Thread-local: the config handler runs on the request's own
  *  thread, so two saves at once cannot read each other's verdict. */
 static thread_local std::string g_vsCfgOutcome;
@@ -26239,6 +26241,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (!g_vsLandingLabel.empty())
                 j += ",\"landingLinkLabel\":\"" + jsonEscape(g_vsLandingLabel) + "\"";
         }
+        j += g_vsOtherServers;
         return j;
     }
 
@@ -52820,6 +52823,12 @@ void LocalSdrShim::setLandingInfo(const std::string& antenna, const std::string&
     if (!antenna.empty()) LOGI("antenna: %s", antenna.c_str());
     if (!linkUrl.empty() && g_vsLandingUrl.empty())
         LOGI("landing link REJECTED (http/https only): %s", linkUrl.c_str());
+}
+
+void LocalSdrShim::setOtherServers(const std::string& listText) {
+    const std::string f = vibe::otherservers::field(listText);   // ★ cleaned here, so every reader can send it as it is
+    std::lock_guard<std::mutex> lk(g_vsSiteMtx);
+    g_vsOtherServers = f;
 }
 
 void LocalSdrShim::setOccupancyRegistry(const std::string& dir, const std::string& serial,

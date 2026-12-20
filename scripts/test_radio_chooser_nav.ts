@@ -44,4 +44,9 @@ ok(chooserActivate(withGal, radios, 7).do === 'gallery', 'Enter on GALLERY opens
 ok(chooserRowOf(withGal, 7) === 7 && chooserRowOf(withGal, 8) === chooserRowOf(withGal, 9), 'a row of its own; the PIN row still pairs');
 ok(JSON.stringify(chooserActivate(withGal, radios, 2)) === '{"do":"focus","index":8}', 'a PIN-locked radio still moves to the PIN field (past both keys)');
 ok(chooserItems(radios, false, false, true).map((x) => x.k).join(',') === 'back,radio,radio,radio,radio,radio,gallery,admin,adminGo', 'GALLERY without the map');
+// ★★★ "Other servers I host" (Stuart 12-20): under everything this server has, one row each; Enter opens that one
+const withOthers = chooserItems(radios, true, true, true, 2);
+ok(withOthers.map((x) => x.k).join(',') === 'back,radio,radio,radio,radio,radio,airsea,gallery,other,other,pin,pinGo,admin,adminGo', 'the other servers: under the GALLERY, before the PIN row');
+ok(JSON.stringify(chooserActivate(withOthers, radios, 9)) === '{"do":"other","index":1}', 'Enter on the second opens the second');
+ok(JSON.stringify(chooserActivate(withOthers, radios, 2)) === '{"do":"focus","index":10}', 'a PIN-locked radio still moves to the PIN field (past the links)');
 process.exit(fails ? 1 : 0);
