@@ -502,14 +502,14 @@ struct VGPoolBuf { id<MTLBuffer> buf; std::atomic<bool> busy{false}; };
   if (!_ring && !_fullAsked) { eng->gpuRequestFull(); _fullAsked = true; }   // a whole image first (a new view, a reconnect)
 
   id<MTLCommandBuffer> cb = nil;
-  bool rowsNew = false;
+  bool rowsNew = false, rowsDraw = false;
   if (eng->pollGpu(_upd)) {
     if (_upd.ring) {
       cb = [_queue commandBuffer];
       [self upload:cb];
       _avail = _upd.head; _rows = _upd.rows; _moLo = _upd.moLo; _moHi = _upd.moHi;
       _pace.easeStep(_upd.fanK, _upd.fanC, ts);
-      rowsNew = true;
+      rowsNew = true; rowsDraw = vibegpu::rowsRedraw(_upd.full);
     }
     if (_upd.specNew) {
       VIBE_MARK("rSpec", "hidden=%d", (int)_upd.specHidden);
@@ -530,7 +530,7 @@ struct VGPoolBuf { id<MTLBuffer> buf; std::atomic<bool> busy{false}; };
   VGView *wfv = [self viewFor:@"wf"], *spv = [self viewFor:@"spec"];
   [wfv placeStamps:_pace.uHead frac:_pace.scrollFrac quant:_pace.uQuantDraw];   // ★★ 12-18 the scale stamps (native)
   WfU u = [self uniformsFor:wfv];
-  const bool wfChanged = rowsNew || _needsDraw || memcmp(&u, &_lastU, sizeof u) != 0;
+  const bool wfChanged = rowsDraw || _needsDraw || memcmp(&u, &_lastU, sizeof u) != 0;
   if (wfv && _ring && wfChanged) { if (!cb) cb = [_queue commandBuffer]; [self drawWaterfall:wfv into:cb uniforms:u]; _lastU = u; }
   if (spv && _specDirty) VIBE_MARK("rSpecDraw", "settled=%d", (int)_glide.settled);
   if (spv && _specDirty) { if (!cb) cb = [_queue commandBuffer]; [self drawSpec:spv into:cb]; _specDirty = false; }

@@ -386,13 +386,13 @@ public:
         if (!eng || !eng->gpu()) return -1;
         if (!ring_ && !fullAsked_) { eng->gpuRequestFull(); fullAsked_ = true; }
 
-        bool rowsNew = false;
+        bool rowsNew = false, rowsDraw = false;
         if (eng->pollGpu(upd_)) {
             if (upd_.ring) {
                 upload();
                 avail_ = upd_.head; rows_ = upd_.rows; moLo_ = upd_.moLo; moHi_ = upd_.moHi;
                 pace_.easeStep(upd_.fanK, upd_.fanC, ts);
-                rowsNew = true;
+                rowsNew = true; rowsDraw = vibegpu::rowsRedraw(upd_.full);
             }
             if (upd_.specNew) {
                 specHidden_ = upd_.specHidden;
@@ -415,7 +415,7 @@ public:
         WfU u = uniformsFor(wfv.get());
         bool lutNew = false;
         if (wfv) { std::lock_guard<std::mutex> lk(wfv->mx); lutNew = wfv->lutDirty; }
-        const bool wfChanged = rowsNew || needsDraw || lutNew || stampsChanged || std::memcmp(&u, &lastU_, sizeof u) != 0;
+        const bool wfChanged = rowsDraw || needsDraw || lutNew || stampsChanged || std::memcmp(&u, &lastU_, sizeof u) != 0;
         if (wfv && ring_ && wfChanged) { drawWaterfall(*wfv, u); lastU_ = u; }
         if (spv && specDirty) { drawSpec(*spv); specDirty = false; }
         needsDraw = false;
