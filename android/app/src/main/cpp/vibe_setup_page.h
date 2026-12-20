@@ -8880,7 +8880,7 @@ async function usrpProbe(reset) {
     try { j = JSON.parse(body); } catch (e) { throw new Error("this server does not read boards yet (it needs the next VibeServer update)"); }
     out.innerHTML = usrpProbeHtml(j.probe);
   } catch (e) {
-    out.innerHTML = `<div class="hint" style="color:var(--warn)">Could not read the board: ${String(e.message || e)}</div>`;
+    out.innerHTML = `<div class="hint" style="color:var(--warn)">Could not read the board: ${esc(String(e.message || e))}</div>`;
   }
 }
 /* ★★★ 12-18 STEP 1 — START THE RADIO BEFORE ITS SETUP (Stuart: "Step one load firmware, step two start radio, step three
@@ -9007,9 +9007,9 @@ async function radioUsbCheck() {
     const link = u.link === 3 ? "USB 3" : u.link === 2 ? "USB 2" : "";
     msg.innerHTML = v.ok
       ? `<span style="color:#7bd88f">&#10003; Cable and port good${link ? " (" + link + ")" : ""}: ${Number(v.deliveredPct || 0).toFixed(2)} % of the samples arrived at ${(Number(v.hz) / 1e6).toFixed(2)} MS/s over ${Number(v.seconds || 0).toFixed(0)} s, no drops.</span>`
-      : `<span style="color:#ff8a7d">&#10007; Not keeping up${link ? " on " + link : ""}: ${String(v.why || "samples were lost")}. Try another port (blue USB 3, not a hub) or cable, or a lower rate.</span>`;
+      : `<span style="color:#ff8a7d">&#10007; Not keeping up${link ? " on " + link : ""}: ${esc(String(v.why || "samples were lost"))}. Try another port (blue USB 3, not a hub) or cable, or a lower rate.</span>`;
   } catch (e) {
-    msg.innerHTML = `<span style="color:var(--warn)">The check did not run: ${String(e.message || e)}</span>`;
+    msg.innerHTML = `<span style="color:var(--warn)">The check did not run: ${esc(String(e.message || e))}</span>`;
   } finally { clearInterval(tick); }
 }
 async function usrpStart() {

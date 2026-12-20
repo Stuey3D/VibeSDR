@@ -340,6 +340,8 @@ struct VibeRtlTunerOps {
 static void vsSendSetupPage(const std::shared_ptr<net::Socket>& sock) {
     static const size_t kLen = std::strlen(kVibeSetupPage);
     const std::string head = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
+                             "Content-Security-Policy: object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'\r\n"
+                             "X-Frame-Options: DENY\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n"
                              "Cache-Control: no-store\r\nConnection: close\r\nContent-Length: "
                              + std::to_string(kLen) + "\r\n\r\n";
     if (sock->sendstr(head) >= 0) sock->send(reinterpret_cast<const uint8_t*>(kVibeSetupPage), kLen);
@@ -26895,6 +26897,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         }
         speakerDone:
 #endif
+        /* ★★★ 12-20 OFF-AIR TEXT CANNOT DROP A LISTENER. A browser must CLOSE a socket whose text frame is not valid UTF-8, and
+         *  much of what goes out as text was heard on the air (names, messages, labels), through many writers. Checked once,
+         *  here, where every text frame passes; the bad bytes are dropped (vibeadmin::utf8Clean). Valid text costs one scan. */
+        std::string cleaned;
+        if (opcode == 0x1 && !vibeadmin::utf8Valid(payload, len)) {
+            cleaned = vibeadmin::utf8Clean(std::string((const char*)payload, len));
+            payload = (const uint8_t*)cleaned.data(); len = cleaned.size();
+        }
         std::vector<uint8_t> f;
         f.reserve(len + 10);
         f.push_back(0x80 | opcode);
@@ -28512,7 +28522,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             else vsPersist("{\"tefAgc\":" + std::to_string(std::max(0, std::min(3, (int)v))) + "}");
         }
         if (msg.find("\"mono\"") != std::string::npos) { if (!tefSrc->setMono(jsonOn(msg, "mono"), why)) refuse(why); }
-        if (jsonNum(msg, "antenna", v)) { if (!tefSrc->setAntenna((int)v, why)) refuse(why); }
+        if (jsonNum(msg, "antenna", v)) {   // ★ 12-20 the owner's antenna lock holds here as on every other radio
+            if (vsAntennaLocked() && !admin) refuse("the server owner has locked the aerial for this receiver");
+            else if (!tefSrc->setAntenna((int)v, why)) refuse(why);
+        }
         if (!(why = jsonStr(msg, "band")).empty()) { const std::string b = why; why.clear(); if (!tefSrc->setFm(b == "fm", why)) refuse(why); }
         return true;
 #else
@@ -28919,7 +28932,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (type == "scanwatch") { scanWatchControl(sock, msg); return; }   // ★★★ b101 the scanner's channel check
 #if defined(__linux__) && !defined(__ANDROID__)
         if (type == "playRec") {   // ★★ the handheld plays a recording (recPlayStart) — loopback only (the handheld's own UI)
-            if (!g_vsHandheld.load()) return;
+            if (!g_vsHandheld.load() || !sock || !isLoopback(sock->peerAddress())) return;   // ★ 12-20 …checked, not only said
             double stopV = 0;   // ★ "stop":true or "stop":1 (jsonOn reads only the word)
             if (jsonOn(msg, "stop") || (jsonNum(msg, "stop", stopV) && stopV != 0)) { recPlayStop(); sendText(sock, "{\"type\":\"playRec\",\"playing\":false}"); return; }
             double sk = 0;
@@ -29247,9 +29260,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (simpleLanPeer(sock)) {
                 ok = true;   // ★★★ b101 Simple: the listener is the owner, whatever password Full stored (simpleLanPeer)
             } else if (secret.empty()) {
-                // No password configured: nothing is protected, so "unlocked" is the honest
-                // answer rather than refusing a request that has nothing to refuse.
-                ok = true;
+                /* ★★★ 12-20 NO PASSWORD SET = THE MACHINE ITSELF, NOBODY ELSE — adminGate's own rule (2026-08-07), which this
+                 *  undid: it granted admin to ANY listener who asked, and adminNow() is read before that rule. */
+                ok = sock && isLoopback(ip);
             } else if (!g_vsAuthState.blocked(ip) && !nonce.empty() && !token.empty()
                        && g_vsAuthState.verify(secret, nonce, token)) {
                 ok = true; g_vsAuthState.recordOk(ip);
@@ -31824,7 +31837,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  tap = the page is recording to the card (or keeps the record buffer): send the speaker socket its PCM too.
          *  level = the page's volume / mute, applied to what the speaker plays (the hardware keys set the codec's own). */
         if (type == "speaker") {
-            if (!g_vsHandheld.load()) return;
+            if (!g_vsHandheld.load() || !sock || !isLoopback(sock->peerAddress())) return;   // ★ 12-20 the handheld's own page only
             double v = 0;
             if (jsonNum(msg, "tap", v)) speakerTap.store(v != 0);
             if (jsonNum(msg, "level", v)) speakerLevel.store((float)std::max(0.0, std::min(1.0, v)));
@@ -33406,14 +33419,16 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  vsAuthOk returns true for EVERYONE ("if (secret.empty()) return true").
      *
      *  ★ Same nonce + HMAC challenge as the config and admin APIs. No fourth mechanism.
-     *  ★ Loopback and "no admin password set" both pass, matching adminGate(): a server with
-     *    nothing to protect must not start refusing its owner. */
+     *  ★ Loopback passes, with or without a password, matching adminGate(). */
     bool vsAdminHttpOk(const std::shared_ptr<net::Socket>& sock, const std::string& reqLine) {
         std::string secret;
         { std::lock_guard<std::mutex> lk(g_vsAdminMtx); secret = g_vsAdminSecret; }
-        if (secret.empty()) return true;                 // nothing is protected on this server
         const std::string ip = sock->peerAddress();
         if (isLoopback(ip)) return true;                 // the host IS the operator
+        /* ★★★ 12-20 "NO PASSWORD" IS NOT "EVERYBODY" (adminGate's rule, which this claimed to match and did not). Without one
+         *  only this machine may change it — and, as before, a server still being set up, and VibeServer Simple's own LAN
+         *  listener (simpleAdminHttp), who is its owner. */
+        if (secret.empty() && (!g_vsConfigured.load() || simpleAdminHttp(sock))) return true;
         const VsAdminProof pr = vsAdminProof(secret, reqLine);
         if (pr.ok && !g_vsAuthState.blocked(ip)) {
             g_vsAuthState.recordOk(ip);
@@ -36545,7 +36560,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 if (mask != vsAvTextMask(true)) {
                     bool owner;
                     { std::string sec; { std::lock_guard<std::mutex> lk(g_vsAdminMtx); sec = g_vsAdminSecret; }
-                      owner = sec.empty() || isLoopback(sock->peerAddress()) || adminOkFor(reqLine, sock); }
+                      owner = isLoopback(sock->peerAddress()) || adminOkFor(reqLine, sock) || (sec.empty() && simpleAdminHttp(sock)); }   // ★ 12-20 no password = this machine only
                     if (owner) mask = vsAvTextMask(true);
                 }
                 q.withText = mask != 0;
@@ -36605,7 +36620,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 // ★ canPromote: vsAdminHttpOk's own answer, without its 401 (no password set, the host itself, or the owner's proof)
                 bool owner;
                 { std::string sec; { std::lock_guard<std::mutex> lk(g_vsAdminMtx); sec = g_vsAdminSecret; }
-                  owner = sec.empty() || isLoopback(sock->peerAddress()) || adminOkFor(reqLine, sock); }
+                  owner = isLoopback(sock->peerAddress()) || adminOkFor(reqLine, sock) || (sec.empty() && simpleAdminHttp(sock)); }   // ★ 12-20 no password = this machine only
                 j.insert(j.size() - 1, ",\"scanner\":" + vibe::dx::toJson(cfg) + ",\"canPromote\":" + (owner ? "true" : "false"));
                 // ★★ 12-08 a TEF's band snapshot — the bars under its dial (only here, so only where the DX Log is)
                 { const std::string tb = LocalSdrShim::instance().tefBandJson(); if (!tb.empty()) j.insert(j.size() - 1, ",\"tefBand\":" + tb); }

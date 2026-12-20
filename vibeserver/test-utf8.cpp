@@ -37,6 +37,14 @@ int main() {
     ok(valid(utf8Clean(ptyn)), "★★★ and cleaning it makes a frame a browser will accept");
     ok(utf8Clean(ptyn) == "    .DS", "★★ only the corrupt byte is dropped — the text survives");
     // Text that is ALREADY valid must be untouched: station names carry real accents.
+    // ★ 12-20 utf8Valid (every text frame is checked with it, sendWs) agrees with this test's own checker and with the cleaner
+    { using vibeadmin::utf8Valid; bool same = true, fixed = true; unsigned r = 12345;
+      const unsigned char pool[] = { 'a','"',0x20,0x7f,0x80,0xbf,0xc0,0xc2,0xc3,0xa9,0xe0,0xe2,0x82,0xac,0xed,0xa0,0xef,0xf0,0x9f,0x93,0xa1,0xf4,0x90,0xf8,0xff };
+      for (int n = 0; n < 200000; n++) { std::string t; const int len = n % 9; for (int k = 0; k < len; k++) { r = r * 1103515245u + 12345u; t.push_back((char)pool[(r >> 16) % sizeof pool]); }
+        const bool v = utf8Valid((const unsigned char*)t.data(), t.size()); if (v != (utf8Clean(t) == t)) same = false;
+        const std::string c = utf8Clean(t); if (!utf8Valid((const unsigned char*)c.data(), c.size()) || !valid(c)) fixed = false; }
+      ok(same, "★★ utf8Valid says yes exactly when the cleaner would change nothing (200,000 strings)");
+      ok(fixed, "★★ …and whatever the cleaner returns is valid"); }
     ok(utf8Clean("BBC Radio 4") == "BBC Radio 4", "★ ASCII is untouched");
     ok(utf8Clean("Bayern 3 über") == "Bayern 3 über", "★★ a real 2-byte char survives");
     ok(utf8Clean("€100") == "€100", "★ 3-byte (euro sign) survives");
