@@ -104,6 +104,7 @@ import { BAND_PLAN_DRAW_ORDER, BAND_HEX, type Band } from '../constants/bandPlan
 import { orbOverlayLayout, ORB_OVERLAY_COLOUR, ORB_GUESS_COLOUR, ORB_SLICE_LABEL, type OrbOverlay } from '../utils/orbcommView';   // ★★ 2026-11-24
 import { edgeLabelPlan, PassbandGlide, type EdgeInfo, type RowBox } from '../utils/edgeLabels';
 import { labelMaxFor, labelStems, estimateLabelWidth, estimateMeasure, knownLabelHit, isLabelTap, KNOWN_LABEL_COLOUR, KNOWN_LABEL_BOX, DX_LABEL_COLOUR, isDxLabel, dxDialHint, isTagLabel, VARA_TAG_HINT, isSatLabel, isIsmLabel, satLabelHint, SAT_LABEL_COLOUR, SAT_GUESS_COLOUR, knownLabelColour, type KnownSignal } from '../utils/knownSignals';
+import { useKnownLabels, type KnownLabelFeed } from '../hooks/useKnownLabels';
 /** ★★★ 12-14 the signal labels' width estimate, as the native layout recognises it (knownSignals.ts estimateMeasure). */
 const LABEL_MEASURE = estimateMeasure(9, 3, 0.62);
 import { isSkimLabel, skimLabelHint } from '../services/bandSkim';   // ★★ beta92 the band skimmer's marks
@@ -380,7 +381,7 @@ export interface WaterfallViewProps {
   orbOverlay?: OrbOverlay | null;
   /** ★★ KNOWN-SIGNAL LABELS (utils/knownSignals.ts): the sorted list in force (the curated table + EiBi's on-air utility
    *  entries), or null/empty = off. The caller (SDRScreen) owns the toggle; nothing is laid out or drawn while it is off. */
-  knownSignals?: readonly KnownSignal[] | null;
+  knownFeed?: KnownLabelFeed | null;   // ★★ 12-20 merged here, so a new voice / satellite list wakes this view alone
   /** ★★ A TAP ON A LABEL'S BOX (Stuart, 2026-10-30: "can they be tapped to tune and chose the decoder?") — the caller
    *  tunes to the signal's dial and opens its decoder (SDRScreen onKnownTap). Only a TAP: a drag starting on a label pans
    *  as ever. Absent = the labels are not tappable (and not screen-nav stops). */
@@ -825,7 +826,7 @@ function WaterfallView({
   stationIdFadeMs, stationIdWake, stationIdMinTop, storms = null,
   smoothTune = true, wfBoost: wfBoostOn = true, gpuRenderer = false, lastInteractAt,
   panLoHz, panHiHz, showWalls = false, wallLoLabel, wallHiLabel, edgeZones,
-  centerMarkerHz, showCenterMarker = false, showNeedleReadout, centerMarkerColor = '#36c5f0', dcSpikeHz = 0, knownSignals = null, orbOverlay = null,
+  centerMarkerHz, showCenterMarker = false, showNeedleReadout, centerMarkerColor = '#36c5f0', dcSpikeHz = 0, knownFeed = null, orbOverlay = null,
   onKnownTap, deckOcclusion = null, dabBlocks = null, onDabBlockTap,
   ptrFreqOn = false, ptrUnit = 'khz', ptrTarget, ptrBookmark, onMouseSeen,
 }: WaterfallViewProps) {
@@ -3156,6 +3157,7 @@ function WaterfallView({
   //      is estimated (estimateLabelWidth) — generous, and the box sizes itself to the text when drawn.
   const knownCX = centerMarker ? centerMarker.x : null;
   // ★★ V12 in DAB on a view holding two whole blocks, the Band III blocks join the list (utils/dabBlockView.ts)
+  const knownSignals = useKnownLabels(knownFeed);
   const labelList = useMemo(() => withDabBlocks(knownSignals, dabBlocks, bwHz), [knownSignals, dabBlocks, bwHz]);
   // ★★★ V12 A WIDE DAB VIEW (Stuart, 2026-11-16: every block labelled, "raise the VFO coloured labels above so they dont
   //     foul the next block along too"): every block on as few rows as hold them and their names (dabBlockView.ts

@@ -1236,6 +1236,8 @@ if node --no-warnings scripts/test_scanner.ts; then pass=$((pass+1)); else fail=
 #     a voice that ends, FOUND from the list, capture stepping, the QSO hopper + a live star — and the client's voice marks
 if node --no-warnings scripts/test_scanner_watch.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if npx tsx scripts/test_voice_skim.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ 12-20 the voice and satellite labels are merged by the waterfall: the same list, and never SDRScreen state again.
+if npx tsx scripts/test_known_labels_feed.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ EiBi SEASON FALLBACK (eibiSeason.ts, NickB 2026-10-27): an unpublished season (B26 a 404) uses the previous one,
 #     says so in words, re-asks every 6 h — same scenarios as test-eibi.cpp; the Swift port in test_eibi_season_swift.sh.
 if node --no-warnings scripts/test_eibi_season.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
