@@ -400,7 +400,7 @@ const tefDialMod = lazyModule(() => import('./lazy/tefDialLazy'), 'the TEF dial'
 import { cwHasWpmRange, cwWpmText, cwAgeText } from '../../../src/utils/cwFormat';
 import { RTTY_WAITING, rttyShort, rttyJoin } from './rttySkim';   // ★★ V12 the RTTY skimmer's rows and card
 import { callHtml, wireQrz } from './qrzLink';
-import { autoBwOffered, autoBwPassMode, autoBwRestate, autoBwSender, ceilingMoved, dragKeepsAuto, shownEdges, type BwAutoState } from '../../../src/services/bwAuto';
+import { autoBwOffered, bwAutoFor, autoBwPassMode, autoBwRestate, autoBwSender, ceilingMoved, dragKeepsAuto, shownEdges, type BwAutoState } from '../../../src/services/bwAuto';
 /** ★★ b101 every AUTO message goes through here — one per burst, the last value (bwAuto.ts autoBwSender). Declared up
  *  here, before any connection code can run; `spec` is read when it fires. */
 const autoBwOut = autoBwSender((on) => spec?.setAutoBw(on));
@@ -4958,7 +4958,7 @@ function renderFrame(frameTs: number) {
   /* ★★ b101 (Stuart 12-01: "the VFO should also grow and shrink in the auto modes to reflect what it's actually doing") —
    *  under AUTO the passband drawn is the one AUTO is applying (shownEdges — the same edges the sliders and the edge labels
    *  show), not the listener's ceiling. */
-  const heard = shownEdges({ low: spec.bandwidthLow, high: spec.bandwidthHigh }, autoOn(), bwAutoState);
+  const heard = shownEdges({ low: spec.bandwidthLow, high: spec.bandwidthHigh }, autoOn(), bwAutoFor(autoBwModesSrv, spec.mode, bwAutoState));   // ★★ B105 never in a mode without AUTO (FreeDV)
   /* ★★ b101 (Stuart 12-03: "stuck on 2.7 when it was actually 4.3") THE READOUT CAN NEVER LAG THE FILTER. The Lower / Upper
    *  labels, the sliders and their values were painted only by syncBw(), and the passband changes by a dozen doors that do
    *  not all call it (a slider drag — applyBw; the server's AUTO report; a shared dial's adopt; a VFO A/B swap). The drawn
@@ -23374,7 +23374,7 @@ function syncBw() {
   restateAutoBw(srvAutoBwMode === String(spec.mode) ? srvAutoBw : undefined);
   // ★★ V12 AUTO: drawn only where the server lists this mode; while it cuts, the sliders SHOW its edges (never sent)
   setHidden($('bwAuto'), !autoBwOffered(autoBwModesSrv, spec.mode));
-  const shown = shownEdges({ low: spec.bandwidthLow, high: spec.bandwidthHigh }, autoOn(), bwAutoState);
+  const shown = shownEdges({ low: spec.bandwidthLow, high: spec.bandwidthHigh }, autoOn(), bwAutoFor(autoBwModesSrv, spec.mode, bwAutoState));   // ★★ B105 never in a mode without AUTO (FreeDV)
   lo.value = String(-Math.max(-max, Math.min(0, shown.low)));   // signed -> magnitude
   hi.value = String(Math.min(max, Math.max(0, shown.high)));
   $('bwLoVal').textContent = edgeLabel(shown.low);
