@@ -334,20 +334,9 @@ export class LinkManager {
   applyServerCeiling(maxFps: number): void {
     if (!(maxFps > 0)) return;
     this.serverMax = maxFps;
-    const wasFps = this.ladder[this.rung - 1] ?? 0;
     if (!this.rebuild()) return;
-    /* ★★★ 12-20 KEEP THE RATE, NOT THE RUNG'S NUMBER. The B210 allows 10: [20, 10, 5] became [10, 5], the cautious start's
-     *  rung 2 turned from 10 fps into 5 — the floor — and every join scrolled at half speed for ~14 s (Stuart: "the
-     *  waterfall went extremely slow for about 10 or so seconds before ramping up to full speed"). The rung that is
-     *  nearest below the rate we were on; a pinned mode keeps its own. */
-    if (this.mode === 'full') this.rung = 1;
-    else if (this.mode === 'lowData') this.rung = this.lowDataRung;
-    else {
-      const i = this.ladder.findIndex(f => f <= wasFps);
-      this.rung = i >= 0 ? i + 1 : this.ladder.length;
-      this.adaptiveRung = this.rung;
-    }
-    this.recent = []; this.sinceApply = 0;
+    this.rung = Math.min(this.rung, this.ladder.length);
+    this.recent = [];
     this.apply(this.rung, this.ladder[this.rung - 1]);
   }
 
