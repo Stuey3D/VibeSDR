@@ -169,7 +169,7 @@ around each symbol, not tone powers. Needs an HFDL band in a tap window (the RSP
 
 ## 12-20 — inside the decoder, against UberSDR on the same antenna (branch ft8-boost)
 
-Method: one IQ recording of 40 m and of 80 m (192 kHz, half-hours from 00:26 UTC) decoded by our `Ft8SlotDecoder` (ft8nn) and by
+Method: one IQ recording of 40 m and of 80 m (48 kHz, half-hours from 00:26 UTC) decoded by our `Ft8SlotDecoder` (ft8nn) and by
 UberSDR's skimmer (deep, its neural option on — a black-box reference: its decodes are only ever compared, never trained on).
 `ab.py` = the comparison, `false.py` = false decodes, `probe.cpp` = what a missed message looks like in the audio.
 
@@ -197,3 +197,9 @@ search, and the net if `deepNet()` is set. 40 m 85.8 % · 87 ms without a net, 9
 None of it on a loaded slot; the deep half goes at the load ladder's first step.
 
 Nets: n1 = width 64, n2 = width 96, trained on 12200026 + 12200126 (16,564 of OUR decodes, 30 % of the augmented ones damaged).
+
+### WSPR on the same recordings (80 m, 3568.6 kHz, four half-hours, 56 slots)
+
+Ours 377 decodes, `wsprd -C 500 -o 4 -d` (the decoder UberSDR builds in) 412 on the same audio; about half of the difference is hashed calls
+neither can name. Ours finds ~96 % of what can be spotted. So the 14 % fewer WSPR stations seen live is mostly NOT the decoder: look at the
+live path and the bands / FST4W first.
