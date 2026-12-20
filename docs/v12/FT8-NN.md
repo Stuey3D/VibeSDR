@@ -166,3 +166,30 @@ judge. HFDL fits: PSK (1800 Bd, 2/4/8-PSK), Viterbi + CRC on every frame, frames
 net's job there is the multipath/fading EQUALISER (soft symbols into the Viterbi), so its input is the complex baseband
 around each symbol, not tone powers. Needs an HFDL band in a tap window (the RSP1B's 2.8–10.8 MHz holds 8.9/10.0/
 6.6/5.5 MHz HFDL) and a re-encoder for our HFDL frames. DSC/NAVTEX (no strong CRC on NAVTEX) gain less.
+
+## 12-20 — inside the decoder, against UberSDR on the same antenna (branch ft8-boost)
+
+Method: one IQ recording of 40 m and of 80 m (192 kHz, half-hours from 00:26 UTC) decoded by our `Ft8SlotDecoder` (ft8nn) and by
+UberSDR's skimmer (deep, its neural option on — a black-box reference: its decodes are only ever compared, never trained on).
+`ab.py` = the comparison, `false.py` = false decodes, `probe.cpp` = what a missed message looks like in the audio.
+
+Why clear, strong stations were missed: 50-69 of their 79 symbols were perfect and the rest ruined (a burst, a tune-up, a late start
+or an early stop); the ruined ones are LOUDER, and max-log likelihoods have no ceiling, so they outvoted the good ones.
+
+Half-hour 12200056 (not trained on; some settings were chosen on it), share of UberSDR's decodes and ms a slot on an M5 Pro:
+
+| | 40 m | 80 m |
+|---|---|---|
+| live today | 78.5 % · 27 | 87.1 % · 16 |
+| + `combine 3` (the same message sent again: likelihoods added) | 80.8 % · 26 | 87.7 % · 15 |
+| + `refit 1` | 82.5 % · 37 | 88.3 % · 19 |
+| + `robust 11 roberr 20`, 4 passes, 200 cands, minscore 8, finesync 8 | 85.8 % · 80 | 90.2 % · 44 |
+| combine + refit 1 + net n2, 3 passes, 200 cands | 90.0 % · 127 | 91.7 % · 69 |
+| combine + refit 2 + robust 11 + net n2, 5 passes, 300 cands | 91.6 % · 207 | 92.2 % · 100 |
+| the same, robust 15, 400 cands, minscore 7, finesync 7 | 92.8 % · 358 | 93.0 % · 227 |
+
+Distinct stations in the half-hour on 40 m (what PSK Reporter credits): live 252, refit + robust + net n1 276, UberSDR 295.
+False decodes: 0 — noise, the band played backwards, and (EVERY=2) empty slots straight after real ones. With every option off the
+output is bit-identical to before. Nothing is on in the live decoder.
+
+Nets: n1 = width 64, n2 = width 96, trained on 12200026 + 12200126 (16,564 of OUR decodes, 30 % of the augmented ones damaged).
