@@ -20,6 +20,7 @@ import { VibeServerWsClient, LADDERS_FOR } from './VibeServerWsClient';
 import { parseDabMessage, dabSafeText } from './dabTypes';
 import { holdNativeHealing } from '../components/AudioPlayer';
 import { DabExitGuard } from './dabStepper';
+import { DabWideJoin } from './dabWideJoin';
 import { DabAssembler } from './dabAssemble';
 import { parseAdsbMessage } from './adsbTypes';
 import { AdsbInfoStore } from './adsbInfo';
@@ -125,6 +126,7 @@ export class VibeServerClient extends VibeServerWsClient {
     this.sendSpectrum(m);
   }
 
+  private dabWideJoin = new DabWideJoin();
   private dabAsm = new DabAssembler();
   /** ★ The Signal pane is open (dab=2): the constellation + impulse response come with each report only while it is.
    *  Remembered, so a reconnect restates it. */
@@ -468,6 +470,9 @@ export class VibeServerClient extends VibeServerWsClient {
         if (ch !== null) this.dabSeenChannel = ch;
         if (sid !== null) this.dabSeenSid = sid;
         this.dabHeld = true;
+        // ★★★ 12-20 a wide range opens whole, not on the sliver a phone joined with (dabWideJoin.ts)
+        if (this.dabWideJoin.ask(Date.now(), this.captureBandwidth(),
+            this.getStatus().bwHz ?? 0, this.sharedDial)) this.sendSpectrum({ type: 'reset' });
         this.callbacks.onDab?.(st);
         return true;
       }
@@ -476,6 +481,7 @@ export class VibeServerClient extends VibeServerWsClient {
         this.dabExit.offConfirmed(Date.now());
         if (this.dabHeld) holdNativeHealing(VibeServerClient.DAB_MUX_HOLD_MS, 'server reports DAB off');
         this.dabHeld = false;
+        this.dabWideJoin.clear();
         this.dabSeenChannel = null; this.dabSeenSid = null;
         this.callbacks.onDab?.(null);
         return true;

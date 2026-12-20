@@ -238,7 +238,11 @@ export function useDeepLinks(ready: boolean) {
         return { nativeMeters: NATIVE_METERS, gpuMetersOk: GPU_METERS_OK, nativeMeterAvailable: nativeMeterAvailable(), settingsOff: off,
                  clients: (globalThis as unknown as { __vibeGateDiag?: unknown }).__vibeGateDiag ?? null };
       };
-      setTimeout(() => { void FileSystem.writeAsStringAsync(dir + 'gate.json', JSON.stringify({ seconds: secs, ...G(true), ...diag() })).catch(() => {}); }, secs * 1000);
+      setTimeout(() => {
+        const json = JSON.stringify({ seconds: secs, ...G(true), ...diag() });
+        if (Platform.OS === 'android') console.log('[gate] ' + json);   // ★ 12-18 a release APK's files are not readable over adb
+        void FileSystem.writeAsStringAsync(dir + 'gate.json', json).catch(() => {});
+      }, secs * 1000);
       return;
     }
     const rm = /^vibesdr:\/\/dev\/renders(?:\?s=(\d+))?$/i.exec(url);

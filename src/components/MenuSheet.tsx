@@ -372,6 +372,9 @@ export interface MenuSheetProps {
   /** ★★ KNOWN-SIGNAL LABELS (utils/knownSignals.ts) — the decoder's name on well-known signals in view. */
   knownLabels?:       boolean;
   onKnownLabels?:     (v: boolean) => void;
+  /** ★★★ 12-18 the HF voice skimmer's labels (a VibeServer's) — off: the skimmer runs only for a scan. */
+  voiceLabels?:       boolean;
+  onVoiceLabels?:     (v: boolean) => void;
   frameRate?:         '10fps' | '20fps' | '30fps';
   onFrameRate?:       (v: '10fps' | '20fps' | '30fps') => void;
   wfScroll?:          WfSpeedSetting;
@@ -1294,7 +1297,7 @@ function MenuSheetBody({
   specFloor = 0, onSpecFloor, visualGain = 0, onVisualGain,
   specPeakScale = 10, onSpecPeakScale, specFillPct = 85, onSpecFillPct,
   peakHold = false, onPeakHold,
-  knownLabels = true, onKnownLabels,
+  knownLabels = true, onKnownLabels, voiceLabels = true, onVoiceLabels,
   frameRate = '20fps', onFrameRate, wfScroll = 'sharp', onWfScroll, wfBoost = true, onWfBoost, wfSpeedNums = null, linkMode = 'adaptive', onLinkMode,
   smoothTune = true, onSmoothTune,
   onSpecRatio,
@@ -1983,6 +1986,7 @@ function MenuSheetBody({
                   <SubLabel label="Signal labels" />
                   <BtnRow>
                     <Btn label="SIGNAL LABELS" active={knownLabels} onPress={() => onKnownLabels(!knownLabels)} />
+                    {!!onVoiceLabels && <Btn label="VOICE LABELS" active={voiceLabels} onPress={() => onVoiceLabels(!voiceLabels)} />}
                   </BtnRow>
                   <Text style={styles.kbSkipNote}>
                     Names the decoder for well-known signals in view — RTTY on DWD's 4583 kHz, WEFAX on Northwood's 4610,
@@ -1993,6 +1997,7 @@ function MenuSheetBody({
                     the foot of the spectrum, or at the top of the waterfall when the spectrum is hidden. Tap a label to
                     tune to it and open its decoder with that signal's settings (a drag still pans). EiBi's broadcast
                     schedule stays in the station strip.
+                    {onVoiceLabels ? ' VOICE LABELS marks speech the server\'s HF voice skimmer has found — “USB Voice 87%”. Off, the skimmer runs only while you scan.' : ''}
                   </Text>
                 </>)}
 

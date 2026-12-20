@@ -339,13 +339,16 @@ add_library(vibespectrum SHARED spectrum/spectrum_jsi.cpp spectrum/spectrum_engi
     #     scripts/parity_trackers_dump.ts) + the sink that hands binaural's calls to the audio engine's BinauralTuning.
     spectrum/auto_squelch.cpp spectrum/binaural_tracker.cpp spectrum/binaural_sink.cpp
     # …the meter core's auto-squelch hook (A + B, sends queued for JS) and binaural per socket frame
-    spectrum/auto_squelch_hook.cpp spectrum/binaural_live.cpp)
+    spectrum/auto_squelch_hook.cpp spectrum/binaural_live.cpp
+    # ★★★ 12-18 the native GPU renderer, OpenGL ES 3.0 (the twin of modules/vibe-spectrum/VibeGpuWaterfall.mm)
+    spectrum/gles_renderer.cpp
+    spectrum/gles_meters.cpp)
 # ★★★ NEVER -ffp-contract=fast on the meter or the trackers (it overrides their `#pragma clang fp contract(off)`): fused
 #     multiply-adds change the last bit and the parity with the JS goes (measured 12-17: ~15-19k of ~500k values differ).
 set_source_files_properties(spectrum/auto_squelch.cpp spectrum/binaural_tracker.cpp spectrum/meter_core.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 target_include_directories(vibespectrum PRIVATE vibedsp spectrum)
 set_target_properties(vibespectrum PROPERTIES CXX_STANDARD 20)
-target_link_libraries(vibespectrum PRIVATE vibedsp ReactAndroid::jsi shopify_react-native-skia::rnskia z log)
+target_link_libraries(vibespectrum PRIVATE vibedsp ReactAndroid::jsi shopify_react-native-skia::rnskia z log EGL GLESv3 android)
 # ★★ 103-2 (APK 638, 12-07): Gradle can hand this build skia's HEADER-ONLY prefab package (an INTERFACE target, no
 #    library), and the link then fails on every vibe_rnskia:: symbol though librnskia.so exports them. When that
 #    happens, link skia's own built library (the same file the full prefab package points at) directly.

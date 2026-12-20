@@ -1,0 +1,20 @@
+// test_dab_wide_join.ts — DAB on a wide range opens whole on a phone (Stuart 12-20, the B210). npx tsx scripts/test_dab_wide_join.ts
+import { DabWideJoin, DAB_WIDEN_RETRY_MS } from '../src/services/dabWideJoin';
+let pass = 0, fail = 0;
+const ok = (c: boolean, m: string) => { if (c) pass++; else { fail++; console.log('  FAIL ' + m); } };
+const CAP = 56e6, SLIVER = 100 * 1024;
+let j = new DabWideJoin();
+ok(j.ask(0, CAP, SLIVER, false), 'the Moto: 0.1 MHz of 56 → asks for the whole range');
+ok(!j.ask(500, CAP, SLIVER, false), 'not again with the next report');
+ok(!j.ask(1000, CAP, CAP, false), 'whole: nothing to ask');
+ok(j.ask(1500, CAP, SLIVER, false), 'narrowed again by a late restore → asks again');
+j = new DabWideJoin(); let n = 0;
+for (let t = 0; t < 60_000; t += 500) if (j.ask(t, CAP, SLIVER, false)) n++;
+ok(n === 3, `a server that will not widen is asked 3 times, not for ever (${n})`);
+j.clear(); ok(j.ask(61_000, CAP, SLIVER, false), 'a new DAB session may ask again');
+j = new DabWideJoin();
+ok(!j.ask(0, CAP, SLIVER, true), 'never on a shared dial');
+ok(!j.ask(0, 2.048e6, 1e6, false), 'an RTL-SDR: one multiplex, the server owns the view');
+ok(!j.ask(0, 0, SLIVER, false) && !j.ask(0, CAP, 0, false) && !j.ask(0, CAP, NaN, false), 'capture or view not known yet');
+ok(DAB_WIDEN_RETRY_MS >= 2000, 'room for the answer before asking again');
+console.log(`test_dab_wide_join: ${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

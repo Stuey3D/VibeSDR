@@ -11,6 +11,7 @@
 #include "meter_core.h"
 #include "meter_state.h"
 #include "auto_squelch_hook.h"
+#include "av_playout_hook.h"
 #include "binaural_live.h"
 #include "label_layout.h"
 #include <deque>
@@ -832,6 +833,68 @@ Java_com_vibesdr_app_VibeSpectrum_nativeSinkBinary(JNIEnv* env, jclass, jint id,
 extern "C" JNIEXPORT void JNICALL
 Java_com_vibesdr_app_VibeSpectrum_nativeMeterUberSignal(JNIEnv*, jclass, jdouble snr, jdouble dbfs) {
     vibeMeterUberSignal(snr, dbfs);
+}
+// ★★★ 12-18 THE iOS NATIVE PUSH's HOOKS, ON ANDROID (VibeSpecSocket.mm / VibePowerModule.swift do these on iOS):
+//   • the engine's "look again" (av_playout_hook.h, bits 1 texReady / 2 stamps / 4 dB window / 8 NR badge) and the auto
+//     squelch's "sends are waiting" → VibeSpectrum.onEngineUi / onSqlSend → VibeSpecSocketModule's 'vibeSpecSocket' event
+//     (id −1), so JS looks only when told instead of polling 4–9× a second;
+//   • the audio's playout delay read BY THE ENGINE on its own thread (VibeSpectrum.playoutMs → VibeStreamService) instead of
+//     a JS timer making a blocking native call 4× a second.
+// The callbacks run on engine / socket threads: each attaches to the JVM once (as a daemon) and stays attached.
+namespace {
+JavaVM* gJvm = nullptr;
+jclass gSpecCls = nullptr;
+jmethodID gMidUi = nullptr, gMidSql = nullptr, gMidPlayout = nullptr;
+JNIEnv* envHere() {
+    if (!gJvm) return nullptr;
+    JNIEnv* e = nullptr;
+    if (gJvm->GetEnv(reinterpret_cast<void**>(&e), JNI_VERSION_1_6) == JNI_OK) return e;
+    if (gJvm->AttachCurrentThreadAsDaemon(&e, nullptr) != JNI_OK) return nullptr;
+    return e;
+}
+void jniUiNotify(int bits) {
+    JNIEnv* e = envHere();
+    if (!e || !gSpecCls || !gMidUi) return;
+    e->CallStaticVoidMethod(gSpecCls, gMidUi, (jint)bits);
+    if (e->ExceptionCheck()) e->ExceptionClear();
+}
+void jniSqlNotify() {
+    JNIEnv* e = envHere();
+    if (!e || !gSpecCls || !gMidSql) return;
+    e->CallStaticVoidMethod(gSpecCls, gMidSql);
+    if (e->ExceptionCheck()) e->ExceptionClear();
+}
+double jniPlayout(void*) {
+    JNIEnv* e = envHere();
+    if (!e || !gSpecCls || !gMidPlayout) return -1;
+    const double v = e->CallStaticDoubleMethod(gSpecCls, gMidPlayout);
+    if (e->ExceptionCheck()) { e->ExceptionClear(); return -1; }
+    return v;
+}
+}  // namespace
+/** VibeSpectrum.nativeSetHooks(on) — VibeSpecSocketModule registers when it is made (and clears when it goes). */
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeSpectrum_nativeSetHooks(JNIEnv* env, jclass, jboolean on) {
+    if (on) {
+        if (!gJvm) env->GetJavaVM(&gJvm);
+        if (!gSpecCls) {
+            jclass c = env->FindClass("com/vibesdr/app/VibeSpectrum");
+            if (!c) { env->ExceptionClear(); return; }
+            gSpecCls = (jclass)env->NewGlobalRef(c);
+            env->DeleteLocalRef(c);
+            gMidUi = env->GetStaticMethodID(gSpecCls, "onEngineUi", "(I)V");
+            gMidSql = env->GetStaticMethodID(gSpecCls, "onSqlSend", "()V");
+            gMidPlayout = env->GetStaticMethodID(gSpecCls, "playoutMs", "()D");
+            if (env->ExceptionCheck()) { env->ExceptionClear(); gMidUi = gMidSql = gMidPlayout = nullptr; return; }
+        }
+        vibe_spectrum_set_ui_notifier(jniUiNotify);
+        vibe_autosql_set_notifier(jniSqlNotify);
+        vibe_spectrum_set_playout_provider(jniPlayout, nullptr);
+    } else {
+        vibe_spectrum_set_ui_notifier(nullptr);
+        vibe_autosql_set_notifier(nullptr);
+        vibe_spectrum_set_playout_provider(nullptr, nullptr);
+    }
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_vibesdr_app_VibeSpectrum_nativeInstall(JNIEnv*, jclass, jlong runtimePtr) {

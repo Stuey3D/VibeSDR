@@ -40,8 +40,9 @@ const g = globalThis as unknown as {
 export function nativeMeterAvailable(): boolean {
   // ★ the engine's JSI is installed lazily (first waterfall / socket) — install it now, or a switch read at module load
   //   would see nothing for the whole run (blocking-synchronous install method, a no-op once done)
-  if (Platform.OS === 'ios' && typeof g.__vibeMeterConfig !== 'function') installSpectrumEngine();
-  return Platform.OS === 'ios' && typeof g.__vibeMeterConfig === 'function' && typeof g.__vibeMeterRead === 'function';
+  const native = Platform.OS === 'ios' || Platform.OS === 'android';   // ★ 12-18 Android: the same meter core (spectrum_jsi.cpp)
+  if (native && typeof g.__vibeMeterConfig !== 'function') installSpectrumEngine();
+  return native && typeof g.__vibeMeterConfig === 'function' && typeof g.__vibeMeterRead === 'function';
 }
 
 let last: Record<string, unknown> = {};

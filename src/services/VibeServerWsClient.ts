@@ -308,7 +308,7 @@ export abstract class VibeServerWsClient {
   private followVfo = true;
   /** ★ Does this receiver share one dial? Set from the server's `dial` message. On a shared dial a centre
    *  change we did not ask for is another listener tuning, and must be ADOPTED rather than argued with. */
-  private sharedDial = false;
+  protected sharedDial = false;
   /** ★★★ ASK BEFORE TUNING — the server said this listener may not move the dial yet (dial.tuneLocked). The ONE
    *  gate for every way this client tunes (drum, keys, spectrum, bookmarks, Siri, the watch, a pad): tune(),
    *  setMode(), setBandwidth() and dab() refuse while it is set, and the screen is nudged. Never inferred here —

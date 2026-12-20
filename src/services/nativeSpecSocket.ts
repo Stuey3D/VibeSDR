@@ -49,9 +49,10 @@ let emitter: NativeEventEmitter | null = null;
 let nextId = 1;
 
 /** ★ 12-17 native-everything: the engine's "look again" (bits: 1 texReady, 2 stamps, 4 dB window — av_playout_hook.h),
- *  iOS only (VibeSpecSocket.mm). Returns an unsubscribe. Subscribing also keeps the module's events flowing. */
+ *  iOS (VibeSpecSocket.mm) and Android (VibeSpecSocketModule.kt, 12-18). Returns an unsubscribe. Subscribing also keeps the module's events flowing. */
 export function onEngineUi(cb: (bits: number) => void): () => void {
-  if (Platform.OS !== 'ios' || !mod) return () => {};
+  // ★★★ 12-18 Android too (VibeSpecSocketModule.emitEngineUi, registered by spectrum_jsi.cpp nativeSetHooks)
+  if ((Platform.OS !== 'ios' && Platform.OS !== 'android') || !mod) return () => {};
   if (!emitter) emitter = new NativeEventEmitter(NativeModules.VibeSpecSocket);
   const sub = emitter.addListener('vibeSpecSocket', (ev: { id: number; type: string; bits?: number }) => {
     if (ev.id === -1 && ev.type === 'engineUi') cb(ev.bits ?? 7);
@@ -221,7 +222,7 @@ export class NativeSpecSocket {
 
 /** ★ 12-17 the native auto squelch queued a send (auto_squelch_hook.h) — drain it with __vibeSqlSendsDrain. iOS only. */
 export function onSqlSend(cb: () => void): () => void {
-  if (Platform.OS !== 'ios' || !mod) return () => {};
+  if ((Platform.OS !== 'ios' && Platform.OS !== 'android') || !mod) return () => {};   // ★★★ 12-18 Android too
   if (!emitter) emitter = new NativeEventEmitter(NativeModules.VibeSpecSocket);
   const sub = emitter.addListener('vibeSpecSocket', (ev: { id: number; type: string }) => {
     if (ev.id === -1 && ev.type === 'sqlSend') cb();

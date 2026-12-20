@@ -2274,6 +2274,8 @@ class VibeStreamService : MediaBrowserServiceCompat() {
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastSignalEmit > 200) {
                     lastSignalEmit = now
+                    // ★★★ 12-18 the native meter takes it directly (meter_core.h), same throttle — as VibePowerModule.swift
+                    try { VibeSpectrum.nativeMeterUberSignal((bb - nd).toDouble(), bb.toDouble()) } catch (_: Throwable) {}
                     emitEvent("VibeSignal") { it.putDouble("snr", (bb - nd).toDouble()); it.putDouble("dbfs", bb.toDouble()) }
                 }
             }

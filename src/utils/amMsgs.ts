@@ -21,6 +21,13 @@ export function digiMsgRange(m: { grid?: string }, me: LatLon | null): { km: num
 }
 
 /** hh:mm:ss UTC of a time in seconds. */
+/** ★★★ 12-18 a message's UTC DAY when it is not today's ('' today): "17 Dec" — the MESSAGES rows said 04:46:47 under
+ *  04:24:23 for yesterday morning's (Stuart: a 24 h window and a UTC clock with no date, Mac Ha in UTC+7). */
+export function dayUtc(tS: number, nowMs: number = Date.now()): string {
+  const d = new Date(tS * 1000), n = new Date(nowMs);
+  if (d.getUTCFullYear() === n.getUTCFullYear() && d.getUTCMonth() === n.getUTCMonth() && d.getUTCDate() === n.getUTCDate()) return '';
+  return `${d.getUTCDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()]}`;
+}
 export function hmsUtc(tS: number): string {
   const d = new Date(tS * 1000);
   const p = (n: number) => String(n).padStart(2, '0');
@@ -30,7 +37,9 @@ export function hmsUtc(tS: number): string {
 /** One MESSAGES row, as data: the call in its mode's colour, distance and SNR (the pill), the collapsed one-line message
  *  (`second`), EXPAND's detail line (`detail`, parts joined " · ", each part unbreakable) and its message line(s)
  *  (EXPLAIN's plain English, the message as decoded under it). */
-export interface DigiMsgRowModel { key: string; call: string; colour: string; pill: string[]; second: string; detail: string; lines: SpotMsgLine[]; time: string }
+export interface DigiMsgRowModel { key: string; call: string; colour: string; pill: string[]; second: string; detail: string; lines: SpotMsgLine[]; time: string;
+  /** ★★★ 12-18 the UTC day when not today ("17 Dec"), '' today */
+  day: string }
 export function digiMsgRowModel(m: DigiMsg, o: { me: LatLon | null; expand: boolean; explain: SpotExplainer | null; countryOf?: (c: string) => string }): DigiMsgRowModel {
   const st = digiModeStyle(m.mode);
   const colour = /^#[0-9a-fA-F]{3,8}$/.test(st.colour) ? st.colour : '#9fb0c2';
@@ -45,7 +54,7 @@ export function digiMsgRowModel(m: DigiMsg, o: { me: LatLon | null; expand: bool
       snr: m.snr, dt: m.dt ?? null, rfHz: m.hz, extra: country ? [country] : [] }).map((x) => x.replace(/ /g, ' ')).join(' · ');   // ★ a part never breaks inside ("14.0755 MHz")
     lines = spotMsgLines({ mode: m.mode, msg: m.msg, how: m.how, callsign: m.call }, o.explain, o.countryOf);
   }
-  return { key: `m:${m.id}`, call: m.call, colour, pill, second, detail, lines, time: hmsUtc(m.t) };
+  return { key: `m:${m.id}`, call: m.call, colour, pill, second, detail, lines, time: hmsUtc(m.t), day: dayUtc(m.t) };
 }
 
 /** Held messages that name the station (the server's own rule — vibe_digi_msglog.h keys — for what is held before it
