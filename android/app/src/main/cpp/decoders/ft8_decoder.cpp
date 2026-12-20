@@ -952,6 +952,27 @@ bool Ft8SlotDecoder::fineDecode(const float* audio, int n, double start, double 
             return true;
         }
     }
+    /* ★★★ 12-20 THE SOFT-SYMBOL NET (ft8_nn.h), last of all: everything decoded before decodes exactly as before. Its
+     *  likelihoods go the same road as the classical ones — BP, OSD on a near miss, a repeat, the a-priori trials — behind
+     *  the same CRC-14, unpack check and plausibility guard. What it finds is subtracted and teaches the book like any
+     *  other decode, which the offline scoring of 12-11 could not count. */
+    if (o.nn && o.nn->ok() && mode_ == FtxMode::FT8 && M.syncHits >= o.nnMinSync) {
+        ++st.nnTried[pass - 1];
+        float* N = L[0];
+        o.nn->run(fine_->symRe(), fine_->symIm(), N, nnScratch_);
+        int err = 0;
+        bp_decode_ex(N, o.ldpcIters, kFineBpStall, plain, &err);
+        bool got = false;
+        if (err == 0 && plainCrcOk(plain, a91)) { a91ToMessage(a91, msg); viaOsd = false; apKind = 0; got = true; }
+        else if (o.osdMaxErrors > 0 && err <= o.nnOsdMaxBpErr && ft8Osd(N, o.osdMaxErrors, o.osdPairSpan, a91) >= 0) {
+            a91ToMessage(a91, msg); viaOsd = true; apKind = 0; got = ft8OsdPlausible(msg);
+        }
+        if (!got && o.ap && o.apTry && o.apRepeat && err <= (o.apRepeatMaxBpErr > 0 ? o.apRepeatMaxBpErr : kRepMaxBpErr)
+            && repeatDetect(N, (float)M.f0, o, msg)) { apKind = 6; viaOsd = false; got = true; }
+        if (!got && o.ap && o.apTry && err <= (o.apMaxBpErr > 0 ? o.apMaxBpErr : kApMaxBpErr) && apDecode(N, o, msg, apKind)) { viaOsd = false; got = true; }
+        if (got) { ++st.nnDecodes[pass - 1]; ++st.fineDecodes[pass - 1]; return true; }
+        apKind = 0; viaOsd = false;
+    }
     return false;
 }
 

@@ -18,6 +18,7 @@
 #include <memory>
 #include <vector>
 
+#include "ft8_nn.h"
 #include "ftx_fine.h"
 #include "slot_log.h"
 
@@ -235,6 +236,10 @@ struct Ft8SlotOptions {
      *  a candidate whose own BP on that set came within fineOsdMaxBpErr checks. Same OSD (osdMaxErrors, osdPairSpan),
      *  same CRC-14, unpack check and ft8OsdPlausible as every OSD decode. Needs osdMaxErrors > 0. false = before. */
     bool fineOsdOneSym = false;
+    /** ★★★ 12-20 the soft-symbol net (ft8_nn.h), the last resort of the second look; null = none. Tried on candidates with at
+     *  least `nnMinSync` of the 21 Costas symbols right; its OSD only after its BP came within `nnOsdMaxBpErr` checks. */
+    const Ft8Nn* nn = nullptr;
+    int nnMinSync = 8, nnOsdMaxBpErr = 12;
 };
 struct Ft8SlotStats {
     int    passes = 0;
@@ -256,6 +261,7 @@ struct Ft8SlotStats {
     int    repTried[3] = {0, 0, 0};     ///< candidates held against a repeat hypothesis (the deep tier)
     int    repDecodes[3] = {0, 0, 0};   ///< … and detected
     int    osd1Tried[3] = {0, 0, 0};    ///< candidates given OSD on the one-symbol set (fineOsdOneSym, the last resort)
+    int    nnTried[3] = {0, 0, 0}, nnDecodes[3] = {0, 0, 0};   ///< ★ 12-20 candidates given to the net, and decoded by it
     int    osd1Decodes[3] = {0, 0, 0};  ///< … and decoded (still to pass the unpack check and ft8OsdPlausible)
 };
 
@@ -310,6 +316,7 @@ private:
     std::vector<float> zr_, zi_, toneR_, toneI_;   // scratch: the decimated baseband and its tone tables
     std::unique_ptr<FtxFine> fine_;
     FtxFine::Meas fineMeas_;
+    Ft8Nn::Scratch nnScratch_;                      // scratch: the net's
     float fineLlr_[FtxFine::kMaxSets][174];         // scratch: the second look's likelihood sets
     std::vector<float> rA_, rB_;                    // scratch: each call's AP agreement as first / second call
     static constexpr int kFineBpStall = 5;
