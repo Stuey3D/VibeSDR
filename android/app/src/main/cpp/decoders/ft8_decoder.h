@@ -246,6 +246,9 @@ struct Ft8SlotOptions {
     /** ★ 12-20 a candidate that failed is tried again with the symbols that cannot be this station's marked unknown (robustWeights):
      *  bit 0 = by level, bit 1 = by windows (a stretch of the message at a time). 0 = off. */
     int robust = 0;
+    /** ★ 12-20 the same message sent again: the likelihoods of failed tries at this frequency and time 2 (and 4, 6) slots ago are added
+     *  to this one's: how many of those slots to look back over, 0 = off. */
+    int combine = 0;
     float robHi = 2.0f, robLo = 0.35f; int robMaxErr = 40;
 };
 struct Ft8SlotStats {
@@ -270,6 +273,7 @@ struct Ft8SlotStats {
     int    repDecodes[kMaxPasses] = {};   ///< … and detected
     int    osd1Tried[kMaxPasses] = {};    ///< candidates given OSD on the one-symbol set (fineOsdOneSym, the last resort)
     int    robTried[kMaxPasses] = {}, robDecodes[kMaxPasses] = {};
+    int    cmbTried[kMaxPasses] = {}, cmbDecodes[kMaxPasses] = {};
     int    nnTried[kMaxPasses] = {}, nnDecodes[kMaxPasses] = {};   ///< ★ 12-20 candidates given to the net, and decoded by it
     int    osd1Decodes[3] = {0, 0, 0};  ///< … and decoded (still to pass the unpack check and ft8OsdPlausible)
 };
@@ -305,6 +309,11 @@ private:
     struct Taken { uint8_t tones[105]; double start, f0; int snr; int at = 0; std::vector<float> wave; };
     void subtract(float* audio, int n, const uint8_t* tones, double startSample, double f0, int snr, Taken* keep = nullptr);
     std::vector<Taken> taken_;
+    struct Heard { float f0, start; float L[174]; };           // a try that failed: where, and its likelihoods
+    static constexpr int kHeardSlots = 8;
+    std::vector<Heard> heard_[kHeardSlots];                    // by slot, the current one at heardAt_
+    int heardAt_ = 0;
+    bool combineDecode(const float* L, float f0, float start, const Ft8SlotOptions& o, ftx_message_t& msg, bool& viaOsd);
     bool fineDecode(const float* audio, int n, double start, double f0, const Ft8SlotOptions& o, ftx_message_t& msg,
                     bool& viaOsd, int& apKind, double& startOut, double& f0Out, Ft8SlotStats& st, int pass);
     bool apDecode(const float* llr, const Ft8SlotOptions& o, ftx_message_t& msg, int& kind);

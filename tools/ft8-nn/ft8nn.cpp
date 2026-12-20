@@ -227,6 +227,7 @@ int main(int argc, char** argv) {
         else if (a == "--minscore") o.minScore = (int)nxt();
         else if (a == "--finesync") o.fineMinSync = (int)nxt();
         else if (a == "--nn") { if (!net.loadFile(nxs().c_str())) { std::fprintf(stderr, "bad net\n"); return 2; } o.nn = &net; }
+        else if (a == "--combine") o.combine = (int)nxt();
         else if (a == "--robust") o.robust = (int)nxt();
         else if (a == "--robhi") o.robHi = (float)nxt();
         else if (a == "--roblo") o.robLo = (float)nxt();
