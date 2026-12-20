@@ -12,7 +12,7 @@ export interface OtherServer { type: OtherServerType; url: string; desc: string 
 
 /** Type word → the name shown. The order is the dropdown's. */
 export const OTHER_SERVER_TYPES: ReadonlyArray<readonly [OtherServerType, string]> = [
-  ['ubersdr', 'UberSDR'], ['owrx', 'OpenWebRX'], ['kiwi', 'KiwiSDR'], ['web888', 'Web-888'], ['fmdx', 'FM-DX Webserver'],
+  ['ubersdr', 'UberSDR'], ['owrx', 'OpenWebRX+'], ['kiwi', 'KiwiSDR'], ['web888', 'Web-888'], ['fmdx', 'FM-DX'],
   ['vibeserver', 'VibeServer'], ['websdr', 'WebSDR'], ['phantomsdr', 'PhantomSDR'], ['novasdr', 'NovaSDR'],
   ['fernsdr', 'FernSDR'], ['vertexsdr', 'VertexSDR'], ['nosdr', 'no-sdr'], ['other', 'Other SDR server'],
 ];
@@ -52,7 +52,9 @@ export function otherServersOf(v: unknown): OtherServer[] {
   }
   return out;
 }
-/** What a row says: the owner's words, else the software's name — never the raw link. */
+/** A link's one name, for a page title or a screen reader: the owner's words, else the software's — never the raw link.
+ *  ★ A ROW draws the description on the left and the software's name beside its logo on the right; with no description, just
+ *    name and logo (Stuart 12-20). */
 export function otherServerText(s: OtherServer): string { return s.desc || otherServerName(s.type); }
 /** Editor rows → the stored text ('' = none). Rows whose link will not do are left out, as the server does. */
 export function otherServersText(rows: ReadonlyArray<{ type: string; url: string; desc: string }>): string {

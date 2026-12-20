@@ -18839,7 +18839,8 @@ export default function SDRScreen({ route, navigation }: Props) {
                         accessibilityLabel={`${otherServerText(o)}, ${otherServerName(o.type)}. ${nativeServerType(o.type) ? 'Opens in VibeSDR' : 'Opens its own web page'}`}
                         testID={`otherServer${oi}`}
                       >
-                        <Text style={[sdrMs.radioPickName, { flex: 1 }]}>{otherServerText(o)}</Text>
+                        {!!o.desc && <Text style={[sdrMs.radioPickName, { flex: 1 }]}>{o.desc}</Text>}
+                        <Text style={[sdrMs.radioPickName, { fontSize: 14 }]}>{otherServerName(o.type)}</Text>
                         <Image source={SERVER_LOGOS[o.type]} style={{ width: 36, height: 36 }} />
                       </Pressable>
                       <NavRing on={it?.k === 'other' && it.i === oi} color={navRing.ring} />

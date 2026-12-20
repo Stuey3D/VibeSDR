@@ -28,7 +28,7 @@ eq(otherServersOf(JSON.stringify([one])), [one], 'the stored text reads the same
 eq(otherServersText([one, { type: 'owrx', url: 'nope', desc: 'x' }, { type: 'owrx', url: '', desc: '' }]), JSON.stringify([one]), 'the editor stores only usable rows');
 eq(otherServersText([]), '', 'no rows = nothing stored');
 ok(otherServerRowWhy({ url: '', desc: '' }) === '' && !!otherServerRowWhy({ url: '', desc: 'x' }) && !!otherServerRowWhy({ url: 'radio.org', desc: '' }) && otherServerRowWhy(one) === '', 'the editor says why a row will not be saved, and nothing on an untouched one');
-eq(otherServerText({ type: 'owrx', url: one.url, desc: '' }), 'OpenWebRX', 'no description: the software’s name, never the raw link');
+eq(otherServerText({ type: 'owrx', url: one.url, desc: '' }), 'OpenWebRX+', 'no description: the software’s name, never the raw link');
 eq(OTHER_SERVER_TYPES.map(([t]) => t).filter((t) => nativeServerType(t)), ['ubersdr', 'owrx', 'kiwi', 'web888', 'fmdx', 'vibeserver'], 'the types the app opens itself');
 
 const want = OTHER_SERVER_TYPES.map(([t]) => t);
@@ -47,5 +47,6 @@ for (const t of want) ok(SERVER_LOGOS[t]?.startsWith('data:image/') && fs.exists
 ok(dir.draw({}) === '' && dir.draw({ otherServers: [] }) === '', 'the directory draws no heading for a server with none');
 const h = dir.draw({ otherServers: [{ ...one, desc: '<img src=x onerror=1>' }, { ...one, url: 'javascript:1' }, { ...one, type: 'constructor', desc: '' }] });
 ok(!h.includes('<img src=x') && !h.includes('javascript:') && h.includes('&lt;img') && h.includes('/server-logos/other.png') && (h.match(/rel="noopener noreferrer"/g) ?? []).length === 2, 'owner text is text, a bad link draws nothing, a strange type gets the plain mark');
+ok(h.includes('&gt;</span><span class="otherSrvType">UberSDR<img') && h.includes('in a new tab"><span class="otherSrvType">Other SDR server<img'), 'the software’s name beside its logo; with no description, only those');
 ok(h.includes('<b>Other servers I host</b>, clicking these will take you to the servers own page'), 'the heading is Stuart’s words');
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

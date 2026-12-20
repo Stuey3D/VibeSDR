@@ -5,7 +5,7 @@
  * ★ Built with the DOM, not innerHTML: the text came from a server's owner.
  * ★ noopener + noreferrer: the opened page must not be able to steer this tab.
  */
-import { OTHER_SERVERS_HEAD, OTHER_SERVERS_SUB, otherServerName, otherServersOf, otherServerText } from '../../../../src/utils/otherServers';
+import { OTHER_SERVERS_HEAD, OTHER_SERVERS_SUB, otherServerName, otherServersOf } from '../../../../src/utils/otherServers';
 import { SERVER_LOGOS } from './serverLogosData';
 
 export function drawOtherServers(host: HTMLElement, list: unknown): void {
@@ -23,10 +23,11 @@ export function drawOtherServers(host: HTMLElement, list: unknown): void {
     const a = document.createElement('a');
     a.className = 'osLink'; a.href = s.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
     a.title = `Opens this ${name} in a new tab`;
-    const t = document.createElement('span'); t.textContent = otherServerText(s);
+    if (s.desc) { const t = document.createElement('span'); t.textContent = s.desc; a.append(t); }
+    const type = document.createElement('span'); type.className = 'osType'; type.textContent = name;
     const img = document.createElement('img');
-    img.src = SERVER_LOGOS[s.type] ?? SERVER_LOGOS.other; img.alt = name; img.width = 34; img.height = 34;
-    a.append(t, img);
+    img.src = SERVER_LOGOS[s.type] ?? SERVER_LOGOS.other; img.alt = ''; img.width = 34; img.height = 34;
+    type.append(img); a.append(type);
     host.append(a);
   }
 }

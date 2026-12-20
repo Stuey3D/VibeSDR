@@ -72,17 +72,18 @@ try {
   for (const n of [1, 2, 3, 4]) { await add(); if (await js(`document.querySelectorAll("#otherServersRows .osRow").length`) !== n) ok(false, `+ adds row ${n}`); }
   ok(true, '+ stays and adds a row each time');
   await row(0, 'ubersdr', 'https://uber.example.org/', '0-30MHz RX888');
-  await row(1, 'phantomsdr', 'http://phantom.example.org:9002', '<b>6 m</b> & "more"');
+  await row(1, 'owrx', 'http://phantom.example.org:9002', '<b>6 m</b> & "more"');
   await row(2, 'fmdx', 'fm.example.org', 'no scheme');
+  await add(); await row(4, 'fmdx', 'http://fm.example.org:8080', '');
   await row(3, 'kiwi', 'http://gone.example.org:8073', 'to be removed');
   ok(await js(`document.querySelectorAll("#otherServersRows .osRow")[2].querySelector("[data-why]").offsetParent !== null || !document.querySelectorAll("#otherServersRows .osRow")[2].querySelector("[data-why]").hidden`), 'the link without https:// is said not to be saved');
   await js(`document.querySelectorAll("#otherServersRows .osRow")[3].querySelector("[data-rm]").click(); 1`);
-  ok(await js(`document.querySelectorAll("#otherServersRows .osRow").length`) === 3, 'Remove takes that row away');
+  ok(await js(`document.querySelectorAll("#otherServersRows .osRow").length`) === 4, 'Remove takes that row away');
   await js(`(() => { const b = document.getElementById("otherServersAdd"); for (let e = b; e; e = e.parentElement) { if (e.tagName === "DETAILS") e.open = true; } const c = b.closest(".card"); const h = c && c.querySelector(".secHead"); if (b.offsetParent === null && h) h.click(); b.scrollIntoView({ block: "end" }); return 1; })()`);
   await sleep(400); await shot('setup.png');
   ok(await js(`(() => { const b = [...document.querySelectorAll("button")].find((x) => x.offsetParent !== null && /^save/i.test(x.textContent.trim())); if (!b) return false; b.click(); return true; })()`), 'Save pressed');
-  const want = [{ type: 'ubersdr', url: 'https://uber.example.org/', desc: '0-30MHz RX888' }, { type: 'phantomsdr', url: 'http://phantom.example.org:9002', desc: '<b>6 m</b> & "more"' }];
-  ok(await until(() => saved().otherServers === JSON.stringify(want), 15000), `config.json has the two good rows${saved().otherServers === JSON.stringify(want) ? '' : ` — ${saved().otherServers}`}`);
+  const want = [{ type: 'ubersdr', url: 'https://uber.example.org/', desc: '0-30MHz RX888' }, { type: 'owrx', url: 'http://phantom.example.org:9002', desc: '<b>6 m</b> & "more"' }, { type: 'fmdx', url: 'http://fm.example.org:8080', desc: '' }];
+  ok(await until(() => saved().otherServers === JSON.stringify(want), 15000), `config.json has the three good rows${saved().otherServers === JSON.stringify(want) ? '' : ` — ${saved().otherServers}`}`);
 
   console.log('what the server publishes');
   ok(await until(async () => { try { return JSON.stringify((await get('/vibeserver/radios')).otherServers) === JSON.stringify(want); } catch { return false; } }, 15000), '/vibeserver/radios (the landing, the app)');
@@ -91,18 +92,18 @@ try {
 
   console.log('the landing screen');
   ok(await landing(), 'the landing draws its two radios');
-  ok(await until(() => js(`document.querySelectorAll("#splashOthers a.osLink img").length === 2 && [...document.querySelectorAll("#splashOthers img")].every((i) => i.complete && i.naturalWidth > 0)`), 8000), 'two links, both logos drawn');
-  const v = JSON.parse(await js(`JSON.stringify({ text: document.getElementById("splashOthers").innerText, links: [...document.querySelectorAll("#splashOthers a")].map((a) => [a.getAttribute("href"), a.target, a.rel, a.innerText.trim(), a.querySelector("img").alt]),
+  ok(await until(() => js(`document.querySelectorAll("#splashOthers a.osLink img").length === 3 && [...document.querySelectorAll("#splashOthers img")].every((i) => i.complete && i.naturalWidth > 0)`), 8000), 'three links, their logos drawn');
+  const v = JSON.parse(await js(`JSON.stringify({ text: document.getElementById("splashOthers").innerText, links: [...document.querySelectorAll("#splashOthers a")].map((a) => [a.getAttribute("href"), a.target, a.rel, ...[...a.children].map((c) => c.textContent)]),
     y: ["splashOwnerMsg", "splashRadios", "splashOthers"].map((i) => Math.round(document.getElementById(i).getBoundingClientRect().top)), wide: document.documentElement.scrollWidth <= innerWidth })`));
   ok(v.text.startsWith('Other servers I host, clicking these will take you to the servers own page'), 'the heading');
-  ok(JSON.stringify(v.links) === JSON.stringify([['https://uber.example.org/', '_blank', 'noopener noreferrer', '0-30MHz RX888', 'UberSDR'], ['http://phantom.example.org:9002', '_blank', 'noopener noreferrer', '<b>6 m</b> & "more"', 'PhantomSDR']]), 'description and logo; the owner’s text is text; new tab, noopener');
+  ok(JSON.stringify(v.links) === JSON.stringify([['https://uber.example.org/', '_blank', 'noopener noreferrer', '0-30MHz RX888', 'UberSDR'], ['http://phantom.example.org:9002', '_blank', 'noopener noreferrer', '<b>6 m</b> & "more"', 'OpenWebRX+'], ['http://fm.example.org:8080', '_blank', 'noopener noreferrer', 'FM-DX']]), 'description, then the software’s name and logo; no description = name and logo; the owner’s text is text; new tab, noopener');
   ok(!/https?:/.test(v.text), 'the raw link is not shown');
   ok(v.y[0] < v.y[1] && v.y[1] < v.y[2], `in order: message, radios, other servers (${v.y.join(' < ')})`);
   await js(`document.getElementById("splashOthers").scrollIntoView({ block: "center" }); 1`); await shot('landing.png');
   await call('Emulation.setDeviceMetricsOverride', { width: 360, height: 740, deviceScaleFactor: 2, mobile: true }); await sleep(400);
   ok(await js(`[...document.querySelectorAll("#splashOthers a")].every((a) => { const r = a.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })`), 'it fits a 360 px phone');
   await js(`document.getElementById("splashOthers").scrollIntoView({ block: "center" }); 1`); await shot('landing-phone.png');
-  ok(!urls.some((u) => /uber\.example|phantom\.example/.test(u)), 'nothing was fetched from the linked servers');
+  ok(!urls.some((u) => /uber\.example|phantom\.example|fm\.example/.test(u)), 'nothing was fetched from the linked servers');
   ok(errs.length === 0, `no page errors${errs.length ? ` — ${errs.join(' | ').slice(0, 300)}` : ''}`);
 } catch (e) { ok(false, `threw: ${e.stack}`); }
 clearTimeout(deadline);

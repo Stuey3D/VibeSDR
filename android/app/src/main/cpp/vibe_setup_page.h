@@ -11059,8 +11059,8 @@ function stashRadio() {
  *    noise, and it is the one entry that cannot help. */
 /* ── ★★★ "OTHER SERVERS I HOST" (vibe_other_servers.h; the words are also in src/utils/otherServers.ts — scripts/
  *  test_other_servers.ts fails until they agree). The model is the rows as typed; the server cleans and caps them. ── */
-const OTHER_SERVER_TYPES = [["ubersdr", "UberSDR"], ["owrx", "OpenWebRX"], ["kiwi", "KiwiSDR"], ["web888", "Web-888"],
-  ["fmdx", "FM-DX Webserver"], ["vibeserver", "VibeServer"], ["websdr", "WebSDR"], ["phantomsdr", "PhantomSDR"],
+const OTHER_SERVER_TYPES = [["ubersdr", "UberSDR"], ["owrx", "OpenWebRX+"], ["kiwi", "KiwiSDR"], ["web888", "Web-888"],
+  ["fmdx", "FM-DX"], ["vibeserver", "VibeServer"], ["websdr", "WebSDR"], ["phantomsdr", "PhantomSDR"],
   ["novasdr", "NovaSDR"], ["fernsdr", "FernSDR"], ["vertexsdr", "VertexSDR"], ["nosdr", "no-sdr"], ["other", "Other SDR server"]];
 const OTHER_SERVERS_MAX = 12;
 let otherServersModel = [];
