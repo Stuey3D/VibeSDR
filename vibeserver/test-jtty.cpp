@@ -278,6 +278,28 @@ int main() {
         ok(cq == 2, std::to_string(h.spots.size()) + " spots, " + std::to_string(cq) + " calling CQ (KA1ABC, DL1XYZ)");
     }
 
+    // ── 5b. A call in one frame on its own is not a spot until something bears it out ────────────────────────────
+    std::printf("\n── a lone call ──\n");
+    {
+        auto hear = [&](const std::vector<std::pair<const char*, double>>& txs, double gapSec, double f2) {
+            Rng r(78); std::vector<float> x((size_t)(12000 * (gapSec + 14)), 0.0f);
+            double f0 = 1000;
+            for (auto& t : txs) { std::vector<uint64_t> fr; packMessage(t.first, fr); transmit(fr, f0, ampFor(-8), x, (size_t)(t.second * 12000)); f0 = f2; }
+            addNoise(x, r);
+            Decoder::Config c; Decoder d(c); d.setStartUtcMs(0);
+            Heard h; run(d, x, h); return h;
+        };
+        auto n = [](const Heard& h, const char* call) { int k = 0; for (auto& s : h.spots) k += s.call == call; return k; };
+        Heard a1 = hear({ { "DL1XYZ", 0.5 } }, 0, 0);
+        bool text = false; for (auto& m : a1.messages) text = text || m.second.find("DL1XYZ") != std::string::npos;
+        std::printf("    (%zu frame(s))\n", a1.frames.size());
+        ok(a1.frames.size() == 1 && a1.spots.empty() && text, "one frame, one call: its text is shown, no spot");
+        ok(n(hear({ { "DL1XYZ 599 042", 0.5 } }, 0, 0), "DL1XYZ") == 1, "the same call with more of its message: a spot, once");
+        ok(n(hear({ { "DL1XYZ", 0.5 }, { "DL1XYZ", 20.0 } }, 20, 1800), "DL1XYZ") == 1, "heard alone twice, 20 s and 800 Hz apart: a spot");
+        ok(n(hear({ { "DL1XYZ", 0.5 }, { "G4ABC", 80.0 } }, 80, 1000), "DL1XYZ") == 0, "another lone call 80 s later on its frequency: neither bears the other out");
+        ok(n(hear({ { "CQ DL1XYZ CQ", 0.5 } }, 0, 0), "DL1XYZ") == 1, "a CQ is spotted at once");
+    }
+
     // ── 6. Continuation: a long message with a weak middle ──────────────────────────────────────────────────────
     std::printf("\n── a long message at −17 dB (the next frame is tried where it must be) ──\n");
     {
