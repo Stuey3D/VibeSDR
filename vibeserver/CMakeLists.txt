@@ -525,6 +525,9 @@ target_compile_definitions(vibeserver_core PUBLIC VIBESERVER_VERSION_STR="${VIBE
 # ★★★ V12 PAGING: built in everywhere; who may run it is vibe_paging_gate.h
 target_compile_definitions(vibeserver_core PUBLIC VIBE_PAGING=1)
 target_compile_definitions(vibeserver_core PUBLIC VIBE_FT8_NET=1)   # ★ 12-20 decoders/ft8_nn_weights.cpp is built in
+if(APPLE)
+  target_link_libraries(vibeserver_core PUBLIC "-framework Accelerate")   # ★ the net on the chip's matrix unit (ft8_nn.h)
+endif()
 target_link_libraries(vibeserver_core PUBLIC "${RTLSDR_LIB}" "${USB_LIB}")
 
 # ── SDRplay (RSP): the API is dlopen()ed, NEVER LINKED — and on Linux we now SHIP one (OpenRSP) ──

@@ -235,7 +235,7 @@ flags_for() {
     test-ft8-hunt)         echo "-O2 -I android/app/src/main/cpp/ft8_lib -lpthread" ;;
     # ★★★ FT8/FT4/FT2 sensitivity (2026-10-26): the second look, OSD pairs, a-priori decoding, their guards, noise
     #     with every candidate tried — optimised, it decodes ~400 slots.
-    test-ftx-sensitivity)  echo "-O2 -I android/app/src/main/cpp/ft8_lib" ;;
+    test-ftx-sensitivity)  echo "-O2 -DVIBE_FT8_NET=1 -I android/app/src/main/cpp/ft8_lib $( [ "$(uname)" = Darwin ] && echo -framework Accelerate)" ;;   # ★ the net as the server runs it
     # ★★ JS8 (Normal/Fast/Turbo/Slow) on the FT8 core: its LDPC(174,87), frames, every submode on a synthetic band,
     #    noise, the live decoder's four slots (2026-10-26) — optimised, it decodes ~60 slots.
     test-js8)              echo "-O2 -I android/app/src/main/cpp/ft8_lib -lpthread" ;;

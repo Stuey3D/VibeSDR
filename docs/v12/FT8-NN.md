@@ -221,3 +221,11 @@ same aerial) with exactly the live options of `deepPlus()`:
 
 **The gate.** Those extras cost up to 6–7 × the dig-deeper tier, so `ft8deep::plus()` runs them only where the box's stored dig-deeper figure × 7 is
 under 25 % of a core. Everywhere else the tier is what it was.
+
+## 12-20: the net on the chip's matrix unit (Mac), not the Neural Engine
+
+Each layer is one matrix product, given to Accelerate on Apple Silicon (`ft8_nn.h`): a candidate 0.57 -> 0.057 ms, the same
+numbers bit for bit; a 40 m half-hour (n40-12200626) 114.5 -> 77.2 ms/slot, all 5 290 decodes
+identical. Elsewhere the plain loop keeps its sums in registers: ~20 % faster, also bit for bit the same.
+Not the Neural Engine or a GPU: the net is now ~5 of those 77 ms, and candidates come one at a time (each decode is
+subtracted before the next is read), so there is nothing left to win by handing them over. The rest is FFTs, search and LDPC.
