@@ -1,7 +1,7 @@
 /**
  * OwrxAdapter — OpenWebRX / OpenWebRX+ behind the SDRBackend contract
  * (v3 brief §6). Single multiplexed WebSocket: JSON text control + binary FFT
- * (type 1) + binary audio (type 2/4). Verified against the OpenWebRX+ source in
+ * (type 1) + binary audio (type 2/4/6). Verified against the OpenWebRX+ source in
  * reference/openwebrx-master (htdocs/openwebrx.js, lib/Demodulator.js).
  *
  * PHASE 2 MILESTONE 1 (this file): connect + handshake + config + waterfall, with
@@ -19,7 +19,7 @@ import type { SDRMode, SDRStatus } from './UberSDRClient';
 import type {
   SDRBackend, BackendCallbacks, BackendCapabilities, BackendKind, ProfileInfo, Aircraft,
 } from './SDRBackend';
-import { decodeOwrxFftFrame, OwrxAudioDecoder } from './owrxAdpcm';
+import { decodeOwrxFftFrame, OwrxAudioDecoder, OwrxStereoDecoder } from './owrxAdpcm';
 import { USER_AGENT } from '../constants/version';
 import { guard, noteFault, msgKind } from './faultLog';
 
@@ -267,6 +267,7 @@ export class OwrxAdapter implements SDRBackend {
   readonly audioOut = new ExtAudioOut();
   private audioDec = new OwrxAudioDecoder();    // type-2 (output_rate, 12k)
   private hdAudioDec = new OwrxAudioDecoder();   // type-4 (hd_output_rate, 48k — WFM)
+  private hdStereoDec = new OwrxStereoDecoder(); // ★★★ 12-20 type-6 (hd_output_rate, stereo — newer OpenWebRX+)
 
   constructor(baseUrl: string, uuid: string, callbacks: BackendCallbacks) {
     this.uuid = uuid;
@@ -654,7 +655,7 @@ export class OwrxAdapter implements SDRBackend {
       this.viewInit = true;
       this.lastRow = null;   // clear stale waterfall on profile change
       if (profileSwitch) {
-        this.audioDec.reset(); this.hdAudioDec.reset();   // ADPCM restarts per profile
+        this.audioDec.reset(); this.hdAudioDec.reset(); this.hdStereoDec.reset();   // ADPCM restarts per profile
         this.gapHist = []; this.lastFrameAt = 0;          // frame rate may change — reset link timing
         this.audioServiceId = 0; this.dabProgrammes = []; this.dabEnsemble = ''; this.lastDabSig = ''; this.rdsPs = ''; this.rdsPi = ''; this.rdsEcc = 0; this.lastVoiceSpeaker = '';  // new ensemble/station
         // A decoder you turned on BY HAND doesn't carry across profiles.
@@ -787,7 +788,7 @@ export class OwrxAdapter implements SDRBackend {
         if (this.dabProgrammes.length && !this.dabProgrammes.some((p) => p.id === this.audioServiceId)) {
           this.audioServiceId = this.dabProgrammes[0].id;
           this.dbg('DAB adopt service ' + this.audioServiceId + ' (' + this.dabProgrammes[0].name + ')');
-          this.audioDec.reset(); this.hdAudioDec.reset();
+          this.audioDec.reset(); this.hdAudioDec.reset(); this.hdStereoDec.reset();
           this.sendDemod();
         }
       }
@@ -1012,6 +1013,11 @@ export class OwrxAdapter implements SDRBackend {
       case 4:
         this.fftBytes += buf.length;
         this.onAudio(payload, OWRX_HD_RATE, this.hdAudioDec); break;     // HD / WFM (48k)
+      // ★★★ 12-20 HD STEREO: newer OpenWebRX+ (1.2.134 seen) sends broadcast FM as this INSTEAD of type 4. It fell to
+      //     `default` below and was dropped, so WFM on those servers was silent in the app.
+      case 6:
+        this.fftBytes += buf.length;
+        this.onAudio(payload, OWRX_HD_RATE, this.hdStereoDec, 2); break;
       case 3: break;                                    // secondary FFT — ignored in v3
       default: this.dbg('unknown binary type ' + type);
     }
@@ -1020,8 +1026,8 @@ export class OwrxAdapter implements SDRBackend {
   /** Decode an audio frame (ADPCM or raw s16 LE) and push the PCM to the native
    *  player at its rate. Foreground-first: socket+decode live here in JS, the
    *  native engine just plays — audio stops if JS suspends (native engine later).
-   *  type-2 = output_rate (12k); type-4 = hd_output_rate (48k), used for WFM. */
-  private onAudio(payload: Uint8Array, rate: number, dec: OwrxAudioDecoder): void {
+   *  type-2 = output_rate (12k); type-4 = hd_output_rate (48k), used for WFM; type-6 = the same in stereo. */
+  private onAudio(payload: Uint8Array, rate: number, dec: OwrxAudioDecoder | OwrxStereoDecoder, channels: 1 | 2 = 1): void {
     // DAB speed correction (the dablin/OWRX chipmunk: UK DAB+ stations whose true
     // sample rate is misread, played 1.5×/1.07× fast). We can't know the true rate
     // from the headerless type-4 stream, so the user picks a ratio; we under-state
@@ -1033,13 +1039,13 @@ export class OwrxAdapter implements SDRBackend {
     if (this.cfg?.audioCompression === 'adpcm') {
       pcm = dec.decode(payload);
     } else {
-      const m = payload.byteLength & ~1;
+      const m = payload.byteLength & ~(2 * channels - 1);   // whole frames (stereo is L R interleaved)
       pcm = new Int16Array(m / 2);
       const dv = new DataView(payload.buffer, payload.byteOffset, m);
       for (let i = 0; i < pcm.length; i++) pcm[i] = dv.getInt16(i * 2, true);
     }
     if (!pcm.length) return;
-    this.audioOut.push(bytesToBase64(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength)), playRate, 1);
+    this.audioOut.push(bytesToBase64(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength)), playRate, channels);
   }
 
   /** DAB speed correction factor (1 = off). e.g. 0.6667 plays a 32 kHz-as-48 kHz
@@ -1232,7 +1238,7 @@ export class OwrxAdapter implements SDRBackend {
   setAudioServiceId(id: number): void {
     if (id === this.audioServiceId) return;
     this.audioServiceId = id;
-    this.audioDec.reset(); this.hdAudioDec.reset();   // audio service swap = new stream
+    this.audioDec.reset(); this.hdAudioDec.reset(); this.hdStereoDec.reset();   // audio service swap = new stream
     this.sendDemod();
     // Re-emit metadata so the UI's station name follows the new selection. Carry
     // the live-data badge too, else switching programme via the picker clears it.
@@ -1345,7 +1351,7 @@ export class OwrxAdapter implements SDRBackend {
         this.mode = sel.id as SDRMode;
       }
       this.applyModeBandpass();
-      this.audioDec.reset(); this.hdAudioDec.reset();
+      this.audioDec.reset(); this.hdAudioDec.reset(); this.hdStereoDec.reset();
       this.sendDemod();
       this.cb.onStatus(this.getStatus());
       return;
@@ -1368,7 +1374,7 @@ export class OwrxAdapter implements SDRBackend {
     this.applyModeBandpass();
     // The audio stream restarts on a mode change (e.g. NFM type-2 ↔ WFM type-4) —
     // reset both ADPCM decoders so stale state doesn't corrupt the new stream.
-    this.audioDec.reset(); this.hdAudioDec.reset();
+    this.audioDec.reset(); this.hdAudioDec.reset(); this.hdStereoDec.reset();
     this.sendDemod();
     this.cb.onStatus(this.getStatus());
   }

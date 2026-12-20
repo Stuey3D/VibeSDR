@@ -171,3 +171,12 @@ Folder: `tools/owrx-golden/ (trimmed to ~40 KB per session)`
     rewrite can be checked message by message, not only in total.
 - A conforming rewrite in the compatibility profile MUST reproduce every file in `expected/` exactly,
   including per-message output counts.
+
+## HD stereo, message type 6 (added 2026-12-20)
+
+Seen on OpenWebRX+ 1.2.134 (1.2.131 still sent broadcast FM as type 4). Read from what the server's own page does with it; no
+golden capture yet. Rate = `hd_output_rate`; sent in place of type 4 for broadcast FM; there is nothing to ask for.
+
+- compressed: `SYNC` · left step index, left predictor, right step index, right predictor (int16 LE) · 1001 byte pairs, the
+  left side's byte then the right's, two codes per byte, low nibble first. The compatibility step rule applies to each side.
+- uncompressed: 16-bit little-endian samples, L R interleaved.
