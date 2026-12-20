@@ -19,7 +19,7 @@ import type { SDRMode, SDRStatus } from './UberSDRClient';
 import type {
   SDRBackend, BackendCallbacks, BackendCapabilities, BackendKind, ProfileInfo, Aircraft,
 } from './SDRBackend';
-import { owrxFmChoice, owrxFmWire, owrxFoldFm, owrxModeIn } from '../utils/owrxFm';
+import { OWRX_STEREO_FM, owrxFmChoice, owrxFmWire, owrxFoldFm, owrxModeIn, owrxStereoCuts } from '../utils/owrxFm';
 import { decodeOwrxFftFrame, OwrxAudioDecoder, OwrxStereoDecoder } from './owrxAdpcm';
 import { USER_AGENT } from '../constants/version';
 import { guard, noteFault, msgKind } from './faultLog';
@@ -516,6 +516,8 @@ export class OwrxAdapter implements SDRBackend {
           bandpass: m.bandpass,
         }));
         this.modes = listed.map((m) => m.id);          // what the WIRE knows (bcfm included)
+        this.stereoCuts = owrxStereoCuts(listed.find((m) => m.id === OWRX_STEREO_FM));
+        this.monoFmCuts = listed.find((m) => m.id === 'wfm')?.bandpass ?? null;
         this.serverModes = owrxFoldFm(listed);         // what the APP shows: one broadcast FM (utils/owrxFm.ts)
         this.buildBandwidthCaps();   // per-mode slider caps from each mode's bandpass
         this.cb.onModes?.(this.serverModes.map((m) => ({ id: m.id, label: m.name, digital: m.digital,
@@ -1187,8 +1189,10 @@ export class OwrxAdapter implements SDRBackend {
     const decDef = this.secondaryDecoder ? this.serverModes.find((m) => m.id === this.secondaryDecoder) : undefined;
     const rawIf = ['dab', 'drm'].includes(mod)
       || !!(decDef && (decDef.underlying?.includes('empty') || (decDef.ifRate ?? 0) > 0));
-    params.low_cut = rawIf ? null : this.bwLow;
-    params.high_cut = rawIf ? null : this.bwHigh;
+    // ★★★ 12-20 the stereo mode at its full width = no filter at all, as their own page asks for it; narrowed by hand = real cuts.
+    const whole = mod === OWRX_STEREO_FM && this.bwLow <= this.stereoCuts.low_cut && this.bwHigh >= this.stereoCuts.high_cut;
+    params.low_cut = rawIf || whole ? null : this.bwLow;
+    params.high_cut = rawIf || whole ? null : this.bwHigh;
     // DAB: which programme (audio service) within the ensemble to decode.
     if (mod === 'dab') params.audio_service_id = this.audioServiceId;
     this.send({ type: 'dspcontrol', params });
@@ -1318,7 +1322,8 @@ export class OwrxAdapter implements SDRBackend {
   /** Adopt the server's default passband for the current demodulator, if known. */
   private applyModeBandpass(): void {
     const info = this.serverModes.find((m) => m.id === (this.mode as string));
-    if (info?.bandpass) { this.bwLow = info.bandpass.low_cut; this.bwHigh = info.bandpass.high_cut; }
+    if (String(this.mode) === 'wfm' && !this.stereoFm && this.monoFmCuts) { this.bwLow = this.monoFmCuts.low_cut; this.bwHigh = this.monoFmCuts.high_cut; }
+    else if (info?.bandpass) { this.bwLow = info.bandpass.low_cut; this.bwHigh = info.bandpass.high_cut; }
     else if (String(this.mode) === 'dab') {
       // DAB has no mode bandpass (server-controlled, ~1.536 MHz channel). Show a
       // wide span so the UI/VFO overlay matches what's actually decoded — the
@@ -1515,12 +1520,18 @@ export class OwrxAdapter implements SDRBackend {
    *  once, on a press (openwebrx.js setSquelchToAuto: getLogSmeterValue(smeter_level) + 10). Our own tracking auto
    *  squelch was tried on OWRX and would not settle there (Stuart, 2026-10-13: "use theirs"). Press it on the noise,
    *  as on their page. Raw, because that is the scale their server gates on; the slider is told the calibrated value. */
-  /** ★★★ 12-20 WFM STEREO on / off = the server's `bcfm` or its mono `wfm` (utils/owrxFm.ts). The filter is the listener's: kept. */
+  /** ★★★ 12-20 WFM STEREO on / off = the server's `bcfm` or its mono `wfm` (utils/owrxFm.ts). A filter the listener set is kept;
+   *  an untouched one becomes the other mode's own (±96 kHz stereo, ±75 kHz mono). */
   private stereoFm = true;
+  private stereoCuts = owrxStereoCuts(undefined);
+  private monoFmCuts: { low_cut: number; high_cut: number } | null = null;
   setStereo(on: boolean): void {
     if (on === this.stereoFm) return;
+    const was = on ? this.monoFmCuts : this.stereoCuts;   // the width the mode being left opens with
+    const untouched = !!was && this.bwLow === was.low_cut && this.bwHigh === was.high_cut;
     this.stereoFm = on;
     if (String(this.mode) !== 'wfm' || !owrxFmChoice(this.modes)) return;   // sent with the next WFM
+    if (untouched) { this.applyModeBandpass(); this.cb.onStatus(this.getStatus()); }
     this.audioDec.reset(); this.hdAudioDec.reset(); this.hdStereoDec.reset();
     this.sendDemod();
   }

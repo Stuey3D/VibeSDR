@@ -22,7 +22,7 @@ const asked = []; globalThis.fetch = async (u, o) => { asked.push(o?.headers?.['
 let sock; globalThis.WebSocket = class { constructor() { sock = this; this.sent = []; } send(s) { this.sent.push(s); } close() {} };
 const { OwrxAdapter } = await import(pathToFileURL(join(dir, 'a.mjs')).href);
 const M = (id, w, type = 'analog') => ({ modulation: id, name: id.toUpperCase(), type, ...(w ? { bandpass: { low_cut: -w, high_cut: w } } : {}) });
-const NEW = [M('nfm', 4000), M('wfm', 75000), M('bcfm', 75000), M('am', 4000)], OLD = NEW.filter((m) => m.modulation !== 'bcfm');
+const NEW = [M('nfm', 4000), M('wfm', 75000), { ...M('bcfm'), bandpass: null, ifRate: 192000 }, M('am', 4000)], OLD = NEW.filter((m) => m.modulation !== 'bcfm');
 const config = (start) => ({ type: 'config', value: { sdr_id: 'a', profile_id: 'b', center_freq: 88e6, samp_rate: 10e6, fft_size: 4096, fft_compression: 'adpcm', audio_compression: 'none', start_mod: start, start_offset_freq: 0 } });
 function session(msgs, mode) {
   const got = { meta: [], modes: [] }; played.length = 0;
@@ -34,23 +34,27 @@ function session(msgs, mode) {
   return { a, got, say, last, bin: (u) => sock.onmessage({ data: Uint8Array.from(u).buffer }) };
 }
 const wide = (p) => p.low_cut === -75000 && p.high_cut === 75000;
+// ★ BCFM as OpenWebRX+ really lists it (owrx/modes.py): no filter, a 192 kHz channel — this test once invented ±75 kHz for it
+const whole = (s) => s.last().low_cut === null && s.last().high_cut === null && s.a.getStatus().bandwidthLow === -96000 && s.a.getStatus().bandwidthHigh === 96000;
 const modes = (l) => ({ type: 'modes', value: l });
 for (const [what, msgs, mode] of [['modes after config', [config('bcfm'), modes(NEW)]], ['modes before config', [modes(NEW), config('bcfm')]],
   ['the app arriving in USB', [config('bcfm'), modes(NEW)], 'usb'], ['a config with no starting mode, the app in a saved BCFM', [config(undefined), modes(NEW)], 'bcfm']]) {
   const s = session(msgs, mode);
-  ok(s.a.getStatus().mode === 'wfm' && s.last().mod === 'bcfm' && wide(s.last()), `a server that starts in BCFM (${what}): the app says WFM, asks for bcfm, ±75 kHz — ${s.a.getStatus().mode} ${s.last().mod} ${s.last().low_cut}`);
+  ok(s.a.getStatus().mode === 'wfm' && s.last().mod === 'bcfm' && whole(s), `a server that starts in BCFM (${what}): the app says WFM, asks for bcfm, the whole channel (no filter sent, ±96 kHz shown) — ${s.a.getStatus().mode} ${s.last().mod} ${s.last().low_cut}`);
   s.a.destroy?.();
 }
 { const s = session([config('nfm'), modes(NEW)]);
   ok(!s.got.modes.some((m) => m.id === 'bcfm') && s.got.modes.filter((m) => m.id === 'wfm').length === 1, 'the menu lists one broadcast FM, and no BCFM among the decoders');
-  s.a.setMode('wfm'); ok(s.last().mod === 'bcfm' && wide(s.last()), 'the WFM button asks for the stereo mode');
+  s.a.setMode('wfm'); ok(s.last().mod === 'bcfm' && whole(s), 'the WFM button asks for the stereo mode');
   ok(s.got.modes.find((m) => m.id === 'wfm')?.stereoChoice === true, 'a server with both FM modes offers the WFM STEREO switch');
-  s.a.setStereo(false); ok(s.last().mod === 'wfm' && wide(s.last()) && s.a.getStatus().mode === 'wfm', 'STEREO off asks for their mono WFM, same filter, still WFM in the app');
+  s.a.setStereo(false); ok(s.last().mod === 'wfm' && wide(s.last()) && s.a.getStatus().mode === 'wfm', 'STEREO off asks for their mono WFM at its own ±75 kHz, still WFM in the app');
+  s.a.setStereo(true); ok(whole(s), 'STEREO back on: the whole channel again'); s.a.setBandwidth(-60000, 60000); s.a.setStereo(false);
+  ok(s.last().high_cut === 60000, 'a filter set by hand survives the switch'); s.a.setMode('am'); s.a.setMode('wfm'); ok(s.last().mod === 'wfm' && wide(s.last()), 'WFM picked with STEREO off opens at ±75 kHz');
   s.a.setStereo(true); ok(s.last().mod === 'bcfm', 'STEREO on goes back to BCFM');
   s.a.setMode('am'); { const n = sock.sent.length; s.a.setStereo(false); ok(sock.sent.length === n, 'pressed in another mode, nothing is sent'); }
   s.a.setMode('wfm'); ok(s.last().mod === 'wfm', '…and the next WFM is mono'); s.a.setStereo(true);
   s.a.setMode('am'); ok(s.last().mod === 'am', 'AM is still AM');
-  s.a.tune(89e6, 'wfm'); ok(s.last().mod === 'bcfm' && wide(s.last()), 'a tune that lands on FM brings the wide filter, not AM\'s 4 kHz');
+  s.a.tune(89e6, 'wfm'); ok(s.last().mod === 'bcfm' && whole(s), 'a tune that lands on FM brings the wide filter, not AM\'s 4 kHz');
   s.a.setBandwidth(-60000, 60000); s.a.tune(90e6, 'wfm'); ok(s.last().high_cut === 60000, 'a filter set by hand stays while tuning in FM');
   s.say({ type: 'metadata', value: { protocol: 'RDS', pi: '0x8202', ps: 'RADIO 2' } });
   const m = s.got.meta.at(-1); ok(m?.stationName === 'RADIO 2' && m?.badge === 'RDS' && m?.pi === '8202', 'RDS arrives, labelled for an app in WFM');
