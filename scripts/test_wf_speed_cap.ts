@@ -80,6 +80,30 @@ for (const [name, LM, ladder] of [['UberSDR', UberLM, LADDERS.ubersdr], ['VibeSe
 // ★ The watch's own Low Data pin is separate (Swift LinkManager): it pins 10 fps on UberSDR (rung 1) and 13 on Kiwi —
 //   above the floor (spike/WristSDR LinkManager.swift / KiwiClient.swift). Not changed here.
 
+// ── 1c. 12-20 THE OWNER'S CEILING KEEPS THE RATE, NOT THE RUNG'S NUMBER (the B210, capped at 10: every join ran at 5 for ~14 s)
+{
+  const join = (cap: number, mode: 'adaptive' | 'full' | 'lowData' = 'adaptive') => {
+    const asked: number[] = [];
+    const lm = new VibeLM({ ladder: LADDERS.vibeserver, lowDataRung: 3, mode, apply: (_r, f) => asked.push(f) });
+    lm.forceApply(); if (cap) lm.applyServerCeiling(cap);
+    return { lm, asked };
+  };
+  { const { lm, asked } = join(10);
+    for (let i = 0; i < 30; i++) lm.tick(10, true, true);
+    ok('capped at 10: a join asks for 10 and never less', asked.every(f => f === 10) && lm.expectedFps === 10, asked.join(','));
+    ok('…and the bars say full, settled', lm.adaptiveRung === 1 && !lm.settling); }
+  { const { lm } = join(10); let t = 0;
+    for (; t < 20 && lm.expectedFps === 10; t++) lm.tick(t % 2 ? 2 : 4, true, true);
+    ok(`…a link that cannot carry it still comes down to 5 (after ${t} s)`, lm.expectedFps === 5 && t <= 8); }
+  { const { lm } = join(10); lm.tick(10, true, true);
+    for (let i = 0; i < 12; i++) lm.tick(i % 2 ? 2 : 4, true, true);
+    lm.applyServerCeiling(10);
+    ok('…and hearing the same ceiling again does not undo that', lm.expectedFps === 5); }
+  ok('capped at 20 (or not at all): the cautious start at 10 as before', join(20).lm.expectedFps === 10 && join(0).lm.expectedFps === 10);
+  ok('capped at 5: 5', join(5).lm.expectedFps === 5);
+  ok('FULL capped at 10: 10; LOW stays 5', join(10, 'full').lm.expectedFps === 10 && join(10, 'lowData').lm.expectedFps === 5);
+}
+
 // ── 2. Row targets ────────────────────────────────────────────────────────────────────────────────────────────────
 const rt = (s: WfScroll, f: number) => { const t = rowTargetFor(s, f); return t > 0 ? t : f; };
 for (const [f, want] of [[20, 10], [13, 10], [10, 10], [9, 10], [7, 10], [6, 10], [5, 10], [10 / 3, 10], [2, 10]] as const)
