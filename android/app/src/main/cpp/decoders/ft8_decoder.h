@@ -361,7 +361,7 @@ public:
      *  live slot decode runs with at ladder `depth` (0 full … 5 the minimum), `loadedAtStart` = the server loaded, up to
      *  `maxPasses`, with `book` (null = no a-priori). The caller adds abort / mayRunPass. */
     static Ft8SlotOptions liveOptions(FtxMode mode, int depth, bool loadedAtStart, int maxPasses, FtxApBook* book);
-    /** ★★★ beta97 One result → what a spot carries: the sender's call (false = no spot: unresolved, empty, not standard), the
+    /** ★★★ beta97 One result → what a spot carries: the sender's call (false = no spot: unresolved, empty, or a type that names no sender; standard and type-4 calls are read), the
      *  grid ("" unless a real 4-character locator) and the message as WSJT-X prints it; `to` = the to-field, if wanted. */
     static bool spotFields(const Ft8Result& r, std::string& deCall, std::string& grid, std::string& text, std::string* to = nullptr);
 

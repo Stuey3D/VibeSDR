@@ -1482,7 +1482,16 @@ Ft8SlotOptions Ft8Decoder::liveOptions(FtxMode mode, int depth, bool loadedAtSta
 bool Ft8Decoder::spotFields(const Ft8Result& r, std::string& deCall, std::string& grid, std::string& text, std::string* to) {
     char callTo[24] = {}, callDe[24] = {}, g[24] = {};
     ftx_field_t fields[FTX_MAX_MESSAGE_FIELDS];
-    ftx_message_rc_t rc = ftx_message_decode_std(&r.msg, &g_hashIf, callTo, callDe, g, fields);
+    /* ★★★ 12-20 EACH MESSAGE TYPE BY ITS OWN LAYOUT. Every decode used to be read as a STANDARD message, whatever it was: a
+     *  type-4 one (the only way a special-event or compound call is sent in full: "CQ PI26SANTA", "PB7Z EK/RX3DPK RR73")
+     *  was lost, or its bits read as somebody else's call — "CQ II3YOTA" became 46FZM — and went to the map and PSK Reporter.
+     *  Three days of the Air: not one such call, booming in at +20 dB, beside an UberSDR on the same aerial that had them all.
+     *  ★ Free text, telemetry and the contest types name no sender we can read: no spot, never a guess. (i3 = 2, the /P
+     *  form, is STANDARD to ft8_lib.) */
+    const ftx_message_type_t type = ftx_message_get_type(&r.msg);
+    ftx_message_rc_t rc = FTX_MESSAGE_RC_ERROR_TYPE;
+    if (type == FTX_MESSAGE_TYPE_STANDARD) rc = ftx_message_decode_std(&r.msg, &g_hashIf, callTo, callDe, g, fields);
+    else if (type == FTX_MESSAGE_TYPE_NONSTD_CALL) rc = ftx_message_decode_nonstd(&r.msg, &g_hashIf, callTo, callDe, g, fields);
     if (rc != FTX_MESSAGE_RC_OK) return false;
     if (!spotCallsign(callDe, deCall)) return false;   // ★ empty or an unresolved "<...>": not a spot
     /* ★★ beta94 THE MESSAGE AS SENT (WSJT-X's text: to, de, then the grid OR report — "CQ IW2FAC JN45",

@@ -7,6 +7,7 @@
 //    once the host's whitelist had stripped the brackets. Checked here on the table itself, then through ft8_lib's
 //    real pack/unpack so the hash values are the ones on the air.
 #include "decoders/ft8_decoder.h"
+#include "vibe_spot_report.h"
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -91,6 +92,44 @@ int main() {
     ok(ftx_message_decode_std(&m, &hashIf, to, de, ex, f) == FTX_MESSAGE_RC_OK && std::strcmp(de, "<PJ4/K1ABC>") == 0,
        std::string("after hearing it in full: de = ") + de);
     ok(Ft8Decoder::spotCallsign(de, s) && s == "PJ4/K1ABC", "...spotted as PJ4/K1ABC");
+
+    std::printf("── 5. every message type read by its own layout (12-20) ──\n");
+    {
+        auto spot = [&](const ftx_message_t& msg, std::string& text, std::string& grid) {
+            Ft8Result r; r.msg = msg; std::string d;
+            return Ft8Decoder::spotFields(r, d, grid, text) ? d : std::string();
+        };
+        std::string text, grid;
+        // heard on 40/60/80 m on 12-19 at up to +23 dB by an UberSDR on the same aerial; never spotted by us
+        const char* calls[] = { "PI26SANTA", "II3YOTA", "TC26YOTA", "LY26XMAS", "SN9AWOO", "SP5HACK", "HB10GBT", "EK/RX3DPK", "RA0LQ/MM", "W1AW/1" };
+        for (const char* c : calls) {
+            t.clear(); ftx_message_t q; ftx_message_init(&q);
+            const bool e = ftx_message_encode_nonstd(&q, &hashIf, "CQ", c, "") == FTX_MESSAGE_RC_OK;
+            const std::string d = spot(q, text, grid);
+            ok(e && d == c && text == std::string("CQ ") + c && grid.empty(), std::string("CQ ") + c + " → spotted as '" + d + "', \"" + text + "\"");
+            const bool rep = vibe::spotreport::plausibleCall(c) && vibe::callentity::judge(c, "") != vibe::callentity::kNoEntity;
+            ok(rep, std::string(c) + " passes the PSK Reporter filters");
+        }
+        t.clear(); ftx_message_t q; ftx_message_init(&q);
+        ok(ftx_message_encode_nonstd(&q, &hashIf, "PB7Z", "PI26SANTA", "RR73") == FTX_MESSAGE_RC_OK && spot(q, text, grid) == "PI26SANTA" && grid.empty(),
+           "its sign-off names the same sender, and RR73 is no grid (\"" + text + "\")");
+        t.clear(); ftx_message_init(&q);
+        ftx_message_encode_nonstd(&q, &hashIf, "PI26SANTA", "<PB7Z>", "RR73");   // the answer: the SENDER is the hashed call
+        t.clear();
+        ok(spot(q, text, grid).empty(), "a sender known only by a hash we never heard → no spot (\"" + text + "\")");
+        t.clear(); const char* free[] = { "TNX BOB 73 GL", "QRZ PSE", "HAPPY XMAS", "5W DIPOLE", "MERRY XMAS 73" };
+        for (const char* f2 : free) {
+            ftx_message_init(&q); ftx_message_encode_free(&q, f2);
+            const std::string d = spot(q, text, grid);
+            ok(d.empty(), std::string("free text \"") + f2 + "\" → no spot" + (d.empty() ? "" : " (got " + d + ")"));
+        }
+        ftx_message_init(&q); q.payload[9] = 3 << 3; for (int i = 0; i < 9; i++) q.payload[i] = (uint8_t)(17 * i + 5);   // i3 = 3, a contest exchange
+        ok(spot(q, text, grid).empty(), "a contest-type message → no spot (not read as somebody else's call)");
+        ftx_message_init(&q); ftx_message_encode(&q, &hashIf, "CQ A71UN/P LL54");
+        ok(spot(q, text, grid) == "A71UN/P" && grid == "LL54", "CQ A71UN/P LL54 (i3 = 2) still spotted, with its grid");
+        ftx_message_init(&q); ftx_message_encode(&q, &hashIf, "CQ G4ABC IO92");
+        ok(spot(q, text, grid) == "G4ABC" && grid == "IO92", "CQ G4ABC IO92 as before");
+    }
 
     if (fails) { std::printf("  %d FAILED\n", fails); return 1; }
     std::printf("  all passed\n");
