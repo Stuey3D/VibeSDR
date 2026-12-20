@@ -1038,6 +1038,12 @@ ModeParams paramsFor(const std::string& mode) {
 /** ★ V12 FreeDV's sideband: AUTO by the SSB convention FreeDV follows (LSB below 10 MHz, USB from 10 MHz up), or the
  *  listener's / the room's USB / LSB override (freedv_sub's "sb") — vibe::freedv::lowerSideband is the one rule. */
 static inline bool fdvLowerSideband(double dialHz, int sb) { return vibe::freedv::lowerSideband(dialHz, sb); }
+/** ★★ B105 A MODEM'S INPUT IS NEVER SHAPED FOR THE EAR. FreeDV rides the SSB channel and DRM the AM one, so a listener's AUTO
+ *  bandwidth (remembered from LSB) narrowed FreeDV's signal and reported +300..+2000 Hz on an LSB dial — the passband flapped
+ *  from side to side (Stuart 12-20, 3733 kHz) — and the electric notch cut 50 Hz steps through its carriers. The switches
+ *  themselves are untouched: they act again in the next mode that can use them. */
+static inline bool autoBwFits(const std::string& md) { return md != "drm" && md != "freedv"; }
+static inline bool mainsNotchFits(const std::string& md) { return md != "freedv"; }
 
 // Map the shim's mode kind onto the V5 engine's demod mode.
 vibedsp::RxPipeline::Mode rxModeFor(ModeParams::Kind k);
@@ -13697,7 +13703,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             c->rx->setWeakSignalProc(c->wspOn.load());
             // ★★ b102 (Stuart 12-05: "auto BW is killing DRM … it shouldnt be active on drm mode") DRM rides the AM channel
             //     (paramsFor: ModeParams::AM), so AM AUTO narrowed the IQ its OFDM receiver is fed. Never on DRM.
-            c->rx->setAmAutoBandwidth(c->autoBwOn.load() && c->mode != "drm");   // ★ V12 this listener's AUTO (AM family, SSB, CW)
+            c->rx->setAmAutoBandwidth(c->autoBwOn.load() && autoBwFits(c->mode));   // ★ V12 this listener's AUTO (AM family, SSB, CW)
             c->rx->setAmAutoStyle(c->autoBwStyle.load());   // ★★★ b103 re-applied on every rebuild
             { std::shared_ptr<DecoderHost> h = decoders_.find(c->session); c->rx->setAutoPassbandKeep(decoderNeedsAutoKeep(h));   // ★★★ b101 (pktTapSync)
               c->rx->setHissEaseHold(decoderHoldsHiss(h)); }   // ★★ b101 the hiss ease stands aside for any decoder
@@ -13705,7 +13711,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             c->rx->setBinauralAm(c->binAm.load() && binauralAmMode(c->mode));   // ★★ b101 Binaural AM (never DRM's input)
             c->iqSide.store(binauralIqSide(c->mode));
             c->rx->setHetNotch(c->hetOn.load());   // ★★ b101 this listener's whistle notch (the AM family only)
-            c->rx->setMainsNotch(c->mainsOn.load(), mainsGridFor(c->mainsHz.load()));   // ★★ b101 …and ELECTRIC NOTCH
+            c->rx->setMainsNotch(c->mainsOn.load() && mainsNotchFits(c->mode), mainsGridFor(c->mainsHz.load()));   // ★★ b101 …and ELECTRIC NOTCH
             c->rx->setIms(c->imsOn.load());
             c->rx->setCeq(c->ceqOn.load());
             c->rx->setNoiseBlanker(c->nbOn.load());
@@ -13777,7 +13783,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  always on") EVERY retune, not only a rebuild: AM → DRM keeps the channel width, so the pipeline is NOT rebuilt and
          *  b102's line in the rebuild block never ran. The listener's switch (autoBwOn) is never touched — DRM only keeps it
          *  off its own channel, and leaving DRM gives it straight back. */
-        c->rx->setAmAutoBandwidth(c->autoBwOn.load() && c->mode != "drm");
+        c->rx->setAmAutoBandwidth(c->autoBwOn.load() && autoBwFits(c->mode));
+        c->rx->setMainsNotch(c->mainsOn.load() && mainsNotchFits(c->mode), mainsGridFor(c->mainsHz.load()));   // ★★ B105 LSB → FreeDV keeps the pipeline
         c->rx->setAutoPassbandOpen(apbOpenFor(c->vfoHz));   // ★★★ b101 SSB AUTO's ceiling for this listener's dial
         c->rx->setTune(resid, rxModeFor(mp), bw);
         c->satRxMode = rxModeFor(mp); c->satBw = bw;   // ★ V12 sat Doppler: what satApplyClient re-points the NCO with
@@ -25257,7 +25264,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             rx.setHetNotch(!perClientDsp() && (spl || hetShared_.load(std::memory_order_relaxed)));
             // ★★ b101 ELECTRIC NOTCH: a one-listener radio's pipeline IS its listener's; a shared dial runs it per listener
             //   in onAudioFxPerListener, never here (everyone else would hear it)
-            rx.setMainsNotch(!perClientDsp() && !spl && mainsShared_.load(std::memory_order_relaxed),
+            rx.setMainsNotch(!perClientDsp() && !spl && mainsShared_.load(std::memory_order_relaxed) && !fdvMode_.load(std::memory_order_relaxed),
                              mainsGridFor(mainsHzShared_.load(std::memory_order_relaxed)));
             rx.setCleanTap(cleanSharedN_.load(std::memory_order_relaxed) > 0);   // ★★ V12 EXPORT FOR ANALYSIS (a rebuilt engine keeps it)
         }
@@ -26060,7 +26067,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         /* ★★★ b103 (Stuart 12-06, 6110 kHz DRM on the Beast: "auto bw still triggering on DRM") b102 kept AUTO off DRM only on a
          *  listener's OWN pipeline (clientRetune / the autobw handler); the ONE shared pipeline still narrowed the IQ DRM's OFDM
          *  receiver is fed. Every mode change re-states it here: the listener's AUTO everywhere but DRM. */
-        rx.setAmAutoBandwidth(g_autoBwPassOn.load(std::memory_order_relaxed) && mode != "drm");
+        rx.setAmAutoBandwidth(g_autoBwPassOn.load(std::memory_order_relaxed) && autoBwFits(mode));
         m17Mode_.store(mode == "m17", std::memory_order_relaxed);      // ★ V12 M17: setBandwidth keeps its 12.5 kHz
         dvMode_.store(mode == "dvsig", std::memory_order_relaxed);     // ★ V12 DV signalling likewise
         toneSharedWant.store(mp.kind == ModeParams::NFM && mode != "m17" && mode != "dvsig" && !vsModeBlocked("tone"));   // ★ V12 tone ID (toneFeedShared); "tone" = the owner switched it off
@@ -26359,7 +26366,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         using RM = vibedsp::RxPipeline::Mode;
         auto num = [](double v) { char b[32]; snprintf(b, sizeof b, "%.0f", v); return std::string(b); };
         std::string lo = "null", hi = "null"; bool cut = false;
-        if (on && P) {
+        if (on && P && autoBwFits(md)) {   // ★★ B105 nothing is cut in a modem's mode, so no edges
             if (P->amSyncActive()) {
                 const auto st = P->amSyncStatus();
                 cut = st.autoCut;
@@ -32083,7 +32090,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (auto dsp = dspFor(sock)) {
                 const bool was = dsp->mainsOn.exchange(on);
                 const int wasHz = hz ? dsp->mainsHz.exchange(hz) : dsp->mainsHz.load();
-                if (dsp->rx) dsp->rx->setMainsNotch(on, mainsGridFor(dsp->mainsHz.load()));
+                if (dsp->rx) dsp->rx->setMainsNotch(on && mainsNotchFits(dsp->mode), mainsGridFor(dsp->mainsHz.load()));
                 if (was != on || (hz && wasHz != hz)) sendHwInfo(sock);
                 return;
             }
@@ -32101,7 +32108,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             }
             const bool was = mainsShared_.exchange(on);
             const int wasHz = hz ? mainsHzShared_.exchange(hz) : mainsHzShared_.load();
-            rx.setMainsNotch(on, mainsGridFor(mainsHzShared_.load()));
+            rx.setMainsNotch(on && !fdvMode_.load(std::memory_order_relaxed), mainsGridFor(mainsHzShared_.load()));
             if (was != on || (hz && wasHz != hz)) LocalSdrShim::instance().broadcastHwInfo();
             return;
         }
@@ -32176,7 +32183,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             }
             if (auto dsp = dspFor(sock)) {
                 dsp->autoBwOn.store(on);
-                if (dsp->rx) dsp->rx->setAmAutoBandwidth(on && dsp->mode != "drm");   // ★★ b102 never on DRM's channel
+                if (dsp->rx) dsp->rx->setAmAutoBandwidth(on && autoBwFits(dsp->mode));   // ★★ b102 never on DRM's channel
                 dsp->lastBwAuto.clear();
                 LOGI("listener DSP: auto bandwidth %s", on ? "on" : "off");
                 sendHwInfo(sock);
@@ -32191,7 +32198,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 fmNote(sock);   // ★ part of the Broadcast FM row (vibe_fm_defaults.h)
             } else {
                 g_autoBwPassOn.store(on, std::memory_order_relaxed);
-                rx.setAmAutoBandwidth(on && md != "drm");   // ★★★ b103 never on DRM's channel — the shared pipeline too
+                rx.setAmAutoBandwidth(on && autoBwFits(md));   // ★★★ b103 never on DRM's channel — the shared pipeline too
             }
             LOGI("auto bandwidth (%s): %s", md.c_str(), on ? "on" : "off");
             lastBwAuto_.clear();
