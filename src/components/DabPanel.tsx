@@ -70,14 +70,17 @@ const toneColour = (C: Palette, t: Tone) => t === 'ok' ? C.good : t === 'warn' ?
 /** One label/value row. Memoised for the same reason AdvRdsPanel's is: this panel is ~40 rows and
  *  the message arrives about once a second, but the spectrum trace is tweened on the JS thread and
  *  a burst of reconciliation there shows up as a stuttering waterfall, not as a slow panel. */
-const Row = React.memo(function Row({ label, value, tone }: {
+const Row = React.memo(function Row({ label, value, tone, level }: {
   label: string; value: string; tone?: Tone;
+  /** A live figure kept OUT of the scrolling text, fixed at the right (the web's .lvl): it changes every block. */
+  level?: string;
 }) {
   const { s, C } = useDecoderStyles(makeStyles);
   return (
     <View style={s.row}>
       <Text style={s.lbl} numberOfLines={2}>{label}</Text>
       <Marquee text={value} style={[s.val, { color: toneColour(C, tone) }, tone === 'bad' && C.badBold && s.valBad]} />
+      {!!level && <Text style={[s.val, { color: toneColour(C, tone), marginLeft: 6 }]} numberOfLines={1}>{level}</Text>}
     </View>
   );
 });
@@ -1128,8 +1131,9 @@ export default function DabPanel(p: DabPanelProps) {
                           /* ★★ The regulator's ERP and height (2026-11-25) — shared words with the web. The row is a
                               Marquee, so nothing drops on a narrow window: it scrolls. */
                           + (e.t.site ? dabTxSpecsTail(e.t) : '')
-                          + (e.lost ? ' · signal lost' : ` · ${e.t.db.toFixed(1).padStart(4, '\u2007')} dB`)
                           + (e.t.ambiguous ? ' · ambiguous' : '')}
+                     // ★★★ 12-20 the level outside the sweep, as the web has had it since 2026-09-08
+                     level={e.lost ? 'signal lost' : `${e.t.db.toFixed(1).padStart(4, '\u2007')} dB`}
                      tone={e.lost ? 'warn' : undefined} />
               ))
             : <Row label="Transmitters" value={!d.locked ? DASH
