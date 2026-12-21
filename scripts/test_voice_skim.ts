@@ -23,10 +23,10 @@ ok('labels: "LSB Voice 85%", "USB Voice 60%", "LSB? Voice 70%", "SSB Voice"',
    voiceLabel(l.v[0]) === 'LSB Voice 85%' && voiceLabel(l.v[1]) === 'USB Voice 60%' && voiceLabel(l.v[2]) === 'LSB? Voice 70%' && voiceLabel(l.v[3]) === 'SSB Voice');
 ok('a tap tunes the carrier in its own sideband', JSON.stringify(voiceTune(l.v[1])) === JSON.stringify({ frequency: 7120000, mode: 'usb' }) && voiceTune(l.v[0]).mode === 'lsb');
 // ★★★ 12-21 the 500 Hz grid (Stuart: the scanner stopped on 3737.170 and 7101.640 — garbled; labels "all slightly off")
-ok('3737.170 kHz → 3737.000 (within 200 Hz of the grid)', snapSsbCarrier(3737170) === 3737000);
+ok('3737.170 kHz → 3737.000', snapSsbCarrier(3737170) === 3737000);
 ok('7101.640 kHz → 7101.500', snapSsbCarrier(7101640) === 7101500);
 ok('on the grid stays (7120.000, 7120.500)', snapSsbCarrier(7120000) === 7120000 && snapSsbCarrier(7120500) === 7120500);
-ok('a genuine …730 is kept (to 50 Hz): 3760.730 → 3760.750', snapSsbCarrier(3760730) === 3760750);
+ok('always the nearest mark: 3779.940 → 3780.000, 3718.300 → 3718.500, 3760.730 → 3760.500', snapSsbCarrier(3779940) === 3780000 && snapSsbCarrier(3718300) === 3718500 && snapSsbCarrier(3760730) === 3760500);
 ok('a tapped label tunes the snapped carrier', voiceTune({ hz: 3737170, sb: 'L' }).frequency === 3737000 && voiceMarks({ ...l, v: [{ ...l.v[1], hz: 7101640 }] }, l.at)[0]?.dialHz === 7101500);
 const m = voiceMarks(l, 2000);
 ok('marks: the four heard now, sorted, at the speech\'s middle, dial = the carrier', m.length === 4 && m[0].hz === 7078500 && m[0].dialHz === 7080000 && m.every((x, i) => !i || x.hz >= m[i - 1].hz));
