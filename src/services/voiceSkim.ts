@@ -83,14 +83,11 @@ export function voiceLabel(r: Pick<VoiceRow, 'st' | 'sb' | 'sure' | 'conf'>): st
   return `${r.sb === 'U' ? 'USB' : 'LSB'}${r.sure ? '' : '?'} Voice ${r.conf}%`;
 }
 /** ★★★ 12-21 THE 500 Hz GRID (Stuart: "90-95% are on either the 1KHz or 500Hz mark"; the scanner stopped on 3737.170 and
- *  7101.640 — garbled). The skimmer's carrier is read from the speech's edge, good to a couple of hundred Hz: within
- *  SSB_GRID_SNAP_HZ of a 500 Hz mark it IS the mark; further off (a genuine …700) the reading stands, to 50 Hz. */
+ *  7101.640, a label tuned 3718.25 — garbled). The skimmer's carrier is read from the speech's edge and is out by up to
+ *  ~250 Hz, so the reading ALWAYS goes to the nearest 500 Hz mark: the rare genuine …700 lands 200 Hz out (no worse than
+ *  before, and a nudge fixes it), every other voice lands right. */
 export const SSB_GRID_HZ = 500;
-export const SSB_GRID_SNAP_HZ = 200;
-export function snapSsbCarrier(hz: number): number {
-  const g = Math.round(hz / SSB_GRID_HZ) * SSB_GRID_HZ;
-  return Math.abs(hz - g) <= SSB_GRID_SNAP_HZ ? g : Math.round(hz / 50) * 50;
-}
+export function snapSsbCarrier(hz: number): number { return Math.round(hz / SSB_GRID_HZ) * SSB_GRID_HZ; }
 /** Where a tap tunes (and the scanner stops): the carrier on the 500 Hz grid (snapSsbCarrier), in the voice's own sideband. */
 export function voiceTune(r: Pick<VoiceRow, 'hz' | 'sb'>): { frequency: number; mode: 'usb' | 'lsb' } {
   return { frequency: snapSsbCarrier(r.hz), mode: r.sb === 'U' ? 'usb' : 'lsb' };
