@@ -582,6 +582,10 @@ export interface WatchChannel {
   key: string;
   /** CONFIRMED (a voice past its syllabic test; a raster channel always). FAST-only voices are priority-grade only. */
   confirmed: boolean;
+  /** ★★ 12-21 HEARD RIGHT NOW (a voice: in the server's last ~2 s). false = heard a few seconds ago — still a place to STOP
+   *  (a weak voice breaks up and fades; the pick only looked at "on", so a weak cluster was passed by in its gaps — Stuart
+   *  00:18, 80 m), but not a reason to HOLD: a stop holds while its channel is heard now. Absent = now. */
+  now?: boolean;
 }
 export interface WatchView {
   /** Where the list is complete (Hz) — the capture, or the windows the server searches. */
@@ -1138,12 +1142,12 @@ export class ScannerController {
    *  passband). A STAR counts a FAST voice (priority acts on the first second); any other tag needs CONFIRMED. */
   private tagLive(t: ScanTarget, v: WatchView): boolean {
     const tol = Math.max(500, (t.bwHigh - t.bwLow) / 2);
-    return v.active.some((c) => (c.confirmed || t.priority) && Math.abs(c.hz - t.frequency) <= tol);
+    return v.active.some((c) => c.now !== false && (c.confirmed || t.priority) && Math.abs(c.hz - t.frequency) <= tol);
   }
   /** Is the stop's channel still on the list? */
   private liveAt(t: ScanTarget, v: WatchView): boolean {
     if (t.tagId) return this.tagLive(t, v) || v.active.some((c) => Math.abs(c.hz - t.frequency) <= 500);
-    return v.active.some((c) => (t.watchKey && c.key === t.watchKey) || Math.abs(c.hz - t.frequency) <= 400);
+    return v.active.some((c) => c.now !== false && ((t.watchKey && c.key === t.watchKey) || Math.abs(c.hz - t.frequency) <= 400));
   }
   private watchStar(v: WatchView): ScanTarget | null {
     if (this.source === 'band' || this.probe) return null;

@@ -48,6 +48,8 @@ class FakeVibe implements ScanHost {
   ctl: ScannerController;
   // the server's view of each voice: first heard (talking), last heard
   heard = new Map<number, { first: number; last: number }>();
+  /** How long a voice stays on the list after it was last heard (s): 8 = SDRScreen's VOICE_RECENT_S; 2 = before 12-21. */
+  recentS = 8;
   constructor(o: { reach: ScanReach; capLo: number; capHi: number; movable?: boolean; timing?: 'vibeserver' }) {
     this.r = o.reach; this.capLo = o.capLo; this.capHi = o.capHi; this.movable = !!o.movable;
     this.ctl = new ScannerController(this, scanTiming('vibeserver', false));
@@ -72,10 +74,11 @@ class FakeVibe implements ScanHost {
     for (const q of this.qsos) {
       if (q.hz < this.capLo || q.hz > this.capHi) continue;
       const h = this.heard.get(q.id);
-      if (!h || this.t - h.last > 2.0) continue;
+      // ★★ 12-21 as SDRScreen's watch(): a voice heard in the last RECENT s is listed, `now` = heard in the last 2 s
+      if (!h || this.t - h.last > this.recentS) continue;
       const age = h.last - h.first;
       if (age < 1.0) continue;
-      active.push({ hz: q.hz + (q.id % 7) * 9 - 27, mode: q.lsb ? 'lsb' : 'usb', snr: q.db, key: `v${q.id}`, confirmed: age >= 3.0 });
+      active.push({ hz: q.hz + (q.id % 7) * 9 - 27, mode: q.lsb ? 'lsb' : 'usb', snr: q.db, key: `v${q.id}`, confirmed: age >= 3.0, now: this.t - h.last <= 2.0 });
     }
     return { capLo: this.capLo, capHi: this.capHi, active, movable: this.movable, settleMs: 1500 };
   }
@@ -91,7 +94,7 @@ class FakeVibe implements ScanHost {
     for (const q of this.qsos) {
       if (q.hz < this.capLo || q.hz > this.capHi || !talking(q, this.t)) continue;
       const h = this.heard.get(q.id);
-      if (!h || this.t - h.last > 3.0) this.heard.set(q.id, { first: this.t, last: this.t }); else h.last = this.t;
+      if (!h || this.t - h.last > 8.0) this.heard.set(q.id, { first: this.t, last: this.t }); else h.last = this.t;
     }
     const hz = this.tunedTo?.frequency ?? 0;
     const a = this.above(hz);
@@ -217,6 +220,29 @@ console.log('── 4b. ★★★ a band scan goes LOW TO HIGH and wraps; an ign
   for (let i = 1; i < k.length; i++) (k[i] > k[i - 1] ? ups++ : wraps++);
   ok(`every move is up the band except the wrap at the top (${ups} up, ${wraps} wraps in ${k.length} stops)`, k.length >= 8 && wraps <= Math.ceil(k.length / 3));
   ok('after the top it starts again at the bottom', k.some((x, i) => i > 0 && k[i - 1] === 718 && x === 709));
+}
+
+console.log('── 4c. ★★ a cluster of WEAK voices that break up is stopped on, not passed by in its gaps (Stuart 12-21 00:18, 80 m) ──');
+for (const recent of [8, 2]) {
+  const f = new FakeMs({ reach: LOCK, capLo: 0, capHi: 32_400_000 });
+  f.recentS = recent;
+  f.qsos.push({ hz: 3_650_000, db: 30, lsb: true, t0: 0, over: 600, gap: 1, id: 1 });        // a strong one, always talking
+  for (const [i, hz, t0] of [[2, 3_700_000, 0], [3, 3_703_000, 2.3], [4, 3_706_000, 4.6]] as const)
+    f.qsos.push({ hz, db: 8, lsb: true, t0, over: 1.2, gap: 5.8, id: i });                    // weak: a word or two, then fading
+  f.qsos.push({ hz: 3_760_000, db: 25, lsb: true, t0: 0, over: 600, gap: 1, id: 5 });
+  f.run(12);
+  f.ctl.setSource('band'); f.ctl.setBand(BAND80);
+  f.ctl.setConfig({ untilStops: false, timeLimit: true, timeLimitMs: 4000 });
+  f.ctl.start();
+  const stops = new Set<number>();
+  // ★ where it TUNED (a voice of the list): landing on a weak one in a gap waits out DELAY for it rather than showing STOPPED
+  //   — and in ONE PASS up the band (Stuart saw them passed by; on a later pass luck finds them): up to the first wrap
+  while (f.t < 100) f.step();
+  let prev = -1;
+  for (const t of f.tunes) { if (!t.watchKey) continue; const k = Math.round(t.frequency / 1e3); if (k < prev) break; stops.add(k); prev = k; }
+  const weak = [3700, 3703, 3706].filter((k) => [...stops].some((x) => Math.abs(x - k) <= 1));
+  if (recent === 8) ok(`all three weak voices stopped on in the first pass (${weak.join(', ')} of 3700, 3703, 3706; stops ${[...stops].sort().join(' ')})`, weak.length === 3);
+  else { console.log(`   (before 12-21, "on" only: ${weak.length} of the 3 in the first pass)`); ok('…and the old rule ("on" only) missed some — the test can tell', weak.length < 3); }
 }
 
 console.log('── 5. a range wider than a narrow radio\'s capture: stepped a capture width at a time ──');

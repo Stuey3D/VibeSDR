@@ -252,7 +252,7 @@ import { edgeInfoFor } from '../utils/edgeLabels';
 import { isServerBlanker, nrBadgeText } from '../constants/nrBadge';   // ★★ b101 the NR badge's words   // ★★ b101 the passband readout at its edges (the web's)   // ★★ V12 the AUTO key by the passband sliders
 import { spotsTitleText, spotsBandHint, type SpotsBandCap, type SpotModeState } from '../services/spotsBand';
 import { bandSkimPassband, bandSkimLabels, type BandSkim } from '../services/bandSkim';   // ★★ beta92 the BAND SKIMMER
-import { parseVoices, snapSsbCarrier, voiceSkimMsg, VOICE_STALE_MS, scanWatchMsg, parseScanAct, type VoiceList, type ScanAct } from '../services/voiceSkim';   // ★★★ b101 the HF VOICE SKIMMER
+import { parseVoices, snapSsbCarrier, VOICE_RECENT_S, voiceSkimMsg, VOICE_STALE_MS, scanWatchMsg, parseScanAct, type VoiceList, type ScanAct } from '../services/voiceSkim';   // ★★★ b101 the HF VOICE SKIMMER
 import { landingSpotBand, bandPassband } from '../utils/digiModes';
 import { wideVfoPassband, wideVfoLabel, type WideVfoMode } from '../utils/wideVfo';
 import { type DecoderImageHandle }                     from '../components/DecoderImageCanvas';
@@ -16222,7 +16222,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       const wantVoices = ctl?.source !== 'band' || (ssb(b?.mode) && ctl?.config.voiceOnly);
       if (wantVoices && v && v.on && now - v.at < 6000 && v.cap[1] > v.cap[0]) {
         return { capLo: v.cap[0], capHi: v.cap[1], movable: !hwLockedCentre, settleMs: 1500,
-                 active: v.v.filter((r) => r.on).map((r) => ({ hz: snapSsbCarrier(r.hz, r.sb === 'U' ? 'U' : 'L'), mode: (r.sb === 'U' ? 'usb' : 'lsb') as SDRMode, snr: r.snr, key: `v${r.id}`, confirmed: r.st === 2 })) };   // ★★★ 12-21 on the 500 Hz grid (voiceSkim.ts)
+                 active: v.v.filter((r) => r.on || r.ago <= VOICE_RECENT_S).map((r) => ({ hz: snapSsbCarrier(r.hz, r.sb === 'U' ? 'U' : 'L'), mode: (r.sb === 'U' ? 'usb' : 'lsb') as SDRMode, snr: r.snr, key: `v${r.id}`, confirmed: r.st === 2, now: r.on })) };   // ★★ 12-21 heard in the last 8 s = a place to stop (a weak voice in a gap)   // ★★★ 12-21 on the 500 Hz grid (voiceSkim.ts)
       }
       if (ctl?.source === 'band' && a && now - a.at < 3000 && a.cap[1] > a.cap[0])
         return { capLo: a.cap[0], capHi: a.cap[1], movable: !hwLockedCentre, settleMs: 600, dwellMs: 1200,

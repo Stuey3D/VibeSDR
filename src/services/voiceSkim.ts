@@ -49,6 +49,8 @@ export interface VoiceList {
 export const VOICE_MAX = 240;
 /** A list older than this (ms) is stale — the server re-sends on change, and at least the empty one. */
 export const VOICE_STALE_MS = 30_000;
+/** ★★ 12-21 a voice heard within this many seconds is still a place for the scanner to stop (a weak one breaks up). */
+export const VOICE_RECENT_S = 8;
 
 const num = (v: unknown, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 
