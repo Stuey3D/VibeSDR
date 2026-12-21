@@ -22,12 +22,12 @@ ok('parsed: five rows, the malformed two dropped', l.v.length === 5 && l.tier ==
 ok('labels: "LSB Voice 85%", "USB Voice 60%", "LSB? Voice 70%", "SSB Voice"',
    voiceLabel(l.v[0]) === 'LSB Voice 85%' && voiceLabel(l.v[1]) === 'USB Voice 60%' && voiceLabel(l.v[2]) === 'LSB? Voice 70%' && voiceLabel(l.v[3]) === 'SSB Voice');
 ok('a tap tunes the carrier in its own sideband', JSON.stringify(voiceTune(l.v[1])) === JSON.stringify({ frequency: 7120000, mode: 'usb' }) && voiceTune(l.v[0]).mode === 'lsb');
-// ★★★ 12-21 the 500 Hz grid (Stuart: the scanner stopped on 3737.170 and 7101.640 — garbled; labels "all slightly off")
-ok('3737.170 kHz → 3737.000', snapSsbCarrier(3737170) === 3737000);
-ok('7101.640 kHz → 7101.500', snapSsbCarrier(7101640) === 7101500);
-ok('on the grid stays (7120.000, 7120.500)', snapSsbCarrier(7120000) === 7120000 && snapSsbCarrier(7120500) === 7120500);
-ok('always the nearest mark: 3779.940 → 3780.000, 3718.300 → 3718.500, 3760.730 → 3760.500', snapSsbCarrier(3779940) === 3780000 && snapSsbCarrier(3718300) === 3718500 && snapSsbCarrier(3760730) === 3760500);
-ok('a tapped label tunes the snapped carrier', voiceTune({ hz: 3737170, sb: 'L' }).frequency === 3737000 && voiceMarks({ ...l, v: [{ ...l.v[1], hz: 7101640 }] }, l.at)[0]?.dialHz === 7101500);
+// ★★★ 12-21 the 500 Hz grid (Stuart: the scanner stopped on 3737.170 and 7101.640; labels 3718.25, 3779.94 — all garbled)
+ok('LSB readings sit high: 3737.170 → 3737.0, 7101.640 → 7101.5, 3718.250 → 3718.0 (Stuart), 3779.940 → 3780.0',
+   snapSsbCarrier(3737170, 'L') === 3737000 && snapSsbCarrier(7101640, 'L') === 7101500 && snapSsbCarrier(3718250, 'L') === 3718000 && snapSsbCarrier(3779940, 'L') === 3780000);
+ok('on the grid stays (7120.000, 7120.500 LSB; 14250.000 USB)', snapSsbCarrier(7120100, 'L') === 7120000 && snapSsbCarrier(7120600, 'L') === 7120500 && snapSsbCarrier(14249900, 'U') === 14250000);
+ok('USB mirrored: 14250.250 → 14250.500', snapSsbCarrier(14250250, 'U') === 14250500);
+ok('a tapped label tunes the snapped carrier', voiceTune({ hz: 3718250, sb: 'L' }).frequency === 3718000 && voiceMarks({ ...l, v: [{ ...l.v[0], hz: 7101640, sb: 'L' }] }, l.at)[0]?.dialHz === 7101500);
 const m = voiceMarks(l, 2000);
 ok('marks: the four heard now, sorted, at the speech\'s middle, dial = the carrier', m.length === 4 && m[0].hz === 7078500 && m[0].dialHz === 7080000 && m.every((x, i) => !i || x.hz >= m[i - 1].hz));
 ok('a mark\'s colour: amber, dim while FAST (both tables agree)', VOICE_LABEL_COLOUR === VOICE_MARK_COLOUR && VOICE_FAST_COLOUR === VOICE_MARK_FAST_COLOUR
