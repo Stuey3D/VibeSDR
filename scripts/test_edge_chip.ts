@@ -112,6 +112,16 @@ const android = edgeChipGeometry({ windowW: 900, windowH: 412, insets: ins(0, 0,
 ok(android.padRight === 0, 'Android: one-sided cutout inset used as given');
 const androidR = edgeChipGeometry({ windowW: 900, windowH: 412, insets: ins(0, 48, 0, 0), top: 72, cardW: 150, islandSide: null });
 ok(androidR.padRight === 48, 'Android, cutout on the right: the inset it reports');
+// ★ 12-21 Moto G35 landscape, hole-punch on the RIGHT: 1080×2400 px at 2.125 → 1129×508 dp, the 46 px dot halfway
+//   down the edge (x 1080–1129, y ~232–276 dp), inset 51 dp. The tabs at 65 / 120 dp miss it: no padding.
+const MOTO = { windowW: 1129, windowH: 508, insets: ins(0, 51, 0, 0), islandSide: null as null };
+const hole = [{ x: 1078, y: 232, w: 51, h: 44 }];
+const motoTab = edgeChipGeometry({ ...MOTO, top: 65, cardW: 150, cardH: 52, rects: hole });
+ok(motoTab.padRight === 0 && motoTab.tabW === EDGE_TAB_W, 'Android hole-punch away from the tab: no padding (Moto G35 12-21)');
+const motoMid = edgeChipGeometry({ ...MOTO, top: 220, cardW: 150, cardH: 52, rects: hole });
+ok(motoMid.padRight === 51, 'Android hole-punch in the tab\'s rows: padded clear of it');
+const motoBar = edgeChipGeometry({ ...MOTO, insets: ins(0, 48, 0, 0), top: 65, cardW: 150, rects: [], barInset: 48 });
+ok(motoBar.padRight === 48, 'Android 3-button navigation bar on the right: still kept clear');
 
 // ★ Source checks: the caller no longer feeds the safe-area inset in as the anchor.
 console.log('source:');

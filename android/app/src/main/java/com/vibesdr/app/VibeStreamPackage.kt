@@ -10,7 +10,8 @@ class VibeStreamPackage : ReactPackage {
         listOf(VibeStreamModule(ctx), VibeLocalSdrModule(ctx), VibeMdnsModule(ctx), VibeSpecSocketModule(ctx),
                VibeTranscriberModule(ctx),
                VibeDualAudioModule(ctx),   // ★ V12 two servers at once — the second voice
-               VibeTlsTrustModule(ctx))
+               VibeTlsTrustModule(ctx),
+               VibeCutoutModule(ctx))   // ★ 12-21 the camera cut-out's real rects for the edge tabs
     // ★★★ 12-18 the native GPU renderer (VibeGpuWaterfall.kt) — only where OpenGL ES 3.0 is; elsewhere WaterfallView
     //     finds no view manager and keeps the Skia path
     override fun createViewManagers(ctx: ReactApplicationContext): List<ViewManager<*, *>> =
