@@ -982,6 +982,26 @@ export class ScannerController {
     return undo;
   }
 
+  /** ★★★ 12-21 NUDGE the stop (Stuart: "it did get it 500Hz wrong here so maybe when the scanner is running have a little
+   *  < > fine tune inside the scanner that wont effect the scanners use then when it lands slightly off the user can nudge
+   *  it"): the stop moves by `dHz` and stays the stop — same voice (watchKey), same timers, and the scanner's own idea of
+   *  where it is moves with it, so neither the tuned-away check nor the low→high cursor sees a change. Stopped or held only. */
+  nudge(dHz: number): boolean {
+    const cur = this.current;
+    if (!cur || this.probe || (this.state !== 'STOPPED' && this.state !== 'HOLD')) return false;
+    const t: ScanTarget = { ...cur, frequency: Math.round(cur.frequency + dHz) };
+    if (!this.sendTune(t)) return false;
+    this.current = t;
+    this.watchCursorHz = t.frequency;
+    this.userTuneN = 0;
+    this.host.changed?.();
+    return true;
+  }
+  /** The nudge for a mode — a FINE tune (Stuart: "doesnt need to be 500 Hz"): 50 Hz SSB, 10 Hz CW, 1 kHz anything else. */
+  static nudgeStepHz(mode: SDRMode | undefined): number {
+    return mode === 'usb' || mode === 'lsb' ? 50 : mode === 'cwu' || mode === 'cwl' ? 10 : 1000;
+  }
+
   /** Ignore a frequency from the found list (or a tag). Returns an undo. */
   ignoreTarget(t: { frequency: number; tagId?: string }): () => void {
     if (t.tagId) {

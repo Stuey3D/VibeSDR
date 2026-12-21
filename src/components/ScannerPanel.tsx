@@ -25,7 +25,7 @@ import { scrollLane } from '../constants/popupTokens';
 import { formatReading } from '../constants/meters';
 import { usePadField } from './ControllerKeyboard';
 import {
-  type ScannerController, type BandChoice, type ScanPreset, type FoundSignal, type MeterMode, type ScanTag,
+  ScannerController, type BandChoice, type ScanPreset, type FoundSignal, type MeterMode, type ScanTag,
   freqText, modeText, nameTolerance, sMeterDetents, snapSMeter, setTrigger, HANG_MIN_MS, HANG_MAX_MS, LIMIT_MIN_MS,
   LIMIT_MAX_MS, defaultTagLabel, scanRowText, type RangeUnit,
 } from '../services/scanner';
@@ -248,6 +248,18 @@ export default function ScannerPanel(p: ScannerPanelProps) {
         {c.source === 'list' && key('tag', 'TAG', p.onTagHere,
           { big: true, a11y: 'Tag this frequency', hint: 'Adds where you are tuned — frequency, mode and passband — to the list' })}
       </View>
+      {/* ★★★ 12-21 NUDGE (Stuart: "a little < > fine tune inside the scanner that wont effect the scanners use") — on a stop
+           only: a FINE tune (50 Hz SSB, 10 Hz CW, 1 kHz else) and it stays the same stop (ScannerController.nudge). */}
+      {(c.state === 'STOPPED' || c.state === 'HOLD') && c.current && (() => {
+        const d = ScannerController.nudgeStepHz(c.current!.mode);
+        const dTxt = d >= 1000 ? `${d / 1000} kHz` : `${d} Hz`;
+        return (
+          <View style={s.holdRow}>
+            {stepper('nudge', 'NUDGE', `${(c.current!.frequency / 1e3).toFixed(d >= 1000 ? 0 : d >= 100 ? 1 : d >= 10 ? 2 : 3)} kHz`,
+              () => c.nudge(-d), () => c.nudge(d), `Nudge this stop ${dTxt} down or up, without leaving it`)}
+          </View>
+        );
+      })()}
 
       {/* ★★★ HOW LONG IT STAYS — on the panel, in a scanner's words (Stuart 12-20: "there should be hold options of how
        *  long the scanner stays on a contact like a real scanner does"). They were two ticks inside the closed SETTINGS,

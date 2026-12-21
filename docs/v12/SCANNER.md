@@ -294,7 +294,7 @@ coverage the star costs nothing and interrupts within a frame of the first sylla
 ### 7.1 The decoder box
 ✓ STUART placement (§3). Body: status line (state, frequency – name, threshold) · PAUSED / refusal banner (with START
 WITH N REACHABLE) · Undo line · **START/STOP · HOLD · SKIP · IGNORE** (+ TAG in Manual) as 44 pt keys · the source
-section · FOUND / IGNORED · DELAY · MAX HOLD on the panel under the live keys (Stuart 12-20: they were these two ticks in SETTINGS) · AUTO SQUELCH + ABOVE NOISE under them — the audio box's own auto squelch, one state: on, it is the scanner's sensitivity (a stop holds while it is open, DELAY starts when it shuts; ABOVE NOISE also sets which raster channels count) (Stuart 12-21) · SETTINGS (Auto
+section · FOUND / IGNORED · DELAY · MAX HOLD on the panel under the live keys (Stuart 12-20: they were these two ticks in SETTINGS) · AUTO SQUELCH + ABOVE NOISE under them — the audio box's own auto squelch, one state: on, it is the scanner's sensitivity (a stop holds while it is open, DELAY starts when it shuts; ABOVE NOISE also sets which raster channels count) (Stuart 12-21) · NUDGE on a stop: a fine tune (50 Hz SSB, 10 Hz CW, 1 kHz else) that stays the same stop (Stuart 12-21) · SETTINGS (Auto
 threshold or STOP AT in the meter's units · ☐ Record on stop) · SCANS (SAVE AS SCAN…, saved, starters with CLONE).
 The box's list zone walks every control (pad / keyboard: arrows move, Enter presses, Back leaves); Lo / Hi / the name
 open the controller keyboard on a pad (`usePadField`).
