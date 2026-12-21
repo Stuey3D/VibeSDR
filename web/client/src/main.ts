@@ -284,7 +284,7 @@ type DigiShared = { digiAprsPoints: typeof import('../../../src/utils/digiMapSha
 import type { AmLayer, AmMeshPoint, AmBeaconPoint } from '../../../src/utils/amateurMap';   // ★★ 12-13 its code comes with a map tab: digiSharedMod
 import { aprsCardParse, aprsStoredMerge, aprsWithStored, APRS_CARD_SLOT, APRS_CARDS_MAX, type AprsStoredStation } from '../../../src/utils/aprsStored';   // ★★ b101 the remembered APRS (HF and VHF)   // ★★★ beta96 stage 7 THE AMATEUR MAP
 import { bandLabelPieces } from '../../../src/utils/bandLabelPiece';   // ★ beta95 the band strip's label room (the app's rule)
-import { parseVoices, voiceMarks, voiceSkimMsg, type VoiceList } from '../../../src/services/voiceSkim';   // ★★★ b101 the HF VOICE SKIMMER
+import { parseVoices, voiceMarks, voiceShown, voiceSkimMsg, type VoiceList } from '../../../src/services/voiceSkim';   // ★★★ b101 the HF VOICE SKIMMER
 import { bandSkimTitle, bandSkimPassband, bandSkimLabels, withSkimLabels, bandSkimPending, bandSkimSignalFor, bandSkimText, BAND_SKIM_WAITING, type BandSkim, type BandSkimSignal } from '../../../src/services/bandSkim';   // ★★ beta92 the BAND SKIMMER
 import { digiModeStyle, digiModeFamily, spotsListModes, readSpotBands, spotBandAt, stepSpotBand, landingSpotBand, bandPassband, type SpotBand } from '../../../src/utils/digiModes';
 import { lookupStationLogo, tidyStationName } from '../../../src/services/stationLogo';
@@ -21909,7 +21909,7 @@ function voiceSkimAsk() {
 function voicesReceived(d: unknown) {
   const l = parseVoices(d);
   if (!l) return;
-  const sig = l.on ? l.v.filter(r => r.on).map(r => `${r.id}:${r.st}:${r.conf}:${r.sb}${r.sure ? 1 : 0}:${Math.round(r.lo / 50)}`).join(',') : '';
+  const sig = l.on ? l.v.filter(voiceShown).map(r => `${r.id}:${r.st}:${r.conf}:${r.sb}${r.sure ? 1 : 0}:${Math.round(r.lo / 50)}`).join(',') : '';
   voiceList = l;
   if (voiceStaleTimer == null)
     voiceStaleTimer = window.setInterval(() => { if (voiceList && Date.now() - voiceList.at > 30_000) { voiceList = null; voiceSig = ''; applyKnownSignals(); } }, 5000);
