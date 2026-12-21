@@ -27,6 +27,7 @@ ok('LSB readings sit high: 3737.170 → 3737.0, 7101.640 → 7101.5, 3718.250 �
    snapSsbCarrier(3737170, 'L') === 3737000 && snapSsbCarrier(7101640, 'L') === 7101500 && snapSsbCarrier(3718250, 'L') === 3718000 && snapSsbCarrier(3779940, 'L') === 3780000);
 ok('on the grid stays (7120.000, 7120.500 LSB; 14250.000 USB)', snapSsbCarrier(7120100, 'L') === 7120000 && snapSsbCarrier(7120600, 'L') === 7120500 && snapSsbCarrier(14249900, 'U') === 14250000);
 ok('USB mirrored: 14250.250 → 14250.500', snapSsbCarrier(14250250, 'U') === 14250500);
+ok('the whole kHz is preferred: LSB 3712.380 → 3712.0 (not .5); …5 only when clearly nearer: 3712.420 → 3712.5', snapSsbCarrier(3712380, 'L') === 3712000 && snapSsbCarrier(3712420, 'L') === 3712500);
 ok('a tapped label tunes the snapped carrier', voiceTune({ hz: 3718250, sb: 'L' }).frequency === 3718000 && voiceMarks({ ...l, v: [{ ...l.v[0], hz: 7101640, sb: 'L' }] }, l.at)[0]?.dialHz === 7101500);
 const m = voiceMarks(l, 2000);
 ok('marks: the four heard now, sorted, at the speech\'s middle, dial = the carrier', m.length === 4 && m[0].hz === 7078500 && m[0].dialHz === 7080000 && m.every((x, i) => !i || x.hz >= m[i - 1].hz));

@@ -89,9 +89,13 @@ export function voiceLabel(r: Pick<VoiceRow, 'st' | 'sb' | 'sure' | 'conf'>): st
  *  examples yet), then the NEAREST 500 Hz mark: the rare genuine …700 lands 200 Hz out, a nudge fixes it. */
 export const SSB_GRID_HZ = 500;
 export const SSB_SKIM_BIAS_HZ = 100;
+/** ★ "When its quiet like tonight you tend to find most being on the 1KHz mark" (Stuart 12-21): a reading within this of a
+ *  whole kHz IS that kHz; the …500 mark only when the reading is clearly nearer it (within 200 Hz). */
+export const SSB_KHZ_PREFER_HZ = 300;
 export function snapSsbCarrier(hz: number, sb: 'U' | 'L' = 'L'): number {
   const c = hz + (sb === 'U' ? SSB_SKIM_BIAS_HZ : -SSB_SKIM_BIAS_HZ);
-  return Math.round(c / SSB_GRID_HZ) * SSB_GRID_HZ;
+  const k = Math.round(c / 1000) * 1000;
+  return Math.abs(c - k) <= SSB_KHZ_PREFER_HZ ? k : Math.round(c / SSB_GRID_HZ) * SSB_GRID_HZ;
 }
 /** Where a tap tunes (and the scanner stops): the carrier on the 500 Hz grid (snapSsbCarrier), in the voice's own sideband. */
 export function voiceTune(r: Pick<VoiceRow, 'hz' | 'sb'>): { frequency: number; mode: 'usb' | 'lsb' } {
