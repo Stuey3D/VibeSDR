@@ -97,16 +97,23 @@ def features(c):
     return np.ascontiguousarray(x.transpose(0, 2, 1)).astype(np.float32)
 
 
-def make_net(width=64):
+def make_net(width=64, dils=(1, 1, 2, 4, 8)):
+    """12-20: ReLU (the C++ engine ft8_nn.h runs it), any width/depth; kernel 5 over the 79 symbols → 8 tone scores each"""
     import torch.nn as nn
-    class Net(nn.Module):
-        """Tiny: 24 → width, 4 dilated conv layers over the 79 symbols (a ±31-symbol view), → 8 tone logits a symbol."""
-        def __init__(self):
-            super().__init__()
-            L = []; ch = 24
-            for d in (1, 1, 2, 4, 8):
-                L += [nn.Conv1d(ch, width, 5, padding=2 * d, dilation=d), nn.GELU()]; ch = width
-            L += [nn.Conv1d(width, 8, 1)]
-            self.f = nn.Sequential(*L)
-        def forward(self, x): return self.f(x)        # [n, 8, 79]
-    return Net()
+    L = []; ch = 24
+    for d in dils:
+        L += [nn.Conv1d(ch, width, 5, padding=2 * d, dilation=d), nn.ReLU()]; ch = width
+    L += [nn.Conv1d(width, 8, 1)]
+    return nn.Sequential(*L)
+
+
+def export(net, path):
+    """→ ft8_nn.h's file"""
+    import struct, torch.nn as nn
+    cs = [m for m in net if isinstance(m, nn.Conv1d)]
+    with open(path, 'wb') as f:
+        f.write(b'VFT8NN1\0' + struct.pack('<i', len(cs)))
+        for c in cs:
+            w = c.weight.detach().cpu().numpy()                 # [out, in, taps]
+            f.write(struct.pack('<4i', w.shape[1], w.shape[0], w.shape[2], c.dilation[0]))
+            f.write(w.transpose(2, 1, 0).astype('<f4').tobytes()); f.write(c.bias.detach().cpu().numpy().astype('<f4').tobytes())

@@ -527,7 +527,9 @@ BinauralTuning::BinauralTuning(bool startWorker) : ring_(kRing, 0.0f), startWork
 
 BinauralTuning::~BinauralTuning() {
     quit_.store(true);
+#ifndef VIBE_NO_THREADS
     if (worker_.joinable()) worker_.join();
+#endif
 }
 
 void BinauralTuning::setEnabled(bool on) {
@@ -813,15 +815,19 @@ int BinauralTuning::processInt16(const int16_t* in, int inCh, int frames, int ra
 
 void BinauralTuning::ensureWorker_() {
     if (!startWorker_ || workerUp_.exchange(true)) return;
+#ifndef VIBE_NO_THREADS
     worker_ = std::thread([this] { workerLoop_(); });
+#endif
 }
 
 void BinauralTuning::workerLoop_() {
     // ★ A decoder, so it takes what is left: the audio thread never waits for it (the ring drops instead).
+#ifndef VIBE_NO_THREADS
     while (!quit_.load()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(25));
         ssbStep_();
     }
+#endif
 }
 
 void BinauralTuning::pumpSsbForTest() { ssbStep_(); }

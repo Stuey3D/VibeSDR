@@ -233,6 +233,49 @@ async function scenario(label, args, tag, sb = 'usb') {
 
 // ★ RADE is in this server's build and in the clip when the server lists it (the clip writer had rade_c's transmitter too)
 let HAVE_RADE = false;
+/* ★★ B105 (Stuart 12-20, 3733 kHz): AUTO bandwidth and the electric notch are remembered from SSB. In FreeDV they must touch
+ *  neither the modem's input nor the drawn passband: no cutting report while the listener sits in FreeDV, the station in sync,
+ *  its SNR the same as with both off. ★ `edgeAt`: a dial where a neighbour sits in the passband, so AUTO does cut (b104 reported
+ *  edges there in FreeDV; on the clean station it never cuts, which proved nothing). */
+async function earScenario(label, args, tag, edgeAt = 0) {
+  console.log(`── ${label} ──`);
+  const S = await server(args, tag), got = {};
+  try {
+    for (const on of [false, true]) {
+      const L = await listener(S.port, `fdv${tag}${on ? 1 : 0}01`, STATIONS[0][0], 'usb');
+      try {
+        L.spec.send({ type: 'autobw', on }); L.spec.send({ type: 'mainsnotch', on, hz: 50 });
+        await sleep(6000);
+        const n0 = jsons(L.spec, 'freedv').length, b0 = jsons(L.spec, 'bwauto').length;
+        L.spec.send({ type: 'tune', frequency: STATIONS[0][0], mode: 'freedv' });
+        const reps = () => jsons(L.spec, 'freedv').slice(n0), synced = () => reps().filter((r) => r.state === 'sync');
+        ok(await until(() => synced().length > 0, 15000), `${on ? 'AUTO + electric notch on' : 'both off'}: in sync (${JSON.stringify(reps().at(-1))})`);
+        await sleep(12000);
+        const snr = synced().map((r) => r.snr).filter((x) => typeof x === 'number').sort((a, b) => a - b);
+        got[on] = snr[snr.length >> 1];
+        if (!on) continue;
+        const cuts = jsons(L.spec, 'bwauto').slice(b0 + 1).filter((b) => b.cut);   // ★ +1: the report already on its way at the change
+        ok(cuts.length === 0, `no AUTO edges reported in FreeDV (${cuts.length}: ${JSON.stringify(cuts[0] || null)})`);
+        ok(!reps().some((r, i, a) => i && a[i - 1].state === 'sync' && r.state === 'search'), 'the sync never dropped');
+        ok(Math.abs(got[true] - got[false]) <= 2, `the same SNR as with both off (${got[true]} dB, ${got[false]} dB)`);
+      } finally { for (const k of ['spec', 'aud']) L[k].close(); await sleep(300); }
+    }
+    if (edgeAt) {
+      const L = await listener(S.port, `fdv${tag}e01`, edgeAt, 'usb');
+      try {
+        L.spec.send({ type: 'autobw', on: true }); await sleep(1500);
+        L.spec.send({ type: 'tune', frequency: edgeAt, mode: 'freedv' }); await sleep(1000);
+        const b0 = jsons(L.spec, 'bwauto').length; await sleep(34000);
+        const cuts = jsons(L.spec, 'bwauto').slice(b0).filter((b) => b.cut);
+        ok(cuts.length === 0, `a neighbour in the passband: AUTO reports no edges in FreeDV (${cuts.length}: ${JSON.stringify(cuts[0] || null)})`);
+      } finally { for (const k of ['spec', 'aud']) L[k].close(); }
+    }
+  } finally { await S.stop(); }
+}
+STATIONS = stationsAt(CENTRE);
+await earScenario('AUTO bandwidth + electric notch carried into FreeDV, range-locked radio', ['--freq', String(CENTRE), '--lock-freq', String(CENTRE), '--users', '4', '--mode', 'usb', '--idle-grace', '0'], 'earl', CENTRE + 29000);
+await earScenario('AUTO bandwidth + electric notch carried into FreeDV, one-pipeline radio', ['--freq', String(STATIONS[0][0]), '--mode', 'usb', '--users', '1'], 'earo');
+if (process.env.VIBE_FREEDV_ONLY === 'ear') { console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0); }
 { const S = await server(['--freq', String(CENTRE), '--mode', 'usb', '--users', '1'], 'probe');
   try { const st = await S.status(); HAVE_RADE = !!(st && Array.isArray(st.freedvSubs) && st.freedvSubs.includes('RADE')); } finally { await S.stop(); } }
 console.log(`   RADE V1 ${HAVE_RADE ? 'in this server' : 'NOT in this server (its checks are not run)'}`);

@@ -446,7 +446,10 @@ object VibeLocalSDR {
     private external fun nativeSetCommunityMap(on: Boolean)
     /** ★★ V12 beta98 MAPS AND GALLERY ON THE LANDING SCREEN / THE DIRECTORY (vibe_landing_viewers.h): "off" | "maps" |
      *  "maps+gallery", and "landing" | "landing+directory". Live. */
+    /** ★★★ "Other servers I host": the owner's links to their other SDR servers, a JSON list as text ("" = none). */
+    fun setOtherServers(list: String) { ensureLoaded(); nativeSetOtherServers(list) }
     fun setLandingLinks(what: String, where: String) { ensureLoaded(); nativeSetLandingLinks(what, where) }
+    private external fun nativeSetOtherServers(list: String)
     private external fun nativeSetLandingLinks(what: String, where: String)
     fun setCommunityModesOff(csv: String) { ensureLoaded(); nativeSetCommunityModesOff(csv) }
     private external fun nativeSetCommunityModesOff(csv: String)

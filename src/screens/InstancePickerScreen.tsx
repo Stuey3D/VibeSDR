@@ -1440,6 +1440,17 @@ export default function InstancePickerScreen({ navigation, route }: Props) {
     connectSpy(autoSpy.host, autoSpy.port, `${autoSpy.host}:${autoSpy.port}`);
   }, [autoSpy, connecting, connectSpy, navigation]);
 
+  /* ★★★ "OTHER SERVERS I HOST" — see RootStackParamList.linkServer. One shot, the same shape as autoSpy. */
+  const linkServerFired = useRef(false);
+  const linkServer = route.params?.linkServer;
+  useEffect(() => {
+    if (!linkServer) { linkServerFired.current = false; return; }
+    if (linkServerFired.current || connecting) return;
+    linkServerFired.current = true;
+    navigation.setParams({ linkServer: undefined });
+    void connect(linkServer.url, linkServer.name, undefined, null, linkServer.serverType);
+  }, [linkServer, connecting, navigation, connect]);
+
   /* ★★ vibesdr:// LINK TO A VIBESERVER (2026-10-16) — see RootStackParamList.linkVibe. Asks the
    *  server whether it wants a PIN, then opens it the ONE way the picker opens a VibeServer, PIN
    *  box and all. Same one-shot shape as autoSpy. */

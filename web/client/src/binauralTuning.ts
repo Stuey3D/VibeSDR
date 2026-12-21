@@ -8,10 +8,11 @@
  * page already has; the server does nothing for it.
  *   • AM / SAM: the carrier peak against the dial. CW: the peak against the passband centre. NFM / WFM: the power
  *     centroid. All three use the app's own spectrumOffset + BinauralTracker (the fade hold, the jump check, the smoothing).
- *   • SSB: ONLY the waterfall cue (SsbCoarse: where the voice's filter edge is, good to about ±150-200 Hz), with native's
- *     hand-off rules for it (seed ≥ 150 Hz, follow past 100 Hz, release under 100 Hz, lean by |cue| − 100 Hz).
- *     ★ The app's fine estimator from the audio (vibedsp/ssb_offset.h) is NOT ported, so on the web an SSB voice within
- *       ~150 Hz of the dial does not lean, and a lean is good to that cue's accuracy.
+ *   • SSB: ★★★ 12-21 THE APP'S OWN ESTIMATOR, from the audio (ssbProbe.ts: vibedsp/binaural.cpp + ssb_offset.cpp as
+ *     WebAssembly — Stuart: web binaural "very hit or miss compared to the app"), with native's hysteresis (lean from
+ *     centred only past kSsbEnterHz 90, or at once when the dial moved; centre only inside the dead zone). While it has
+ *     no answer yet: the waterfall cue (SsbCoarse, ±150-200 Hz) with native's hand-off rules (seed ≥ 150 Hz, follow past
+ *     100 Hz, release under 100 Hz, lean by |cue| − 100 Hz) — as before 12-21, when the cue was all the web had.
  *     ★ Two voices in the passband (the cue's second voice): native places each by its own frequency (BinauralSpread);
  *       a single pan cannot, so the web centres instead of leaning toward one.
  * THE PAN LAW is binaural.h's: binauralPanFor (smoothstep from the dead zone to full) and binauralPanForSsb (the two-step
@@ -48,6 +49,8 @@ export function panForSsb(off: number, dead: number, full: number): number {
 /** binaural.h BinauralSpatialiser: the far ear's drop at full lean, and the glide's time constant. */
 export const MAX_DROP_DB = 10;
 export const PAN_TAU_SEC = 0.12;
+/** binaural.h kSsbEnterHz: an ESTIMATE starts a lean from centred only beyond this (the dial moving starts one at once). */
+const SSB_ENTER_HZ = 90;
 // binaural.h BinauralTuning's coarse-cue rules
 const COARSE_MIN_HZ = 150, COARSE_FOLLOW_HZ = 100, COARSE_RELEASE_HZ = 100, COARSE_SHRINK_HZ = 100;
 
@@ -67,6 +70,8 @@ export class WebBinauralTuning {
   private cue = NaN; private cueOk = false;       // the coarse SSB cue (absolute carrier, Hz)
   private held = NaN;                              // the cue as held (absolute), NaN = not leaning
   private two = false;                             // the waterfall sees a second voice
+  private fineLean = false;                        // ★★★ 12-21 the estimator's lean hysteresis (native lean_)
+  private lastTune = NaN;
   private tracker: BinauralTracker;
   /** ★★★ b101 the listener is ON the signal (binauralModes.ts OnSignalGate) — Binaural AM / I/Q take the ears then. */
   onSignal = false;
@@ -80,13 +85,25 @@ export class WebBinauralTuning {
     };
     this.tracker = new BinauralTracker(sink);
   }
-  reset(): void { this.tracker.reset(); this.gate.reset(); this.onSignal = false; this.held = NaN; this.givenOk = false; this.cueOk = false; this.two = false; }
-  /** One spectrum frame → the lean (−1…+1, + = right). `now` injectable for the test. */
-  onFrame(bins: ArrayLike<number>, g: SpecGeom, mode: string, now: number = Date.now()): number {
+  reset(): void { this.tracker.reset(); this.gate.reset(); this.onSignal = false; this.held = NaN; this.givenOk = false; this.cueOk = false; this.two = false; this.fineLean = false; }
+  /** One spectrum frame → the lean (−1…+1, + = right). `now` injectable for the test. `fine` = the SSB estimator's
+   *  offset of the voice from the dial NOW (ssbProbe.ts offsetAt; + = above), NaN = none. */
+  onFrame(bins: ArrayLike<number>, g: SpecGeom, mode: string, now: number = Date.now(), fine: number = NaN): number {
+    const moved = Number.isFinite(this.lastTune) && Math.abs(g.tuneHz - this.lastTune) >= 1;
+    this.lastTune = g.tuneHz;
     const r = this.tracker.onFrame(bins, g, mode, now);
     this.onSignal = this.gate.step(sigFamily(mode), g.tuneHz, r, this.tracker.present, now,
                                    { binHz: bins.length > 0 ? g.bwHz / bins.length : 0, passHz: Math.abs(g.hi - g.lo) });
     if (this.src === BIN_SRC_SSB_USB || this.src === BIN_SRC_SSB_LSB) {
+      // ★★★ 12-21 the estimator first (native leanUpdate_): firm when the dial moved, else past SSB_ENTER_HZ to start
+      if (Number.isFinite(fine)) {
+        const a = Math.abs(fine);
+        if (!(a > this.dead)) this.fineLean = false;
+        else if (!this.fineLean && (moved || a > SSB_ENTER_HZ)) this.fineLean = true;
+        this.held = NaN;
+        return this.fineLean && !this.two ? panForSsb(fine, this.dead, this.full) : 0;
+      }
+      this.fineLean = false;
       // native coarseStep_: seed at ≥ COARSE_MIN_HZ, follow only a real disagreement, let go near the dial
       const c = this.cueOk ? this.cue - g.tuneHz : NaN;
       if (!Number.isFinite(c)) this.held = NaN;

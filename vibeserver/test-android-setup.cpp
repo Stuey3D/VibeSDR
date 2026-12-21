@@ -173,7 +173,7 @@ int main(int argc, char** argv) {
     auto fullSettings = [](const std::string& extra) {
         return std::string(R"({
         "name":"Allotment Moto","advertise":false,"landingMessage":"Hello","landingLinkUrl":"https://example.org",
-        "landingLinkLabel":"Club","uncompressedAudio":1,"trustedProxies":"10.0.0.0/8","oneRadioPerIp":false,
+        "landingLinkLabel":"Club","otherServers":"[{\"type\":\"ubersdr\",\"url\":\"https://radio.example.org/\",\"desc\":\"0-30MHz RX888\"}]","uncompressedAudio":1,"trustedProxies":"10.0.0.0/8","oneRadioPerIp":false,
         "decoderMax":3,"rttySkimWorkers":2,"galleryMb":250,"galleryPublic":false,"gallerySaveLive":false,"communityMap":true,"communityOff":"vor,aprs","landingLinks":"maps","landingLinksWhere":"landing+directory",
         "aircraftFeeds":"[{\"fmt\":\"sbs\",\"dir\":\"listen\",\"port\":32010,\"label\":\"hfdl\",\"name\":\"UberSDR HFDL\"}]","mapViewers":5,"mapTimeMin":30,"galleryLiveViewers":7,"heatShed":true,"heatShedC":85,
         "batteryPauseAt":15,"batteryResumeAt":35,
@@ -457,7 +457,7 @@ int main(int argc, char** argv) {
         // ids → the page config key (r: = on the radio) its controls show; the containers name what they edit.
         const std::map<std::string, std::string> home = {
             {"name","name"},{"mdns","mdnsAdvertise"},{"landingMessage","landingMessage"},{"landingLinkUrl","landingLinkUrl"},
-            {"landingLinkLabel","landingLinkLabel"},{"uncompressed","uncompressed"},{"trustedProxies","trustedProxies"},
+            {"landingLinkLabel","landingLinkLabel"},{"otherServers","otherServers"},{"uncompressed","uncompressed"},{"trustedProxies","trustedProxies"},
             {"maxRadiosPerIp","maxRadiosPerIp"},{"decoderMax","decoderMax"},{"rttySkimWorkers","rttySkimWorkers"},{"galleryMb","galleryMb"},
             {"galleryPublic","galleryPublic"},{"gallerySaveLive","gallerySaveLive"},{"communityMap","communityMap"},{"communityModes","communityOff"},{"landingLinks","landingLinks"},{"landingLinksWhere","landingLinksWhere"},{"batteryPauseAt","batteryPauseAt"},
             // ★★ V12 beta96 the standalone AIR & SEA map's limits and the server-level aircraft feed sources

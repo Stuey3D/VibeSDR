@@ -42,7 +42,7 @@ async function main() {
     const src = fs.readFileSync(new URL('../src/screens/SDRScreen.tsx', import.meta.url), 'utf8');
     const gal = fs.readFileSync(new URL('../src/components/GalleryOverlay.tsx', import.meta.url), 'utf8');
     ok(/void galleryOffer\(async \(path\) => \{\s*try \{ const r = await fetch\(withReadAuth\(`\$\{baseUrl/.test(src), 'the chooser asks galleryOffer through the read auth (the server PIN the picker took), on the server\'s base');
-    ok(/chooserItems\(pickRadios, pickShowPin, !!asOffer, !!galOffer\)/.test(src), 'GALLERY is in the chooser\'s pad order only when there is something to show');
+    ok(/chooserItems\(pickRadios, pickShowPin, !!asOffer, !!galOffer, doorOthers\.length\)/.test(src), 'GALLERY is in the chooser\'s pad order only when there is something to show');
     ok(/case 'gallery': openGalleryViewer\(\); return;/.test(src), 'Enter on it opens the gallery');
     ok(/nav-registered: the chooser list \(pickItems 'gallery'\)/.test(src) && /NavRing on=\{pickItems\[pickFocus\]\?\.k === 'gallery'\}/.test(src), 'the row shows the pad\'s ring');
     ok(/const openGalleryViewer = useCallback\(\(\) => \{ setGalleryViewer\(true\); setGalleryOpen\(true\); \}, \[\]\)/.test(src), 'it opens the gallery overlay — no radio chosen, no connect');

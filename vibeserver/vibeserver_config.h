@@ -1013,6 +1013,7 @@ struct ServerConfig {
     std::string landingMessage;
     std::string landingLinkUrl;      ///< http/https only, enforced on save AND on render
     std::string landingLinkLabel;    ///< what the link says; falls back to the URL's host
+    std::string otherServers;        ///< ★★★ "Other servers I host": a JSON list as text, "" = none (vibe_other_servers.h)
     bool        mdnsAdvertise = true;
     std::string mdnsName;
     std::string pin, adminPass;

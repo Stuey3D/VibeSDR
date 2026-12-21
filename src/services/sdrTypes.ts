@@ -1,4 +1,5 @@
 // Shared SDR types used across clients and UI
+import { otherServersOf, type OtherServer } from '../utils/otherServers';
 import { parseDecoderInput, type DecoderInputCaps } from './decoderInput';   // ★★★ b101-iq-decoders2
 import { satCapFrom } from './satellites';   // ★ V12 satellites (doppler / dopplerWhy)
 import { parseTextModes, type TextMode } from './textModes';   // ★ V12 MFSK / OLIVIA / THOR
@@ -453,6 +454,8 @@ export interface ServerOccupancy {
   landingMessage?: string;
   landingLinkUrl?: string;
   landingLinkLabel?: string;
+  /** ★★★ "Other servers I host" (utils/otherServers.ts) — the owner's links to their other SDR servers. */
+  otherServers?: OtherServer[];
   /** ★★★ THE SERVER DECIDES WHETHER DAB IS OFFERED AT ALL, and only it can. The button depends on
    *  the EFFECTIVE limits — the tunable set after the owner's allow/block lists, and the rate the
    *  receiver will actually run at — so a V4 locked to FM, or held below 2.048 MS/s, must never
@@ -615,6 +618,7 @@ export async function fetchOccupancy(baseUrl: string, timeoutMs = 2500):
       landingMessage: cleanLines(j.landingMessage, 500) || undefined,
       landingLinkUrl: safeUrl(j.landingLinkUrl, HTTP_SCHEMES) || undefined,
       landingLinkLabel: cleanText(j.landingLinkLabel, 80) || undefined,
+      otherServers: otherServersOf(j.otherServers),
       dab:       j.dab === true,
       /* ★★★ beta97 the server honours {"type":"spec","on":0|1} and keeps a map mode's display at its 1 fps floor unless a drawer
        *  waterfall is open (beta97+ always sends "specPause":1) — the map LIST's fly-over waterfall is offered only then */

@@ -33,6 +33,7 @@
 #pragma once
 
 #include "vibe_voice_core.h"
+#include "vibe_voice_band.h"   // ★★★ B105 the phone segments' detector (evidence over time)
 #include "vibe_band_slice.h"
 #include "vibe_dab_fft.h"
 #include "vibedsp/vibedsp.h"
@@ -86,6 +87,12 @@ inline bool usbConventionAt(double hz) { return hz >= 10e6 || (hz >= 5.25e6 && h
 inline const char* bandAt(double hz) {
     for (const auto& s : segments()) if (hz >= s.lo - 5e3 && hz <= s.hi + 5e3) return s.band;
     return "";
+}
+
+/** ★ FT8's own spots inside the phone segments (40 m, 60 m): a band full of overs in 15 s turns is never a voice there. */
+inline bool ft8Spot(double lo, double hi) {
+    const double c = 0.5 * (lo + hi);
+    return (c > 7074.0e3 && c < 7077.2e3) || (c > 5357.0e3 && c < 5360.0e3);
 }
 
 /** The detector's HF settings (vibe_voice_core.h): 1.5 kHz minimum width; a tighter match (a crowded band's QSOs sit 3 kHz
@@ -261,7 +268,8 @@ public:
         std::vector<Row> out;
         for (const auto& kv : st_) {
             const TileState& s = *kv.second;
-            for (const auto& v : s.tr.voices(vibevoice::Stage::Fast)) {
+            for (const auto& v : s.list(vibevoice::Stage::Fast)) {
+                if (ft8Spot(v.loHz, v.hiHz)) continue;
                 Row r; r.band = s.band; r.id = (long long)s.idBase * 1000000LL + v.id;
                 r.carrierHz = v.carrierHz; r.loHz = v.loHz; r.hiHz = v.hiHz; r.snrDb = v.snrDb;
                 r.lsb = v.side == vibevoice::Side::Lsb; r.sure = v.sideMeasured; r.active = v.active;
@@ -285,7 +293,7 @@ public:
     }
     double now() const { return tNow_; }
     /** Tests: every tracked voice of every tile, tentative and steady included. */
-    template <class F> void forEachTracked(F f) const { for (const auto& kv : st_) for (const auto& v : kv.second->tr.all()) f(kv.second->band, v); }
+    template <class F> void forEachTracked(F f) const { for (const auto& kv : st_) for (const auto& v : kv.second->bv ? kv.second->bv->all() : kv.second->tr.all()) f(kv.second->band, v); }
     static int fineSize(double sliceRate) {
         int n = 256;
         while (n < 16384 && sliceRate / n > kFineBinHz) n <<= 1;
@@ -295,7 +303,10 @@ public:
 private:
     struct TileState {
         std::string band; double lo = 0, hi = 0; uint64_t idBase = 0;
-        vibevoice::Tracker tr;
+        vibevoice::Tracker tr;                      ///< a watch window (band ""): FAST, an EAM's first second
+        std::unique_ptr<vibevoice::SegmentVoices> bv;  ///< ★★★ B105 a phone segment: that and evidence over time
+        void row_(const float* pw, int n, double hz0, double bh, double t) { if (bv) bv->frame(pw, n, hz0, bh, t); else tr.frame(pw, n, hz0, bh, t); }
+        std::vector<vibevoice::Voice> list(vibevoice::Stage st) const { return bv ? bv->voices(st) : tr.voices(st); }
         // tier A
         std::vector<float> acc; int count = 0; double frameT0 = -1;
         // tier B
@@ -320,6 +331,7 @@ private:
             if (sameGeom && it != st_.end()) s = std::move(it->second);
             else {
                 s.reset(new TileState(hfParams(t.w.usb)));
+                if (!t.w.band.empty()) s->bv.reset(new vibevoice::SegmentVoices(hfParams(t.w.usb)));
                 s->band = t.w.band; s->lo = t.w.lo; s->hi = t.w.hi; s->idBase = ++tileIds_;
             }
             if (p.tierB) {
@@ -369,7 +381,7 @@ private:
                 const float k = 1.0f / (float)s.count;
                 for (int i = 0; i < n; ++i) s.row[(size_t)i] = std::max(1e-30f, a[i] * k);
                 // ★ only the window's own bins (the gathered span is rounded out to whole bins)
-                s.tr.frame(s.row.data(), n, p.hwC + tl.k0 * p.binHz, p.binHz, t);
+                s.row_(s.row.data(), n, p.hwC + tl.k0 * p.binHz, p.binHz, t);
                 std::fill(s.acc.begin(), s.acc.end(), 0.0f); s.count = 0; s.frameT0 = -1;
             }
         }
@@ -412,7 +424,7 @@ private:
                         const int idx = j < 0 ? j + s.nf : j;
                         s.row[(size_t)(j - j0)] = (idx >= 0 && idx < s.nf) ? std::max(1e-30f, s.facc[(size_t)idx] * k) : 0.0f;
                     }
-                    s.tr.frame(s.row.data(), (int)s.row.size(), s.sliceC + j0 * fb, fb, t);
+                    s.row_(s.row.data(), (int)s.row.size(), s.sliceC + j0 * fb, fb, t);
                 }
                 std::fill(s.facc.begin(), s.facc.end(), 0.0f); s.ffts = 0;
                 if (burstEnd) s.fill = 0;
@@ -604,8 +616,9 @@ private:
 /** One active channel: its dial and how far its power stands over the raster's floor (dB). */
 struct Active { double hz; float snr; };
 /** ★★ Every channel of a raster (`lo` + k·`step`, passband [dial + pbLo, dial + pbHi]) inside the capture, tested on ONE
- *  averaged spectrum row (dB, fftshifted: bin 0 = centre − rate/2) — the row the waterfall is drawn from. Floor = the 20th
- *  percentile of the channels' powers (most channels in a scan are empty; with fewer than 8, the row's 10th percentile).
+ *  averaged spectrum row (dB, fftshifted: bin 0 = centre − rate/2) — the row the waterfall is drawn from. Floor = each
+ *  channel's NEIGHBOURS' 40th percentile (±60 kHz), never below the capture's 20th (with fewer than 8 channels, the row's
+ *  10th percentile). `floorOut` = the capture's figure.
  *  Returns the channels at least `minSnr` over it; `checked` = how many channels were tested. ~bw/binHz adds a channel. */
 inline std::vector<Active> rasterActive(const float* db, int bins, double hwCentre, double sampleRate, double lo, double hi,
                                         double step, double pbLo, double pbHi, float minSnr, int& checked, float* floorOut = nullptr) {
@@ -641,6 +654,28 @@ inline std::vector<Active> rasterActive(const float* db, int bins, double hwCent
         fl = t[q];
     }
     if (floorOut) *floorOut = fl;
+    /* ★★★ A LOCAL FLOOR, NOT ONE FOR THE WHOLE CAPTURE (Stuart 12-20, airband on the Pi 2's RTL V4: "functions like a real
+     *  scanner... for snails"). One 20th percentile for 2 MHz put every channel on the high side of an RTL's ripple and
+     *  slope "active": FOUND filled with 118.000, 118.008, 118.017 … and the app visited each in turn, heard noise, moved
+     *  on — 0.7 s a channel. Each channel is now measured against the 40th percentile of its neighbours within ±60 kHz
+     *  (at least ±6 channels, itself left out; ±150 kHz still let a 300 kHz ripple's crests through), so a floor that rises or ripples rises with it; the whole-capture figure
+     *  is kept as a lower bound (a band full of carriers cannot raise its own floor past real signals there). */
+    if (pw.size() >= 8) {
+        const long W = std::max(6L, (long)std::lround(60000.0 / step));
+        const long N = (long)pw.size();
+        std::vector<float> nb; nb.reserve((size_t)(2 * W));
+        for (long i = 0; i < N; ++i) {
+            long a = std::max(0L, i - W), b = std::min(N - 1, i + W);
+            if (b - a < 2 * W) { if (a == 0) b = std::min(N - 1, a + 2 * W); else a = std::max(0L, b - 2 * W); }   // ★ edges: a full window
+            nb.clear();
+            for (long j = a; j <= b; ++j) if (j != i) nb.push_back(pw[(size_t)j]);
+            const size_t q = nb.size() * 4 / 10;
+            std::nth_element(nb.begin(), nb.begin() + (long)q, nb.end());
+            const float lf = std::max(fl, nb[q]);
+            if (pw[(size_t)i] - lf >= minSnr) out.push_back({ hz[(size_t)i], pw[(size_t)i] - lf });
+        }
+        return out;
+    }
     for (size_t i = 0; i < pw.size(); ++i) if (pw[i] - fl >= minSnr) out.push_back({ hz[i], pw[i] - fl });
     return out;
 }

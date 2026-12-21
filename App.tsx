@@ -158,6 +158,10 @@ export type RootStackParamList = {
      *  is handed here rather than navigated straight to SDR — which asked for no PIN at all and
      *  left a PIN-protected server refusing every socket. Carries the link's optional tune. */
     linkVibe?: { url: string; name: string; freq?: number; mode?: SDRMode; zoom?: number };
+    /** ★★★ "OTHER SERVERS I HOST" (Stuart 12-20): an owner's link to another of their servers, opened on our own screens.
+     *  Handed to the picker for the same reason as linkVibe — it owns the Kiwi name, the password box and the refusal. A
+     *  VibeServer goes as linkVibe instead. */
+    linkServer?: { url: string; name: string; serverType: 'ubersdr' | 'owrx' | 'kiwi' | 'web888' | 'fmdx' };
     /** Sit in the stack WITHOUT auto-connecting to the default.
      *
      *  A watch-driven boot resets to [InstancePicker, target] so that BACK still has

@@ -68,7 +68,9 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#ifndef VIBE_NO_THREADS   // ★ the web's WebAssembly build: no threads — the page pumps the SSB job itself (pumpSsb)
 #include <thread>
+#endif
 #include <vector>
 
 #include "vibedsp.h"   // RealFFT, cf32 (SPREAD's filter bank)
@@ -619,7 +621,9 @@ private:
     std::atomic<float> ssbHz_{0.0f};
     std::atomic<bool> ssbValid_{false};
 
+#ifndef VIBE_NO_THREADS
     std::thread worker_;
+#endif
     std::atomic<bool> quit_{false}, workerUp_{false};
     bool startWorker_ = true;
 

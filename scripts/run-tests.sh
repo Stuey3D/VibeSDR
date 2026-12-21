@@ -235,7 +235,7 @@ flags_for() {
     test-ft8-hunt)         echo "-O2 -I android/app/src/main/cpp/ft8_lib -lpthread" ;;
     # ★★★ FT8/FT4/FT2 sensitivity (2026-10-26): the second look, OSD pairs, a-priori decoding, their guards, noise
     #     with every candidate tried — optimised, it decodes ~400 slots.
-    test-ftx-sensitivity)  echo "-O2 -I android/app/src/main/cpp/ft8_lib" ;;
+    test-ftx-sensitivity)  echo "-O2 -DVIBE_FT8_NET=1 -I android/app/src/main/cpp/ft8_lib $( [ "$(uname)" = Darwin ] && echo -framework Accelerate)" ;;   # ★ the net as the server runs it
     # ★★ JS8 (Normal/Fast/Turbo/Slow) on the FT8 core: its LDPC(174,87), frames, every submode on a synthetic band,
     #    noise, the live decoder's four slots (2026-10-26) — optimised, it decodes ~60 slots.
     test-js8)              echo "-O2 -I android/app/src/main/cpp/ft8_lib -lpthread" ;;
@@ -603,6 +603,8 @@ deps_for() {
     test-config-keep)   echo "$SRC/vibeserver_config.cpp" ;;
     # ★★ "Also give it a vibesdr.net address" (dirAlias) round-trips, and an older config keeps the alias.
     test-config-alias)  echo "$SRC/vibeserver_config.cpp" ;;
+    # ★★★ "Other servers I host": the list is cleaned once, round-trips through config.json, and the directory gets exactly it.
+    test-other-servers) echo "$SRC/vibeserver_config.cpp" ;;
     # ★★ b101 ON TOUR: the home location and the "List it as On tour" switch round-trip; an older config is at home.
     test-config-ontour) echo "$SRC/vibeserver_config.cpp" ;;
     # ★★ V12 beta90 the PSK Reporter / WSPRnet / DMR ID lookup settings round-trip, OFF by default.
@@ -682,7 +684,7 @@ deps_for() {
     test-ft8-passes)    echo "android/app/src/main/cpp/decoders/ft8_decoder.cpp android/app/src/main/cpp/decoders/ftx_fine.cpp" ;;
     test-ft8-fast)      echo "android/app/src/main/cpp/decoders/ft8_decoder.cpp android/app/src/main/cpp/decoders/ftx_fine.cpp" ;;
     test-ft8-hunt)      echo "android/app/src/main/cpp/decoders/ft8_decoder.cpp android/app/src/main/cpp/decoders/ftx_fine.cpp" ;;
-    test-ftx-sensitivity) echo "android/app/src/main/cpp/decoders/ft8_decoder.cpp android/app/src/main/cpp/decoders/ftx_fine.cpp" ;;
+    test-ftx-sensitivity) echo "android/app/src/main/cpp/decoders/ft8_nn_weights.cpp android/app/src/main/cpp/decoders/ft8_decoder.cpp android/app/src/main/cpp/decoders/ftx_fine.cpp" ;;
     test-js8)           echo "android/app/src/main/cpp/decoders/digimodes/js8_decoder.cpp android/app/src/main/cpp/decoders/ftx_fine.cpp android/app/src/main/cpp/decoders/digimodes/js8_ldpc.cpp android/app/src/main/cpp/decoders/digimodes/js8_message.cpp" ;;
     test-ft2)           echo "android/app/src/main/cpp/decoders/ft8_decoder.cpp android/app/src/main/cpp/decoders/ftx_fine.cpp" ;;
     test-fst4)          echo "android/app/src/main/cpp/decoders/digimodes/fst4_code.cpp android/app/src/main/cpp/decoders/digimodes/fst4_decoder.cpp android/app/src/main/cpp/decoders/digimodes/ldpc_small.cpp $VDSP/ddc.cpp $VDSP/resampler.cpp android/app/src/main/cpp/decoders/ft8_decoder.cpp android/app/src/main/cpp/decoders/ftx_fine.cpp" ;;
@@ -2539,6 +2541,11 @@ printf '\n\033[1m── On tour: what the server sends the directory (end to end
 node scripts/test-dir-on-tour.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 
+# ★★★ 12-20 one radio behind a front door: listed once, by the door; never the radio's private port; one tunnel.
+printf '\n\033[1m── One radio behind the front door is listed once (end to end) ──\033[0m\n'
+node scripts/test-dir-one-radio.mjs; rc=$?
+if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+
 # ★★ "START THE TUNNEL AGAIN AFTER A REBOOT" (Stuart, 2026-10-16): settled + written at start (on everywhere, off on a
 #    Portable, the Portable's old dirResume carried over); OFF unlists after a REBOOT, never after a settings restart.
 printf '\n\033[1m── the tunnel after a reboot (end to end) ──\033[0m\n'
@@ -2555,6 +2562,11 @@ if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notr
 #     (its first config is its own VFO); closing everything leaves the memo. Same VIBESERVER_BIN rule.
 printf '\n\033[1m── per-VFO channel survives the background (end to end) ──\033[0m\n'
 node scripts/test-server-vfo-background.mjs; rc=$?
+if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+
+# ★★★ 12-20 A SERVER WITH NO ADMIN PASSWORD is its own machine's to change, nobody else's on the network; Setup cannot be framed.
+printf '\n\033[1m── no admin password (end to end) ──\033[0m\n'
+node scripts/test-server-no-password.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 
 # ★★★ A RADIO SET TO START IN DAB STARTS IN DAB (Stuart, 2026-10-05: "No server seems to honour the start
@@ -2804,7 +2816,7 @@ if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notr
 node --max-old-space-size=512 scripts/test-web-orbcomm-follow.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ b101 THE HF VOICE SKIMMER end to end: the real server on Stuart's RX888 40 m capture (VIBE_VOICE_CLIP, default
-#     ~/VibeSDR-test-audio/voice-skim-2026-12-02) — voices on request, the channel check, the owner's switch. Exit 3 = not run.
+#     ~/VibeSDR-test-audio/voice-skim-2026-12-20) — voices on request, the channel check, the owner's switch. Exit 3 = not run.
 printf '\n\033[1m── the HF voice skimmer through the real server ──\033[0m\n'
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node scripts/test-server-voice-skim.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
@@ -3496,6 +3508,11 @@ if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notr
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node --max-old-space-size=512 scripts/test-setup-landing-links.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node --max-old-space-size=512 scripts/test-web-landing-links.mjs; rc=$?
+if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+printf '\n\033[1m── "Other servers I host": the owner'"'"'s links, Setup → landing, app, directory (vibe_other_servers.h) ──\033[0m\n'
+npx tsx scripts/test_other_servers.ts; rc=$?
+if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+VIBESERVER_BIN="${VIBESERVER_BIN:-}" node --max-old-space-size=512 scripts/test-web-other-servers.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 printf '\n\033[1m── beta96: map packs read straight out of the APK (test-apk-pack, VibeApkPack.kt) ──\033[0m\n'
 bash scripts/test-apk-pack.sh; rc=$?

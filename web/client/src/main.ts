@@ -284,7 +284,7 @@ type DigiShared = { digiAprsPoints: typeof import('../../../src/utils/digiMapSha
 import type { AmLayer, AmMeshPoint, AmBeaconPoint } from '../../../src/utils/amateurMap';   // ★★ 12-13 its code comes with a map tab: digiSharedMod
 import { aprsCardParse, aprsStoredMerge, aprsWithStored, APRS_CARD_SLOT, APRS_CARDS_MAX, type AprsStoredStation } from '../../../src/utils/aprsStored';   // ★★ b101 the remembered APRS (HF and VHF)   // ★★★ beta96 stage 7 THE AMATEUR MAP
 import { bandLabelPieces } from '../../../src/utils/bandLabelPiece';   // ★ beta95 the band strip's label room (the app's rule)
-import { parseVoices, voiceMarks, voiceSkimMsg, type VoiceList } from '../../../src/services/voiceSkim';   // ★★★ b101 the HF VOICE SKIMMER
+import { parseVoices, voiceMarks, voiceShown, voiceSkimMsg, type VoiceList } from '../../../src/services/voiceSkim';   // ★★★ b101 the HF VOICE SKIMMER
 import { bandSkimTitle, bandSkimPassband, bandSkimLabels, withSkimLabels, bandSkimPending, bandSkimSignalFor, bandSkimText, BAND_SKIM_WAITING, type BandSkim, type BandSkimSignal } from '../../../src/services/bandSkim';   // ★★ beta92 the BAND SKIMMER
 import { digiModeStyle, digiModeFamily, spotsListModes, readSpotBands, spotBandAt, stepSpotBand, landingSpotBand, bandPassband, type SpotBand } from '../../../src/utils/digiModes';
 import { lookupStationLogo, tidyStationName } from '../../../src/services/stationLogo';
@@ -394,12 +394,13 @@ import { WholeModeResume, holdLapsed, WHOLE_LABEL, type WholeKind, type ResumeSt
 // ★★ beta98 EXPLAIN for every amateur messaging mode (FT8 … WSPR, JS8, CW / RTTY / PSK): ONE explainer, the app's too
 /** ★★ b100 main.ts split: EXPLAIN's readers (cwVocab + amateurExplain, lazy/explainText.ts) come the first time a box
  *  EXPLAIN can read shows (syncCwPlain → explainNow). Until they land a line shows as sent — then every view redraws. */
+const otherServersMod = lazyModule(() => import('./lazy/otherServersLazy'), 'the other servers');   // ★★★ "Other servers I host"
 const explainMod = lazyModule(() => import('./lazy/explainText'), 'EXPLAIN');
 const tefDialMod = lazyModule(() => import('./lazy/tefDialLazy'), 'the TEF dial');
 import { cwHasWpmRange, cwWpmText, cwAgeText } from '../../../src/utils/cwFormat';
 import { RTTY_WAITING, rttyShort, rttyJoin } from './rttySkim';   // ★★ V12 the RTTY skimmer's rows and card
 import { callHtml, wireQrz } from './qrzLink';
-import { autoBwOffered, autoBwPassMode, autoBwRestate, autoBwSender, ceilingMoved, dragKeepsAuto, shownEdges, type BwAutoState } from '../../../src/services/bwAuto';
+import { autoBwOffered, bwAutoFor, autoBwPassMode, autoBwRestate, autoBwSender, ceilingMoved, dragKeepsAuto, shownEdges, type BwAutoState } from '../../../src/services/bwAuto';
 /** ★★ b101 every AUTO message goes through here — one per burst, the last value (bwAuto.ts autoBwSender). Declared up
  *  here, before any connection code can run; `spec` is read when it fires. */
 const autoBwOut = autoBwSender((on) => spec?.setAutoBw(on));
@@ -4957,7 +4958,7 @@ function renderFrame(frameTs: number) {
   /* ★★ b101 (Stuart 12-01: "the VFO should also grow and shrink in the auto modes to reflect what it's actually doing") —
    *  under AUTO the passband drawn is the one AUTO is applying (shownEdges — the same edges the sliders and the edge labels
    *  show), not the listener's ceiling. */
-  const heard = shownEdges({ low: spec.bandwidthLow, high: spec.bandwidthHigh }, autoOn(), bwAutoState);
+  const heard = shownEdges({ low: spec.bandwidthLow, high: spec.bandwidthHigh }, autoOn(), bwAutoFor(autoBwModesSrv, spec.mode, bwAutoState));   // ★★ B105 never in a mode without AUTO (FreeDV)
   /* ★★ b101 (Stuart 12-03: "stuck on 2.7 when it was actually 4.3") THE READOUT CAN NEVER LAG THE FILTER. The Lower / Upper
    *  labels, the sliders and their values were painted only by syncBw(), and the passband changes by a dozen doors that do
    *  not all call it (a slider drag — applyBw; the server's AUTO report; a shared dial's adopt; a VFO A/B swap). The drawn
@@ -7237,13 +7238,16 @@ function paintBinaural() {
 let binTuneOn: boolean | null = null;
 const binTuneIs = (): boolean => (binTuneOn ??= prefs().binTune === true);
 let binTuneEng: import('./binauralTuning').WebBinauralTuning | null = null;
+/** ★★★ 12-21 the app's SSB estimator (WebAssembly in its own Worker) — fetched the first time Binaural Tuning is on in SSB. */
+const ssbProbeMod = lazyModule(() => import('./ssbProbe'), 'SSB tuning aid');
+let ssbProbe: import('./ssbProbe').WebSsbProbe | null = null;
 let binTuneLean = NaN;
 let binTuneBlend = '';
 function binTuneSet(on: boolean) {
   binTuneOn = on;
   savePref('binTune', on);
   if (on) binTuneMod.load().catch(() => { /* lazyModule says so; the next frame asks again */ });
-  else { audio?.setPanStage(false); binTuneEng?.reset(); binTuneLean = NaN; binTuneBlend = ''; }
+  else { audio?.setPanStage(false); binTuneEng?.reset(); binTuneLean = NaN; binTuneBlend = ''; ssbProbe?.stop(); ssbProbe = null; }
   paintOnOff('binTuneBtn', on);
 }
 function syncBinTuneRow() { setHidden(document.getElementById('binTuneRow'), !spec || dabOn || !(audio?.canPan ?? true)); }
@@ -7255,8 +7259,16 @@ function binTuneFrame(bins: Float32Array, centerHz: number, bwHz: number) {
   if (!audio.canPan || dabOn) { audio.setPanStage(false); binTuneLean = NaN; binTuneBlend = ''; return; }   // ★★ 12-12 DAB: bypassed (rowMode)
   if (!audio.hasPanStage) { binTuneLean = NaN; binTuneBlend = ''; }
   audio.setPanStage(true);
+  // ★★★ 12-21 the app's SSB estimator on this page (ssbProbe.ts), only while Binaural Tuning is live in USB / LSB
+  const sbNow = spec.mode === 'usb' ? 1 : spec.mode === 'lsb' ? -1 : 0;
+  let fine = NaN;
+  if (sbNow) {
+    const pm = ssbProbeMod.need(() => {});
+    if (pm && ssbProbe && ssbProbe.player !== audio) { ssbProbe.stop(); ssbProbe = null; }   // a new player: a new tap
+    if (pm) { ssbProbe ??= new pm.WebSsbProbe(audio); ssbProbe.set(sbNow, spec.frequency); fine = ssbProbe.offsetAt(spec.frequency); }
+  } else ssbProbe?.set(0, 0);
   const lean = binTuneEng.onFrame(bins, { centerHz, bwHz, tuneHz: spec.frequency, lo: spec.bandwidthLow, hi: spec.bandwidthHigh },
-                                  String(spec.mode));
+                                  String(spec.mode), Date.now(), fine);
   const r = binauralRows(binSrv, rowMode()), w = binWantNow();
   const iq = w.iq && r.iq;
   const st = tuneStage({ frameCh: audio.playCh, abMixing: !!spec.abOn, serverBinaural: (w.am && r.am) || iq, iq,
@@ -8074,6 +8086,14 @@ function antIcon(key?: unknown): string {
        + `style="vertical-align:-2px;margin-right:5px;opacity:.9">${d}</svg>`;
 }
 
+/** ★★★ "OTHER SERVERS I HOST" (Stuart 12-20) — links under this server's radios; the code and logos are fetched only where
+ *  the owner has linked any (lazy/otherServersLazy.ts). */
+function showOtherServers(list: unknown): void {
+  const host = document.getElementById('splashOthers');
+  if (!host) return;
+  if (!Array.isArray(list) || !list.length) { host.style.display = 'none'; return; }
+  otherServersMod.when((m) => m.drawOtherServers(host, list));
+}
 /** ★★★ THE OWNER'S PERMANENT MESSAGE ON THE LANDING SCREEN — house rules, why the waterfall
  *  slows down, or a link if people can chip in.
  *
@@ -8597,6 +8617,7 @@ async function showSplashRadios(): Promise<void> {
   //    because a machine with ONE radio has no picker and still has something to say.
   if (dir?.landingMessage || dir?.landingLinkUrl)
     showLandingMessage(dir.landingMessage, dir.landingLinkUrl, dir.landingLinkLabel);
+  showOtherServers(dir?.otherServers);
 
   // ★★ BOUNCED BACK FROM A RADIO THAT WAS TAKEN — see showBusy. Say which one and why, above the
   //    cards, once; the URL is cleaned so a reload does not repeat it.
@@ -15039,6 +15060,7 @@ async function loadOwnerNotice() {
              + `until somebody else wants it.`, 11000);
     }
     showLandingMessage(j?.landingMessage, j?.landingLinkUrl, j?.landingLinkLabel);
+    showOtherServers(j?.otherServers);
     const ant = typeof j?.antenna === 'string' ? j.antenna.trim() : '';
     const ael = document.getElementById('splashAntenna');
     if (ael) {
@@ -21887,7 +21909,7 @@ function voiceSkimAsk() {
 function voicesReceived(d: unknown) {
   const l = parseVoices(d);
   if (!l) return;
-  const sig = l.on ? l.v.filter(r => r.on).map(r => `${r.id}:${r.st}:${r.conf}:${r.sb}${r.sure ? 1 : 0}:${Math.round(r.lo / 50)}`).join(',') : '';
+  const sig = l.on ? l.v.filter(voiceShown).map(r => `${r.id}:${r.st}:${r.conf}:${r.sb}${r.sure ? 1 : 0}:${Math.round(r.lo / 50)}`).join(',') : '';
   voiceList = l;
   if (voiceStaleTimer == null)
     voiceStaleTimer = window.setInterval(() => { if (voiceList && Date.now() - voiceList.at > 30_000) { voiceList = null; voiceSig = ''; applyKnownSignals(); } }, 5000);
@@ -23363,7 +23385,7 @@ function syncBw() {
   restateAutoBw(srvAutoBwMode === String(spec.mode) ? srvAutoBw : undefined);
   // ★★ V12 AUTO: drawn only where the server lists this mode; while it cuts, the sliders SHOW its edges (never sent)
   setHidden($('bwAuto'), !autoBwOffered(autoBwModesSrv, spec.mode));
-  const shown = shownEdges({ low: spec.bandwidthLow, high: spec.bandwidthHigh }, autoOn(), bwAutoState);
+  const shown = shownEdges({ low: spec.bandwidthLow, high: spec.bandwidthHigh }, autoOn(), bwAutoFor(autoBwModesSrv, spec.mode, bwAutoState));   // ★★ B105 never in a mode without AUTO (FreeDV)
   lo.value = String(-Math.max(-max, Math.min(0, shown.low)));   // signed -> magnitude
   hi.value = String(Math.min(max, Math.max(0, shown.high)));
   $('bwLoVal').textContent = edgeLabel(shown.low);

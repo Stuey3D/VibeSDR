@@ -111,6 +111,20 @@ inline std::string utf8Clean(const std::string& s) {
     }
     return o;
 }
+/** Is it already well-formed? (utf8Clean's own rules, without building a copy.) */
+inline bool utf8Valid(const unsigned char* p, size_t n) {
+    for (size_t i = 0; i < n; ) {
+        const unsigned char c = p[i];
+        if (c < 0x80) { ++i; continue; }
+        const int need = (c & 0xE0) == 0xC0 ? 1 : (c & 0xF0) == 0xE0 ? 2 : (c & 0xF8) == 0xF0 ? 3 : 0;
+        if (!need || i + (size_t)need >= n) return false;
+        unsigned cp = c & (need == 1 ? 0x1Fu : need == 2 ? 0x0Fu : 0x07u);
+        for (int k = 1; k <= need; k++) { if ((p[i + (size_t)k] & 0xC0) != 0x80) return false; cp = (cp << 6) | (p[i + (size_t)k] & 0x3Fu); }
+        if (cp < (need == 1 ? 0x80u : need == 2 ? 0x800u : 0x10000u) || cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) return false;
+        i += (size_t)need + 1;
+    }
+    return true;
+}
 
 inline std::string esc(const std::string& s_raw) {
     // ★ Cleaned FIRST — see utf8Clean. Everything below then only has to worry about JSON syntax.

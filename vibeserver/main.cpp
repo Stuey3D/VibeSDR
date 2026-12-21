@@ -21,6 +21,7 @@
 #include "local_sdr_shim.h"
 #include "vibe_beast.h"   // ★★ V12 beta96 the flight-tracker settings are validated at the save
 #include "vibe_feeds.h"   // ★★ V12 beta96 server-level aircraft feed sources (validated at the save)
+#include "vibe_other_servers.h"    // ★★★ "Other servers I host" (the rule)
 #include "fd_passing.h"   // ★ vibe::fdListen — the hand-off socket is proved before a radio port goes local-only
 #include "directory.h"
 #include <functional>
@@ -71,6 +72,9 @@
 #include <sys/wait.h>   // ★ Windows: processes via vibeproc (CreateProcess + a Job Object) — see proc.h
 #endif
 #include <fcntl.h>
+#ifndef _WIN32
+#include <sys/resource.h>   // getrlimit: closeInheritedFdsForExec
+#endif
 #include <cerrno>
 #include <sys/file.h>
 #include <dirent.h>
@@ -1238,9 +1242,26 @@ static const vsconfig::RadioConfig* tefRadioFor(const Opts& o, bool frontDoor, c
     if (pi >= 0 && pi < (int)cfg.radios.size() && cfg.radios[(size_t)pi].driver == "tef") return &cfg.radios[(size_t)pi];
     return nullptr;
 }
+#ifndef _WIN32
+/* ★★★ A RADIO PROCESS INHERITS NOTHING BUT 0–2 (Stuart 12-20: "the M1 Air has dropped off the directory").
+ *  fork() copies EVERY descriptor, and the engine is many threads: the directory worker had a popen() pipe open to
+ *  curl at the moment the radio was forked at start-up, so the radio process held that pipe's WRITE end for ever.
+ *  curl finished, the read never saw end-of-file, and the worker sat in its first publish from 19:03 on — never
+ *  loaded the directory key, so vibeserver.json gave no dirProof, verification failed and the listing expired. A
+ *  race at start-up only, so it came and went (the Mac is where the engine forks its radios itself). The radio needs
+ *  nothing inherited: connections arrive over a NAMED unix socket (fd_passing.h). fcntl is async-signal-safe, so
+ *  this is allowed between fork and exec in a threaded process. */
+static void closeInheritedFdsForExec() {
+    struct rlimit rl {};
+    long top = (::getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) ? (long)rl.rlim_cur : 4096;
+    if (top > 65536) top = 65536;
+    for (int fd = 3; fd < top; fd++) ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+}
+#endif
 #ifdef __APPLE__
 static constexpr int kRadioAbsentExitMac = 3;   // = kRadioAbsentExit (static_assert beside it, further down)
 /** ★★★ 12-12 see g_radioKidSerialsMac above. One background thread for the front door's life. */
+
 static void superviseRadiosMac(const char* self) {
     const std::string me = selfExePath().empty() ? std::string(self) : selfExePath();   // ★ before any fork: no malloc in the child
     std::thread([me] {
@@ -1290,6 +1311,7 @@ static void superviseRadiosMac(const char* self) {
                 const pid_t np = ::fork();
                 if (np < 0) { dead[i].nextTry = t + 10; continue; }
                 if (np == 0) {
+                    closeInheritedFdsForExec();
                     ::execl(me.c_str(), "vibeserver", "--radio-serial", serial.c_str(), "--serve", (char*)nullptr);
                     ::_exit(127);
                 }
@@ -1372,6 +1394,7 @@ static void superviseRadios(const char* self, const vsconfig::ServerConfig& srv)
             // ★ selfExePath() is /proc/self/exe on Linux and _NSGetExecutablePath on macOS — the
             //   same guarantee on both, rather than Linux being exact and the Mac silently
             //   falling through to the argv[0] path this was fixed not to trust.
+            closeInheritedFdsForExec();
             const std::string me = selfExePath();
             if (!me.empty())
                 ::execl(me.c_str(), "vibeserver", "--radio-serial", serial.c_str(), "--serve",
@@ -1761,6 +1784,7 @@ static std::string vsWideOffer() {
             /** ★ The port the directory should publish — set once it is genuinely known. */
             int g_dirPort = 0;
             std::function<void(const vsconfig::ServerConfig&, bool)> g_applyDirectory;
+            std::atomic<bool> g_radioBehindDoor{false};   // ★ this process is ONE radio of a server whose front door lists it
             std::atomic<bool> g_locFollow{false};   // ★ see vsconfig::ServerConfig::locFollow
             bool        g_mdnsPendingPin = false;
             /** ★ The front door's real port, for the pocket image's captive redirect and :80 rule. */
@@ -2799,6 +2823,7 @@ static void applyRadioLive(const vsconfig::ServerConfig& srv, const vsconfig::Ra
     // ★★ b101 the aerial as listeners and /vibeserver.json see it (set once at start until now), and the session
     //    etiquette — plain setters, read at the next request.
     vibe::LocalSdrShim::instance().setLandingInfo(r.antenna, srv.landingMessage, srv.landingLinkUrl, srv.landingLinkLabel);
+    vibe::LocalSdrShim::setOtherServers(srv.otherServers);   // ★★★ "Other servers I host"
     vibe::LocalSdrShim::instance().setAntennaIcon(r.antennaIcon);
     vibe::LocalSdrShim::instance().setAntennaBands(r.antennaRanges, r.antennaFilters);
     vibe::LocalSdrShim::instance().setSessionLimitSoft(r.sessionLimitSoft);
@@ -2827,7 +2852,7 @@ static const vsconfig::RadioConfig* liveRadioOf(const vsconfig::ServerConfig& c,
  *  landing message and link, the AIR & SEA map's limits. */
 static std::string serverLiveKey(const vsconfig::ServerConfig& c) {
     return c.name + "\x1f" + c.place + "\x1f" + c.country + "\x1f" + c.locator + "\x1f" + c.lat + "\x1f" + c.lon + "\x1f"
-         + c.landingMessage + "\x1f" + c.landingLinkUrl + "\x1f" + c.landingLinkLabel + "\x1f"
+         + c.landingMessage + "\x1f" + c.landingLinkUrl + "\x1f" + c.landingLinkLabel + "\x1f" + c.otherServers + "\x1f"
          + std::to_string(c.mapViewers) + "/" + std::to_string(c.mapTimeMin) + "/" + std::to_string(c.galleryLiveViewers) + "\x1f"
          + (c.heatShed ? "h" : "-") + std::to_string(c.heatShedC);   // ★ b101 the owner's heat rule
 }
@@ -2862,6 +2887,7 @@ static void applyServerLive(const vsconfig::ServerConfig& c, const vsconfig::Rad
     }
     // ★ The landing message belongs to the machine; the aerial beside it to this radio (none on a front door).
     vibe::LocalSdrShim::instance().setLandingInfo(mine ? mine->antenna : std::string(), c.landingMessage, c.landingLinkUrl, c.landingLinkLabel);
+    vibe::LocalSdrShim::setOtherServers(c.otherServers);
     vibe::LocalSdrShim::setAirSeaViewers(c.mapViewers, c.mapTimeMin);
     vibe::LocalSdrShim::setGalleryLiveViewers(c.galleryLiveViewers);   // ★★ b101 LIVE NOW's limit
     g_serverConfig.heatShed = c.heatShed; g_serverConfig.heatShedC = c.heatShedC;
@@ -3662,6 +3688,10 @@ int main(int argc, char** argv) {
     g_applyDirectory = [](const vsconfig::ServerConfig& srv, bool ownerChanged) {
         g_locFollow.store(srv.locFollow);     // ★ the owner's "update as I move about" tick, live on save
         if (!g_amFrontDoor.load() && srv.radios.size() > 1) return;
+        /* ★★★ 12-20 ONE RADIO, TWO LISTINGS. A one-radio machine in full mode has a front door TOO, so its radio must stay quiet
+         *  as well: it ran a second tunnel and sent the directory its own port, which answers this machine only — "open it
+         *  directly" flipped between the door's port and a dead one (TEF rig, Pi 2). Only a server with no door lists itself. */
+        if (g_radioBehindDoor.load()) return;
         // ★★ POCKET: ONE TUNNEL, THE DOOR'S. A one-radio machine lists from the radio process as
         //    well, which is a second cloudflared (~30 MB — Stuart's Pi 2 runs two). On a 512 MB box
         //    the door's listing is the one that matters, and only the door hears the internet gate.
@@ -5000,6 +5030,7 @@ int main(int argc, char** argv) {
             if (!srv.landingLinkLabel.empty())
                 j += ",\"landingLinkLabel\":\"" + jsonEscape(srv.landingLinkLabel) + "\"";
         }
+        j += vibe::otherservers::field(srv.otherServers);   // ★★★ "Other servers I host" — links, never radios
         // ★★ V12 beta98 maps + gallery on the landing screen (vibe_landing_viewers.h): the door's landing reads this file
         j += LocalSdrShim::landingLinksJson();
         j += ",\"radios\":[";
@@ -5832,6 +5863,7 @@ int main(int argc, char** argv) {
      *    mode (one process, one radio, the base port IS the radio), not a server with no config. */
     if (!willBeFrontDoor && !g_handheldChild && o.radioGiven && vsconfig::needsFrontDoor(g_serverConfig)
         && !g_myRadioSerial.empty()) {
+        g_radioBehindDoor.store(true);
         const std::string dir = handoffDir();
         std::string perr = "no usable directory for the hand-off sockets";
         const std::string sockPath = dir.empty() ? std::string() : dir + "/" + g_myRadioSerial + ".sock";
@@ -6889,6 +6921,7 @@ int main(int argc, char** argv) {
                                                 g_serverConfig.landingMessage,
                                                 g_serverConfig.landingLinkUrl,
                                                 g_serverConfig.landingLinkLabel);
+        LocalSdrShim::setOtherServers(g_serverConfig.otherServers);
     }
     if (!g_myRadioSerial.empty() && !g_handheldChild) {
         std::string label = g_myRadioSerial;

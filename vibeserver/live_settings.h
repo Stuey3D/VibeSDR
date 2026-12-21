@@ -45,6 +45,7 @@ inline void copyHotServer(vsconfig::ServerConfig& to, const vsconfig::ServerConf
     to.place = from.place; to.country = from.country; to.locator = from.locator; to.lat = from.lat; to.lon = from.lon;
     // ★ The landing screen's standing message and link (setLandingInfo; /vibeserver/radios reads the file per request).
     to.landingMessage = from.landingMessage; to.landingLinkUrl = from.landingLinkUrl; to.landingLinkLabel = from.landingLinkLabel;
+    to.otherServers = from.otherServers;
     // ★ The gallery, the community map, the landing links, the aircraft feeds, the AIR & SEA map's limits.
     to.galleryMb = from.galleryMb; to.galleryPublic = from.galleryPublic; to.gallerySaveLive = from.gallerySaveLive;
     to.communityMap = from.communityMap; to.landingLinks = from.landingLinks; to.landingLinksWhere = from.landingLinksWhere;
