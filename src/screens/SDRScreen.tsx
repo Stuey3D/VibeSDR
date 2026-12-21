@@ -252,7 +252,7 @@ import { edgeInfoFor } from '../utils/edgeLabels';
 import { isServerBlanker, nrBadgeText } from '../constants/nrBadge';   // ★★ b101 the NR badge's words   // ★★ b101 the passband readout at its edges (the web's)   // ★★ V12 the AUTO key by the passband sliders
 import { spotsTitleText, spotsBandHint, type SpotsBandCap, type SpotModeState } from '../services/spotsBand';
 import { bandSkimPassband, bandSkimLabels, type BandSkim } from '../services/bandSkim';   // ★★ beta92 the BAND SKIMMER
-import { parseVoices, snapSsbCarrier, VoiceCarrierVote, VOICE_RECENT_S, voiceSkimMsg, VOICE_STALE_MS, scanWatchMsg, parseScanAct, type VoiceList, type ScanAct } from '../services/voiceSkim';   // ★★★ b101 the HF VOICE SKIMMER
+import { parseVoices, snapSsbCarrier, VoiceCarrierVote, voiceShown, VOICE_RECENT_S, voiceSkimMsg, VOICE_STALE_MS, scanWatchMsg, parseScanAct, type VoiceList, type ScanAct } from '../services/voiceSkim';   // ★★★ b101 the HF VOICE SKIMMER
 import { landingSpotBand, bandPassband } from '../utils/digiModes';
 import { wideVfoPassband, wideVfoLabel, type WideVfoMode } from '../utils/wideVfo';
 import { type DecoderImageHandle }                     from '../components/DecoderImageCanvas';
@@ -9548,7 +9548,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         if (!l) return;
         voiceListRef.current = l;
         if (l.on !== voiceSkimAvailRef.current) { voiceSkimAvailRef.current = l.on; setVoiceSkimAvail(l.on); }
-        const key = l.on ? l.v.map((r) => `${r.id}:${r.st}:${r.conf}:${r.sb}${r.sure ? 1 : 0}:${r.on ? 1 : 0}:${Math.round(r.lo / 50)}`).join(',') : 'off';
+        const key = l.on ? l.v.map((r) => `${r.id}:${r.st}:${r.conf}:${r.sb}${r.sure ? 1 : 0}:${voiceShown(r) ? 1 : 0}:${Math.round(r.lo / 50)}`).join(',') : 'off';
         // ★★★ 12-17 under a full-screen map the marks wait (voiceListRef has them; the effect below shows them on its close)
         // ★★★ 12-18 and only while the VOICE LABELS are shown: a scan alone reads the ref, never this screen's state
         if (voiceLabelsRef.current && key !== voiceKeyRef.current && !mapCoversRef.current) { voiceKeyRef.current = key; voiceLive.set(l); }
@@ -16078,7 +16078,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (mapCovers) return;
     const l = voiceListRef.current;
     if (!l || !voiceLabels) return;
-    const key = l.on ? l.v.map((r) => `${r.id}:${r.st}:${r.conf}:${r.sb}${r.sure ? 1 : 0}:${r.on ? 1 : 0}:${Math.round(r.lo / 50)}`).join(',') : 'off';
+    const key = l.on ? l.v.map((r) => `${r.id}:${r.st}:${r.conf}:${r.sb}${r.sure ? 1 : 0}:${voiceShown(r) ? 1 : 0}:${Math.round(r.lo / 50)}`).join(',') : 'off';
     if (key !== voiceKeyRef.current) { voiceKeyRef.current = key; voiceLive.set(l); }
   }, [mapCovers, voiceLabels]);   // eslint-disable-line react-hooks/exhaustive-deps
   const skimMarks = useMemo(() => (spotsBandOn ? bandSkimLabels(bandSkim) : []), [spotsBandOn, bandSkim]);

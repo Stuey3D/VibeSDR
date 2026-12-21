@@ -51,6 +51,13 @@ export const VOICE_MAX = 240;
 export const VOICE_STALE_MS = 30_000;
 /** ★★ 12-21 a voice heard within this many seconds is still a place for the scanner to stop (a weak one breaks up). */
 export const VOICE_RECENT_S = 8;
+/** ★★★ 12-21 A LABEL STAYS this many seconds after its voice was last heard (Stuart: "the voice skimmer labels should also
+ *  hang around a bit longer as they get removed too quickly then have to learn from scratch again"). The server keeps a
+ *  voice and its sideband/confidence for minutes, but it is "on" only within 2 s of speech — and a label was drawn only
+ *  while on, so every pause between overs wiped it and it came back as new. */
+export const VOICE_LABEL_HOLD_S = 20;
+/** True while a voice gets a label (heard now, or within VOICE_LABEL_HOLD_S) — also the readers' "what is drawn" key. */
+export function voiceShown(r: { on: boolean; ago: number }): boolean { return r.on || r.ago <= VOICE_LABEL_HOLD_S; }
 
 const num = (v: unknown, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 
@@ -176,8 +183,9 @@ export const VOICE_FAST_COLOUR = 'rgba(255,180,84,0.6)';
 export function voiceMarks(list: VoiceList | null | undefined, now = Date.now()): KnownSignal[] {
   if (!list || !list.on || now - list.at > VOICE_STALE_MS) return [];
   const out: KnownSignal[] = [];
+  const since = Math.max(0, (now - list.at) / 1000);
   for (const r of list.v) {
-    if (!r.on) continue;
+    if (!r.on && r.ago + since > VOICE_LABEL_HOLD_S) continue;   // ★★★ 12-21 a pause between overs keeps the label
     const t = voiceTune(r);
     out.push({
       hz: Math.round((r.lo + r.hi) / 2), lo: Math.round(r.lo), hi: Math.round(r.hi), label: voiceLabel(r), dec: '',

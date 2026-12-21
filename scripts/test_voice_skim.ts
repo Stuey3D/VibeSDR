@@ -79,5 +79,13 @@ ok('scanact parsed', a.n === 130 && a.ch.length === 2 && a.ch[0].hz === 14551250
   const s60 = new VoiceCarrierVote(); s60.note(0, [{ id: 3, hz: 5_357_100, lo: 5_357_400, hi: 5_359_800, sb: 'U', band: '60m' }]);
   ok('60 m: no LSB lean', s60.pick(3)?.sb === 'U');
 }
+// ★★★ 12-21 labels hold through a pause: a voice heard 12 s ago is still labelled, one 25 s ago is not
+{
+  const row = (id: number, on: boolean, ago: number) => ({ id, band: '80m', hz: 3_690_000 + id * 5000, lo: 3_687_300 + id * 5000, hi: 3_689_900 + id * 5000, sb: 'L', sure: true, st: 2, conf: 90, snr: 8, on, ago, age: 300 });
+  const L = parseVoices({ on: true, why: '', tier: 'B', binHz: 988, cap: [0, 32_400_000], v: [row(1, true, 0), row(2, false, 12), row(3, false, 25)] }, 1000)!;
+  const ids = voiceMarks(L, 1000).map((m) => m.dialHz);
+  ok(`labels: on now + 12 s ago shown, 25 s ago gone (${ids.length})`, ids.length === 2);
+  ok('…and the 12 s one goes once the hold runs out', voiceMarks(L, 1000 + 9000).length === 1);
+}
 console.log(`\ntest_voice_skim: ${passes} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);
