@@ -69,6 +69,9 @@ export interface ScannerConfig {
    *  reinterpreted across units: changing the meter re-seeds from that family's own last value. */
   threshold:      { snr: number; dbfs: number };
   marginDb:       number;
+  /** ★★★ 12-21 FINE TUNE's step (Hz), one of FINE_STEPS — the panel's step key cycles it (Stuart: "default 100Hz click
+   *  step to cycle through 50/100/250/500/1K"). */
+  fineStepHz:     number;
   recordOnStop:   boolean;
   /** ★ Band-scan ignores (the brief's lockouts): `|f − frequency| ≤ halfWidthHz` is passed over. */
   lockouts:       { frequency: number; halfWidthHz: number }[];
@@ -107,10 +110,12 @@ export interface FoundSignal {
   capped:     number;
 }
 
+/** ★★★ 12-21 FINE TUNE's steps (Hz), in the order its step key cycles them. */
+export const FINE_STEPS = [50, 100, 250, 500, 1000];
 export const DEFAULT_CONFIG: ScannerConfig = {
   untilStops: true, hangMs: 5000,
   timeLimit: false, timeLimitMs: 30_000,
-  thresholdMode: 'auto', threshold: { snr: 10, dbfs: -100 }, marginDb: 6,
+  thresholdMode: 'auto', threshold: { snr: 10, dbfs: -100 }, marginDb: 6, fineStepHz: 100,
   recordOnStop: false, lockouts: [], voiceOnly: true,
 };
 
@@ -143,6 +148,7 @@ export function normaliseConfig(raw: unknown): ScannerConfig {
     //   the old shape never recorded. Dropped, rather than guessed — Auto is the default anyway.
   }
   if (Number.isFinite(r.marginDb)) c.marginDb = r.marginDb;
+  if (FINE_STEPS.includes(r.fineStepHz)) c.fineStepHz = r.fineStepHz;
   if (typeof r.recordOnStop === 'boolean') c.recordOnStop = r.recordOnStop;
   if (typeof r.voiceOnly === 'boolean') c.voiceOnly = r.voiceOnly;
   if (Array.isArray(r.lockouts)) {
@@ -996,10 +1002,6 @@ export class ScannerController {
     this.userTuneN = 0;
     this.host.changed?.();
     return true;
-  }
-  /** The nudge for a mode — a FINE tune (Stuart: "doesnt need to be 500 Hz"): 50 Hz SSB, 10 Hz CW, 1 kHz anything else. */
-  static nudgeStepHz(mode: SDRMode | undefined): number {
-    return mode === 'usb' || mode === 'lsb' ? 50 : mode === 'cwu' || mode === 'cwl' ? 10 : 1000;
   }
 
   /** Ignore a frequency from the found list (or a tag). Returns an undo. */

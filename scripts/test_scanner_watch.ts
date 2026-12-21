@@ -265,7 +265,7 @@ for (const sq of [true, false]) {
   else console.log(`   (auto squelch off: holding ${still} — the list alone decides)`);
 }
 
-console.log('── 4e. ★★★ NUDGE fine-tunes a stop without leaving it or counting as tuned away (Stuart 12-21) ──');
+console.log('── 4e. ★★★ FINE TUNE fine-tunes a stop without leaving it or counting as tuned away (Stuart 12-21) ──');
 {
   const f = new FakeMs({ reach: LOCK, capLo: 0, capHi: 32_400_000 });
   f.qsos.push({ hz: 3_784_500, db: 20, lsb: true, t0: 0, over: 600, gap: 1, id: 1 });
@@ -273,11 +273,11 @@ console.log('── 4e. ★★★ NUDGE fine-tunes a stop without leaving it or 
   f.ctl.setSource('band'); f.ctl.setBand(BAND80); f.ctl.setConfig({ untilStops: true, hangMs: 3000, timeLimit: false });
   f.ctl.start(); f.run(6);
   const at = f.ctl.current?.frequency ?? 0;
-  const d = ScannerController.nudgeStepHz('lsb');
+  const d = f.ctl.config.fineStepHz;
   const moved = f.ctl.nudge(d) && f.ctl.nudge(d);
   f.run(5);
-  ok(`50 Hz a press on SSB (${d}); two presses → +100 Hz, still STOPPED on the same voice (${at} → ${f.ctl.current?.frequency}, ${f.ctl.state})`,
-     d === 50 && moved && f.ctl.state === 'STOPPED' && f.ctl.current?.frequency === at + 100 && f.tunedTo?.frequency === at + 100);
+  ok(`FINE TUNE starts at 100 Hz (${d}); two presses → +200 Hz, still STOPPED on the same voice (${at} → ${f.ctl.current?.frequency}, ${f.ctl.state})`,
+     d === 100 && moved && f.ctl.state === 'STOPPED' && f.ctl.current?.frequency === at + 200 && f.tunedTo?.frequency === at + 200);
 }
 
 console.log('── 5. a range wider than a narrow radio\'s capture: stepped a capture width at a time ──');

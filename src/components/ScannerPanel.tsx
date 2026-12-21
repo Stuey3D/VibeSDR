@@ -25,7 +25,7 @@ import { scrollLane } from '../constants/popupTokens';
 import { formatReading } from '../constants/meters';
 import { usePadField } from './ControllerKeyboard';
 import {
-  ScannerController, type BandChoice, type ScanPreset, type FoundSignal, type MeterMode, type ScanTag,
+  type ScannerController, FINE_STEPS, type BandChoice, type ScanPreset, type FoundSignal, type MeterMode, type ScanTag,
   freqText, modeText, nameTolerance, sMeterDetents, snapSMeter, setTrigger, HANG_MIN_MS, HANG_MAX_MS, LIMIT_MIN_MS,
   LIMIT_MAX_MS, defaultTagLabel, scanRowText, type RangeUnit,
 } from '../services/scanner';
@@ -248,15 +248,23 @@ export default function ScannerPanel(p: ScannerPanelProps) {
         {c.source === 'list' && key('tag', 'TAG', p.onTagHere,
           { big: true, a11y: 'Tag this frequency', hint: 'Adds where you are tuned — frequency, mode and passband — to the list' })}
       </View>
-      {/* ★★★ 12-21 NUDGE (Stuart: "a little < > fine tune inside the scanner that wont effect the scanners use") — on a stop
-           only: a FINE tune (50 Hz SSB, 10 Hz CW, 1 kHz else) and it stays the same stop (ScannerController.nudge). */}
+      {/* ★★★ 12-21 FINE TUNE on a stop (Stuart: "Fine Tune < [step] >, default 100Hz click step to cycle through
+           50/100/250/500/1K"): < > move the stop by the step and it stays the same stop (ScannerController.nudge — not
+           tuned away, same voice, the low→high cursor moves with it); the middle key cycles the step (remembered). */}
       {(c.state === 'STOPPED' || c.state === 'HOLD') && c.current && (() => {
-        const d = ScannerController.nudgeStepHz(c.current!.mode);
-        const dTxt = d >= 1000 ? `${d / 1000} kHz` : `${d} Hz`;
+        const d = cfg.fineStepHz;
+        const dTxt = d >= 1000 ? `${d / 1000}K` : `${d} Hz`;
+        const cycle = () => c.setConfig({ fineStepHz: FINE_STEPS[(FINE_STEPS.indexOf(d) + 1) % FINE_STEPS.length] });
+        add('fine-', () => c.nudge(-d)); add('finestep', cycle); add('fine+', () => c.nudge(d));
         return (
-          <View style={s.holdRow}>
-            {stepper('nudge', 'NUDGE', `${(c.current!.frequency / 1e3).toFixed(d >= 1000 ? 0 : d >= 100 ? 1 : d >= 10 ? 2 : 3)} kHz`,
-              () => c.nudge(-d), () => c.nudge(d), `Nudge this stop ${dTxt} down or up, without leaving it`)}
+          <View style={[s.holdRow, s.fineRow]}>
+            <Text style={s.lbl}>FINE TUNE</Text>
+            <TouchableOpacity style={[s.chip, s.stepKey, hl('fine-')]} onPress={() => c.nudge(-d)}
+                              accessibilityRole="button" accessibilityLabel={`Fine tune down ${dTxt}`}><Text style={s.chipTxt}>{'<'}</Text></TouchableOpacity>
+            <TouchableOpacity style={[s.chip, hl('finestep')]} onPress={cycle}
+                              accessibilityRole="button" accessibilityLabel={`Fine tune step ${dTxt}`} accessibilityHint="Cycles 50 Hz, 100 Hz, 250 Hz, 500 Hz, 1 kHz"><Text style={s.chipTxt}>{dTxt}</Text></TouchableOpacity>
+            <TouchableOpacity style={[s.chip, s.stepKey, hl('fine+')]} onPress={() => c.nudge(d)}
+                              accessibilityRole="button" accessibilityLabel={`Fine tune up ${dTxt}`}><Text style={s.chipTxt}>{'>'}</Text></TouchableOpacity>
           </View>
         );
       })()}
@@ -558,6 +566,7 @@ const makeStyles = (T: DecoderTokens) => StyleSheet.create({
   chipRow:   { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   chipWrap:  { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   /** ★ 12-21 the band list: about three rows of keys, then it scrolls (SMALL showed none of it). */
+  fineRow:   { alignItems: 'center', gap: 8 },
   bandList:  { maxHeight: 128, marginTop: 6, marginBottom: 4 },
   chip:      { minHeight: 32, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: T.chipBorder, flexShrink: 0 },
   chipOn:    { borderColor: T.chipBorderAct, backgroundColor: T.chipBgAct },
