@@ -16222,7 +16222,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       const wantVoices = ctl?.source !== 'band' || (ssb(b?.mode) && ctl?.config.voiceOnly);
       if (wantVoices && v && v.on && now - v.at < 6000 && v.cap[1] > v.cap[0]) {
         return { capLo: v.cap[0], capHi: v.cap[1], movable: !hwLockedCentre, settleMs: 1500,
-                 active: v.v.filter((r) => r.on).map((r) => ({ hz: snapSsbCarrier(r.hz), mode: (r.sb === 'U' ? 'usb' : 'lsb') as SDRMode, snr: r.snr, key: `v${r.id}`, confirmed: r.st === 2 })) };   // ★★★ 12-21 on the 500 Hz grid (voiceSkim.ts)
+                 active: v.v.filter((r) => r.on).map((r) => ({ hz: snapSsbCarrier(r.hz, r.sb === 'U' ? 'U' : 'L'), mode: (r.sb === 'U' ? 'usb' : 'lsb') as SDRMode, snr: r.snr, key: `v${r.id}`, confirmed: r.st === 2 })) };   // ★★★ 12-21 on the 500 Hz grid (voiceSkim.ts)
       }
       if (ctl?.source === 'band' && a && now - a.at < 3000 && a.cap[1] > a.cap[0])
         return { capLo: a.cap[0], capHi: a.cap[1], movable: !hwLockedCentre, settleMs: 600, dwellMs: 1200,

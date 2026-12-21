@@ -83,14 +83,19 @@ export function voiceLabel(r: Pick<VoiceRow, 'st' | 'sb' | 'sure' | 'conf'>): st
   return `${r.sb === 'U' ? 'USB' : 'LSB'}${r.sure ? '' : '?'} Voice ${r.conf}%`;
 }
 /** ★★★ 12-21 THE 500 Hz GRID (Stuart: "90-95% are on either the 1KHz or 500Hz mark"; the scanner stopped on 3737.170 and
- *  7101.640, a label tuned 3718.25 — garbled). The skimmer's carrier is read from the speech's edge and is out by up to
- *  ~250 Hz, so the reading ALWAYS goes to the nearest 500 Hz mark: the rare genuine …700 lands 200 Hz out (no worse than
- *  before, and a nudge fixes it), every other voice lands right. */
+ *  7101.640, labels tuned 3718.25 and 3779.94 — garbled). The skimmer reads the carrier from where the speech stops, and the
+ *  weak low end of a voice goes unseen, so an LSB reading sits HIGH (those four: +170, +140, +250, −60 Hz; Stuart: 3718.25
+ *  "is more likely 3718"). SSB_SKIM_BIAS_HZ comes off toward the carrier (down for LSB, up for USB, mirrored — no USB
+ *  examples yet), then the NEAREST 500 Hz mark: the rare genuine …700 lands 200 Hz out, a nudge fixes it. */
 export const SSB_GRID_HZ = 500;
-export function snapSsbCarrier(hz: number): number { return Math.round(hz / SSB_GRID_HZ) * SSB_GRID_HZ; }
+export const SSB_SKIM_BIAS_HZ = 100;
+export function snapSsbCarrier(hz: number, sb: 'U' | 'L' = 'L'): number {
+  const c = hz + (sb === 'U' ? SSB_SKIM_BIAS_HZ : -SSB_SKIM_BIAS_HZ);
+  return Math.round(c / SSB_GRID_HZ) * SSB_GRID_HZ;
+}
 /** Where a tap tunes (and the scanner stops): the carrier on the 500 Hz grid (snapSsbCarrier), in the voice's own sideband. */
 export function voiceTune(r: Pick<VoiceRow, 'hz' | 'sb'>): { frequency: number; mode: 'usb' | 'lsb' } {
-  return { frequency: snapSsbCarrier(r.hz), mode: r.sb === 'U' ? 'usb' : 'lsb' };
+  return { frequency: snapSsbCarrier(r.hz, r.sb === 'U' ? 'U' : 'L'), mode: r.sb === 'U' ? 'usb' : 'lsb' };
 }
 /** The marks' colour: a warm amber (speech) — apart from the labels' lilac, CW teal, RTTY olive and satellites' blue. */
 export const VOICE_LABEL_COLOUR = '#ffb454';
