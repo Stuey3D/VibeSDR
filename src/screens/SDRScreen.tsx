@@ -5545,6 +5545,8 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  place that knows. False = the toggle is offered DISABLED with the reason, never silently dead. */
   const [sqlAutoOk,      setSqlAutoOk]     = useTrackedState(false);
   const sqlAutoRef       = useRef(false);
+  /** ★★★ 12-21 VFO A's auto squelch is OPEN now (JS tracker or the native one's sends) — the scanner holds on it. */
+  const sqlAOpenRef      = useRef(false);
   const sqlAutoMarginRef = useRef(SQL_AUTO_MARGIN_DEFAULT);
   const sqlAutoOkRef     = useRef(false);
   /** The tracker's whole state. In a ref because the per-frame emit runs inside socket callbacks
@@ -11371,6 +11373,7 @@ export default function SDRScreen({ route, navigation }: Props) {
             // ★ While the hang holds it open there is nothing to restate, however far `decide` has
             //   drifted meanwhile — so the open state is compared on its own, and the threshold is
             //   only remembered when it is the threshold that went out.
+            sqlAOpenRef.current = gateOpen;
             if (gateOpen ? !trk.sentOpen : (trk.sentOpen || wantDb !== trk.sentDb)) {
               trk.sentOpen = gateOpen;
               if (!gateOpen) trk.sentDb = wantDb;
@@ -11405,6 +11408,8 @@ export default function SDRScreen({ route, navigation }: Props) {
               snr: owrxDbm != null ? NaN : snrDb, level: levelDbm, floor: floorLvl,
               impulse: scanImpulse.current.feed(newBins, `${Math.round(cHz)}|${Math.round(s.bwHz)}|${len}`, Date.now()),
               tunedHz: s.frequency,
+              // ★★★ 12-21 the audio box's AUTO SQUELCH drives the scanner when it is on (scanner.ts ScanSample.sqOpen)
+              sqOpen: sqlAutoRef.current ? sqlAOpenRef.current : undefined,
             });
           } else if (activeDecRef.current === 'scanner') {
             // ★ Tagging while idle still wants a floor: the same reference, cheap (one pass over the channel's neighbours).
@@ -13475,6 +13480,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  exactly what it was — auto is a mode laid over the control, not a new setting. */
   const setSquelchAuto = useCallback((on: boolean, persist = true) => {
     sqlAutoRef.current = on;
+    sqlAOpenRef.current = false;   // ★ 12-21 the tracker reseeds: shut until it says open
     setSqlAutoState(on);
     if (persist) AsyncStorage.setItem(SQL_AUTO_KEY, on ? '1' : '0').catch(() => {});
     if (on) {
@@ -13551,7 +13557,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (!NATIVE_METERS) return;
     return onSqlSend(() => {
       for (const e of drainSqlSends()) {
-        if (e.vfo === 'A') sqlApplyRef.current?.(e.backend as MeterBackend, e.open ? null : e.db);
+        if (e.vfo === 'A') { sqlAOpenRef.current = e.open; sqlApplyRef.current?.(e.backend as MeterBackend, e.open ? null : e.db); }
         else (client.current as { setSquelchVfo?: (v: 'A' | 'B', db: number) => void } | null)?.setSquelchVfo?.('B', e.db);
       }
     });
@@ -16226,7 +16232,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       }
       if (ctl?.source === 'band' && a && now - a.at < 3000 && a.cap[1] > a.cap[0])
         return { capLo: a.cap[0], capHi: a.cap[1], movable: !hwLockedCentre, settleMs: 600, dwellMs: 1200,
-                 active: a.ch.filter((c) => c.snr >= (ctl.config.marginDb ?? 6)).map((c) => ({ hz: c.hz, snr: c.snr, key: `c${c.hz}`, confirmed: true })) };
+                 active: a.ch.filter((c) => c.snr >= (sqlAutoRef.current ? sqlAutoMarginRef.current : (ctl.config.marginDb ?? 6)))   /* ★★★ 12-21 ABOVE NOISE = the scanner's sensitivity */.map((c) => ({ hz: c.hz, snr: c.snr, key: `c${c.hz}`, confirmed: true })) };
       return null;
     },
   });
@@ -19277,7 +19283,9 @@ export default function SDRScreen({ route, navigation }: Props) {
             onTagHere: onScanTagHere, onTune: onScanTune, onBookmark: onScanBookmark, onTagFound: onScanTagFound,
             nameFor: scanNameFor,
             canRecord: !!(VibePowerModule as { startRecording?: unknown } | undefined)?.startRecording,
-            voiceSkim: voiceSkimAvail,   // ★★★ b101 VOICE ONLY offered where the server runs the voice skimmer (12-18: not from the drawn list — off with the labels)
+            voiceSkim: voiceSkimAvail,
+            // ★★★ 12-21 the audio box's AUTO SQUELCH + ABOVE NOISE, the same two controls (one state) in the scanner
+            sqlAuto, sqlAutoOk, onSqlAuto: setSquelchAuto, sqlMargin: sqlAutoMargin, onSqlMargin: onSqlAutoMargin,   // ★★★ b101 VOICE ONLY offered where the server runs the voice skimmer (12-18: not from the drawn list — off with the labels)
           } : null}
           onOpenFreq={() => kbActions.current.onFreqOpen()}
           imageRef={decoderImageRef}

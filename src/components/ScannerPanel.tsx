@@ -40,6 +40,14 @@ export interface ScannerNav { len: number; press: (i: number) => void }
 
 export interface ScannerPanelProps {
   ctl: ScannerController;
+  /** ★★★ 12-21 the audio box's AUTO SQUELCH, shared (one state): on, it drives the stops (scanner.ts ScanSample.sqOpen). */
+  sqlAuto?: boolean;
+  /** This receiver gives the channel reading auto squelch needs. */
+  sqlAutoOk?: boolean;
+  onSqlAuto?: (on: boolean) => void;
+  /** ABOVE NOISE, 4–20 dB — the same slider as the audio box's. */
+  sqlMargin?: number;
+  onSqlMargin?: (db: number) => void;
   /** Bumped by the hook on every engine change — the panel re-reads `ctl`. */
   rev: number;
   meterMode: MeterMode;
@@ -263,6 +271,21 @@ export default function ScannerPanel(p: ScannerPanelProps) {
             : { timeLimitMs: MAX_HOLD_STEPS.find((v) => v > cfg.timeLimitMs) ?? MAX_HOLD_STEPS[MAX_HOLD_STEPS.length - 1] }),
           'Max hold: the longest it stays on one signal, even if it never ends')}
       </View>
+      {/* ★★★ 12-21 SQUELCH — the AUDIO BOX's AUTO SQUELCH and ABOVE NOISE, the same state (Stuart: "have the auto squelch
+           level above floor setting in the scanner window and that can be the driver of when the scanner stops … that
+           control actually works quite well"). On: a stop holds while the squelch is open and DELAY starts when it shuts;
+           it tracks each channel's own quiet level, so the moving floor cannot fool it. Only where the receiver gives
+           the reading it needs (as the audio box). */}
+      {p.sqlAutoOk && p.onSqlAuto && (
+        <View style={s.holdRow}>
+          {key('sqlauto', p.sqlAuto ? 'AUTO SQUELCH ●' : 'AUTO SQUELCH', () => p.onSqlAuto!(!p.sqlAuto),
+            { on: !!p.sqlAuto, a11y: 'Auto squelch', hint: 'The audio squelch decides: it holds a stop while open, the delay starts when it shuts' })}
+          {p.sqlAuto && p.onSqlMargin && stepper('sqlmargin', 'ABOVE NOISE', `+${Math.round(p.sqlMargin ?? 7)} dB`,
+            () => p.onSqlMargin!(Math.max(4, Math.round(p.sqlMargin ?? 7) - 1)),
+            () => p.onSqlMargin!(Math.min(20, Math.round(p.sqlMargin ?? 7) + 1)),
+            'Above noise: how far over each channel\'s own quiet level the squelch opens')}
+        </View>
+      )}
     </>
   );
   const lowerBody = (

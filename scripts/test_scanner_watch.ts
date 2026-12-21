@@ -50,6 +50,8 @@ class FakeVibe implements ScanHost {
   heard = new Map<number, { first: number; last: number }>();
   /** How long a voice stays on the list after it was last heard (s): 8 = SDRScreen's VOICE_RECENT_S; 2 = before 12-21. */
   recentS = 8;
+  /** ★★★ 12-21 ids the skimmer has LOST (not listed) though they still talk; `sq` = the listener's auto squelch is on. */
+  hidden = new Set<number>(); sq = false;
   constructor(o: { reach: ScanReach; capLo: number; capHi: number; movable?: boolean; timing?: 'vibeserver' }) {
     this.r = o.reach; this.capLo = o.capLo; this.capHi = o.capHi; this.movable = !!o.movable;
     this.ctl = new ScannerController(this, scanTiming('vibeserver', false));
@@ -73,6 +75,7 @@ class FakeVibe implements ScanHost {
     const active: WatchChannel[] = [];
     for (const q of this.qsos) {
       if (q.hz < this.capLo || q.hz > this.capHi) continue;
+      if (this.hidden.has(q.id)) continue;
       const h = this.heard.get(q.id);
       // ★★ 12-21 as SDRScreen's watch(): a voice heard in the last RECENT s is listed, `now` = heard in the last 2 s
       if (!h || this.t - h.last > this.recentS) continue;
@@ -98,7 +101,7 @@ class FakeVibe implements ScanHost {
     }
     const hz = this.tunedTo?.frequency ?? 0;
     const a = this.above(hz);
-    const s: ScanSample = { snr: a, level: -110 + a, floor: -110, tunedHz: hz };
+    const s: ScanSample = { snr: a, level: -110 + a, floor: -110, tunedHz: hz, ...(this.sq ? { sqOpen: a >= 4 } : {}) };
     this.ctl.feed(s); this.ctl.tick();
   }
   run(sec: number) { const end = this.t + sec; while (this.t < end - 1e-9) this.step(); }
@@ -243,6 +246,23 @@ for (const recent of [8, 2]) {
   const weak = [3700, 3703, 3706].filter((k) => [...stops].some((x) => Math.abs(x - k) <= 1));
   if (recent === 8) ok(`all three weak voices stopped on in the first pass (${weak.join(', ')} of 3700, 3703, 3706; stops ${[...stops].sort().join(' ')})`, weak.length === 3);
   else { console.log(`   (before 12-21, "on" only: ${weak.length} of the 3 in the first pass)`); ok('…and the old rule ("on" only) missed some — the test can tell', weak.length < 3); }
+}
+
+console.log('── 4d. ★★★ the AUTO SQUELCH drives the hold: a stop stays while it is open, though the skimmer lost the voice (Stuart 12-21) ──');
+for (const sq of [true, false]) {
+  const f = new FakeMs({ reach: LOCK, capLo: 0, capHi: 32_400_000 });
+  f.sq = sq;
+  f.qsos.push({ hz: 3_700_000, db: 9, lsb: true, t0: 0, over: 600, gap: 1, id: 1 });
+  f.run(6);
+  f.ctl.setSource('band'); f.ctl.setBand(BAND80); f.ctl.setConfig({ untilStops: true, hangMs: 3000, timeLimit: false });
+  f.ctl.start();
+  f.run(6);
+  const landed = f.ctl.state === 'STOPPED' && Math.abs((f.ctl.current?.frequency ?? 0) - 3_700_000) < 600;
+  f.hidden.add(1);   // the skimmer loses it; it is still talking
+  f.run(12);
+  const still = f.ctl.state === 'STOPPED' && Math.abs((f.ctl.current?.frequency ?? 0) - 3_700_000) < 600;
+  if (sq) ok(`auto squelch ON: landed, and still holding 12 s after the skimmer lost it (landed ${landed}, holding ${still})`, landed && still);
+  else console.log(`   (auto squelch off: holding ${still} — the list alone decides)`);
 }
 
 console.log('── 5. a range wider than a narrow radio\'s capture: stepped a capture width at a time ──');

@@ -456,6 +456,11 @@ export interface ScanSample {
   /** ★★ A BROADBAND IMPULSE this frame (ImpulseDetector): a static crash or ignition noise lights the whole span at
    *  once. Such a sample is not evidence about THIS channel either way, so the engine ignores it. */
   impulse?: boolean;
+  /** ★★★ 12-21 THE LISTENER'S AUTO SQUELCH (the audio box's AUTO SQUELCH + ABOVE NOISE — Stuart: "that control actually
+   *  works quite well … that can be the driver of when the scanner stops"). Present (auto squelch on) = it IS the
+   *  decision: open = a signal on this channel, and a stop HOLDS while it is open; DELAY starts when it shuts. It tracks
+   *  each channel's own quiet level, so a moving floor cannot fool it. Absent (auto off) = the engine's own threshold. */
+  sqOpen?: boolean;
   /** Where the backend says the dial is (display Hz) — how a person turning the dial during a stop is noticed. */
   tunedHz?: number;
 }
@@ -682,6 +687,8 @@ export class ScannerController {
   private runPeak = -Infinity;
   private stoppedAt = 0;
   private belowSince = -1;
+  /** ★★★ 12-21 the listener's auto squelch was open on the last sample (ScanSample.sqOpen) — a watched stop holds on it. */
+  private sqOpenNow = false;
   private holdAt = 0;
   private holdFromStop = false;
   private userTuneN = 0;
@@ -1050,7 +1057,7 @@ export class ScannerController {
         const wv = this.watchView();
         if (wv && this.current && c.untilStops && this.inCap(this.current.frequency, wv)) {
           if (this.source === 'band') this.noteWatchFound(wv, now);
-          if (this.liveAt(this.current, wv)) this.goneSince = -1;
+          if (this.liveAt(this.current, wv) || this.sqOpenNow) this.goneSince = -1;   // ★★★ 12-21 or the squelch is open
           else if (this.goneSince < 0) this.goneSince = now;
           else if (now - this.goneSince >= WATCH_GONE_MS) { this.goneSince = -1; this.leaveStop(); break; }
           // ★ a live STAR on the capture interrupts at once (FAST is enough — a false snap is undone in seconds)
@@ -1243,6 +1250,8 @@ export class ScannerController {
   /** ★★ The threshold, in the meter's own units. SNR: Auto = margin (SNR is already floor-relative). Level (dBFS /
    *  S-meter / a Kiwi's or OWRX's dBm): Auto = the floor here + margin — the TAG'S own floor when it has one. */
   private isActive(s: ScanSample, t: ScanTarget, stopped: boolean): boolean {
+    if (typeof s.sqOpen === 'boolean') { this.sqOpenNow = s.sqOpen; this.needsFloor = false; return s.sqOpen; }
+    this.sqOpenNow = false;
     const fam = meterFamily(this.host.meterMode());
     const c = this.config;
     let v: number, thr: number;
