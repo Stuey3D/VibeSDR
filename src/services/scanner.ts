@@ -124,8 +124,12 @@ export const SSB_FIX_AFTER_MS = 2500;
 export const SSB_FIX_MIN_HZ = 80;
 /** The estimator's reach (BinauralTuning::kSsbRangeHz). */
 export const SSB_FIX_MAX_HZ = 1200;
-/** A corrected carrier this close to a 500 Hz mark is put ON it (Stuart: 90–95 % sit on the 1 kHz / 500 Hz marks). */
-export const SSB_FIX_SNAP_HZ = 100;
+/** A corrected carrier this close to a 500 Hz mark is put ON it (Stuart: 90–95 % sit on the 1 kHz / 500 Hz marks).
+ *  ★ 200, not 100 (measured 12-21 on his 3621.5 clip): landing 500 Hz low, the engine's FIRST trusted answer is often
+ *    short — 340–445 Hz — and 100 would stop 160 Hz short of 3622; and on his correctly tuned voice two landings read
+ *    −163/−167, which 200 snaps straight back onto the mark it is already on (no move). So in practice it moves only
+ *    when the voice is clearly a step off. */
+export const SSB_FIX_SNAP_HZ = 200;
 
 /** The dial change that puts the voice on tune: 0 = leave it. `offHz` is signed as the lean: + = signal above the dial. */
 export function ssbFixHz(dialHz: number, offHz: number): number {
@@ -1183,7 +1187,11 @@ export class ScannerController {
         this.firstSampleTaken = true;
         if (Number.isFinite(s.level)) this.noteSweepLevel(s.level!);
       }
-      const above = this.isActive(s, cur, false);
+      // ★★★ 12-21 A VOICE THE SKIMMER HEARS NOW IS PRESENT (Stuart: "still skipping past the weaker ones", auto squelch
+      //     lowered +7 → +5). Its evidence (a voice, heard in the last 2 s) beats any level check for exactly these: a
+      //     3 dB voice never opens the squelch, and the level threshold vetoed it the same way before the squelch did.
+      const wv = cur.watchKey ? this.watchView() : null;
+      const above = this.isActive(s, cur, false) || (!!wv && this.liveAt(cur, wv));
       if (above) {
         if (this.runStart < 0) this.runStart = now;
         this.runN++;
@@ -1204,7 +1212,10 @@ export class ScannerController {
         }
       } else this.userTuneN = 0;
       if (this.state === 'HOLD') return;
-      const above = this.isActive(s, cur, true);
+      // ★★★ 12-21 a stop on a voice the skimmer still hears holds too (as the landing above): the weak ones never
+      //     open the squelch, and the hang ran out under them 3 s in
+      const swv = cur.watchKey ? this.watchView() : null;
+      const above = this.isActive(s, cur, true) || (!!swv && this.liveAt(cur, swv));
       if (Number.isFinite(this.lastMetric)) this.noteFoundPeak(cur, this.lastMetric);
       if (!this.config.untilStops) return;          // ★ time limit alone: the metric is ignored once stopped
       if (above) this.belowSince = -1;              // ★★★ the over-change: signal back → the hang is CANCELLED

@@ -286,6 +286,24 @@ console.log('── 4e. ★★★ FINE TUNE fine-tunes a stop without leaving it
      d === 100 && moved && f.ctl.state === 'STOPPED' && f.ctl.current?.frequency === at + 200 && f.tunedTo?.frequency === at + 200);
 }
 
+console.log('── 4g. ★★★ a WEAK voice the skimmer hears is landed on — the squelch / level check never vetoes it (Stuart 12-21) ──');
+for (const sq of [true, false]) {
+  // Stuart: "still skipping past the weaker ones" with AUTO SQUELCH at +5 (lowered from +7). A 3 dB voice never opens it.
+  const f = new FakeMs({ reach: LOCK, capLo: 0, capHi: 32_400_000 });
+  f.sq = sq;
+  f.qsos.push({ hz: 3_690_000, db: 3, lsb: true, t0: 0, over: 600, gap: 1, id: 1 });
+  f.qsos.push({ hz: 3_780_000, db: 20, lsb: true, t0: 0, over: 600, gap: 1, id: 2 });
+  f.run(6);
+  f.ctl.setSource('band'); f.ctl.setBand(BAND80); f.ctl.setConfig({ untilStops: true, hangMs: 3000, timeLimit: false });
+  f.ctl.start();
+  f.run(6);
+  ok(`auto squelch ${sq ? 'ON' : 'off'}: landed and STOPPED on the weak 3 dB voice first (low→high) (${f.ctl.state} ${f.ctl.current?.frequency})`,
+     f.ctl.state === 'STOPPED' && Math.abs((f.ctl.current?.frequency ?? 0) - 3_690_000) < 600);
+  f.run(8);
+  ok(`…and held it while the skimmer keeps hearing it (${f.ctl.state} ${f.ctl.current?.frequency})`,
+     f.ctl.state === 'STOPPED' && Math.abs((f.ctl.current?.frequency ?? 0) - 3_690_000) < 600);
+}
+
 console.log('── 4f. ★★★ SSB SELF-CORRECTION: lands 500 Hz wrong → hears it, moves once onto the mark (Stuart 12-21) ──');
 {
   // The skimmer puts this voice at 3784.5 (the mark the scanner lands on); its true carrier is 3784.0 (Stuart's 3621.5 case)
@@ -329,7 +347,11 @@ console.log('── 4f. ★★★ SSB SELF-CORRECTION: lands 500 Hz wrong → he
   const cases: [number, number, number][] = [
     [3_621_500, +500, +500],   // Stuart's 3621.5 → 3622
     [3_622_000, -497, -500],   // read 497 → onto the mark
-    [3_622_000, +150, +150],   // a genuine off-grid voice (3622.15): exact, to 10 Hz
+    [3_621_500, +340, +500],   // ★ the engine's short first answer on Stuart's clip (340) still lands on 3622
+    [3_621_500, +445, +500],
+    [3_622_000, -167, 0],      // ★ a false reading on his correctly tuned voice: snaps back onto the same mark — no move
+    [3_622_000, +150, 0],      // inside the snap: stays on its mark
+    [3_622_000, +260, +260],   // a genuine off-grid voice (3622.26): exact, to 10 Hz
     [3_622_000, +60, 0],       // under 80 Hz: leave it
     [3_622_000, +1500, 0],     // beyond the estimator's reach: never
     [3_737_170, -170, -170],   // Stuart's 3737.170 landing → 3737.0
