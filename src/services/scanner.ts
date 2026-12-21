@@ -112,6 +112,30 @@ export interface FoundSignal {
 
 /** ★★★ 12-21 FINE TUNE's steps (Hz), in the order its step key cycles them. */
 export const FINE_STEPS = [50, 100, 250, 500, 1000];
+
+/* ★★★ 12-21 SSB SELF-CORRECTION (Stuart: "is it possible to have the scanner detect poor modulation in SSB and adjust
+ *  accordingly so if it lands wrong and it hears garbled voices it can nudge the tuning itself"). The ear is the app's
+ *  own SSB mistune estimator (vibedsp/ssb_offset via the binaural engine's probe — ScanSample.ssbOffHz), proven on his
+ *  deliberately mistuned 3622 clips: ±500 read as 497–507, 110–200 Hz fine tunes too, ~0 on tune. ONCE per stop,
+ *  after it has heard the voice a while; never after the listener has used FINE TUNE on that stop. */
+/** Listen this long on a stop before correcting (the estimator needs a few seconds of speech). */
+export const SSB_FIX_AFTER_MS = 2500;
+/** Smaller than this is left alone (the estimator's own scatter is ~±20 Hz; 80 Hz off is still clear speech). */
+export const SSB_FIX_MIN_HZ = 80;
+/** The estimator's reach (BinauralTuning::kSsbRangeHz). */
+export const SSB_FIX_MAX_HZ = 1200;
+/** A corrected carrier this close to a 500 Hz mark is put ON it (Stuart: 90–95 % sit on the 1 kHz / 500 Hz marks). */
+export const SSB_FIX_SNAP_HZ = 100;
+
+/** The dial change that puts the voice on tune: 0 = leave it. `offHz` is signed as the lean: + = signal above the dial. */
+export function ssbFixHz(dialHz: number, offHz: number): number {
+  if (!Number.isFinite(offHz) || Math.abs(offHz) < SSB_FIX_MIN_HZ || Math.abs(offHz) > SSB_FIX_MAX_HZ) return 0;
+  const want = dialHz + offHz;
+  const mark = Math.round(want / 500) * 500;
+  const to = Math.abs(want - mark) <= SSB_FIX_SNAP_HZ ? mark : Math.round(want / 10) * 10;
+  const d = to - dialHz;
+  return Math.abs(d) < SSB_FIX_MIN_HZ ? 0 : d;
+}
 export const DEFAULT_CONFIG: ScannerConfig = {
   untilStops: true, hangMs: 5000,
   timeLimit: false, timeLimitMs: 30_000,
@@ -469,6 +493,9 @@ export interface ScanSample {
   sqOpen?: boolean;
   /** Where the backend says the dial is (display Hz) — how a person turning the dial during a stop is noticed. */
   tunedHz?: number;
+  /** ★★★ 12-21 the SSB probe's answer on this stop (SDRScreen reads it only for ssbProbeTarget()): how far the voice is
+   *  off the dial, + = the signal is ABOVE it (tune up). Absent = no trusted answer yet. */
+  ssbOffHz?: number;
 }
 
 /** The S-meter slider's detents: S1…S9 at 6 dB, then S9+10/20/30/40. Same scale as the meter (constants/meters.ts). */
@@ -695,6 +722,11 @@ export class ScannerController {
   private belowSince = -1;
   /** ★★★ 12-21 the listener's auto squelch was open on the last sample (ScanSample.sqOpen) — a watched stop holds on it. */
   private sqOpenNow = false;
+  /** ★★★ 12-21 SSB self-correction: done this stop / the listener fine-tuned this stop (then it is theirs). */
+  private ssbFixDone = false;
+  private userFined = false;
+  /** How many stops it corrected (the panel's line, the tests). */
+  ssbFixes = 0;
   private holdAt = 0;
   private holdFromStop = false;
   private userTuneN = 0;
@@ -993,6 +1025,21 @@ export class ScannerController {
    *  it"): the stop moves by `dHz` and stays the stop — same voice (watchKey), same timers, and the scanner's own idea of
    *  where it is moves with it, so neither the tuned-away check nor the low→high cursor sees a change. Stopped or held only. */
   nudge(dHz: number): boolean {
+    if (!this.moveStop(dHz)) return false;
+    this.userFined = true;   // ★ the listener's ear wins: no self-correction after this on this stop
+    return true;
+  }
+
+  /** ★★★ 12-21 the stop to run the SSB probe on (SDRScreen: VibePowerModule.setSsbProbe), or null — only while a
+   *  correction is still possible, so the probe costs nothing the rest of the time. */
+  ssbProbeTarget(): ScanTarget | null {
+    const cur = this.current;
+    if (!cur || this.probe || this.ssbFixDone || this.userFined) return null;
+    if (this.state !== 'STOPPED' && this.state !== 'HOLD') return null;
+    return cur.mode === 'usb' || cur.mode === 'lsb' ? cur : null;
+  }
+
+  private moveStop(dHz: number): boolean {
     const cur = this.current;
     if (!cur || this.probe || (this.state !== 'STOPPED' && this.state !== 'HOLD')) return false;
     const t: ScanTarget = { ...cur, frequency: Math.round(cur.frequency + dHz) };
@@ -1122,6 +1169,15 @@ export class ScannerController {
     if (s.impulse) return;                         // ★ a broadband crash says nothing about this channel
     const cur = this.current;
     if (!cur) return;
+    // ★★★ 12-21 SSB self-correction: once per stop, after SSB_FIX_AFTER_MS of listening (see ssbFixHz)
+    if (s.ssbOffHz !== undefined && this.ssbProbeTarget() && now - this.stoppedAt >= SSB_FIX_AFTER_MS) {
+      const d = ssbFixHz(cur.frequency, s.ssbOffHz);
+      if (d !== 0) {
+        this.ssbFixDone = true;
+        if (this.moveStop(d)) this.ssbFixes++;
+        return;
+      }
+    }
     if (this.state === 'SAMPLING') {
       if (!this.firstSampleTaken) {
         this.firstSampleTaken = true;
@@ -1388,6 +1444,7 @@ export class ScannerController {
     this.stoppedAt = now;
     this.belowSince = -1;
     this.userTuneN = 0;
+    this.ssbFixDone = false; this.userFined = false;
     this.stopEndedByLimit = false;
     this.lastPriorityAt = now;
     this.host.setGate(true);

@@ -2215,6 +2215,21 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     vibe_binaural_set_spread(binauralH, kind.int32Value, edgeLoHz.floatValue, edgeHiHz.floatValue)
   }
 
+  /// ★★★ THE SCANNER'S SSB PROBE (Stuart 12-21): the binaural engine's SSB estimator, run for the scanner while Binaural
+  /// Tuning is off — fed a COPY of the audio (never changes what is heard). sideband +1 USB, −1 LSB, 0 off; the dial
+  /// with it (a scanner nudge moves the held answer by the same amount).
+  private var ssbProbeOn = false
+  @objc func setSsbProbe(_ sideband: NSNumber, dialHz: NSNumber) {
+    ssbProbeOn = sideband.intValue != 0
+    vibe_binaural_set_ssb_probe(binauralH, sideband.int32Value, dialHz.doubleValue)
+  }
+  /// [1, hz] when the probe has an answer it trusts (+ = the signal is ABOVE the dial → tune up), else [0, 0].
+  @objc func ssbProbeSync() -> NSArray {
+    var hz: Float = 0
+    let ok = vibe_binaural_ssb_probe(binauralH, &hz) != 0 && hz.isFinite
+    return [ok ? 1 : 0, ok ? Double(hz) : 0]
+  }
+
   /** Client-side audio squelch gate (network, e.g. Kiwi). JS opens/closes it
    *  from the S-meter level vs the threshold. open=true is the default. */
   @objc func setSquelchOpen(_ open: Bool) {
@@ -2743,6 +2758,11 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     if (!isMuted || recArmed || ringOn), vibe_binaural_enabled(binauralH) != 0,
        buf.format.channelCount == 2, let chans = buf.floatChannelData {
       vibe_binaural_process_planar(binauralH, chans[0], chans[1], Int32(buf.frameLength), Int32(buf.format.sampleRate))
+    }
+    // ★★★ The scanner's SSB probe: a copy, only while binaural is not running (then its own lean's answer is read).
+    else if ssbProbeOn, let chans = buf.floatChannelData {
+      vibe_binaural_probe_feed_planar(binauralH, chans[0], buf.format.channelCount == 2 ? chans[1] : chans[0],
+                                      Int32(buf.frameLength), Int32(buf.format.sampleRate))
     }
     if sideOn { sideFeed(buf) }   // ★★ 12-12 the TEF screen's measured stereo (the web's measureSide)
     if anaOn { anaFeed(buf) }   // ★★ 12-10 the TEF / FM-DX screen's hi-fi analyser (only while it is on screen)

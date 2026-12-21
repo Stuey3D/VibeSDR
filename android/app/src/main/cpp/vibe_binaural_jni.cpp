@@ -1,6 +1,7 @@
 // ★ JNI for V12 BINAURAL TUNING — vibedsp/binaural.h's BinauralTuning, the SAME object iOS reaches through its C API.
 //   Kotlin: VibeBinaural (VibeBinaural.kt). The setters only store atomics (any thread); the process calls run on
 //   the AudioTrack writer threads (vibesdr-ext, vibesdr-decode) and never block.
+#include <cmath>
 #include <jni.h>
 #include <cstdint>
 #include "vibedsp/binaural.h"
@@ -76,4 +77,36 @@ Java_com_vibesdr_app_VibeBinaural_nProcessBytes(JNIEnv* env, jclass, jlong h, jb
     env->ReleasePrimitiveArrayCritical(out, dst, 0);
     env->ReleasePrimitiveArrayCritical(in, src, JNI_ABORT);
     return n * 4;
+}
+
+// ★★★ The scanner's SSB probe (binaural.h BinauralTuning::setSsbProbe) — a COPY of the audio, never modified.
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeBinaural_nSetSsbProbe(JNIEnv*, jclass, jlong h, jint sideband, jdouble dialHz) {
+    vibe_binaural_set_ssb_probe(H(h), sideband, dialHz);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeBinaural_nProbeShorts(JNIEnv* env, jclass, jlong h, jshortArray in, jint inCh, jint frames, jint rate) {
+    if (!h || frames <= 0 || (inCh != 1 && inCh != 2) || env->GetArrayLength(in) < frames * inCh) return;
+    auto* src = (jshort*)env->GetPrimitiveArrayCritical(in, nullptr);
+    if (!src) return;
+    vibe_binaural_probe_feed_i16(H(h), (const int16_t*)src, inCh, frames, rate);
+    env->ReleasePrimitiveArrayCritical(in, src, JNI_ABORT);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeBinaural_nProbeBytes(JNIEnv* env, jclass, jlong h, jbyteArray in, jint inCh, jint frames, jint rate) {
+    if (!h || frames <= 0 || (inCh != 1 && inCh != 2) || env->GetArrayLength(in) < frames * inCh * 2) return;
+    auto* src = (jbyte*)env->GetPrimitiveArrayCritical(in, nullptr);
+    if (!src) return;
+    vibe_binaural_probe_feed_i16(H(h), (const int16_t*)src, inCh, frames, rate);   // little-endian: bytes ARE int16
+    env->ReleasePrimitiveArrayCritical(in, src, JNI_ABORT);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_vibesdr_app_VibeBinaural_nSsbProbe(JNIEnv* env, jclass, jlong h, jfloatArray out) {
+    float hz = 0;
+    if (!h || !vibe_binaural_ssb_probe(H(h), &hz) || !std::isfinite(hz)) return JNI_FALSE;
+    env->SetFloatArrayRegion(out, 0, 1, &hz);
+    return JNI_TRUE;
 }

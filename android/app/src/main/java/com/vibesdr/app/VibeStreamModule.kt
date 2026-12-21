@@ -585,6 +585,13 @@ class VibeStreamModule(private val reactContext: ReactApplicationContext) :
     // ★ V12 BINAURAL TUNING — straight to the VibeBinaural singleton (it outlives the service; see there).
     //   Each only stores atomics in the shared C++ object, so they run on the bridge thread as they are.
     @ReactMethod fun setBinaural(on: Boolean) { VibeBinaural.setEnabled(on) }
+    /** ★★★ The scanner's SSB probe (VibeBinaural.setSsbProbe): sideband +1 USB, −1 LSB, 0 off. */
+    @ReactMethod fun setSsbProbe(sideband: Double, dialHz: Double) { VibeBinaural.setSsbProbe(sideband.toInt(), dialHz) }
+    /** [1, hz] when the probe has an answer it trusts (+ = signal above the dial), else [0, 0]. */
+    @ReactMethod(isBlockingSynchronousMethod = true) fun ssbProbeSync(): com.facebook.react.bridge.WritableArray {
+        val a = com.facebook.react.bridge.Arguments.createArray(); val hz = VibeBinaural.ssbProbe()
+        a.pushInt(if (hz != null) 1 else 0); a.pushDouble(hz ?: 0.0); return a
+    }
     @ReactMethod fun setBinauralSource(source: Double, deadHz: Double, fullHz: Double) {
         VibeBinaural.setSource(source.toInt(), deadHz.toFloat(), fullHz.toFloat())
     }

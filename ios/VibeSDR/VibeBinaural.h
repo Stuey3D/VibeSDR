@@ -37,6 +37,13 @@ int   vibe_binaural_process_i16(void* h, const int16_t* in, int inCh, int frames
 /** [enabled, source, offsetHz, offsetValid, pan, stereoWeight, ssbEstimates, ssbAccepted, ringDrops,
  *   spreadAmount, coarseHeld, spreadCwCentreHz, crowd] — up to `cap`. */
 int   vibe_binaural_stats(void* h, float* out, int cap);
+/** ★★★ The scanner's SSB probe (binaural.h BinauralTuning::setSsbProbe): sideband +1 USB, −1 LSB, 0 off. */
+void  vibe_binaural_set_ssb_probe(void* h, int sideband, double dialHz);
+/** A COPY of the audio for the probe, while binaural is not processing it. Never modifies the buffers. */
+void  vibe_binaural_probe_feed_planar(void* h, const float* L, const float* R, int n, int rate);
+void  vibe_binaural_probe_feed_i16(void* h, const int16_t* in, int inCh, int frames, int rate);
+/** 1 + *hz (+ = the signal is ABOVE the dial → tune up) when the probe has a trusted answer, else 0. */
+int   vibe_binaural_ssb_probe(void* h, float* hz);
 #ifdef __cplusplus
 }
 #endif

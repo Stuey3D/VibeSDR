@@ -5547,6 +5547,10 @@ export default function SDRScreen({ route, navigation }: Props) {
   const sqlAutoRef       = useRef(false);
   /** ★★★ 12-21 VFO A's auto squelch is OPEN now (JS tracker or the native one's sends) — the scanner holds on it. */
   const sqlAOpenRef      = useRef(false);
+  /** ★★★ 12-21 the scanner's SSB probe: what native was last told ('0' = off) and when it was last read. */
+  const ssbProbeKeyRef = useRef('0');
+  const ssbProbeReadAt = useRef(0);
+  useEffect(() => () => { (VibePowerModule as { setSsbProbe?: (sb: number, dialHz: number) => void } | undefined)?.setSsbProbe?.(0, 0); }, []);
   const sqlAutoMarginRef = useRef(SQL_AUTO_MARGIN_DEFAULT);
   const sqlAutoOkRef     = useRef(false);
   /** The tracker's whole state. In a ref because the per-frame emit runs inside socket callbacks
@@ -11398,6 +11402,19 @@ export default function SDRScreen({ route, navigation }: Props) {
            *  level with the trim on it. The floor is the auto squelch's reference the signal cannot be in (the empty
            *  neighbours, squelchNeighbours.ts), else the tracked floor; a broadband crash is flagged so a static burst is
            *  never taken for a signal. Nothing at all runs while the scanner is idle. */
+          // ★★★ 12-21 THE SCANNER'S SSB PROBE (scanner.ts ssbFixHz): the binaural engine's SSB estimator listens to a copy
+          //     of the audio only while a stop could still be corrected (ssbProbeTarget); off otherwise.
+          const probeT = scannerFeedRef.current && scannerCtlRef.current?.running() ? scannerCtlRef.current.ssbProbeTarget() : null;
+          const probeSb = probeT ? (probeT.mode === 'usb' ? 1 : -1) : 0;
+          const probeKey = probeSb ? `${probeSb}|${Math.round(s.frequency)}` : '0';
+          const vpp = VibePowerModule as { setSsbProbe?: (sb: number, dialHz: number) => void; ssbProbeSync?: () => [number, number] } | undefined;
+          if (probeKey !== ssbProbeKeyRef.current) { ssbProbeKeyRef.current = probeKey; vpp?.setSsbProbe?.(probeSb, s.frequency); }
+          let ssbOffHz: number | undefined;
+          if (probeSb && Date.now() - ssbProbeReadAt.current >= 250) {
+            ssbProbeReadAt.current = Date.now();
+            const r = vpp?.ssbProbeSync?.();
+            if (r && r[0] === 1 && Number.isFinite(r[1])) ssbOffHz = r[1];
+          }
           if (scannerFeedRef.current && scannerCtlRef.current?.running()) {
             const cHz = s.trueCenterHz ?? s.centerHz;
             const ex = channelExcessDb(newBins, cHz, s.trueBwHz ?? s.bwHz, s.frequency, s.bandwidthLow, s.bandwidthHigh);
@@ -11410,6 +11427,7 @@ export default function SDRScreen({ route, navigation }: Props) {
               tunedHz: s.frequency,
               // ★★★ 12-21 the audio box's AUTO SQUELCH drives the scanner when it is on (scanner.ts ScanSample.sqOpen)
               sqOpen: sqlAutoRef.current ? sqlAOpenRef.current : undefined,
+              ssbOffHz,
             });
           } else if (activeDecRef.current === 'scanner') {
             // ★ Tagging while idle still wants a floor: the same reference, cheap (one pass over the channel's neighbours).

@@ -45,6 +45,16 @@ object VibeBinaural {
      *  style: native spreads only as far as the listener is off tune, by the same weight as the lean. */
     fun setSpread(kind: Int, edgeLoHz: Float, edgeHiHz: Float) { if (h != 0L) nSetSpread(h, kind, edgeLoHz, edgeHiHz) }
 
+    /* ★★★ THE SCANNER'S SSB PROBE (Stuart 12-21): binaural.h BinauralTuning::setSsbProbe — the same SSB estimator,
+     *  run for the scanner while Binaural Tuning is off, on a COPY of the audio. sideband +1 USB, −1 LSB, 0 off. */
+    @Volatile var probeOn = false
+        private set
+    fun setSsbProbe(sideband: Int, dialHz: Double) { probeOn = sideband != 0 && h != 0L; if (h != 0L) nSetSsbProbe(h, sideband, dialHz) }
+    fun probeShorts(src: ShortArray, frames: Int, ch: Int, rate: Int) { if (h != 0L && frames > 0) nProbeShorts(h, src, ch, frames, rate) }
+    fun probeBytes(src: ByteArray, frames: Int, ch: Int, rate: Int) { if (h != 0L && frames > 0) nProbeBytes(h, src, ch, frames, rate) }
+    /** The probe's answer (+ = the signal is ABOVE the dial → tune up), or null while it has none it trusts. */
+    fun ssbProbe(): Double? { if (h == 0L) return null; val o = FloatArray(1); return if (nSsbProbe(h, o)) o[0].toDouble() else null }
+
     /** int16 (ch 1|2) → int16 stereo into `out` (≥ 2·frames). Returns the SAMPLES written (2·frames). */
     fun processShorts(src: ShortArray, frames: Int, ch: Int, rate: Int, out: ShortArray): Int {
         if (busy.compareAndSet(false, true)) {
@@ -74,6 +84,10 @@ object VibeBinaural {
     }
 
     @JvmStatic private external fun nCreate(): Long
+    @JvmStatic private external fun nSetSsbProbe(h: Long, sideband: Int, dialHz: Double)
+    @JvmStatic private external fun nProbeShorts(h: Long, src: ShortArray, ch: Int, frames: Int, rate: Int)
+    @JvmStatic private external fun nProbeBytes(h: Long, src: ByteArray, ch: Int, frames: Int, rate: Int)
+    @JvmStatic private external fun nSsbProbe(h: Long, out: FloatArray): Boolean
     @JvmStatic private external fun nSetEnabled(h: Long, on: Boolean)
     @JvmStatic private external fun nSetSource(h: Long, src: Int, dead: Float, full: Float)
     @JvmStatic private external fun nSetOffset(h: Long, hz: Float, valid: Boolean)

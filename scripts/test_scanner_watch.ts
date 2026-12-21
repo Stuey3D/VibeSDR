@@ -13,7 +13,7 @@
  * Run: node --no-warnings scripts/test_scanner_watch.ts
  */
 import {
-  ScannerController, scanTiming, WATCH_GONE_MS,
+  ScannerController, ssbFixHz, scanTiming, WATCH_GONE_MS,
   type ScanHost, type ScanReach, type ScanTarget, type MeterMode, type ScanSample, type WatchView, type WatchChannel, type ScanTag,
 } from '../src/services/scanner.ts';
 import type { SDRMode } from '../src/services/sdrProtocol.ts';
@@ -92,6 +92,7 @@ class FakeVibe implements ScanHost {
     for (const s of this.steady) if (Math.abs(s.hz - hz) <= 1300) v = Math.max(v, s.db);
     return v;
   }
+  ssbCarrier = 0; ssbErr = 0; probeSince = -1;
   step() {
     this.t += 0.1;
     for (const q of this.qsos) {
@@ -101,7 +102,12 @@ class FakeVibe implements ScanHost {
     }
     const hz = this.tunedTo?.frequency ?? 0;
     const a = this.above(hz);
-    const s: ScanSample = { snr: a, level: -110 + a, floor: -110, tunedHz: hz, ...(this.sq ? { sqOpen: a >= 4 } : {}) };
+    // ★★★ 12-21 the SSB probe: the voice's TRUE carrier (ssbCarrier); the estimator answers after 2 s of probing
+    const pt = this.ctl.ssbProbeTarget();
+    if (!pt) this.probeSince = -1; else if (this.probeSince < 0) this.probeSince = this.t;
+    const ssbOffHz = pt && this.ssbCarrier && this.t - this.probeSince >= 2 && a >= 4 ? this.ssbCarrier - hz + this.ssbErr : undefined;
+    const s: ScanSample = { snr: a, level: -110 + a, floor: -110, tunedHz: hz, ...(this.sq ? { sqOpen: a >= 4 } : {}),
+                            ...(ssbOffHz !== undefined ? { ssbOffHz } : {}) };
     this.ctl.feed(s); this.ctl.tick();
   }
   run(sec: number) { const end = this.t + sec; while (this.t < end - 1e-9) this.step(); }
@@ -278,6 +284,57 @@ console.log('── 4e. ★★★ FINE TUNE fine-tunes a stop without leaving it
   f.run(5);
   ok(`FINE TUNE starts at 100 Hz (${d}); two presses → +200 Hz, still STOPPED on the same voice (${at} → ${f.ctl.current?.frequency}, ${f.ctl.state})`,
      d === 100 && moved && f.ctl.state === 'STOPPED' && f.ctl.current?.frequency === at + 200 && f.tunedTo?.frequency === at + 200);
+}
+
+console.log('── 4f. ★★★ SSB SELF-CORRECTION: lands 500 Hz wrong → hears it, moves once onto the mark (Stuart 12-21) ──');
+{
+  // The skimmer puts this voice at 3784.5 (the mark the scanner lands on); its true carrier is 3784.0 (Stuart's 3621.5 case)
+  const f = new FakeMs({ reach: LOCK, capLo: 0, capHi: 32_400_000 });
+  f.qsos.push({ hz: 3_784_500, db: 20, lsb: true, t0: 0, over: 600, gap: 1, id: 1 });
+  f.ssbCarrier = 3_784_000; f.ssbErr = 7;   // the estimator's own few Hz of scatter
+  f.run(6);
+  f.ctl.setSource('band'); f.ctl.setBand(BAND80); f.ctl.setConfig({ untilStops: true, hangMs: 3000, timeLimit: false });
+  f.ctl.start(); f.run(3);
+  const at = f.ctl.current?.frequency ?? 0;
+  f.run(8);
+  ok(`landed ${at}, corrected to ${f.ctl.current?.frequency} (the mark, not ${at + (3_784_000 - at) + 7}), once, still STOPPED`,
+     at !== 3_784_000 && f.ctl.current?.frequency === 3_784_000 && f.ctl.ssbFixes === 1 && f.ctl.state === 'STOPPED');
+  ok('done for this stop: the probe is off', f.ctl.ssbProbeTarget() === null);
+}
+{
+  // On tune: left alone
+  const f = new FakeMs({ reach: LOCK, capLo: 0, capHi: 32_400_000 });
+  f.qsos.push({ hz: 3_784_500, db: 20, lsb: true, t0: 0, over: 600, gap: 1, id: 1 });
+  f.ctl.setSource('band'); f.ctl.setBand(BAND80); f.ctl.setConfig({ untilStops: true, hangMs: 3000, timeLimit: false });
+  f.run(6); f.ctl.start(); f.run(3);
+  f.ssbCarrier = f.ctl.current?.frequency ?? 0; f.ssbErr = -30;
+  const at = f.ctl.current?.frequency;
+  f.run(8);
+  ok(`on tune (30 Hz scatter): not moved (${at} → ${f.ctl.current?.frequency}, ${f.ctl.ssbFixes} fixes)`, f.ctl.current?.frequency === at && f.ctl.ssbFixes === 0);
+}
+{
+  // The listener used FINE TUNE first: their ear wins
+  const f = new FakeMs({ reach: LOCK, capLo: 0, capHi: 32_400_000 });
+  f.qsos.push({ hz: 3_784_500, db: 20, lsb: true, t0: 0, over: 600, gap: 1, id: 1 });
+  f.ssbCarrier = 3_784_000;
+  f.ctl.setSource('band'); f.ctl.setBand(BAND80); f.ctl.setConfig({ untilStops: true, hangMs: 3000, timeLimit: false });
+  f.run(6); f.ctl.start(); f.run(1.5);
+  const at = f.ctl.current?.frequency ?? 0;
+  f.ctl.nudge(100);
+  f.run(8);
+  ok(`after the listener's FINE TUNE: never self-corrected (${at} +100 → ${f.ctl.current?.frequency})`, f.ctl.current?.frequency === at + 100 && f.ctl.ssbFixes === 0);
+}
+{
+  // ssbFixHz: the rule itself
+  const cases: [number, number, number][] = [
+    [3_621_500, +500, +500],   // Stuart's 3621.5 → 3622
+    [3_622_000, -497, -500],   // read 497 → onto the mark
+    [3_622_000, +150, +150],   // a genuine off-grid voice (3622.15): exact, to 10 Hz
+    [3_622_000, +60, 0],       // under 80 Hz: leave it
+    [3_622_000, +1500, 0],     // beyond the estimator's reach: never
+    [3_737_170, -170, -170],   // Stuart's 3737.170 landing → 3737.0
+  ];
+  for (const [dial, off, want] of cases) ok(`ssbFixHz(${dial}, ${off}) = ${ssbFixHz(dial, off)} (want ${want})`, ssbFixHz(dial, off) === want);
 }
 
 console.log('── 5. a range wider than a narrow radio\'s capture: stepped a capture width at a time ──');

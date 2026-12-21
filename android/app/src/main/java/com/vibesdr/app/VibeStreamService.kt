@@ -1627,6 +1627,8 @@ class VibeStreamService : MediaBrowserServiceCompat() {
                             pcmN = VibeBinaural.processShorts(item.third, frames, item.second, item.first, binOut)
                             pcm = binOut; pcmCh = 2
                         }
+                        // ★★★ The scanner's SSB probe: a copy while binaural is off — never changes the audio
+                        else if (VibeBinaural.probeOn) VibeBinaural.probeShorts(item.third, item.third.size / item.second, item.second, item.first)
                     }
                     if (!muted) {
                         // ★★ V12 two servers: placed AFTER the recorder's copy is chosen (pcm stays as heard on its own),
@@ -2328,6 +2330,8 @@ class VibeStreamService : MediaBrowserServiceCompat() {
                         // ★ V12: the on-device transcriber hears what the listener hears (VibeTranscriberModule) — the
                         //   plain audio, BEFORE binaural (speech recognition wants it mono).
                         VibeTranscribeTap.feedBytes(pcm, pcm.size, trackRate, trackChannels, false)
+                        // ★★★ The scanner's SSB probe: a copy of the plain audio while binaural is off (VibeBinaural.probeBytes)
+                        if (!VibeBinaural.on && VibeBinaural.probeOn) VibeBinaural.probeBytes(pcm, pcm.size / (2 * trackChannels), trackChannels, trackRate)
                         // ★ V12 binaural tuning: a stereo copy for the (stereo) track — see startExtWriter.
                         //   The track was (re)built for the setting by ensureTrackFor above; a mono pcm on a stereo
                         //   track is only possible in the instant the setting changed, and is then just upmixed.
