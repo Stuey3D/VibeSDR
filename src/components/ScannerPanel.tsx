@@ -87,6 +87,9 @@ export default function ScannerPanel(p: ScannerPanelProps) {
   const c = p.ctl;
   const [showSettings, setShowSettings] = useState(false);
   const [showBands, setShowBands] = useState(false);
+  /** ★ 12-21 the panel's own scroller and where the band section sits in it — the band list scrolls itself into view. */
+  const outerRef = useRef<ScrollView>(null);
+  const bandSecY = useRef(0);
   const [openRow, setOpenRow] = useState<number | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
   const [undo, setUndo] = useState<{ text: string; fn: () => void } | null>(null);
@@ -266,7 +269,7 @@ export default function ScannerPanel(p: ScannerPanelProps) {
     <>
       {/* ── the source ── */}
       {c.source === 'band' && (
-        <View style={s.section}>
+        <View style={s.section} onLayout={(e) => { bandSecY.current = e.nativeEvent.layout.y; }}>
           <View style={s.fieldRow}>
             <Text style={s.lbl}>LO</Text>
             {void add('lo', () => loField.open())}
@@ -282,6 +285,18 @@ export default function ScannerPanel(p: ScannerPanelProps) {
             {key('bands', showBands ? 'BANDS ▴' : 'BANDS ▾', () => setShowBands((v) => !v),
               { on: showBands, a11y: 'Band list', hint: 'Fills the range, step and mode for a band in one tap' })}
           </View>
+          {/* ★★ 12-21 RIGHT UNDER THE KEY, ITS OWN SCROLLING LIST (Stuart: "when the scanner window is in small mode you dont
+               see them open up, it has caught me out every time this evening") — it used to open below STEP and the mode
+               keys, out of sight in SMALL. ~3 rows tall, scrolls inside; the panel brings it into view as it opens. */}
+          {showBands && (
+            <ScrollView style={s.bandList} nestedScrollEnabled keyboardShouldPersistTaps="handled"
+                        onLayout={(e) => { if (p.split) return; const y = bandSecY.current + e.nativeEvent.layout.y; requestAnimationFrame(() => outerRef.current?.scrollTo({ y: Math.max(0, y - 48), animated: true })); }}>
+              <View style={s.chipWrap}>
+                {p.bands.map((b) => key(`band:${b.name}`, b.name, () => { c.setBand(b.spec); setShowBands(false); },
+                  { a11y: `${b.name}, ${freqText(b.spec.loHz)} to ${freqText(b.spec.hiHz)}, ${modeText(b.spec.mode)}` }))}
+              </View>
+            </ScrollView>
+          )}
           {stepper('step', 'STEP', step ? `${(step / 1000).toFixed(step % 1000 ? 2 : 0)} kHz` : '—',
             () => { const i = STEPS.findIndex((x) => x >= (step ?? 25000)); const n = STEPS[Math.max(0, i - 1)]; c.setBand({ ...(c.band ?? { loHz: 0, hiHz: 0, mode: 'am' as SDRMode, stepHz: n }), stepHz: n }); },
             () => { const i = STEPS.findIndex((x) => x > (step ?? 25000)); const n = STEPS[i < 0 ? STEPS.length - 1 : i]; c.setBand({ ...(c.band ?? { loHz: 0, hiHz: 0, mode: 'am' as SDRMode, stepHz: n }), stepHz: n }); },
@@ -290,12 +305,6 @@ export default function ScannerPanel(p: ScannerPanelProps) {
             {MODES.map((m) => key(`mode:${m}`, modeText(m), () => c.setBand({ ...(c.band ?? { loHz: 0, hiHz: 0, stepHz: 25000, mode: m }), mode: m }),
               { on: c.band?.mode === m, a11y: `Mode ${modeText(m)}` }))}
           </View>
-          {showBands && (
-            <View style={s.chipWrap}>
-              {p.bands.map((b) => key(`band:${b.name}`, b.name, () => { c.setBand(b.spec); setShowBands(false); },
-                { a11y: `${b.name}, ${freqText(b.spec.loHz)} to ${freqText(b.spec.hiHz)}, ${modeText(b.spec.mode)}` }))}
-            </View>
-          )}
         </View>
       )}
       {c.source === 'bookmarks' && (
@@ -462,7 +471,7 @@ export default function ScannerPanel(p: ScannerPanelProps) {
   useLayoutEffect(() => (split ? () => split.slot.set(null) : undefined), [split?.slot]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <ScrollView style={[s.body, p.bodyStyle]} contentContainerStyle={[s.bodyIn, scrollLane]}
+    <ScrollView ref={outerRef} style={[s.body, p.bodyStyle]} contentContainerStyle={[s.bodyIn, scrollLane]}
                 keyboardShouldPersistTaps="handled">
       {upperBody}
       {!split && lowerBody}
@@ -513,6 +522,8 @@ const makeStyles = (T: DecoderTokens) => StyleSheet.create({
   stepKey:   { minWidth: 40, alignItems: 'center' },
   chipRow:   { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   chipWrap:  { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  /** ★ 12-21 the band list: about three rows of keys, then it scrolls (SMALL showed none of it). */
+  bandList:  { maxHeight: 128, marginTop: 6, marginBottom: 4 },
   chip:      { minHeight: 32, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: T.chipBorder, flexShrink: 0 },
   chipOn:    { borderColor: T.chipBorderAct, backgroundColor: T.chipBgAct },
   chipTxt:   { fontFamily: F, fontSize: 11, letterSpacing: 1, color: T.keyText },
