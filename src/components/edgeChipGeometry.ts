@@ -92,7 +92,7 @@ export interface EdgeChipGeometry {
   maxCardW: number;
 }
 
-export function edgeChipGeometry({ windowW, windowH, insets, cardW, cardH = 0, top = 0, islandSide = null, rects = null }: {
+export function edgeChipGeometry({ windowW, windowH, insets, cardW, cardH = 0, top = 0, islandSide = null, rects = null, barInset = 0 }: {
   windowW: number; insets: EdgeInsets;
   /** The card's measured width (it includes padRight, so it changes with a rotation). */
   cardW: number;
@@ -107,13 +107,16 @@ export function edgeChipGeometry({ windowW, windowH, insets, cardW, cardH = 0, t
    *  — the RC16 "huge when collapsed" bug again (Stuart 2026-11-25). null = not known: the island-side rule below,
    *  exactly as before (every iPhone and iPad). */
   rects?: { x: number; y: number; w: number; h: number }[] | null;
+  /** ★ 12-21 ANDROID: the part of the right inset that is NOT the cut-out (a 3-button navigation bar) — kept clear
+   *  whatever the rects say. 0 elsewhere. */
+  barInset?: number;
 }): EdgeChipGeometry {
   const inset = Math.max(0, Math.round(insets.right));
   const span = Math.max(EDGE_TAB_H, cardH);
   const corner = windowH == null ? 0 : cornerIntrusion(top, span, windowH);
   let padRight: number;
   if (rects) {
-    padRight = corner;
+    padRight = Math.max(corner, Math.min(inset, Math.max(0, Math.round(barInset))));
     for (const r of rects) {
       if (r.y >= top + span || r.y + r.h <= top) continue;            // not in the chip's rows
       if (r.w >= windowW * 0.5 || r.x + r.w / 2 < windowW / 2) continue; // a full-width band, or the left edge's

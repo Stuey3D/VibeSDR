@@ -11,6 +11,7 @@
  */
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, PanResponder, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { useCutout } from '../hooks/useCutout';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { EDGE_TAB_H, EDGE_TAB_W, edgeChipGeometry } from './edgeChipGeometry';
@@ -58,8 +59,11 @@ export default function EdgeChip({ top, tucked, onTuck, onShow, tabColour, tabIc
   /* ★★ On a hinged display (the Duo) UIKit gives the real camera / status-pill rects: pad for those that reach this
    *  chip's rows, not for "the island's side" (edgeChipGeometry `rects`). Everywhere else: null, today's rule. */
   const reserved = useReservedRegions();
-  const rects = reserved.hinge ? avoidRects(reserved) : null;
-  const geo = edgeChipGeometry({ windowW, windowH, insets, cardW: w, cardH: h, top, islandSide, rects });
+  // ★★ 12-21 ANDROID: the camera cut-out's own rects (useCutout) — the hole-punch is a dot, not the whole edge (Moto G35).
+  const cutout = useCutout();
+  const rects = reserved.hinge ? avoidRects(reserved) : cutout ? cutout.rects : null;
+  const geo = edgeChipGeometry({ windowW, windowH, insets, cardW: w, cardH: h, top, islandSide, rects,
+                                 barInset: !reserved.hinge && cutout ? cutout.barInset : 0 });
   const off = geo.cardOff;                          // fully past the screen edge
   const x = useRef(new Animated.Value(tucked ? off : 0)).current;
   const first = useRef(true);
