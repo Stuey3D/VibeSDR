@@ -82,9 +82,18 @@ export function voiceLabel(r: Pick<VoiceRow, 'st' | 'sb' | 'sure' | 'conf'>): st
   if (r.st !== 2) return 'SSB Voice';
   return `${r.sb === 'U' ? 'USB' : 'LSB'}${r.sure ? '' : '?'} Voice ${r.conf}%`;
 }
-/** Where a tap tunes: the carrier, in the voice's own sideband. */
+/** ★★★ 12-21 THE 500 Hz GRID (Stuart: "90-95% are on either the 1KHz or 500Hz mark"; the scanner stopped on 3737.170 and
+ *  7101.640 — garbled). The skimmer's carrier is read from the speech's edge, good to a couple of hundred Hz: within
+ *  SSB_GRID_SNAP_HZ of a 500 Hz mark it IS the mark; further off (a genuine …700) the reading stands, to 50 Hz. */
+export const SSB_GRID_HZ = 500;
+export const SSB_GRID_SNAP_HZ = 200;
+export function snapSsbCarrier(hz: number): number {
+  const g = Math.round(hz / SSB_GRID_HZ) * SSB_GRID_HZ;
+  return Math.abs(hz - g) <= SSB_GRID_SNAP_HZ ? g : Math.round(hz / 50) * 50;
+}
+/** Where a tap tunes (and the scanner stops): the carrier on the 500 Hz grid (snapSsbCarrier), in the voice's own sideband. */
 export function voiceTune(r: Pick<VoiceRow, 'hz' | 'sb'>): { frequency: number; mode: 'usb' | 'lsb' } {
-  return { frequency: Math.round(r.hz), mode: r.sb === 'U' ? 'usb' : 'lsb' };
+  return { frequency: snapSsbCarrier(r.hz), mode: r.sb === 'U' ? 'usb' : 'lsb' };
 }
 /** The marks' colour: a warm amber (speech) — apart from the labels' lilac, CW teal, RTTY olive and satellites' blue. */
 export const VOICE_LABEL_COLOUR = '#ffb454';
