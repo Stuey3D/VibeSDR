@@ -40,7 +40,6 @@
  *   - Needle: 3-layer LED glow (28/16/6 blur), needleScale = clamp(.25,1,pxPerHz×4000)
  */
 
-import { oneSurface } from '../services/oneSurface';
 import { newRowTargetState, stepRowTarget, rowTargetUnderCap, scrollForCap, rowsForArrival, type WfScroll } from '../assets/wfRowTarget';
 import { newRowCombiner, combineInto, dbPerUnit, COMBINE_MAX_FRAMES, type CombFrame } from '../assets/wfCombine';
 import { boostActive, boostNote, boostRowRate, boostTaper, BOOST_TAIL_MS, clockArrive, clockIdle, clockNextAt, clockRateUnderCap, clockReset, clockRowRate, clockRun, clockSetRate, newBoost, newRowClock }
@@ -49,7 +48,7 @@ import { avHold, avNoteAudio, clockOwnMs, newAvSync } from '../assets/wfAvSync';
 import { audioPlayoutMs } from '../utils/audioPlayout';
 import { noteFault } from '../services/faultLog';
 import { installSpectrumEngine, onEngineUi } from '../services/nativeSpecSocket';
-import React, { useSyncExternalStore, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, AppState, Easing, Image as RNImage, NativeModules, PixelRatio, Platform, StyleSheet, Text, UIManager, View, processColor, requireNativeComponent, type PointerEvent as RNPointerEvent } from 'react-native';
 import {
   Canvas,
@@ -3805,8 +3804,10 @@ function WaterfallView({
   const labelItems = useMemo(() => (labelItemsJson ? JSON.parse(labelItemsJson) as LabelItem[] : []), [labelItemsJson]);
 
   const specSolid = !(bgImageUrl != null && bgOpacity > 0 && specShow && specH > 8);
-  // ★★ 12-20 both on one surface (oneSurface.ts): only with nothing behind the trace — a SurfaceView shows nothing of React's through it
-  const oneSurf = useSyncExternalStore(oneSurface.subscribe, oneSurface.get, oneSurface.get) && Platform.OS === 'android' && specSolid;
+  // ★★ ANDROID: the trace and the waterfall on ONE surface (12-20 trial, the way since 12-21: Moto G35 on the Air at AUTO 118 → 73–91 % of a
+  // core, window 60 → 35–38 frames/s; B210 DAB 115 → 80 %, Stuart "looks good"). Only with nothing behind the trace — a SurfaceView shows
+  // nothing of React's through it, so a backdrop image keeps the two-surface path.
+  const oneSurf = Platform.OS === 'android' && specSolid;
   // ── Render ──────────────────────────────────────────────────────────────────
   // Canvas 1 (bottom): waterfall texture only — the ONLY thing the 120Hz
   // Reanimated scroll repaints. Canvas 2 (top): everything else, repainted at
