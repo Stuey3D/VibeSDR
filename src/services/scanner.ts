@@ -129,7 +129,10 @@ export const SSB_FIX_MAX_HZ = 1200;
  *    short — 340–445 Hz — and 100 would stop 160 Hz short of 3622; and on his correctly tuned voice two landings read
  *    −163/−167, which 200 snaps straight back onto the mark it is already on (no move). So in practice it moves only
  *    when the voice is clearly a step off. */
-export const SSB_FIX_SNAP_HZ = 200;
+/** ★★★ 12-21 a stop follows the skimmer's sideband flip at most this often (a voice on the fence must not flap). */
+export const SB_FOLLOW_MIN_MS = 4000;
+export const SSB_FIX_SNAP_HZ = 250;   // ★★★ 12-21 = always the nearest mark: from 3689.5 the engine's first answer on the
+                                       //     Air's 3690 voice was once 277 (→ 3689.78 at 200); Stuart: few sit off the grid
 
 /** The dial change that puts the voice on tune: 0 = leave it. `offHz` is signed as the lean: + = signal above the dial. */
 export function ssbFixHz(dialHz: number, offHz: number): number {
@@ -500,6 +503,8 @@ export interface ScanSample {
   /** ★★★ 12-21 the SSB probe's answer on this stop (SDRScreen reads it only for ssbProbeTarget()): how far the voice is
    *  off the dial, + = the signal is ABOVE it (tune up). Absent = no trusted answer yet. */
   ssbOffHz?: number;
+  /** ★★★ 12-21 the probe's running counts (the TUNING CHECK line): estimates made / accepted; absent = no probe here. */
+  ssbProbeCounts?: [number, number];
 }
 
 /** The S-meter slider's detents: S1…S9 at 6 dB, then S9+10/20/30/40. Same scale as the meter (constants/meters.ts). */
@@ -731,6 +736,28 @@ export class ScannerController {
   private userFined = false;
   /** How many stops it corrected (the panel's line, the tests). */
   ssbFixes = 0;
+  /** ★★★ 12-21 sideband flips followed while stopped (the tests). */
+  sbFlips = 0;
+  private sbFollowAt = 0;
+  /** ★★★ 12-21 THE TUNING CHECK line (Stuart: "it landed wrong and its not adjusting itself" — make each link visible). */
+  private ssbLastOff: number | undefined;
+  private ssbLastMove = 0;
+  private ssbCounts: [number, number] | undefined;
+  private ssbCountsAtStop: [number, number] | undefined;
+  ssbCheckText(): string | null {
+    const cur = this.current;
+    if (!cur || (cur.mode !== 'usb' && cur.mode !== 'lsb') || (this.state !== 'STOPPED' && this.state !== 'HOLD')) return null;
+    if (this.ssbLastMove) return `moved ${this.ssbLastMove > 0 ? '+' : ''}${this.ssbLastMove} Hz`;
+    if (this.userFined) return 'off — you fine-tuned this stop';
+    if (!this.ssbCounts) return this.ssbLastOff === undefined ? 'listening…' : null as unknown as string;
+    const base = this.ssbCountsAtStop ?? this.ssbCounts;
+    const est = this.ssbCounts[0] - base[0], acc = this.ssbCounts[1] - base[1];
+    if (this.ssbLastOff !== undefined) {
+      const o = Math.round(this.ssbLastOff);
+      return Math.abs(o) < SSB_FIX_MIN_HZ ? `on tune (${o > 0 ? '+' : ''}${o} Hz)` : `reads ${o > 0 ? '+' : ''}${o} Hz`;
+    }
+    return est === 0 ? 'listening… (no audio reaching it yet)' : `listening… ${est} reads, ${acc} sure`;
+  }
   private holdAt = 0;
   private holdFromStop = false;
   private userTuneN = 0;
@@ -1174,11 +1201,13 @@ export class ScannerController {
     const cur = this.current;
     if (!cur) return;
     // ★★★ 12-21 SSB self-correction: once per stop, after SSB_FIX_AFTER_MS of listening (see ssbFixHz)
+    if (s.ssbProbeCounts) { this.ssbCounts = s.ssbProbeCounts; if (!this.ssbCountsAtStop) this.ssbCountsAtStop = s.ssbProbeCounts; }
+    if (s.ssbOffHz !== undefined && this.ssbProbeTarget()) this.ssbLastOff = s.ssbOffHz;
     if (s.ssbOffHz !== undefined && this.ssbProbeTarget() && now - this.stoppedAt >= SSB_FIX_AFTER_MS) {
       const d = ssbFixHz(cur.frequency, s.ssbOffHz);
       if (d !== 0) {
         this.ssbFixDone = true;
-        if (this.moveStop(d)) this.ssbFixes++;
+        if (this.moveStop(d)) { this.ssbFixes++; this.ssbLastMove = d; }
         return;
       }
     }
@@ -1212,6 +1241,27 @@ export class ScannerController {
         }
       } else this.userTuneN = 0;
       if (this.state === 'HOLD') return;
+      // ★★★ 12-21 THE SKIMMER CHANGED ITS MIND about this voice's SIDEBAND → follow it now (Stuart: "the voice skimmer
+      //     should continually analyse like it does and not be afraid to flip it to LSB mid scan if it realises its
+      //     mistaken"). Its vote (VoiceCarrierVote) is re-read every list; a flip retunes the stop onto the new sideband
+      //     and the carrier that goes with it — not after FINE TUNE (the listener's ear wins), at most every
+      //     SB_FOLLOW_MIN_MS so a voice on the fence cannot flap the dial, and the tuning check runs again for it.
+      if (cur.watchKey && !this.userFined && (cur.mode === 'usb' || cur.mode === 'lsb') && now - this.sbFollowAt >= SB_FOLLOW_MIN_MS) {
+        const fv = this.watchView();
+        const e = fv?.active.find((c) => c.key === cur.watchKey);
+        if (e && (e.mode === 'usb' || e.mode === 'lsb') && e.mode !== cur.mode) {
+          const [bwLow, bwHigh] = MODE_BANDWIDTHS[e.mode] ?? [cur.bwLow, cur.bwHigh];
+          const t: ScanTarget = { ...cur, frequency: Math.round(e.hz), mode: e.mode, bwLow, bwHigh };
+          if (this.sendTune(t)) {
+            this.current = t; this.watchCursorHz = t.frequency; this.userTuneN = 0;
+            this.sbFollowAt = now; this.sbFlips++;
+            this.ssbFixDone = false; this.ssbLastOff = undefined; this.ssbLastMove = 0; this.ssbCountsAtStop = undefined;
+            this.stoppedAt = now;   // the tuning check listens afresh on the new sideband
+            this.host.changed?.();
+            return;
+          }
+        }
+      }
       // ★★★ 12-21 a stop on a voice the skimmer still hears holds too (as the landing above): the weak ones never
       //     open the squelch, and the hang ran out under them 3 s in
       const swv = cur.watchKey ? this.watchView() : null;
@@ -1277,7 +1327,11 @@ export class ScannerController {
     }
     if (!best) return null;
     const mode = best.mode ?? b.mode;
-    const [bwLow, bwHigh] = bandPassband(mode, b.stepHz);
+    // ★★★ 12-21 a VOICE the skimmer found gets the mode's whole voice width, whatever the band's STEP (Stuart sets 500 Hz
+    //     on SSB: bandPassband would have cut every voice stop to 450 Hz). The step sizes a CHANNEL's passband — the
+    //     raster ones (airband 8.33 / 25 kHz) keep it, so a neighbour stays out.
+    const ssb = mode === 'usb' || mode === 'lsb';
+    const [bwLow, bwHigh] = ssb ? (MODE_BANDWIDTHS[mode] ?? bandPassband(mode, b.stepHz)) : bandPassband(mode, b.stepHz);
     return { frequency: Math.round(best.hz), mode, bwLow, bwHigh, watchKey: best.key };
   }
   /** ★ The FOUND list fills from the live list (Stuart: "builds a list of found frequencies") — without a stop. */
@@ -1456,6 +1510,7 @@ export class ScannerController {
     this.belowSince = -1;
     this.userTuneN = 0;
     this.ssbFixDone = false; this.userFined = false;
+    this.ssbLastOff = undefined; this.ssbLastMove = 0; this.ssbCountsAtStop = undefined;
     this.stopEndedByLimit = false;
     this.lastPriorityAt = now;
     this.host.setGate(true);

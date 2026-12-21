@@ -2223,11 +2223,15 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     ssbProbeOn = sideband.intValue != 0
     vibe_binaural_set_ssb_probe(binauralH, sideband.int32Value, dialHz.doubleValue)
   }
-  /// [1, hz] when the probe has an answer it trusts (+ = the signal is ABOVE the dial → tune up), else [0, 0].
+  /// [ok, hz, estimates, accepted]: ok 1 + hz when the probe has an answer it trusts (+ = the signal is ABOVE the dial →
+  /// tune up); estimates / accepted = the engine's running counts (vibe_binaural_stats 6, 7) — the scanner's TUNING CHECK
+  /// line shows them, so "no audio reaching it" and "hearing it but not sure" can be told apart.
   @objc func ssbProbeSync() -> NSArray {
     var hz: Float = 0
     let ok = vibe_binaural_ssb_probe(binauralH, &hz) != 0 && hz.isFinite
-    return [ok ? 1 : 0, ok ? Double(hz) : 0]
+    var b = [Float](repeating: 0, count: 13)
+    _ = vibe_binaural_stats(binauralH, &b, 13)
+    return [ok ? 1 : 0, ok ? Double(hz) : 0, Double(b[6]), Double(b[7])]
   }
 
   /** Client-side audio squelch gate (network, e.g. Kiwi). JS opens/closes it

@@ -252,7 +252,7 @@ import { edgeInfoFor } from '../utils/edgeLabels';
 import { isServerBlanker, nrBadgeText } from '../constants/nrBadge';   // ★★ b101 the NR badge's words   // ★★ b101 the passband readout at its edges (the web's)   // ★★ V12 the AUTO key by the passband sliders
 import { spotsTitleText, spotsBandHint, type SpotsBandCap, type SpotModeState } from '../services/spotsBand';
 import { bandSkimPassband, bandSkimLabels, type BandSkim } from '../services/bandSkim';   // ★★ beta92 the BAND SKIMMER
-import { parseVoices, snapSsbCarrier, VOICE_RECENT_S, voiceSkimMsg, VOICE_STALE_MS, scanWatchMsg, parseScanAct, type VoiceList, type ScanAct } from '../services/voiceSkim';   // ★★★ b101 the HF VOICE SKIMMER
+import { parseVoices, snapSsbCarrier, VoiceCarrierVote, VOICE_RECENT_S, voiceSkimMsg, VOICE_STALE_MS, scanWatchMsg, parseScanAct, type VoiceList, type ScanAct } from '../services/voiceSkim';   // ★★★ b101 the HF VOICE SKIMMER
 import { landingSpotBand, bandPassband } from '../utils/digiModes';
 import { wideVfoPassband, wideVfoLabel, type WideVfoMode } from '../utils/wideVfo';
 import { type DecoderImageHandle }                     from '../components/DecoderImageCanvas';
@@ -5549,6 +5549,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const sqlAOpenRef      = useRef(false);
   /** ★★★ 12-21 the scanner's SSB probe: what native was last told ('0' = off) and when it was last read. */
   const ssbProbeKeyRef = useRef('0');
+  const voiceVoteRef = useRef(new VoiceCarrierVote());
   const ssbProbeReadAt = useRef(0);
   useEffect(() => () => { (VibePowerModule as { setSsbProbe?: (sb: number, dialHz: number) => void } | undefined)?.setSsbProbe?.(0, 0); }, []);
   const sqlAutoMarginRef = useRef(SQL_AUTO_MARGIN_DEFAULT);
@@ -7014,6 +7015,19 @@ export default function SDRScreen({ route, navigation }: Props) {
   // ── Decoder ───────────────────────────────────────────────────────────────
 
   const [activeDecoder,  setActiveDecoder]  = useTrackedState<DecoderType>(null);
+  /* ★★★ 12-21 …and while the SCANNER panel is open (Stuart: "wait a second the auto squelch controls are missing"): its
+   *  AUTO SQUELCH / ABOVE NOISE row is shown only when sqlAutoOk, and under NATIVE METERS that flag was read only while the
+   *  audio panel was open — after a restart or a server change the row stayed hidden until the speaker panel was opened. */
+  useEffect(() => {
+    if (!NATIVE_METERS || activeDecoder !== 'scanner') return;
+    const read = () => {
+      const ok = !!meterRead()?.sqlAutoOk;
+      if (ok !== sqlAutoOkRef.current) { sqlAutoOkRef.current = ok; setSqlAutoOk(ok); }
+    };
+    read();
+    const t = setInterval(read, 1000);
+    return () => clearInterval(t);
+  }, [activeDecoder, setSqlAutoOk]);
   /* ★★★ V12 PAGING IS SILENT WHILE IT RUNS (Stuart, 2026-10-31): the pager data is not played out of the speaker. The
    *  mute is DERIVED from one fact — the open decoder is `paging` — never set by the PAGE key itself, so nothing can leave
    *  it stuck on: closing the box, switching to another decoder, a disconnect that clears the decoder, or leaving the
@@ -11407,13 +11421,15 @@ export default function SDRScreen({ route, navigation }: Props) {
           const probeT = scannerFeedRef.current && scannerCtlRef.current?.running() ? scannerCtlRef.current.ssbProbeTarget() : null;
           const probeSb = probeT ? (probeT.mode === 'usb' ? 1 : -1) : 0;
           const probeKey = probeSb ? `${probeSb}|${Math.round(s.frequency)}` : '0';
-          const vpp = VibePowerModule as { setSsbProbe?: (sb: number, dialHz: number) => void; ssbProbeSync?: () => [number, number] } | undefined;
+          const vpp = VibePowerModule as { setSsbProbe?: (sb: number, dialHz: number) => void; ssbProbeSync?: () => number[] } | undefined;
           if (probeKey !== ssbProbeKeyRef.current) { ssbProbeKeyRef.current = probeKey; vpp?.setSsbProbe?.(probeSb, s.frequency); }
           let ssbOffHz: number | undefined;
+          let ssbProbeCounts: [number, number] | undefined;
           if (probeSb && Date.now() - ssbProbeReadAt.current >= 250) {
             ssbProbeReadAt.current = Date.now();
             const r = vpp?.ssbProbeSync?.();
             if (r && r[0] === 1 && Number.isFinite(r[1])) ssbOffHz = r[1];
+            if (r && r.length >= 4 && Number.isFinite(r[2])) ssbProbeCounts = [r[2], r[3]];
           }
           if (scannerFeedRef.current && scannerCtlRef.current?.running()) {
             const cHz = s.trueCenterHz ?? s.centerHz;
@@ -11427,7 +11443,7 @@ export default function SDRScreen({ route, navigation }: Props) {
               tunedHz: s.frequency,
               // ★★★ 12-21 the audio box's AUTO SQUELCH drives the scanner when it is on (scanner.ts ScanSample.sqOpen)
               sqOpen: sqlAutoRef.current ? sqlAOpenRef.current : undefined,
-              ssbOffHz,
+              ssbOffHz, ssbProbeCounts,
             });
           } else if (activeDecRef.current === 'scanner') {
             // ★ Tagging while idle still wants a floor: the same reference, cheap (one pass over the channel's neighbours).
@@ -16245,8 +16261,9 @@ export default function SDRScreen({ route, navigation }: Props) {
       const v = voiceListRef.current, a = scanActRef.current;
       const wantVoices = ctl?.source !== 'band' || (ssb(b?.mode) && ctl?.config.voiceOnly);
       if (wantVoices && v && v.on && now - v.at < 6000 && v.cap[1] > v.cap[0]) {
+        voiceVoteRef.current.note(v.at, v.v);   // ★★★ 12-21 land on the mark the voice's readings give most often (voiceSkim.ts)
         return { capLo: v.cap[0], capHi: v.cap[1], movable: !hwLockedCentre, settleMs: 1500,
-                 active: v.v.filter((r) => r.on || r.ago <= VOICE_RECENT_S).map((r) => ({ hz: snapSsbCarrier(r.hz, r.sb === 'U' ? 'U' : 'L'), mode: (r.sb === 'U' ? 'usb' : 'lsb') as SDRMode, snr: r.snr, key: `v${r.id}`, confirmed: r.st === 2, now: r.on })) };   // ★★ 12-21 heard in the last 8 s = a place to stop (a weak voice in a gap)   // ★★★ 12-21 on the 500 Hz grid (voiceSkim.ts)
+                 active: v.v.filter((r) => r.on || r.ago <= VOICE_RECENT_S).map((r) => { const pk = voiceVoteRef.current.pick(r.id) ?? { hz: snapSsbCarrier(r.hz, r.sb === 'U' ? 'U' : 'L'), sb: r.sb === 'U' ? 'U' : 'L' }; return { hz: pk.hz, mode: (pk.sb === 'U' ? 'usb' : 'lsb') as SDRMode, snr: r.snr, key: `v${r.id}`, confirmed: r.st === 2, now: r.on }; }) };   // ★★ 12-21 heard in the last 8 s = a place to stop (a weak voice in a gap)   // ★★★ 12-21 on the 500 Hz grid (voiceSkim.ts)
       }
       if (ctl?.source === 'band' && a && now - a.at < 3000 && a.cap[1] > a.cap[0])
         return { capLo: a.cap[0], capHi: a.cap[1], movable: !hwLockedCentre, settleMs: 600, dwellMs: 1200,

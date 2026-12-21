@@ -100,6 +100,69 @@ export function snapSsbCarrier(hz: number, sb: 'U' | 'L' = 'L'): number {
   return Math.abs(c - k) <= SSB_KHZ_PREFER_HZ ? k : Math.round(c / SSB_GRID_HZ) * SSB_GRID_HZ;
 }
 /** Where a tap tunes (and the scanner stops): the carrier on the 500 Hz grid (snapSsbCarrier), in the voice's own sideband. */
+/** ★★★ 12-21 A VOICE'S CARRIER AND SIDEBAND = WHAT ITS RECENT READINGS SAY MOST OFTEN, not the latest reading.
+ *  (Stuart: "keeps landing 500Hz out 3689.5 … should be 3690"; "the skimmer did falsly identify a signal as USB I think
+ *  because of another very thin signal at the lower end of it".) The Air's own list for that voice, every 2 s for 60 s:
+ *  carrier mostly 3689.9–3690.3 (→ 3690) but a stray 3689.73 (→ 3689.5, his landing), and 7 of 31 readings called it USB
+ *  (carrier then ~3 kHz low at the column's other edge, 3686.6–3687.0).
+ *  SIDEBAND: a vote over the last VOICE_SB_N readings; inside the 160/80/40 m ham bands LSB starts VOICE_LSB_LEAN ahead —
+ *  a LEAN, not a rule (Stuart: "I do see the occasional USB signal in the 40/80m bands"): a real USB voice there wins
+ *  after two readings. 60 m (USB by law) and everything else: no lean.
+ *  CARRIER: each reading put on the winning sideband (a reading on the other one is moved from the column's other edge,
+ *  ±VOICE_EDGE_HZ outside it — measured 300 Hz on the L readings), snapped to the grid, and the most frequent mark over
+ *  the last VOICE_VOTE_N wins (a tie: the most recent). One reading per list ARRIVAL. On the capture: sideband right
+ *  31/31 and carrier 31/31 (latest reading: 8 wrong). */
+export const VOICE_VOTE_N = 9;
+export const VOICE_SB_N = 30;
+export const VOICE_LSB_LEAN = 2;
+export const VOICE_EDGE_HZ = 300;
+export const VOICE_VOTE_MAX_AGE_MS = 30_000;
+const LSB_LEAN_BANDS = new Set(['160m', '80m', '40m']);
+type VoiceReading = { id: number; hz: number; lo?: number; hi?: number; sb?: string; band?: string };
+export class VoiceCarrierVote {
+  private h = new Map<number, { at: number; r: { hz: number; lo: number; hi: number; sb: 'U' | 'L' }[]; band: string }>();
+  private lastList = -1;
+  /** Note one list (call with every list; repeats of the same `listAt` are ignored). */
+  note(listAt: number, voices: ReadonlyArray<VoiceReading>): void {
+    if (listAt === this.lastList) return;
+    this.lastList = listAt;
+    for (const v of voices) {
+      if (!Number.isFinite(v.hz)) continue;
+      const rd = { hz: v.hz, lo: Number.isFinite(v.lo) ? v.lo! : NaN, hi: Number.isFinite(v.hi) ? v.hi! : NaN, sb: (v.sb === 'U' ? 'U' : 'L') as 'U' | 'L' };
+      const e = this.h.get(v.id);
+      if (!e || listAt - e.at > VOICE_VOTE_MAX_AGE_MS) this.h.set(v.id, { at: listAt, r: [rd], band: v.band ?? '' });
+      else { e.at = listAt; e.band = v.band ?? e.band; e.r.push(rd); if (e.r.length > VOICE_SB_N) e.r.shift(); }
+    }
+    for (const [id, e] of this.h) if (listAt - e.at > VOICE_VOTE_MAX_AGE_MS) this.h.delete(id);
+  }
+  /** The voice's sideband and carrier mark, or null when it has no readings (the caller uses the latest reading). */
+  pick(id: number): { hz: number; sb: 'U' | 'L' } | null {
+    const e = this.h.get(id);
+    if (!e || !e.r.length) return null;
+    let nL = LSB_LEAN_BANDS.has(e.band) ? VOICE_LSB_LEAN : 0, nU = 0;
+    for (const r of e.r) r.sb === 'L' ? nL++ : nU++;
+    const sb: 'U' | 'L' = nL >= nU ? 'L' : 'U';
+    const marks: number[] = [];
+    for (const r of e.r.slice(-VOICE_VOTE_N)) {
+      let c = r.hz;
+      if (r.sb !== sb) {
+        const edge = sb === 'L' ? r.hi + VOICE_EDGE_HZ : r.lo - VOICE_EDGE_HZ;
+        if (!Number.isFinite(edge)) continue;   // no edges sent: the reading cannot be moved, leave it out
+        c = edge;
+      }
+      marks.push(snapSsbCarrier(c, sb));
+    }
+    if (!marks.length) return null;
+    const n = new Map<number, number>();
+    let best = marks[marks.length - 1], bestN = 0;
+    for (let k = marks.length - 1; k >= 0; k--) {          // newest first: a tie goes to the most recent
+      const c = (n.get(marks[k]) ?? 0) + 1; n.set(marks[k], c);
+      if (c > bestN) { bestN = c; best = marks[k]; }
+    }
+    return { hz: best, sb };
+  }
+}
+
 export function voiceTune(r: Pick<VoiceRow, 'hz' | 'sb'>): { frequency: number; mode: 'usb' | 'lsb' } {
   return { frequency: snapSsbCarrier(r.hz, r.sb === 'U' ? 'U' : 'L'), mode: r.sb === 'U' ? 'usb' : 'lsb' };
 }

@@ -2,7 +2,7 @@
  * ★★★ b101 the HF voice skimmer's client half (src/services/voiceSkim.ts): parse, labels by stage, marks, the tap's tune,
  * the colours kept equal with knownSignals.ts, the subscription and channel-check messages. Run: npx tsx scripts/test_voice_skim.ts
  */
-import { parseVoices, voiceLabel, voiceTune, snapSsbCarrier, voiceMarks, voiceSkimMsg, scanWatchMsg, parseScanAct, VOICE_LABEL_COLOUR, VOICE_FAST_COLOUR, VOICE_STALE_MS } from '../src/services/voiceSkim.ts';
+import { parseVoices, voiceLabel, voiceTune, snapSsbCarrier, VoiceCarrierVote, voiceMarks, voiceSkimMsg, scanWatchMsg, parseScanAct, VOICE_LABEL_COLOUR, VOICE_FAST_COLOUR, VOICE_STALE_MS } from '../src/services/voiceSkim.ts';
 import { readFileSync } from 'node:fs';
 import { knownLabelColour, VOICE_MARK_COLOUR, VOICE_MARK_FAST_COLOUR } from '../src/utils/knownSignals.ts';
 
@@ -48,6 +48,36 @@ ok('scanact parsed', a.n === 130 && a.ch.length === 2 && a.ch[0].hz === 14551250
   ok('web: a list 30 s old is dropped on a 5 s timer', /voiceStaleTimer = window\.setInterval\([^\n]*30_000\)[^\n]*voiceList = null/.test(web));
   ok('app: the same — every 5 s, a list VOICE_STALE_MS old is dropped and the marks redrawn (setVoiceList(null))',
      /Date\.now\(\) - l\.at > VOICE_STALE_MS\) \{ voiceListRef\.current = null; voiceKeyRef\.current = ''; voiceLive\.set\(null\); \}\s*\}, 5000\)/.test(scr));
+}
+// ★★★ 12-21 THE AIR'S REAL READINGS for Stuart's 3690 voice (every 2 s, 60 s; he landed on 3689.5; 7 of 31 called USB
+//     because of a thin signal at its lower edge): latest reading wrong 8/31; the vote must be right 31/31, LSB 31/31.
+{
+  const rows: [number, number, number, string][] = [
+    [3690300,3687449,3690002,'L'],[3689910,3687196,3689614,'L'],[3689900,3686929,3689596,'L'],[3686610,3686912,3689295,'U'],
+    [3686680,3686981,3689362,'U'],[3686700,3686995,3689537,'U'],[3686700,3686998,3689445,'U'],[3686700,3686998,3689517,'U'],
+    [3689910,3687243,3689611,'L'],[3689910,3687219,3689609,'L'],[3690110,3687227,3689806,'L'],[3690270,3687388,3689974,'L'],
+    [3690320,3687549,3690017,'L'],[3690320,3687530,3690025,'L'],[3690330,3687412,3690026,'L'],[3686980,3687276,3689694,'U'],
+    [3686950,3687248,3689652,'U'],[3689730,3686920,3689430,'L'],[3690230,3686885,3689926,'L'],[3690300,3687249,3690003,'L'],
+    [3690090,3687329,3689794,'L'],[3690120,3687103,3689824,'L'],[3690040,3687008,3689742,'L'],[3690170,3687271,3689872,'L'],
+    [3690300,3687105,3690000,'L'],[3690320,3687010,3690022,'L'],[3690330,3687070,3690025,'L'],[3690330,3687287,3690026,'L'],
+    [3690060,3687378,3689756,'L'],[3690170,3687256,3689867,'L'],[3690300,3687383,3689999,'L']];
+  const vv = new VoiceCarrierVote();
+  let latestWrong = 0, hzWrong = 0, sbWrong = 0;
+  rows.forEach(([hz, lo, hi, sb], i) => {
+    vv.note(i * 2000, [{ id: 7, hz, lo, hi, sb, band: '80m' }]);
+    if (sb !== 'L' || snapSsbCarrier(hz, 'L') !== 3_690_000) latestWrong++;
+    const p = vv.pick(7)!;
+    if (p.hz !== 3_690_000) hzWrong++;
+    if (p.sb !== 'L') sbWrong++;
+  });
+  ok(`the 3690 voice: latest reading wrong ${latestWrong}/${rows.length}; the vote: carrier wrong ${hzWrong}, sideband wrong ${sbWrong}`, hzWrong === 0 && sbWrong === 0 && latestWrong > 0);
+  // a REAL USB voice in 80 m (Stuart: "I do see the occasional USB signal in the 40/80m bands"): USB from its 2nd reading
+  const u = new VoiceCarrierVote(); const got: string[] = [];
+  ['U','U','U','L','U','U'].forEach((sb, i) => { u.note(i * 2000, [{ id: 9, hz: sb === 'U' ? 3_760_100 : 3_763_200, lo: 3_760_400, hi: 3_762_900, sb, band: '80m' }]); const p = u.pick(9)!; got.push(p.sb + (p.hz === 3_760_000 ? '' : '?')); });
+  ok(`a real USB voice in 80 m: ${got.join(' ')} (USB from its 3rd reading, ~4 s; a stray L does not flip it back for long)`, got[2] === 'U' && got[5] === 'U');
+  // 60 m: no lean — one USB reading is USB
+  const s60 = new VoiceCarrierVote(); s60.note(0, [{ id: 3, hz: 5_357_100, lo: 5_357_400, hi: 5_359_800, sb: 'U', band: '60m' }]);
+  ok('60 m: no LSB lean', s60.pick(3)?.sb === 'U');
 }
 console.log(`\ntest_voice_skim: ${passes} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);

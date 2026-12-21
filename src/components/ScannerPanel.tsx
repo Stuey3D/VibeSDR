@@ -265,6 +265,8 @@ export default function ScannerPanel(p: ScannerPanelProps) {
                               accessibilityRole="button" accessibilityLabel={`Fine tune step ${dTxt}`} accessibilityHint="Cycles 50 Hz, 100 Hz, 250 Hz, 500 Hz, 1 kHz"><Text style={s.chipTxt}>{dTxt}</Text></TouchableOpacity>
             <TouchableOpacity style={[s.chip, s.stepKey, hl('fine+')]} onPress={() => c.nudge(d)}
                               accessibilityRole="button" accessibilityLabel={`Fine tune up ${dTxt}`}><Text style={s.chipTxt}>{'>'}</Text></TouchableOpacity>
+            {/* ★★★ 12-21 TUNING CHECK — what the SSB self-correction hears on this stop (listening / reads / moved) */}
+            {(() => { const t = c.ssbCheckText(); return t ? <Text style={s.lbl} numberOfLines={1}>{`TUNING CHECK  ${t}`}</Text> : null; })()}
           </View>
         );
       })()}

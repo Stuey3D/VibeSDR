@@ -304,6 +304,36 @@ for (const sq of [true, false]) {
      f.ctl.state === 'STOPPED' && Math.abs((f.ctl.current?.frequency ?? 0) - 3_690_000) < 600);
 }
 
+console.log('── 4h. ★★★ the STEP does not narrow a voice stop: 500 Hz step on SSB still listens full width (Stuart 12-21) ──');
+for (const step of [500, 2500]) {
+  const f = new FakeMs({ reach: LOCK, capLo: 0, capHi: 32_400_000 });
+  f.qsos.push({ hz: 3_700_000, db: 20, lsb: true, t0: 0, over: 600, gap: 1, id: 1 });
+  f.run(6);
+  f.ctl.setSource('band'); f.ctl.setBand({ ...BAND80, stepHz: step }); f.ctl.setConfig({ untilStops: true, hangMs: 3000, timeLimit: false });
+  f.ctl.start(); f.run(6);
+  const c = f.ctl.current;
+  ok(`step ${step} Hz: stopped on the voice with ${c ? c.bwHigh - c.bwLow : 0} Hz of passband (≥ 2400)`,
+     f.ctl.state === 'STOPPED' && !!c && c.bwHigh - c.bwLow >= 2400 && Math.abs(c.frequency - 3_700_000) < 600);
+}
+
+console.log('── 4i. ★★★ the skimmer flips a stopped voice USB → LSB: the stop follows, once, onto LSB (Stuart 12-21) ──');
+{
+  const f = new FakeMs({ reach: LOCK, capLo: 0, capHi: 32_400_000 });
+  f.qsos.push({ hz: 3_700_000, db: 20, lsb: false, t0: 0, over: 600, gap: 1, id: 1 });   // first called USB (the thin edge signal)
+  f.run(6);
+  f.ctl.setSource('band'); f.ctl.setBand(BAND80); f.ctl.setConfig({ untilStops: true, hangMs: 3000, timeLimit: false });
+  f.ctl.start(); f.run(4);
+  const m0 = f.ctl.current?.mode;
+  f.qsos[0].lsb = true;                       // the vote has changed its mind
+  f.run(3);
+  ok(`stopped as ${m0}, now ${f.ctl.current?.mode} with ${f.ctl.current ? f.ctl.current.bwHigh - f.ctl.current.bwLow : 0} Hz, still STOPPED, ${f.ctl.sbFlips} flip`,
+     m0 === 'usb' && f.ctl.current?.mode === 'lsb' && f.ctl.state === 'STOPPED' && f.ctl.sbFlips === 1 && f.ctl.current.bwLow < -2000);
+  f.qsos[0].lsb = false; f.run(1);
+  ok('flapping straight back inside 4 s: not followed', f.ctl.current?.mode === 'lsb' && f.ctl.sbFlips === 1);
+  f.run(5);
+  ok('…but after 4 s it is', f.ctl.current?.mode === 'usb' && f.ctl.sbFlips === 2);
+}
+
 console.log('── 4f. ★★★ SSB SELF-CORRECTION: lands 500 Hz wrong → hears it, moves once onto the mark (Stuart 12-21) ──');
 {
   // The skimmer puts this voice at 3784.5 (the mark the scanner lands on); its true carrier is 3784.0 (Stuart's 3621.5 case)
@@ -351,7 +381,7 @@ console.log('── 4f. ★★★ SSB SELF-CORRECTION: lands 500 Hz wrong → he
     [3_621_500, +445, +500],
     [3_622_000, -167, 0],      // ★ a false reading on his correctly tuned voice: snaps back onto the same mark — no move
     [3_622_000, +150, 0],      // inside the snap: stays on its mark
-    [3_622_000, +260, +260],   // a genuine off-grid voice (3622.26): exact, to 10 Hz
+    [3_689_500, +277, +500],   // ★ the engine's first answer on the Air's 3690 voice from 3689.5 (12-21 capture) → 3690
     [3_622_000, +60, 0],       // under 80 Hz: leave it
     [3_622_000, +1500, 0],     // beyond the estimator's reach: never
     [3_737_170, -170, -170],   // Stuart's 3737.170 landing → 3737.0
