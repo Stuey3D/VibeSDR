@@ -1399,6 +1399,78 @@ int main() {
         check(std::fabs(db(rms(l, x.size() / 2, x.size()), inRms)) < 0.2, "a mono frame under the I/Q fold keeps its level");
     }
 
+    {
+        // ★★★ THE SCANNER'S SSB PROBE (Stuart 12-21): binaural OFF, the same estimator fed a COPY — the audio untouched,
+        //     the answer right (signed as the lean: + = signal above the dial), a dial move carried, and off = nothing.
+        std::printf("\n  scanner SSB probe (binaural off):\n");
+        const double fs = 12000;
+        struct PCase { double off; int sb; float want; const char* what; };
+        const PCase pc[] = {
+            { +500, -1, -500, "probe: LSB 500 Hz too LOW (audio high) → −500 (Stuart's 3621.5 the other way)" },
+            { -500, -1, +500, "probe: LSB audio 500 Hz low → +500" },
+            { -150, -1, +150, "probe: LSB a 150 Hz fine-tune off → +150" },
+            { +200, +1, +200, "probe: USB audio 200 Hz high → +200" },
+        };
+        for (const PCase& c : pc) {
+            BinauralTuning bt(false);
+            bt.setSsbProbe(c.sb, 3622000);
+            const auto x = voice(fs, 12, c.off, 25, 7);
+            const int pkt = (int)fs / 50;
+            std::vector<float> l(pkt), r(pkt);
+            bool untouched = true;
+            for (size_t i = 0; i + pkt <= x.size(); i += pkt) {
+                for (int k = 0; k < pkt; ++k) l[k] = r[k] = x[i + k];
+                bt.probeFeed(l.data(), r.data(), pkt, (int)fs);
+                for (int k = 0; k < pkt; ++k) if (l[k] != x[i + k] || r[k] != x[i + k]) untouched = false;
+                if ((i / pkt) % 2 == 1) bt.pumpSsbForTest();
+            }
+            bt.pumpSsbForTest();
+            float hz = 0; const bool ok = bt.ssbProbe(hz);
+            std::printf("      %+5.0f Hz audio: probe %s %+.1f Hz\n", c.off, ok ? "" : "(none)", hz);
+            check(ok && std::fabs(hz - c.want) <= 25 && untouched, c.what);
+            if (&c == &pc[0]) {
+                // the scanner nudges the dial by the answer: the held answer moves with it → about 0 left
+                bt.setSsbProbe(c.sb, 3622000 + hz); bt.pumpSsbForTest();
+                float left = 0; const bool ok2 = bt.ssbProbe(left);
+                check(ok2 && std::fabs(left) <= 25, "probe: after the nudge, about 0 left (the dial move is carried)");
+                bt.setSsbProbe(0, 3622000 + hz); bt.pumpSsbForTest();
+                check(!bt.ssbProbe(left), "probe: off = no answer");
+            }
+        }
+        {
+            // An i16 copy (Android's writers) reads the same
+            BinauralTuning bt(false);
+            bt.setSsbProbe(-1, 3622000);
+            const auto x = voice(fs, 12, +500, 25, 7);
+            const int pkt = (int)fs / 50;
+            std::vector<int16_t> q(pkt);
+            for (size_t i = 0; i + pkt <= x.size(); i += pkt) {
+                for (int k = 0; k < pkt; ++k) q[k] = (int16_t)std::max(-32767.0f, std::min(32767.0f, x[i + k] * 32767));
+                bt.probeFeedInt16(q.data(), 1, pkt, (int)fs);
+                if ((i / pkt) % 2 == 1) bt.pumpSsbForTest();
+            }
+            bt.pumpSsbForTest();
+            float hz = 0; const bool ok = bt.ssbProbe(hz);
+            check(ok && std::fabs(hz + 500) <= 25, "probe: int16 copy reads the same (−500)");
+        }
+        {
+            // On tune: no answer worth acting on
+            BinauralTuning bt(false);
+            bt.setSsbProbe(-1, 3622000);
+            const auto x = voice(fs, 12, 0, 25, 7);
+            const int pkt = (int)fs / 50; std::vector<float> l(pkt);
+            for (size_t i = 0; i + pkt <= x.size(); i += pkt) {
+                for (int k = 0; k < pkt; ++k) l[k] = x[i + k];
+                bt.probeFeed(l.data(), l.data(), pkt, (int)fs);
+                if ((i / pkt) % 2 == 1) bt.pumpSsbForTest();
+            }
+            bt.pumpSsbForTest();
+            float hz = 0; const bool ok = bt.ssbProbe(hz);
+            std::printf("      on tune: probe %s %+.1f Hz\n", ok ? "" : "(none)", hz);
+            check(!ok || std::fabs(hz) <= 40, "probe: on tune reads ~0 (the scanner leaves it)");
+        }
+    }
+
     std::printf(fails ? "\nFAILED: %d\n" : "\nall passed\n", fails);
     return fails ? 1 : 0;
 }

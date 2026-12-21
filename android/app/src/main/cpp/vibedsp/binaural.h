@@ -68,7 +68,9 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#ifndef VIBE_NO_THREADS   // ★ the web's WebAssembly build: no threads — the page pumps the SSB job itself (pumpSsb)
 #include <thread>
+#endif
 #include <vector>
 
 #include "vibedsp.h"   // RealFFT, cf32 (SPREAD's filter bank)
@@ -527,6 +529,20 @@ public:
     // Exposed for the tests: the SSB answer the worker last published, and a synchronous pump of the worker's
     // job (the tests feed audio and turn the handle themselves instead of racing a thread).
     bool ssbOffset(float& hz) const;
+
+    /* ★★★ THE SCANNER'S SSB PROBE (Stuart 12-21: "is it possible to have the scanner detect poor modulation in SSB and
+     *  adjust accordingly"). The same SSB estimator, worker and gates as the lean — proven on his deliberately mistuned
+     *  3622 clips (±500 read as 497–500, 110–200 Hz fine tunes too) — run for the scanner while Binaural Tuning is OFF.
+     *  It never touches the audio: the writers hand it a COPY (probeFeed*) only while it is on and binaural is off.
+     *  With binaural ON in SSB the lean's own answer is read instead (one estimator, never two).
+     *  sideband +1 USB, −1 LSB, 0 off. The dial is stated with it (binaural off has no tracker to send it); a moved dial
+     *  moves the held answer by the same amount, exactly as a turned knob does for the lean. */
+    void setSsbProbe(int sideband, double dialHz);
+    void probeFeed(const float* L, const float* R, int n, int rate);
+    void probeFeedInt16(const int16_t* in, int inCh, int frames, int rate);
+    /** The probe's answer: true + hz (signed, + = the signal is ABOVE the dial → tune up) once the estimator has one it
+     *  trusts; never a coarse (waterfall-cue) one. */
+    bool ssbProbe(float& hz) const;
     void pumpSsbForTest();
 
 private:
@@ -544,6 +560,7 @@ private:
     BinauralSpatialiser fx_;
     std::atomic<bool> enabled_{false}, resetFx_{false};
     std::atomic<int> source_{None};
+    std::atomic<int> probeSrc_{None};   ///< the scanner probe's sideband (SsbUsb / SsbLsb) — used while binaural is off
     std::atomic<float> dead_{15.0f}, full_{300.0f};
     std::atomic<float> given_{0.0f};
     std::atomic<bool> givenValid_{false};
@@ -604,7 +621,9 @@ private:
     std::atomic<float> ssbHz_{0.0f};
     std::atomic<bool> ssbValid_{false};
 
+#ifndef VIBE_NO_THREADS
     std::thread worker_;
+#endif
     std::atomic<bool> quit_{false}, workerUp_{false};
     bool startWorker_ = true;
 
@@ -641,4 +660,11 @@ void  vibe_binaural_process_planar(void* h, float* L, float* R, int n, int rate)
 int   vibe_binaural_process_i16(void* h, const int16_t* in, int inCh, int frames, int rate, int16_t* outStereo);
 /** See BinauralTuning::stats. Returns the count written. */
 int   vibe_binaural_stats(void* h, float* out, int cap);
+/** The scanner's SSB probe (BinauralTuning::setSsbProbe): sideband +1 USB, −1 LSB, 0 off; any thread. */
+void  vibe_binaural_set_ssb_probe(void* h, int sideband, double dialHz);
+/** A COPY of the audio for the probe — call only when binaural is not processing it. Never modifies anything. */
+void  vibe_binaural_probe_feed_planar(void* h, const float* L, const float* R, int n, int rate);
+void  vibe_binaural_probe_feed_i16(void* h, const int16_t* in, int inCh, int frames, int rate);
+/** 1 + *hz when the probe has a trusted answer (+ = signal above the dial), else 0. */
+int   vibe_binaural_ssb_probe(void* h, float* hz);
 }

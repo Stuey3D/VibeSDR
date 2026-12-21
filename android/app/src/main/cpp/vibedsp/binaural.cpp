@@ -527,7 +527,9 @@ BinauralTuning::BinauralTuning(bool startWorker) : ring_(kRing, 0.0f), startWork
 
 BinauralTuning::~BinauralTuning() {
     quit_.store(true);
+#ifndef VIBE_NO_THREADS
     if (worker_.joinable()) worker_.join();
+#endif
 }
 
 void BinauralTuning::setEnabled(bool on) {
@@ -585,6 +587,41 @@ void BinauralTuning::setSpread(int kind, float edgeLoHz, float edgeHiHz) {
 bool BinauralTuning::ssbOffset(float& hz) const {
     hz = ssbHz_.load();
     return ssbValid_.load();
+}
+
+void BinauralTuning::setSsbProbe(int sideband, double dialHz) {
+    const int src = sideband > 0 ? SsbUsb : sideband < 0 ? SsbLsb : None;
+    // ★ Binaural on: its tracker owns the dial; the probe only reads the lean's answer.
+    if (!enabled_.load() && std::isfinite(dialHz)) dial_.store(dialHz);
+    if (probeSrc_.exchange(src) != src && !enabled_.load()) gen_.fetch_add(1);
+    if (src != None) ensureWorker_();
+}
+
+void BinauralTuning::probeFeed(const float* L, const float* R, int n, int rate) {
+    if (!L || n <= 0 || rate <= 0 || enabled_.load(std::memory_order_relaxed)) return;
+    const int src = probeSrc_.load(std::memory_order_relaxed);
+    if (src != SsbUsb && src != SsbLsb) return;
+    ssbFeed_(L, R ? R : L, n, rate);
+}
+
+void BinauralTuning::probeFeedInt16(const int16_t* in, int inCh, int frames, int rate) {
+    if (!in || frames <= 0 || rate <= 0 || inCh < 1 || inCh > 2 || enabled_.load(std::memory_order_relaxed)) return;
+    const int src = probeSrc_.load(std::memory_order_relaxed);
+    if (src != SsbUsb && src != SsbLsb) return;
+    float l[256], r[256];   // ★ the audio thread never allocates: a block at a time on the stack
+    for (int i = 0; i < frames; i += 256) {
+        const int m = std::min(256, frames - i);
+        for (int k = 0; k < m; ++k) {
+            const int16_t* p = in + (size_t)(i + k) * inCh;
+            l[k] = p[0] * (1.0f / 32768); r[k] = (inCh == 2 ? p[1] : p[0]) * (1.0f / 32768);
+        }
+        ssbFeed_(l, r, m, rate);
+    }
+}
+
+bool BinauralTuning::ssbProbe(float& hz) const {
+    hz = ssbHz_.load();
+    return ssbValid_.load() && !coarsePub_.load();
 }
 
 float BinauralTuning::targetPan_(int n, int rate, const float* L, const float* R) {
@@ -778,15 +815,19 @@ int BinauralTuning::processInt16(const int16_t* in, int inCh, int frames, int ra
 
 void BinauralTuning::ensureWorker_() {
     if (!startWorker_ || workerUp_.exchange(true)) return;
+#ifndef VIBE_NO_THREADS
     worker_ = std::thread([this] { workerLoop_(); });
+#endif
 }
 
 void BinauralTuning::workerLoop_() {
     // ★ A decoder, so it takes what is left: the audio thread never waits for it (the ring drops instead).
+#ifndef VIBE_NO_THREADS
     while (!quit_.load()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(25));
         ssbStep_();
     }
+#endif
 }
 
 void BinauralTuning::pumpSsbForTest() { ssbStep_(); }
@@ -908,9 +949,11 @@ void BinauralTuning::coarseStep_() {
 }
 
 void BinauralTuning::ssbStep_() {
-    const int src = source_.load();
+    // ★★★ Binaural on: the lean's source. Off: the scanner's probe (setSsbProbe), fed a copy of the audio.
+    const bool en = enabled_.load();
+    const int src = en ? source_.load() : probeSrc_.load();
     const int gen = gen_.load();
-    const bool ssb = (src == SsbUsb || src == SsbLsb) && enabled_.load();
+    const bool ssb = (src == SsbUsb || src == SsbLsb);
     if (!ssb) {
         // Idle: nothing is fed; keep the ring empty so a later start begins with fresh audio.
         rd_.store(wr_.load(std::memory_order_acquire), std::memory_order_release);
@@ -1072,5 +1115,18 @@ int   vibe_binaural_process_i16(void* h, const int16_t* in, int inCh, int frames
 }
 int   vibe_binaural_stats(void* h, float* out, int cap) {
     return h ? static_cast<BinauralTuning*>(h)->stats(out, cap) : 0;
+}
+void  vibe_binaural_set_ssb_probe(void* h, int sideband, double dialHz) {
+    if (h) static_cast<BinauralTuning*>(h)->setSsbProbe(sideband, dialHz);
+}
+void  vibe_binaural_probe_feed_planar(void* h, const float* L, const float* R, int n, int rate) {
+    if (h) static_cast<BinauralTuning*>(h)->probeFeed(L, R, n, rate);
+}
+void  vibe_binaural_probe_feed_i16(void* h, const int16_t* in, int inCh, int frames, int rate) {
+    if (h) static_cast<BinauralTuning*>(h)->probeFeedInt16(in, inCh, frames, rate);
+}
+int   vibe_binaural_ssb_probe(void* h, float* hz) {
+    if (!h || !hz) return 0;
+    return static_cast<BinauralTuning*>(h)->ssbProbe(*hz) ? 1 : 0;
 }
 }

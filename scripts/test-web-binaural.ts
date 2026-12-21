@@ -260,5 +260,21 @@ console.log('7. the content\'s channel count (the Opus wrapper is always stereo)
   const ecss = wide(300_000, 'ecssu');
   ok(ecss.at <= 550, `ECSS (an AM-family mode the server offers Binaural AM in): hands over too (${ecss.at} ms)`);
 }
+// ★★★ 12-21 THE ESTIMATOR'S ANSWER (ssbProbe.ts — the app's own, as WebAssembly): small offsets now lean, the cue can't
+{
+  const run = (fineAt: (i: number) => number, tuneAt: (i: number) => number = () => DIAL, frames = 20) => {
+    const t = new WebBinauralTuning(); let l = 0;
+    for (let i = 0; i < frames; i++) {
+      const tune = tuneAt(i);
+      l = t.onFrame(voice(DIAL + 120, true), { centerHz: DIAL, bwHz: BW, tuneHz: tune, lo: -2800, hi: -100 }, 'lsb', 1000 + i * 100, fineAt(i));
+    }
+    return l;
+  };
+  ok(run(() => 150) > 0 && run(() => -150) < 0, `SSB fine: 150 Hz off leans the right way (${run(() => 150).toFixed(2)}) — the cue alone centred 120 Hz`);
+  ok(run(() => 70) === 0, 'SSB fine: an ESTIMATE of 70 Hz does not START a lean (native kSsbEnterHz 90)');
+  ok(run((i) => (i < 10 ? 150 : 70)) > 0, 'SSB fine: …but once leaning, 70 Hz keeps it (centres only inside the dead zone)');
+  ok(run((i) => (i < 10 ? 150 : 10)) === 0, 'SSB fine: on tune (10 Hz) → centred');
+  ok(run((i) => (i < 5 ? NaN : 70), (i) => DIAL + (i === 6 ? 5 : 0)) > 0, 'SSB fine: a turned dial makes a 70 Hz answer lean at once (firm)');
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

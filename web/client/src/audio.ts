@@ -372,6 +372,8 @@ let decCh = 0;
 let ts = 0;
 let recording = false;
 let outCh = 0;           // ★★ b101 the channel count last played (the page's Binaural Tuning leans mono only)
+let ssbPort = null;      // ★★★ 12-21 the SSB probe's ear (ssbProbe.ts): a mono copy of what is heard, only while it asks
+let ssbAcc = null, ssbN = 0;
 // ★★★ b101 …of the CONTENT, not the wrapper: a VibeServer's Opus is always stereo (contentCh.ts, injected from there)
 const contentChannels = ${contentChannels.toString()};
 const chSt = { ch: 2, run: 0 };
@@ -516,6 +518,15 @@ function toFloat(pcm, ch, frames) {
   return [l, r];
 }
 
+// ★★★ 12-21 a 48 kHz mono copy for the SSB probe, 100 ms at a time (the engine resamples it itself, anti-aliased)
+function ssbTap(pcm, ch, frames) {
+  for (let i = 0; i < frames; i++) {
+    if (!ssbAcc) { ssbAcc = new Float32Array(4800); ssbN = 0; }
+    ssbAcc[ssbN++] = (ch === 2 ? (pcm[i * 2] + pcm[i * 2 + 1]) * 0.5 : pcm[i]) / 32768;
+    if (ssbN === 4800) { const b = ssbAcc; ssbAcc = null; try { ssbPort.postMessage(b, [b.buffer]); } catch (err) { ssbPort = null; return; } }
+  }
+}
+
 function emit(pcm, ch, side) {
   const frames = Math.floor(pcm.length / Math.max(1, ch));
   if (frames <= 0) return;
@@ -542,6 +553,7 @@ function emit(pcm, ch, side) {
   // ★ The recorder lives on the page and taps PCM BEFORE the node, so a recording stays perfect
   //   even when playout is not. Forward it ONLY while recording (or while the RECORD BUFFER is on —
   //   the page says which with one 'rec' flag), so the ordinary case never pays.
+  if (ssbPort) ssbTap(pcm, ch, frames);
   if (recording) self.postMessage({ type: 'pcm', pcm, ch }, [pcm.buffer.slice(0)]);
   const cc = contentChannels(pcm, ch, chSt);
   if (cc !== outCh) { outCh = cc; self.postMessage({ type: 'ch', ch: cc }); }
@@ -697,6 +709,7 @@ self.onmessage = (e) => {
   else if (d.type === 'cnrWasm') { if (!cnr.ex && d.module) cnrLoad(d.module); }
   else if (d.type === 'cnrDebug') { cnr.tap = !!d.tap; cnr.dropSide = !!d.dropSide; }
   else if (d.type === 'rec')  { recording = !!d.on; }
+  else if (d.type === 'ssbTap') { ssbPort = d.port || null; ssbAcc = null; ssbN = 0; }
   else if (d.type === 'close'){
     closedByUs = true;
     if (reconnectTimer !== null) { clearTimeout(reconnectTimer); reconnectTimer = null; }
@@ -1237,6 +1250,19 @@ export class AudioPlayer {
     this.worker?.postMessage({ type: 'cnrDebug', tap: !!o.tap, dropSide: !!o.dropSide });
   }
   private cnrLoading = false;
+  /** ★★★ 12-21 THE SSB PROBE'S EAR (ssbProbe.ts): a factory for the port the decode Worker copies the audio into — kept, so a
+   *  new Worker (the self-heal, a restart) is wired again. null = no copy. False where there is no Worker (the main-thread
+   *  path): the probe then simply has no answer and Binaural Tuning keeps the waterfall cue alone. */
+  private ssbTapMake: (() => MessagePort) | null = null;
+  setSsbTap(make: (() => MessagePort) | null): boolean {
+    this.ssbTapMake = make;
+    if (!this.worker) return false;
+    try {
+      if (make) { const port = make(); this.worker.postMessage({ type: 'ssbTap', port }, [port]); }
+      else this.worker.postMessage({ type: 'ssbTap', port: null });
+    } catch { return false; }
+    return true;
+  }
   /** The listener's NR choice. The engine (WebAssembly) is fetched the first time NR or the notch is switched on. */
   /** ★★★ 12-09 the page is on an SDR's broadcast FM (WFM, not a TEF): G runs on its stereo (ClientNrWant.wfm). */
   private cnrWfm = false;
@@ -1651,6 +1677,7 @@ export class AudioPlayer {
       if (this.rec || this.rb) w.postMessage({ type: 'rec', on: true });   // recording or the record buffer
       w.postMessage({ type: 'cnrWant', want: this.cnrWant });               // ★ b101 the listener's NR, and its engine
       if (this.cnrModule) w.postMessage({ type: 'cnrWasm', module: this.cnrModule });
+      if (this.ssbTapMake) { const port = this.ssbTapMake(); w.postMessage({ type: 'ssbTap', port }, [port]); }   // ★★★ 12-21
       /* ★★★ SAY SO, BECAUSE OTHERWISE NOBODY CAN TELL. Every failure path here logs loudly, but
        *     SUCCESS said nothing — so a console with no warnings was indistinguishable from a
        *     console where the Worker had never been attempted, and the one line people DID see

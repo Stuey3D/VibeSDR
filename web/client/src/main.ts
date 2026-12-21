@@ -7238,13 +7238,16 @@ function paintBinaural() {
 let binTuneOn: boolean | null = null;
 const binTuneIs = (): boolean => (binTuneOn ??= prefs().binTune === true);
 let binTuneEng: import('./binauralTuning').WebBinauralTuning | null = null;
+/** ★★★ 12-21 the app's SSB estimator (WebAssembly in its own Worker) — fetched the first time Binaural Tuning is on in SSB. */
+const ssbProbeMod = lazyModule(() => import('./ssbProbe'), 'SSB tuning aid');
+let ssbProbe: import('./ssbProbe').WebSsbProbe | null = null;
 let binTuneLean = NaN;
 let binTuneBlend = '';
 function binTuneSet(on: boolean) {
   binTuneOn = on;
   savePref('binTune', on);
   if (on) binTuneMod.load().catch(() => { /* lazyModule says so; the next frame asks again */ });
-  else { audio?.setPanStage(false); binTuneEng?.reset(); binTuneLean = NaN; binTuneBlend = ''; }
+  else { audio?.setPanStage(false); binTuneEng?.reset(); binTuneLean = NaN; binTuneBlend = ''; ssbProbe?.stop(); ssbProbe = null; }
   paintOnOff('binTuneBtn', on);
 }
 function syncBinTuneRow() { setHidden(document.getElementById('binTuneRow'), !spec || dabOn || !(audio?.canPan ?? true)); }
@@ -7256,8 +7259,16 @@ function binTuneFrame(bins: Float32Array, centerHz: number, bwHz: number) {
   if (!audio.canPan || dabOn) { audio.setPanStage(false); binTuneLean = NaN; binTuneBlend = ''; return; }   // ★★ 12-12 DAB: bypassed (rowMode)
   if (!audio.hasPanStage) { binTuneLean = NaN; binTuneBlend = ''; }
   audio.setPanStage(true);
+  // ★★★ 12-21 the app's SSB estimator on this page (ssbProbe.ts), only while Binaural Tuning is live in USB / LSB
+  const sbNow = spec.mode === 'usb' ? 1 : spec.mode === 'lsb' ? -1 : 0;
+  let fine = NaN;
+  if (sbNow) {
+    const pm = ssbProbeMod.need(() => {});
+    if (pm && ssbProbe && ssbProbe.player !== audio) { ssbProbe.stop(); ssbProbe = null; }   // a new player: a new tap
+    if (pm) { ssbProbe ??= new pm.WebSsbProbe(audio); ssbProbe.set(sbNow, spec.frequency); fine = ssbProbe.offsetAt(spec.frequency); }
+  } else ssbProbe?.set(0, 0);
   const lean = binTuneEng.onFrame(bins, { centerHz, bwHz, tuneHz: spec.frequency, lo: spec.bandwidthLow, hi: spec.bandwidthHigh },
-                                  String(spec.mode));
+                                  String(spec.mode), Date.now(), fine);
   const r = binauralRows(binSrv, rowMode()), w = binWantNow();
   const iq = w.iq && r.iq;
   const st = tuneStage({ frameCh: audio.playCh, abMixing: !!spec.abOn, serverBinaural: (w.am && r.am) || iq, iq,
