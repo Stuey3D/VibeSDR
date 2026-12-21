@@ -34,10 +34,11 @@ int main(int argc, char** argv) {
     const double centre = std::atof(argv[2]), rate = std::atof(argv[3]);
     const int fft = std::atoi(argv[4]);
     double secs = argc > 5 && argv[5][0] != '-' ? std::atof(argv[5]) : 1e9;
-    bool events = false; double trackHz = 0;
+    bool events = false; double rowsHz = 0; double trackHz = 0;
     for (int i = 5; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--events")) events = true;
         if (!std::strcmp(argv[i], "--track") && i + 1 < argc) trackHz = std::atof(argv[++i]);
+        if (!std::strcmp(argv[i], "--rows") && i + 1 < argc) rowsHz = std::atof(argv[++i]);
     }
     FILE* f = std::fopen(path, "rb");
     if (!f) { std::perror(path); return 2; }
@@ -74,6 +75,10 @@ int main(int argc, char** argv) {
         if (t >= nextLook) {
             nextLook += 0.5;
             int act = 0, conf = 0;
+            if (rowsHz > 0 && std::fmod(t, 2.0) < 0.5)   // ★ 12-21 --rows HZ: what the server would list there, every 2 s
+                for (const auto& r : sk.rows()) if (std::fabs(r.carrierHz - rowsHz) < 4000)
+                    std::printf("  rows %5.1f s id %lld %.0f %s%s lo %.0f hi %.0f conf %d syll %.2f shape %.2f%s\n", t, r.id, r.carrierHz,
+                                r.lsb ? "L" : "U", r.sure ? "" : "?", r.loHz, r.hiHz, r.conf, r.syllDb, r.shapeDb, r.active ? " on" : "");
             for (const auto& r : sk.rows()) {
                 int ai;
                 auto it = idToAgg.find(r.id);
