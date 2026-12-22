@@ -1007,7 +1007,7 @@ export default function AudioSheet({
                   onPress={() => { const m = surround ? 0 : 2; setSurround(m); NativeModules.VibePowerModule?.setUpmixMode?.(m); }}
                   a11y={surround ? 'Turn spatial sound off: plain stereo' : 'Turn spatial sound on: 7.1.4 surround for spatial audio'} />
               </BtnRow>
-              <Text style={[st.bwLabel, { opacity: 0.6, marginTop: 2, width: '100%', flexShrink: 0 }]}>For spatial audio: AirPods or Beats, or the Mac's speakers</Text>
+              <Text style={[st.bwLabel, { opacity: 0.6, marginTop: 2, width: '100%', flexShrink: 0 }]}>AirPods, Beats and the Mac's speakers: Apple's spatial audio (Spatial Audio in Control Centre). Other headphones: VibeSDR's own</Text>
             </View>
           )}
 

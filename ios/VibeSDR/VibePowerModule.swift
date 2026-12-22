@@ -2618,8 +2618,12 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     let outs = AVAudioSession.sharedInstance().currentRoute.outputs
     let spatial = outs.contains { $0.isSpatialAudioEnabled }
     let phoneTypes: [AVAudioSession.Port] = [.headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP]
+    /* ★★★ AirPods / Beats ALWAYS take the renderer (Stuart's screenshots, 7095: on the renderer the AirPods Max offer Spatial
+     *  Audio Off / Fixed / Head Tracked — "Stereo" / "Multichannel" — so Apple's own control decides). Sending them to H6
+     *  would put them on the engine, where Control Centre says "Not Available": no way back to Fixed. */
+    let apple = outs.contains { let n = $0.portName.lowercased(); return n.contains("airpods") || n.contains("beats") }
     let phones = outs.contains { phoneTypes.contains($0.portType) }
-    let h6 = phones && !spatial
+    let h6 = phones && !apple && !spatial
     VibeCrumbs.log("audio route: " + outs.map { "\($0.portType.rawValue) '\($0.portName)' spatial=\($0.isSpatialAudioEnabled)" }.joined(separator: ", ")
                    + " → SPATIAL SOUND via \(h6 ? "H6 (ours)" : "Apple's renderer")")
     return h6
