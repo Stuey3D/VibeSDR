@@ -4080,8 +4080,27 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     // entitlement; emits VibeCarConnected on every route change.
     NotificationCenter.default.addObserver(
       forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil
-    ) { [weak self] _ in self?.emitCarConnected() }
+    ) { [weak self] _ in self?.emitCarConnected(); self?.recheckSpatialRoute() }
     emitCarConnected()
+  }
+
+  /** ★★ 12-22 SPATIAL SOUND FOLLOWS THE OUTPUT (Stuart: "I unplug the steelseries and move back to the mac speakers"). The
+   *  engine's own configuration-change rebuild normally re-decides; this is the belt to it — on any route change, if
+   *  the choice (Apple's renderer ↔ H6) would differ, rebuild the engine the same way. */
+  private func recheckSpatialRoute() {
+    guard VibePowerModule.runsOnMac, VibeSpatialPlayerNode.upmixMode != 0 else { return }
+    onMain {
+      guard self.isRunning, !self.quiet, self.audioEngine != nil else { return }
+      let want = VibePowerModule.decideH6()
+      if want == VibePowerModule.h6Route { return }
+      VibeCrumbs.log("audio route changed → SPATIAL SOUND via \(want ? "H6" : "Apple's renderer") — rebuilding")
+      self.audioQ.sync {
+        self.queuedSeconds = 0; self.bumpHealGen(); self.preRoll = 0; self.preRollBufs.removeAll(keepingCapacity: true)
+      }
+      self.playerNode?.stop(); (self.playerNode as? VibeSpatialPlayerNode)?.halt(); self.audioEngine?.stop()
+      self.playerNode = nil; self.audioEngine = nil; self.audioFormat = nil
+      self.startEngine()
+    }
   }
 
   private func isCarAudioRoute() -> Bool {
