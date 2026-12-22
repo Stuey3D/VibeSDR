@@ -32,6 +32,10 @@ C=gc*0.5*(SL+SR)
 SLm=SL-C*1.0; SRm=SR-C*1.0                                 # mains without the centre
 f=np.fft.rfftfreq(N,1/sr); lp7=1/(1+(f/7000)**4)
 SLs=amb*SL*lp7; SRs=amb*SR*lp7
+# ★★★ 12-22 out-of-phase sound → BOTH surrounds, in phase (Pro Logic's rule; Enter Sandman's prayer cancelled in the fronts):
+#   the negatively correlated share of S = (L−R)/2 leaves the mains and goes to each surround with the same sign
+ng=np.clip(-PLR.real/np.sqrt(PLL*PRR+1e-20),0,1); Sx=ng*0.5*(SL-SR)
+SLm=SLm-Sx; SRm=SRm+Sx; SLs=SLs+Sx; SRs=SRs+Sx
 n=len(L)
 FL=istft(SLm,n); FR=istft(SRm,n); FC=istft(C,n)*np.sqrt(2)
 BL=istft(SLs,n); BR=istft(SRs,n)
