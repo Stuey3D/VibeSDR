@@ -1,14 +1,14 @@
 # sadie_bake.py — ★★★ 12-22 the SPATIAL SOUND headphone filters (VibeSadie in ios/VibeSDR/VibePowerModule.swift).
 #   Stuart's pick, every step loudness-matched: X layout (fronts ±75°, centre +3 dB, rears ±105° opposite the fronts,
-#   heights ±40° / 65° up +3 dB), a medium room of 13 early reflections (scale 1.5, +2 dB, no reverb tail), an 80 Hz
+#   heights ±40° / 65° up +5 dB), a medium room of 13 early reflections (scale 1.5, +2 dB, no reverb tail), an 80 Hz
 #   split with one centred sub +6 dB (in VibeSadie), no limiter. Tone EQ (minimum phase) and level frozen over two songs.
 #   Needs: the SADIE II D1 (KU100) HRIRs, D1_48K_24bit_256tap_FIR_SOFA.sofa — https://zenodo.org/records/12092466
 #   (Copyright 2018, University of York, Apache-2.0); h5py, scipy; the songs' stereo .wav and their untuned 5.1.2
 #   upmixes (VibeUpmix51(height:false, top2:true), latency removed) as raw f32 ×8.
-#   usage: python3 sadie_bake.py <centre dB>   → sadie_c<dB>.npy [8][2][4096] f32; base64 it into `extension VibeSadie`.
+#   usage: python3 sadie_bake.py <centre dB> <centre elevation°> <heights dB> <tag>   (shipped: 3 0 5) → sadie_<tag>.npy [8][2][4096] f32; base64 it into `extension VibeSadie`.
 #   Checked: the app's VibeSadie on Stinkfist matches this script's render to −130.5 dB.
 import h5py, numpy as np, subprocess, sys
-CG=float(sys.argv[1])
+CG=float(sys.argv[1]); CEL=float(sys.argv[2]); HG=float(sys.argv[3]); TAG=sys.argv[4]
 from scipy.signal import fftconvolve, welch, firwin2, butter, sosfilt, minimum_phase, freqz
 sr=48000
 f=h5py.File('D1_48K_24bit_256tap_FIR_SOFA.sofa','r'); IR=f['Data.IR'][:]; P=f['SourcePosition'][:]
@@ -16,7 +16,7 @@ def hrir(az,el):
     a=np.radians((-az)%360); e=np.radians(el); A=np.radians(P[:,0]); E=np.radians(P[:,1])
     i=int(np.argmax(np.sin(E)*np.sin(e)+np.cos(E)*np.cos(e)*np.cos(A-a))); return IR[i,0].astype(float), IR[i,1].astype(float)
 SCALE,BOOST=1.5,2.0
-LAYX=[(0,-75,0,1.0),(1,75,0,1.0),(2,0,0,10**(CG/20)),(4,-105,0,1.0),(5,105,0,1.0),(6,-40,65,1.412538),(7,40,65,1.412538)]
+LAYX=[(0,-75,0,1.0),(1,75,0,1.0),(2,0,CEL,10**(CG/20)),(4,-105,0,1.0),(5,105,0,1.0),(6,-40,65,10**(HG/20)),(7,40,65,10**(HG/20))]
 FIRST=[(3.1,-14,0,-40),(4.7,-16,0,50),(6.3,-15,+35,0),(8.9,-17,-35,0),(12.4,-19,180,0),(16.8,-21,+110,20),(19.3,-22,-110,20)]
 SECOND=[(22.5,-21,+70,-20),(25.8,-22,-70,30),(29.4,-23,+150,10),(33.1,-24,-150,-10),(37.6,-25,+20,60),(42.0,-26,-20,-30)]
 imp=np.zeros(1024); imp[0]=1
@@ -71,10 +71,5 @@ K=np.mean([mids(x)-mids(run(u,FE)) for x,u in data]); FE*=10**(K/20); print('lev
 tot=(FE**2).sum(axis=(0,1)); cum=np.cumsum(tot)/tot.sum(); L=int(np.searchsorted(cum,1-10**(-80/10)))+1
 print('taps to keep −80 dB of the energy: %d'%L)
 LKEEP=6144; FE=FE[:,:,:LKEEP]
-FE=FE[:,:,:4096]; np.save(f'sadie_c{CG:+.1f}.npy',FE.astype(np.float32))
-x,u=data[1]; y=run(u,FE.astype(np.float32).astype(float))
-y.astype(np.float32).tofile(f't{CG}.f32')
-out=f'/Users/stuey3d/Desktop/surround-for-discord/stereo-tests/Stinkfist-SADIE-FINAL-centre{CG:+.1f}dB.flac'
-subprocess.run(['ffmpeg','-v','error','-y','-f','f32le','-ar','48000','-ac','2','-i',f't{CG}.f32','-c:a','flac','-sample_fmt','s32','-bits_per_raw_sample','24',out])
-I=float(subprocess.run(['ffmpeg','-nostats','-f','f32le','-ar','48000','-ac','2','-i',f't{CG}.f32','-af','ebur128','-f','null','-'],capture_output=True,text=True).stderr.split('I:')[-1].split('LUFS')[0])
-print(out.split('/')[-1], f'{I:.1f} LUFS', 'peak %.1f dBFS'%(20*np.log10(np.abs(y).max())))
+FE=FE[:,:,:4096]; np.save(f'sadie_{TAG}.npy',FE.astype(np.float32))
+print('baked',TAG)
