@@ -6229,6 +6229,21 @@ final class VibeUpmix51 {
     if rd > 48000 * channels { out.removeFirst(rd); rd = 0 }
   }
 
+  // ★★ 12-22 vectorised (Stuart: "it is costing CPU though") — every per-bin step is one vDSP/vForce call over all 1025 bins;
+  //    the result is the same as the scalar version (checked against D3/E2 again).
+  private lazy var w = Work(B: VibeUpmix51.B, N: VibeUpmix51.N)
+  private final class Work {
+    let B: Int
+    var pl, pr, xr, xi, m, t1, t2, coh, sim, gc, amb, cr, ci, sh: [Float]
+    var winN: [Float]
+    init(B: Int, N: Int) {
+      self.B = B
+      pl = .init(repeating: 0, count: B); pr = pl; xr = pl; xi = pl; m = pl; t1 = pl; t2 = pl
+      coh = pl; sim = pl; gc = pl; amb = pl; cr = pl; ci = pl; sh = pl
+      winN = .init(repeating: 0, count: N)
+    }
+  }
+
   private func forward(_ x: [Float], _ re: inout [Float], _ im: inout [Float]) {
     let N = VibeUpmix51.N
     vDSP_vmul(x, 1, win, 1, &tmp, 1, vDSP_Length(N))
@@ -6238,72 +6253,102 @@ final class VibeUpmix51 {
       vDSP_fft_zrip(fft, &sc, 1, log2n, FFTDirection(kFFTDirection_Forward))
     } }
     // zrip gives 2× the DFT; ×0.5 → the DFT (numpy's rfft)
-    re[0] = tre[0] * 0.5; im[0] = 0; re[N / 2] = tim[0] * 0.5; im[N / 2] = 0
-    for k in 1..<(N / 2) { re[k] = tre[k] * 0.5; im[k] = tim[k] * 0.5 }
+    var half: Float = 0.5
+    re.withUnsafeMutableBufferPointer { r in tre.withUnsafeBufferPointer { t in vDSP_vsmul(t.baseAddress!, 1, &half, r.baseAddress!, 1, vDSP_Length(N / 2)) } }
+    im.withUnsafeMutableBufferPointer { r in tim.withUnsafeBufferPointer { t in vDSP_vsmul(t.baseAddress!, 1, &half, r.baseAddress!, 1, vDSP_Length(N / 2)) } }
+    re[N / 2] = tim[0] * 0.5; im[0] = 0; im[N / 2] = 0
   }
   /** spectrum → windowed frame added into acc[c] (as numpy's irfft, then the synthesis window). */
   private func inverse(_ re: [Float], _ im: [Float], _ c: Int) {
     let N = VibeUpmix51.N
-    tre[0] = re[0]; tim[0] = re[N / 2]
-    for k in 1..<(N / 2) { tre[k] = re[k]; tim[k] = im[k] }
+    re.withUnsafeBufferPointer { r in tre.withUnsafeMutableBufferPointer { t in memcpy(t.baseAddress!, r.baseAddress!, (N / 2) * 4) } }
+    im.withUnsafeBufferPointer { r in tim.withUnsafeMutableBufferPointer { t in memcpy(t.baseAddress!, r.baseAddress!, (N / 2) * 4) } }
+    tim[0] = re[N / 2]
     tre.withUnsafeMutableBufferPointer { pr in tim.withUnsafeMutableBufferPointer { pi in
       var sc = DSPSplitComplex(realp: pr.baseAddress!, imagp: pi.baseAddress!)
       vDSP_fft_zrip(fft, &sc, 1, log2n, FFTDirection(kFFTDirection_Inverse))
       tmp.withUnsafeMutableBytes { raw in vDSP_ztoc(&sc, 1, raw.bindMemory(to: DSPComplex.self).baseAddress!, 2, vDSP_Length(N / 2)) }
     } }
-    // zrip's inverse of the packed DFT = N·x, so ×1/N is numpy's irfft (checked against D3/E2 sample for sample)
-    let s = 1 / Float(N)
-    for i in 0..<N { acc[c][i] += tmp[i] * s * win[i] }
+    // zrip's inverse of the packed DFT = N·x, so ×1/N is numpy's irfft; × the synthesis window → acc (winN = win/N)
+    if w.winN[1] == 0 { var k = 1 / Float(N); vDSP_vsmul(win, 1, &k, &w.winN, 1, vDSP_Length(N)) }
+    acc[c].withUnsafeMutableBufferPointer { a in vDSP_vma(tmp, 1, w.winN, 1, a.baseAddress!, 1, a.baseAddress!, 1, vDSP_Length(N)) }
   }
 
   private func frame() {
     let N = VibeUpmix51.N, H = VibeUpmix51.H, B = VibeUpmix51.B
+    let n = vDSP_Length(B); var cnt = Int32(B)
     forward(inL, &lr, &li); forward(inR, &rr, &ri)
-    let a: Float = 0.8
-    for k in 0..<B {
-      let pl = lr[k] * lr[k] + li[k] * li[k], pr = rr[k] * rr[k] + ri[k] * ri[k]
-      let xr = lr[k] * rr[k] + li[k] * ri[k], xi = li[k] * rr[k] - lr[k] * ri[k]    // L·conj(R)
-      if smoothStarted {
-        pll[k] = a * pll[k] + (1 - a) * pl; prr[k] = a * prr[k] + (1 - a) * pr
-        plrR[k] = a * plrR[k] + (1 - a) * xr; plrI[k] = a * plrI[k] + (1 - a) * xi
-      } else { pll[k] = pl; prr[k] = pr; plrR[k] = xr; plrI[k] = xi }
-      let m = sqrtf(plrR[k] * plrR[k] + plrI[k] * plrI[k])
-      let coh = m / sqrtf(pll[k] * prr[k] + 1e-20)
-      let sim = 2 * m / (pll[k] + prr[k] + 1e-20)
-      let gc = 0.8 * powf(min(max((sim - 0.3) / 0.7, 0), 1), 1.5) * coh
-      let ambC = min(max(1 - coh, 0), 1)
-      let amb = powf(ambC, 0.7)
-      let cr = gc * 0.5 * (lr[k] + rr[k]), ci = gc * 0.5 * (li[k] + ri[k])
-      let sh = shelf[k]
-      yr[0][k] = (lr[k] - cr) * sh; yi[0][k] = (li[k] - ci) * sh         // L
-      yr[1][k] = (rr[k] - cr) * sh; yi[1][k] = (ri[k] - ci) * sh         // R
-      yr[2][k] = cr * sh; yi[2][k] = ci * sh                             // C
-      yr[3][k] = 0.5 * (lr[k] + rr[k]) * lpm[k]; yi[3][k] = 0.5 * (li[k] + ri[k]) * lpm[k]   // LFE
-      yr[4][k] = amb * lr[k] * lp7[k]; yi[4][k] = amb * li[k] * lp7[k]   // surround L
-      yr[5][k] = amb * rr[k] * lp7[k]; yi[5][k] = amb * ri[k] * lp7[k]   // surround R
-      if height {   // the tops: the ambience, more generously (amb^0.5), above ~1 kHz — where a snare's reverb lives
-        let t = sqrtf(amb) * hp1k[k]   // E2: amb^0.5 of the shaped ambience = (1−coh)^0.35
-        yr[6][k] = t * lr[k]; yi[6][k] = t * li[k]
-        yr[7][k] = t * rr[k]; yi[7][k] = t * ri[k]
-      }
-    }
+    // powers and the cross-spectrum L·conj(R)
+    vDSP_vmma(lr, 1, lr, 1, li, 1, li, 1, &w.pl, 1, n)
+    vDSP_vmma(rr, 1, rr, 1, ri, 1, ri, 1, &w.pr, 1, n)
+    vDSP_vmma(lr, 1, rr, 1, li, 1, ri, 1, &w.xr, 1, n)
+    vDSP_vmmsb(li, 1, rr, 1, lr, 1, ri, 1, &w.xi, 1, n)
+    if smoothStarted {
+      var a: Float = 0.8, b: Float = 0.2
+      vDSP_vsmsma(pll, 1, &a, w.pl, 1, &b, &pll, 1, n); vDSP_vsmsma(prr, 1, &a, w.pr, 1, &b, &prr, 1, n)
+      vDSP_vsmsma(plrR, 1, &a, w.xr, 1, &b, &plrR, 1, n); vDSP_vsmsma(plrI, 1, &a, w.xi, 1, &b, &plrI, 1, n)
+    } else { pll = w.pl; prr = w.pr; plrR = w.xr; plrI = w.xi }
     smoothStarted = true
+    var eps: Float = 1e-20, two: Float = 2, zero: Float = 0, one: Float = 1
+    vDSP_vdist(plrR, 1, plrI, 1, &w.m, 1, n)                                   // |PLR|
+    vDSP_vmul(pll, 1, prr, 1, &w.t1, 1, n); vDSP_vsadd(w.t1, 1, &eps, &w.t1, 1, n); vvsqrtf(&w.t1, w.t1, &cnt)
+    vDSP_vdiv(w.t1, 1, w.m, 1, &w.coh, 1, n)                                  // coh = |PLR| / √(PLL·PRR)
+    vDSP_vadd(pll, 1, prr, 1, &w.t1, 1, n); vDSP_vsadd(w.t1, 1, &eps, &w.t1, 1, n)
+    vDSP_vsmul(w.m, 1, &two, &w.t2, 1, n); vDSP_vdiv(w.t1, 1, w.t2, 1, &w.sim, 1, n)   // sim = 2|PLR| / (PLL+PRR)
+    var sA: Float = 1 / 0.7, sB: Float = -0.3 / 0.7
+    vDSP_vsmsa(w.sim, 1, &sA, &sB, &w.t1, 1, n); vDSP_vclip(w.t1, 1, &zero, &one, &w.t1, 1, n)
+    vvsqrtf(&w.t2, w.t1, &cnt); vDSP_vmul(w.t1, 1, w.t2, 1, &w.t1, 1, n)       // ^1.5
+    var k8: Float = 0.8
+    vDSP_vmul(w.t1, 1, w.coh, 1, &w.gc, 1, n); vDSP_vsmul(w.gc, 1, &k8, &w.gc, 1, n)   // gc
+    var m1: Float = -1
+    vDSP_vsmsa(w.coh, 1, &m1, &one, &w.t1, 1, n); vDSP_vclip(w.t1, 1, &zero, &one, &w.t1, 1, n)  // 1−coh, clipped
+    var e7: Float = 0.7; vvpowsf(&w.amb, &e7, w.t1, &cnt)                      // amb = (1−coh)^0.7
+    var hf: Float = 0.5
+    vDSP_vadd(lr, 1, rr, 1, &w.t1, 1, n); vDSP_vsmul(w.t1, 1, &hf, &w.t1, 1, n)   // (L+R)/2 re
+    vDSP_vadd(li, 1, ri, 1, &w.t2, 1, n); vDSP_vsmul(w.t2, 1, &hf, &w.t2, 1, n)   // (L+R)/2 im
+    vDSP_vmul(w.gc, 1, w.t1, 1, &w.cr, 1, n); vDSP_vmul(w.gc, 1, w.t2, 1, &w.ci, 1, n)   // C (before the shelf)
+    // L, R: (X − C)·shelf;  C·shelf
+    vDSP_vsub(w.cr, 1, lr, 1, &yr[0], 1, n); vDSP_vmul(yr[0], 1, shelf, 1, &yr[0], 1, n)
+    vDSP_vsub(w.ci, 1, li, 1, &yi[0], 1, n); vDSP_vmul(yi[0], 1, shelf, 1, &yi[0], 1, n)
+    vDSP_vsub(w.cr, 1, rr, 1, &yr[1], 1, n); vDSP_vmul(yr[1], 1, shelf, 1, &yr[1], 1, n)
+    vDSP_vsub(w.ci, 1, ri, 1, &yi[1], 1, n); vDSP_vmul(yi[1], 1, shelf, 1, &yi[1], 1, n)
+    vDSP_vmul(w.cr, 1, shelf, 1, &yr[2], 1, n); vDSP_vmul(w.ci, 1, shelf, 1, &yi[2], 1, n)
+    // LFE: (L+R)/2 · lpm
+    vDSP_vmul(w.t1, 1, lpm, 1, &yr[3], 1, n); vDSP_vmul(w.t2, 1, lpm, 1, &yi[3], 1, n)
+    // surrounds: amb · X · lp7
+    vDSP_vmul(w.amb, 1, lp7, 1, &w.sh, 1, n)
+    vDSP_vmul(w.sh, 1, lr, 1, &yr[4], 1, n); vDSP_vmul(w.sh, 1, li, 1, &yi[4], 1, n)
+    vDSP_vmul(w.sh, 1, rr, 1, &yr[5], 1, n); vDSP_vmul(w.sh, 1, ri, 1, &yi[5], 1, n)
+    if height {   // the tops: amb^0.5 (of the shaped ambience) above ~1 kHz — where a snare's reverb lives
+      vvsqrtf(&w.sh, w.amb, &cnt); vDSP_vmul(w.sh, 1, hp1k, 1, &w.sh, 1, n)
+      vDSP_vmul(w.sh, 1, lr, 1, &yr[6], 1, n); vDSP_vmul(w.sh, 1, li, 1, &yi[6], 1, n)
+      vDSP_vmul(w.sh, 1, rr, 1, &yr[7], 1, n); vDSP_vmul(w.sh, 1, ri, 1, &yi[7], 1, n)
+    }
     let used = height ? 8 : 6
     for c in 0..<used { inverse(yr[c], yi[c], c) }
     // the first H samples are final → out (each channel through its gain and delay), acc moves on
     let nc = outs.count
-    var block = [Float](repeating: 0, count: H * nc)
-    for i in 0..<H {
+    let base = out.count
+    out.append(contentsOf: repeatElement(0, count: H * nc))
+    out.withUnsafeMutableBufferPointer { ob in
+      let o0 = ob.baseAddress! + base
       for j in 0..<nc {
         let o = outs[j]
-        var v = acc[o.src][i] * o.gain
-        if o.delay > 0 { let d = dly[j][dPos[j]]; dly[j][dPos[j]] = v; dPos[j] = (dPos[j] + 1) % o.delay; v = d }
-        // ★ a gentle knee over 0.9 — the reference's level on a hot FM station must not hard-clip
-        let av = abs(v); if av > 0.9 { v = (v < 0 ? -1 : 1) * (0.9 + 0.1 * tanhf((av - 0.9) / 0.1)) }
-        block[i * nc + j] = v
+        acc[o.src].withUnsafeBufferPointer { src in
+          dly[j].withUnsafeMutableBufferPointer { d in
+            var p = dPos[j]
+            for i in 0..<H {
+              var v = src[i] * o.gain
+              if o.delay > 0 { let x = d[p]; d[p] = v; p += 1; if p == o.delay { p = 0 }; v = x }
+              // ★ a gentle knee over 0.9 — the reference's level on a hot FM station must not hard-clip
+              if v > 0.9 || v < -0.9 { let av = abs(v); v = (v < 0 ? -1 : 1) * (0.9 + 0.1 * tanhf((av - 0.9) / 0.1)) }
+              o0[i * nc + j] = v
+            }
+            dPos[j] = p
+          }
+        }
       }
     }
-    out.append(contentsOf: block)
     for c in 0..<used {
       acc[c].withUnsafeMutableBufferPointer { p in memmove(p.baseAddress!, p.baseAddress! + H, (N - H) * 4); memset(p.baseAddress! + (N - H), 0, H * 4) }
     }
