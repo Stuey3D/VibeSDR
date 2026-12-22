@@ -10,6 +10,8 @@ RCT_EXTERN_METHOD(setAdminAuth:(NSString *)q)
 // ★ Hold the app awake while a watch-driven connect completes — see keepAliveForConnect.
 RCT_EXTERN_METHOD(keepAliveForConnect:(BOOL)on)
 RCT_EXTERN_METHOD(stopAudioEngine)
+RCT_EXTERN_METHOD(setLevelHistory:(BOOL)on)   // ★★ 12-22 the native SNR / MER history card
+RCT_EXTERN_METHOD(setLevelHistoryMer:(nonnull NSNumber *)v)
 // ★ A game controller's back while a field has the cursor: leave the field (VibeGamepad / hardwareKeys).
 RCT_EXTERN_METHOD(leaveTextField)
 RCT_EXTERN_METHOD(startExternalAudio:(nonnull NSNumber *)sampleRate pauseMode:(NSString *)pauseMode)
@@ -134,4 +136,6 @@ RCT_EXPORT_VIEW_PROPERTY(kind, NSString)
 RCT_EXPORT_VIEW_PROPERTY(colour, NSString)
 RCT_EXPORT_VIEW_PROPERTY(topHz, double)
 RCT_EXPORT_VIEW_PROPERTY(lut, NSArray)
+@end
+@interface RCT_EXTERN_MODULE(VibeHistoryCardManager, RCTViewManager)
 @end

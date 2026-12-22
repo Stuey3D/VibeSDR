@@ -12,7 +12,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Image, NativeModules, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import Svg, { Path, Line, Defs, LinearGradient, Stop } from 'react-native-svg';
-import AudioCard from '../native/AudioCard';
+import AudioCard, { HistoryCard, HISTORY_CARD_OK } from '../native/AudioCard';
 import { useDual } from '../../services/dualServer';
 import { earIcon } from '../../services/dualMix';
 import { SIG_BAR_ZONES_SNR, SIG_BAR_ZONES_SNR_PK } from '../../constants/sigBar';
@@ -39,6 +39,8 @@ export type WidgetHooks = {
   avail: Partial<Record<WidgetId, boolean>>;
   rec: { on: boolean; startedAt: number | null; toggle: () => void };
   meterBus: MeterBus;
+  /** ★★ 12-22 DAB: the multiplex MER (dB) — the history card is MER HISTORY then. Undefined = not DAB. */
+  mer?: number;
   sql: { onDrag?: (x: number) => void; onDragEnd?: () => void; auto: boolean; onAuto?: (on: boolean) => void; autoOk: boolean;
          margin: number; onMargin?: (db: number) => void };
   noise: { nr?: { on: boolean; set: (on: boolean) => void }; nb?: { on: boolean; set: (on: boolean) => void };
@@ -79,8 +81,21 @@ export default function WidgetRails({ picks, railTop, railBottom, screenW, anyBo
    *  The second thing alive while closed (after the recorder's breathing): two reads a second of a number the meter already
    *  holds — no drawing, no render. The graph is drawn only while the card is open. Off the rail = no sampling. */
   const snrOn = shown.some((p) => p.id === 'snr');
+  // ★★★ 12-22 iOS / Mac: the native sampler (VibeLevelHistory) — told on / off and DAB's MER, nothing per tick
+  const merNow = hooks.mer;
   useEffect(() => {
-    if (!snrOn) return;
+    if (!HISTORY_CARD_OK) return;
+    const m = NativeModules.VibePowerModule as { setLevelHistory?: (on: boolean) => void } | undefined;
+    m?.setLevelHistory?.(snrOn);
+    return () => { m?.setLevelHistory?.(false); };
+  }, [snrOn]);
+  useEffect(() => {
+    if (!HISTORY_CARD_OK) return;
+    (NativeModules.VibePowerModule as { setLevelHistoryMer?: (v: number) => void } | undefined)
+      ?.setLevelHistoryMer?.(merNow != null && isFinite(merNow) ? merNow : -1000);
+  }, [merNow]);
+  useEffect(() => {
+    if (!snrOn || HISTORY_CARD_OK) return;   // Android: the JS sampler until its card is native
     const f = () => {
       const v = readSnr(hooks.meterBus); const t = Date.now();
       if (v != null) snrHist.push({ t, v });
@@ -180,7 +195,7 @@ function WidgetCard({ id, side, x, tabY, railTop, railBottom, width, onClose, ho
                transform: [{ translateX: slide }] }]}>
       <View style={styles.head}>
         <WidgetIcon id={id} colour={c} size={15} />
-        <Text style={[styles.title, { color: c }]} numberOfLines={1}>{w.label}</Text>
+        <Text style={[styles.title, { color: c }]} numberOfLines={1}>{id === 'snr' && hooks.mer != null ? 'MER HISTORY' : w.label}</Text>
         <TouchableOpacity onPress={onClose} hitSlop={10} accessibilityLabel={`close ${w.label.toLowerCase()}`}>
           <Text style={styles.close}>×</Text>
         </TouchableOpacity>
@@ -212,6 +227,11 @@ function readSnr(bus: MeterBus): number | null {
   const v = bus.value?.snr; return v != null && isFinite(v) && bus.value.active !== false ? v : null;
 }
 function SnrBody({ bus, colour, width }: { bus: MeterBus; colour: string; width: number }) {
+  if (HISTORY_CARD_OK) return <HistoryCard style={{ width, height: 136 }} />;
+  return <SnrBodyJs bus={bus} colour={colour} width={width} />;
+}
+/** Android (no native card yet): the JS card, as before. */
+function SnrBodyJs({ bus, colour, width }: { bus: MeterBus; colour: string; width: number }) {
   const [, tick] = useState(0);
   // ★ the rails sample (open or not); the open card only redraws what they gathered
   useEffect(() => { const i = setInterval(() => tick((n) => n + 1), 500); return () => clearInterval(i); }, []);

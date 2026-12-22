@@ -1387,6 +1387,10 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   /* ★★★ 12-22 THE NATIVE AUDIO CARDS (VibeAudioCardHub, foot of this file): an open card runs the analyser without JS —
    *  `anaOn` stays the TEF screen's (JS) switch and is the only thing that sends "VibeAudioBands". */
   private var anaCards = false
+  /** ★★ 12-22 the native SNR / MER history (VibeLevelHistory): sampling while the card is on the rail; DAB's MER when it
+   *  changes (NaN / < −100 = not DAB → the meter's SNR). Called on a change, never per frame. */
+  @objc func setLevelHistory(_ on: Bool) { DispatchQueue.main.async { VibeLevelHistory.setSampling(on) } }
+  @objc func setLevelHistoryMer(_ v: NSNumber) { let d = v.doubleValue; DispatchQueue.main.async { VibeLevelHistory.setMer(d) } }
   func setCardDemand(spec: Bool, wfTop: Double, cols: Int) {
     audioQ.async { [weak self] in
       guard let self else { return }
@@ -5858,4 +5862,127 @@ final class VibeAudioCardView: UIView {
 final class VibeAudioCardManager: RCTViewManager {
   override static func requiresMainQueueSetup() -> Bool { true }
   override func view() -> UIView! { VibeAudioCardView() }
+}
+
+// MARK: - ★★★ 12-22 SNR / MER HISTORY, NATIVE (Stuart: "SNR history should probably be MER history on DAB" — and the
+//   standing rule, everything native). The JS card read the meter on a JS timer twice a second, open or closed. Now
+//   VibeLevelHistory samples natively (main run loop, 0.5 s) while the card is on the rail: the meter core's SNR
+//   (vibeMeterSnrNow), or on DAB the multiplex MER JS hands over when it changes (it arrives in the server's DAB status,
+//   which JS already reads). A switch SNR ↔ MER starts a new history — different units. VibeHistoryCardView draws it.
+
+final class VibeLevelHistory {
+  struct P { let t: TimeInterval; let v: Double }
+  static var pts: [P] = []
+  static var mer = Double.nan          // DAB: the multiplex MER; NaN = not DAB → the meter's SNR
+  static var merMode = false
+  static var map = 1                   // the bar's map (2 = snrpk → its zones)
+  private static var timer: Timer?
+  static let views = NSHashTable<VibeHistoryCardView>.weakObjects()
+  static func setSampling(_ on: Bool) {
+    if on, timer == nil {
+      sample()
+      let t = Timer(timeInterval: 0.5, repeats: true) { _ in sample() }
+      t.tolerance = 0.1
+      RunLoop.main.add(t, forMode: .common); timer = t
+    } else if !on { timer?.invalidate(); timer = nil }
+  }
+  static func setMer(_ v: Double) {
+    let m = v.isFinite && v > -100
+    if m != merMode { merMode = m; pts.removeAll() }
+    mer = m ? v : .nan
+    for w in views.allObjects { w.redraw() }
+  }
+  static func sample() {
+    let now = Date().timeIntervalSince1970
+    var v = Double.nan
+    if merMode { v = mer }
+    else { var s = 0.0; var mp: Int32 = 1; if vibeMeterSnrNow(&s, &mp) != 0 { v = s; map = Int(mp) } }
+    if v.isFinite { pts.append(P(t: now, v: v)) }
+    while let f = pts.first, f.t < now - 600 { pts.removeFirst() }
+    for w in views.allObjects { w.redraw() }
+  }
+}
+
+@objc(VibeHistoryCardView)
+final class VibeHistoryCardView: UIView {
+  static let win: TimeInterval = 120
+  private let big = UILabel(), unit = UILabel(), note = UILabel()
+  private let lineL = CAShapeLayer(), grad = CAGradientLayer(), grid = CAShapeLayer(), zones = CAShapeLayer()
+  private let gH: CGFloat = 70, bigH: CGFloat = 30
+  static let RED = UIColor(red: 0xE5/255, green: 0x32/255, blue: 0x2B/255, alpha: 1)
+  static let AMB = UIColor(red: 0xF5/255, green: 0xA6/255, blue: 0x23/255, alpha: 1)
+  static let GRN = UIColor(red: 0x3D/255, green: 0xDC/255, blue: 0x57/255, alpha: 1)
+
+  override init(frame: CGRect) {
+    super.init(frame: frame); isUserInteractionEnabled = false
+    big.font = .systemFont(ofSize: 24, weight: .bold); unit.font = .systemFont(ofSize: 12, weight: .semibold)
+    unit.textColor = UIColor.white.withAlphaComponent(0.6); unit.text = "dB"
+    note.font = .systemFont(ofSize: 10); note.textColor = UIColor.white.withAlphaComponent(0.6); note.numberOfLines = 2
+    [big, unit, note].forEach(addSubview)
+    grid.strokeColor = UIColor.white.withAlphaComponent(0.09).cgColor; grid.lineWidth = 1; grid.fillColor = nil
+    zones.lineWidth = 1; zones.fillColor = nil; zones.lineDashPattern = [3, 3]; zones.strokeColor = UIColor.white.withAlphaComponent(0.3).cgColor
+    lineL.fillColor = nil; lineL.strokeColor = UIColor.black.cgColor; lineL.lineWidth = 1.8; lineL.lineJoin = .round
+    grad.mask = lineL
+    [grid, zones, grad].forEach { layer.addSublayer($0) }
+  }
+  required init?(coder: NSCoder) { fatalError() }
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window != nil { VibeLevelHistory.views.add(self); redraw() } else { VibeLevelHistory.views.remove(self) }
+  }
+  override func layoutSubviews() { super.layoutSubviews(); redraw() }
+
+  func redraw() {
+    guard window != nil, bounds.width > 0 else { return }
+    let w = bounds.width, now = Date().timeIntervalSince1970
+    let win = VibeLevelHistory.pts.filter { $0.t >= now - VibeHistoryCardView.win }
+    let vs = win.map { $0.v }
+    let mx = vs.max() ?? 0
+    let top = max(30, ((mx + 5) / 10).rounded(.up) * 10)
+    let mer = VibeLevelHistory.merMode
+    let (redTo, greenAt): (Double, Double) = mer ? (10, 16) : (VibeLevelHistory.map == 2 ? (18, 35) : (10, 20))
+    let tl: (Double?) -> UIColor = { v in
+      guard let v else { return UIColor.white.withAlphaComponent(0.55) }
+      return v < redTo ? VibeHistoryCardView.RED : v < greenAt ? VibeHistoryCardView.AMB : VibeHistoryCardView.GRN
+    }
+    let cur = vs.last
+    big.text = cur.map { String(format: "%.1f", $0) } ?? "—"; big.textColor = tl(cur)
+    big.sizeToFit(); big.frame.origin = CGPoint(x: 0, y: 0)
+    unit.sizeToFit(); unit.frame.origin = CGPoint(x: big.frame.maxX + 3, y: big.frame.maxY - unit.frame.height - 4)
+    let g0 = bigH + 2, H = gH
+    let fr: (Double) -> CGFloat = { CGFloat(max(0, min(1, $0 / top))) }
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    let gp = UIBezierPath()
+    for f in [0.25, 0.5, 0.75, 1.0] { gp.move(to: CGPoint(x: 0, y: g0 + H * CGFloat(f))); gp.addLine(to: CGPoint(x: w, y: g0 + H * CGFloat(f))) }
+    grid.path = gp.cgPath
+    let zp = UIBezierPath()
+    for v in [redTo, greenAt] { let y = g0 + H - fr(v) * H; zp.move(to: CGPoint(x: 0, y: y)); zp.addLine(to: CGPoint(x: w, y: y)) }
+    zones.path = zp.cgPath
+    let lp = UIBezierPath(); var prev: TimeInterval = 0
+    for p in win {
+      let x = CGFloat((p.t - (now - VibeHistoryCardView.win)) / VibeHistoryCardView.win) * w
+      let y = H - fr(p.v) * H
+      if lp.isEmpty || p.t - prev >= 2 { lp.move(to: CGPoint(x: x, y: y)) } else { lp.addLine(to: CGPoint(x: x, y: y)) }
+      prev = p.t
+    }
+    grad.frame = CGRect(x: 0, y: g0, width: w, height: H)
+    lineL.frame = grad.bounds; lineL.path = lp.cgPath
+    // traffic-light bands, hard edges, bottom (0) → top
+    let r = Double(fr(redTo)), g = Double(fr(greenAt))
+    grad.startPoint = CGPoint(x: 0.5, y: 1); grad.endPoint = CGPoint(x: 0.5, y: 0)
+    grad.colors = [VibeHistoryCardView.RED, VibeHistoryCardView.RED, VibeHistoryCardView.AMB, VibeHistoryCardView.AMB,
+                   VibeHistoryCardView.GRN, VibeHistoryCardView.GRN].map { $0.cgColor }
+    grad.locations = [0, r, r, g, g, 1].map { NSNumber(value: $0) }
+    CATransaction.commit()
+    let f1: (Double?) -> String = { $0.map { String(format: "%.1f", $0) } ?? "—" }
+    let avg = vs.isEmpty ? nil : vs.reduce(0, +) / Double(vs.count)
+    note.text = "last 2 min · avg \(f1(avg)) · min \(f1(vs.min())) · max \(f1(vs.max())) · scale 0–\(Int(top)) dB"
+    note.frame = CGRect(x: 0, y: g0 + H + 4, width: w, height: 28)
+  }
+}
+
+@objc(VibeHistoryCardManager)
+final class VibeHistoryCardManager: RCTViewManager {
+  override static func requiresMainQueueSetup() -> Bool { true }
+  override func view() -> UIView! { VibeHistoryCardView() }
 }

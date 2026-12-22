@@ -7,6 +7,8 @@ extern "C" {
 #endif
 /** ★ 12-17 UberSDR's radiod channel SNR (raw bb − N0) + baseband power, per throttled packet → the native meter (meter_core.cpp). */
 void vibeMeterUberSignal(double snr, double dbfs);
+/** ★★ 12-22 the native SNR history card's read (meter_core.cpp): 1 + the reading and the bar's map, 0 = none. */
+int vibeMeterSnrNow(double* snr, int* map);
 #ifdef __cplusplus
 }
 #endif

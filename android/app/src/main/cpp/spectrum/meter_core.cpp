@@ -624,3 +624,15 @@ void MeterHub::external(const std::string& kind, double a, double b, double nowM
 extern "C" void vibeMeterUberSignal(double snr, double dbfs) {
     vibespec::meterHub().external("uber", snr, dbfs, vibespec::meterNowMs());
 }
+
+/* ★★ 12-22 the native SNR history card (ios VibeLevelHistory) samples the meter twice a second without JS: the reading the
+ *  JS card took (snrShowDb) and the bar's map (1 snr, 2 snrpk — its zones). 0 = nothing to read. */
+extern "C" int vibeMeterSnrNow(double* snr, int* map) {
+    vibespec::MeterHub& h = vibespec::meterHub();
+    std::lock_guard<std::mutex> lk(h.mx);
+    const vibespec::MeterOut& m = h.core.last();
+    const double v = m.snrShowDb;   // = snrDb unless the server sends a display SNR
+    if (!std::isfinite(v)) return 0;
+    *snr = v; *map = m.mapNow & 3;
+    return 1;
+}

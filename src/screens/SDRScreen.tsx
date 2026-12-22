@@ -18734,6 +18734,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     },
     rec: { on: isRecording, startedAt: recStartedAt, toggle: toggleRecording },
     meterBus: meterBus.current,
+    mer: dabOn ? dabMeterShown?.merDb : undefined,
     sql: { onDrag: onSquelchDrag, onDragEnd: onSquelchDragEnd, auto: sqlAuto, onAuto: sqlHere ? setSquelchAuto : undefined, autoOk: sqlAutoOk,
            margin: sqlAutoMargin, onMargin: onSqlAutoMargin },
     noise: {

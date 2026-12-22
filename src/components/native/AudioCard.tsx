@@ -20,3 +20,12 @@ export default function AudioCard({ kind, colour, topHz = 0, palette, style }: {
   if (!Native) return null;
   return <Native kind={kind} colour={colour} topHz={topHz} lut={lut} style={style} pointerEvents="none" />;
 }
+
+/* ★★★ 12-22 THE SNR / MER HISTORY CARD, NATIVE (VibeHistoryCardView + VibeLevelHistory, VibePowerModule.swift): sampled
+ *  natively while the card is on the rail; on DAB it is the multiplex MER (Stuart: "SNR history should probably be MER
+ *  history on DAB"). JS only mounts it, says when it is on the rail and hands over DAB's MER when that changes. */
+export const HISTORY_CARD_OK = Platform.OS === 'ios' && hasView('VibeHistoryCard');
+const NativeHistory = HISTORY_CARD_OK ? requireNativeComponent<{ style?: StyleProp<ViewStyle>; pointerEvents?: 'none' }>('VibeHistoryCard') : null;
+export function HistoryCard({ style }: { style?: StyleProp<ViewStyle> }) {
+  return NativeHistory ? <NativeHistory style={style} pointerEvents="none" /> : null;
+}
