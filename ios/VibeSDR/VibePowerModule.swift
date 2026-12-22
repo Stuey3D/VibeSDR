@@ -2619,11 +2619,10 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     guard let lay = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_Atmos_5_1_2) else { return nil }
     return AVAudioFormat(standardFormatWithSampleRate: ENGINE_RATE, channelLayout: lay)
   }()
-  /** ★★ 12-22 the layout for THIS output: 8+ channels (HDMI to a receiver) → 5.1.2, which HDMI carries with its heights;
-   *  anything less (AirPods, headphones, the Mac's speakers) → 7.1.4, folded by the engine (Stuart's Fleetwood Mac test). */
-  private func spatialFormat(for engine: AVAudioEngine) -> AVAudioFormat? {
-    engine.outputNode.outputFormat(forBus: 0).channelCount >= 8 ? fmt512 : fmt714
-  }
+  /** ★★★ 12-22 ONE LAYOUT: 5.1.2, whatever the output (Stuart: "keep it simple make 5.1.2 the default for headphones or hdmi
+   *  its just the spatial sound"). HDMI carries it as 8-channel PCM, heights included; for AirPods / headphones / the Mac's
+   *  speakers the engine folds it. (7.1.4 stays in VibeUpmix51, unused.) */
+  private func spatialFormat(for engine: AVAudioEngine) -> AVAudioFormat? { fmt512 }
   /** The player's multichannel format right now, nil = stereo (audioQ). */
   private var playerMC: AVAudioFormat?
   /** On the Mac: the stereo buffer as the player's fixed 7.1.4 (upmixed when SPATIAL SOUND is on). Elsewhere: unchanged. audioQ. */
