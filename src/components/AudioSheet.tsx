@@ -915,12 +915,12 @@ export default function AudioSheet({
   // the squelch bar all register themselves; the game controller drives this unchanged.
   const { navCtx, scrollProps } = usePanelNav(visible, { onTimeout: onClose });
   const mac = useMacAudio();   // ★ the Mac-only VOLUME / MUTE — onMac false everywhere else
-  // ★★★ 12-22 SURROUND 5.1 (Mac): stereo → 5.1 for macOS's own multichannel spatial renderer — read once; null = not offered
-  const [surround, setSurround] = useState<boolean | null>(null);
+  // ★★★ 12-22 SURROUND (Mac): stereo → 5.1 / 7.1.4 for macOS's own multichannel spatial renderer — read once; null = not offered
+  const [surround, setSurround] = useState<number | null>(null);
   useEffect(() => {
-    const g = (NativeModules as { VibePowerModule?: { getUpmix51?: () => Promise<{ on: boolean; mac: boolean }> } }).VibePowerModule?.getUpmix51;
+    const g = (NativeModules as { VibePowerModule?: { getUpmixMode?: () => Promise<{ mode: number; mac: boolean }> } }).VibePowerModule?.getUpmixMode;
     if (!mac.onMac || !g) return;
-    g().then((r) => { if (r?.mac) setSurround(!!r.on); }).catch(() => {});
+    g().then((r) => { if (r?.mac) setSurround(r.mode | 0); }).catch(() => {});
   }, [mac.onMac]);
 
   return (
@@ -994,14 +994,17 @@ export default function AudioSheet({
             </View>
           )}
 
-          {/* ★★★ 12-22 SURROUND 5.1 (Mac only — the output it feeds is the Mac's): the stereo is upmixed to 5.1 and macOS renders
-              it with its own multichannel spatial audio (AirPods: virtual speakers, centre, sub). Off = plain stereo. */}
+          {/* ★★★ 12-22 SURROUND (Mac only — the output it feeds is the Mac's): OFF / 5.1 / 7.1.4. The stereo is upmixed and macOS
+              renders it with its own multichannel spatial audio (AirPods: virtual speakers, centre, sub; 7.1.4 adds height).
+              OFF = plain stereo (AirPods' Spatialise Stereo). */}
           {mac.onMac && surround != null && (
             <BtnRow end>
-              <Text style={[st.bwLabel, { flex: 1 }]}>SURROUND 5.1</Text>
-              <Toggle label={surround ? 'ON' : 'OFF'} on={surround} padH={10}
-                onPress={() => { const v = !surround; setSurround(v); NativeModules.VibePowerModule?.setUpmix51?.(v); }}
-                a11y={surround ? 'Play plain stereo' : 'Upmix to 5.1 surround for spatial audio'} />
+              <Text style={[st.bwLabel, { flex: 1 }]}>SURROUND</Text>
+              {([[0, 'OFF'], [1, '5.1'], [2, '7.1.4']] as const).map(([m, lab]) => (
+                <Toggle key={m} label={lab} on={surround === m} padH={10}
+                  onPress={() => { setSurround(m); NativeModules.VibePowerModule?.setUpmixMode?.(m); }}
+                  a11y={m === 0 ? 'Plain stereo' : `Upmix to ${lab} surround for spatial audio`} />
+              ))}
             </BtnRow>
           )}
 

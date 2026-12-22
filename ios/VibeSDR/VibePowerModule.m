@@ -12,8 +12,8 @@ RCT_EXTERN_METHOD(keepAliveForConnect:(BOOL)on)
 RCT_EXTERN_METHOD(stopAudioEngine)
 RCT_EXTERN_METHOD(setLevelHistory:(BOOL)on)   // ★★ 12-22 the native SNR / MER history card
 RCT_EXTERN_METHOD(setLevelHistoryMer:(nonnull NSNumber *)v)
-RCT_EXTERN_METHOD(setUpmix51:(BOOL)on)
-RCT_EXTERN_METHOD(getUpmix51:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(setUpmixMode:(nonnull NSNumber *)m)
+RCT_EXTERN_METHOD(getUpmixMode:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 // ★ A game controller's back while a field has the cursor: leave the field (VibeGamepad / hardwareKeys).
 RCT_EXTERN_METHOD(leaveTextField)
 RCT_EXTERN_METHOD(startExternalAudio:(nonnull NSNumber *)sampleRate pauseMode:(NSString *)pauseMode)
