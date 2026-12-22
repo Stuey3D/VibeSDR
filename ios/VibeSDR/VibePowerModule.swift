@@ -4016,6 +4016,14 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     // ★★ 12-22 SPATIALISE STEREO (the Mac's output since 12-22 — spatialOn): the same player node, whose buffers go to the renderer
     //    macOS spatialises instead (VibeSpatialPlayerNode at the foot of this file). OFF = exactly the engine path as before.
     let player: AVAudioPlayerNode = VibePowerModule.spatialOn ? VibeSpatialPlayerNode(mixer: engine.mainMixerNode) : AVAudioPlayerNode()
+    // ★★ 12-22 macOS flushed the renderer (an output change): drop the count and gather the cushion again, as after a tune —
+    //    7087 carried on against the live edge and ran dry three times in 40 s after AirPods → speakers
+    (player as? VibeSpatialPlayerNode)?.onSystemFlush = { [weak self] in
+      self?.audioQ.async {
+        guard let self else { return }
+        self.queuedSeconds = 0; self.bumpHealGen(); self.preRoll = 0; self.preRollBufs.removeAll(keepingCapacity: true)
+      }
+    }
     engine.attach(player)
     guard let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32,
                                   sampleRate: ENGINE_RATE,
@@ -5578,6 +5586,8 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
     f.forEach { $0() }
   }
   private var flushObs: NSObjectProtocol?
+  /** ★★ 12-22 called when macOS flushed the renderer itself (an output change: AirPods out → speakers) */
+  var onSystemFlush: (() -> Void)?
   private var autoFlushes = 0
   deinit { settleTimer?.cancel(); if let o = flushObs { NotificationCenter.default.removeObserver(o) }; if let o = cfgObs { NotificationCenter.default.removeObserver(o) } }
   /** ★★★ 12-22 HOW MUCH IS LEFT TO PLAY, BY THE CLOCK (s; 0 = dry). The owner's live-edge cap and its "ran dry → gather
@@ -5622,6 +5632,7 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
       if self.autoFlushes <= 5 || self.autoFlushes % 50 == 0 { VibeCrumbs.log("spatial out FLUSHED BY macOS #\(self.autoFlushes) — re-anchoring") }
       let fire: [() -> Void] = self.q.sync { let f = Array(self.pending.values); self.pending.removeAll(); self.pendingEnd.removeAll(); self.nextPts = .invalid; return f }
       fire.forEach { $0() }
+      self.onSystemFlush?()   // ★ the owner gathers its cushion again, as after a tune
     }
   }
   /** ★★★ 12-22 A FRESH RENDERER FOR A NEW CHANNEL LAYOUT (Stuart: SURROUND back on, on the Mac's speakers → "stuck making a
