@@ -6448,3 +6448,118 @@ final class VibeUpmix51 {
     }
   }
 }
+
+/* ★★★ 12-22 H6 — OUR OWN HEADPHONE SPATIAL SOUND, for headphones Apple's renderer will not take (Stuart, cheap SteelSeries
+ *  wired: "the sub bass is insanity", "the stereo original sounds weak and flat by comparison"; the real-time version H6c:
+ *  "oh the width is nice"). Stereo in → stereo out. The untuned 5.1.2 upmix placed as virtual speakers round a model head
+ *  (Brown–Duda head shadow + Woodworth ITD): fronts ±60°, centre 0°, surrounds ±130° (duller), heights overhead at the
+ *  Dolby top-middle spot (±55°, 75° up, +3 dB, NO 8 kHz cue — "makes the female voices too shrill"). Under 80 Hz a MONO
+ *  CENTRED SUB (THX crossover, LR4) +6.6 dB from the engine's own fold of the 5.1.2 ("the sub stays centre"), and the
+ *  fold's 80–200 Hz band as the anchor ("B … the bass is more of an anchor"). Reference: tools/h6_reference.py; this
+ *  matches it sample for sample on Fleetwood Mac. ~0.1 % of a core on top of the upmix. */
+final class VibeH6 {
+  private let up = VibeUpmix51(height: false, top2: true)
+  private var buf8 = [Float]()
+  private struct BQ {   // one biquad, direct form I, Double state
+    var b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0, x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0
+    mutating func run(_ x: Double) -> Double {
+      let y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+      x2 = x1; x1 = x; y2 = y1; y1 = y; return y
+    }
+    mutating func clear() { x1 = 0; x2 = 0; y1 = 0; y2 = 0 }
+    static func butter2(_ f: Double, hp: Bool) -> BQ {   // scipy butter(2, f) (bilinear, pre-warped)
+      let K = tan(Double.pi * f / 48000), n = 1 / (1 + 2.squareRoot() * K + K * K)
+      var q = BQ()
+      if hp { q.b0 = n; q.b1 = -2 * n; q.b2 = n } else { q.b0 = K * K * n; q.b1 = 2 * K * K * n; q.b2 = K * K * n }
+      q.a1 = 2 * (K * K - 1) * n; q.a2 = (1 - 2.squareRoot() * K + K * K) * n; return q
+    }
+    static func butter1lp(_ f: Double) -> BQ {
+      let K = tan(Double.pi * f / 48000); var q = BQ(); q.b0 = K / (1 + K); q.b1 = q.b0; q.a1 = (K - 1) / (K + 1); return q
+    }
+    static func shadow(_ inc: Double) -> BQ {   // Brown–Duda, scipy bilinear (no pre-warp)
+      let w0 = 343.0 / 0.0875, al = 1 + cos(inc), T = 2 * 48000.0, be = al / (2 * w0), ta = 1 / (2 * w0)
+      var q = BQ(); let a0 = ta * T + 1
+      q.b0 = (be * T + 1) / a0; q.b1 = (1 - be * T) / a0; q.a1 = (1 - ta * T) / a0; return q
+    }
+  }
+  private struct Ear { var sh: BQ; var dly: [Double]; var p = 0; var back: BQ?
+    mutating func run(_ x: Double) -> Double {
+      var y = sh.run(x)
+      if !dly.isEmpty { let o = dly[p]; dly[p] = y; p += 1; if p == dly.count { p = 0 }; y = o }
+      if back != nil { y = back!.run(y) * 1.1 }
+      return y
+    }
+    mutating func clear() { sh.clear(); for i in 0..<dly.count { dly[i] = 0 }; p = 0; back?.clear() }
+  }
+  private struct Spk { let ch: Int; let gain: Double; var hp: BQ; var ears: [Ear] }
+  private var spk = [Spk]()
+  private var bassLP = BQ.butter2(150, hp: false)
+  private var topHP = [BQ](repeating: .butter2(80, hp: true), count: 4)     // LR4 high-pass, L and R (2 stages each)
+  private var subLP = [BQ](repeating: .butter2(80, hp: false), count: 4)    // LR4 low-pass of the fold, L and R
+  private var b200 = [BQ](repeating: .butter2(200, hp: false), count: 4)   // LR4 low-pass 200 of the fold, L and R
+  /// for the reference check: no output knee
+  var knee = true
+
+  init() {
+    let a = 0.0875, c = 343.0, sr = 48000.0
+    func itd(_ s: Double) -> Int { Int((s * sr).rounded(.toNearestOrEven)) }
+    func level(_ az: Double, _ ch: Int) -> Spk {
+      let th = az * .pi / 180; var ears = [Ear]()
+      for ear in [-1.0, 1.0] {
+        var d = abs(ear * 90 - az); if d > 180 { d = 360 - d }
+        let far = (ear < 0 && az > 0) || (ear > 0 && az < 0)
+        let n = far ? itd(a / c * (abs(sin(th)) + abs(abs(th) < .pi / 2 ? th : .pi - abs(th)))) : 0
+        ears.append(Ear(sh: .shadow(d * .pi / 180), dly: [Double](repeating: 0, count: n), back: abs(az) > 90 ? .butter1lp(7000) : nil))
+      }
+      return Spk(ch: ch, gain: 1, hp: .butter2(150, hp: true), ears: ears)
+    }
+    func top(_ az: Double, _ el: Double, _ ch: Int) -> Spk {
+      let lat = cos(el * .pi / 180) * sin(az * .pi / 180); var ears = [Ear]()
+      for ear in [-1.0, 1.0] {
+        let n = ear * lat < 0 ? itd(a / c * (asin(abs(lat)) + abs(lat))) : 0
+        ears.append(Ear(sh: .shadow(acos(max(-1, min(1, ear * lat)))), dly: [Double](repeating: 0, count: n), back: nil))
+      }
+      return Spk(ch: ch, gain: 1.412538, hp: .butter2(150, hp: true), ears: ears)
+    }
+    spk = [level(-60, 0), level(60, 1), level(0, 2), level(-130, 4), level(130, 5), top(-55, 75, 6), top(55, 75, 7)]
+  }
+
+  func reset() {
+    up.reset(); bassLP.clear()
+    for i in 0..<4 { topHP[i].clear(); subLP[i].clear(); b200[i].clear() }
+    for s in 0..<spk.count { spk[s].hp.clear(); for e in 0..<2 { spk[s].ears[e].clear() } }
+  }
+
+  /** frames of stereo in → the same number of frames of stereo out (separate channels; in and out may be the same). */
+  func process(l: UnsafePointer<Float>, r: UnsafePointer<Float>, frames: Int, outL: UnsafeMutablePointer<Float>, outR: UnsafeMutablePointer<Float>) {
+    if buf8.count < frames * 8 { buf8 = [Float](repeating: 0, count: frames * 8) }
+    buf8.withUnsafeMutableBufferPointer { b in
+      up.process(l: l, r: r, frames: frames, dst: b.baseAddress!)
+      let g1 = 0.646559, gs = 1.995262 * 1.071519, gb = 1.651, tr = 0.794328, k = 0.70710678
+      for i in 0..<frames {
+        let x = b.baseAddress! + i * 8
+        var sum = 0.0; for c in 0..<8 { sum += Double(x[c]) }
+        let bass = bassLP.run(sum)
+        var vl = bass, vr = bass
+        for s in 0..<spk.count {
+          let h = spk[s].hp.run(Double(x[spk[s].ch])) * spk[s].gain
+          vl += spk[s].ears[0].run(h); vr += spk[s].ears[1].run(h)
+        }
+        vl *= g1; vr *= g1
+        // the engine's own fold of the 5.1.2 (measured: −147 dB residual; it drops the LFE), −2 dB
+        let fl = (Double(x[0]) + k * Double(x[2]) + k * Double(x[4]) + k * Double(x[6])) * tr
+        let fr = (Double(x[1]) + k * Double(x[2]) + k * Double(x[5]) + k * Double(x[7])) * tr
+        let tl = topHP[1].run(topHP[0].run(vl)), tR = topHP[3].run(topHP[2].run(vr))
+        let sl = subLP[1].run(subLP[0].run(fl)), sR = subLP[3].run(subLP[2].run(fr))
+        let ul = b200[1].run(b200[0].run(fl)), uR = b200[3].run(b200[2].run(fr))
+        let sub = (sl + sR) / 2 * gs
+        var yl = Float(tl + sub + gb * (ul - sl)), yr = Float(tR + sub + gb * (uR - sR))
+        if knee {   // ★ a gentle knee over 0.9, as the upmix's
+          if abs(yl) > 0.9 { yl = (yl < 0 ? -1 : 1) * (0.9 + 0.1 * tanhf((abs(yl) - 0.9) / 0.1)) }
+          if abs(yr) > 0.9 { yr = (yr < 0 ? -1 : 1) * (0.9 + 0.1 * tanhf((abs(yr) - 0.9) / 0.1)) }
+        }
+        outL[i] = yl; outR[i] = yr
+      }
+    }
+  }
+}
