@@ -1400,7 +1400,8 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
      *  tune — the queue dropped once, the cushion gathered again — and buffers are held off while the link changes. */
     onMain {
       guard let engine = self.audioEngine, let player = self.playerNode, let st = self.audioFormat else { return }
-      let want714 = v != 0 && self.fmt714 != nil
+      let mc = v != 0 ? self.spatialFormat(for: engine) : nil
+      let want714 = mc != nil
       let now714: Bool = self.audioQ.sync { self.playerIs714 }
       if want714 == now714 { return }
       self.audioQ.sync {
@@ -1409,10 +1410,10 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       }
       player.stop()
       engine.disconnectNodeOutput(player)
-      engine.connect(player, to: engine.mainMixerNode, format: want714 ? self.fmt714! : st)
-      self.audioQ.sync { self.playerIs714 = want714; self.upmixer = nil; self.upmixSwitching = false }
+      engine.connect(player, to: engine.mainMixerNode, format: mc ?? st)
+      self.audioQ.sync { self.playerIs714 = want714; self.playerMC = mc; self.upmixer = nil; self.upmixSwitching = false }
       if !self.isMuted, engine.isRunning { player.play() }
-      VibeCrumbs.log("audio out: SPATIAL SOUND \(want714 ? "ON — 7.1.4" : "OFF — stereo")")
+      VibeCrumbs.log("audio out: SPATIAL SOUND \(mc == nil ? "OFF — stereo" : (mc!.channelCount == 8 ? "ON — 5.1.2" : "ON — 7.1.4"))")
     }
   }
   @objc func getUpmixMode(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
@@ -2614,24 +2615,35 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     guard let lay = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_Atmos_7_1_4) else { return nil }
     return AVAudioFormat(standardFormatWithSampleRate: ENGINE_RATE, channelLayout: lay)
   }()
+  private lazy var fmt512: AVAudioFormat? = {
+    guard let lay = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_Atmos_5_1_2) else { return nil }
+    return AVAudioFormat(standardFormatWithSampleRate: ENGINE_RATE, channelLayout: lay)
+  }()
+  /** ★★ 12-22 the layout for THIS output: 8+ channels (HDMI to a receiver) → 5.1.2, which HDMI carries with its heights;
+   *  anything less (AirPods, headphones, the Mac's speakers) → 7.1.4, folded by the engine (Stuart's Fleetwood Mac test). */
+  private func spatialFormat(for engine: AVAudioEngine) -> AVAudioFormat? {
+    engine.outputNode.outputFormat(forBus: 0).channelCount >= 8 ? fmt512 : fmt714
+  }
+  /** The player's multichannel format right now, nil = stereo (audioQ). */
+  private var playerMC: AVAudioFormat?
   /** On the Mac: the stereo buffer as the player's fixed 7.1.4 (upmixed when SPATIAL SOUND is on). Elsewhere: unchanged. audioQ. */
   private func toPlayer(_ b: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
-    guard VibePowerModule.macUpmix, playerIs714, let f = fmt714, let src = b.floatChannelData,
+    guard VibePowerModule.macUpmix, playerIs714, let f = playerMC, let src = b.floatChannelData,
           let o = AVAudioPCMBuffer(pcmFormat: f, frameCapacity: b.frameLength), let dst = o.floatChannelData else { return b }
     let n = Int(b.frameLength); o.frameLength = b.frameLength
     let inCh = Int(b.format.channelCount)
     let on = inCh == 2 && b.format.sampleRate == 48000
+    let nc = Int(f.channelCount)
     if on {
-      if upmixer == nil { upmixer = VibeUpmix51(height: true) }
-      if upmixScratch.count < n * 12 { upmixScratch = [Float](repeating: 0, count: n * 12) }
+      if upmixer == nil || upmixer!.channels != nc { upmixer = VibeUpmix51(height: nc == 12, top2: nc == 8) }
+      if upmixScratch.count < n * nc { upmixScratch = [Float](repeating: 0, count: n * nc) }
       upmixScratch.withUnsafeMutableBufferPointer { sc in
         upmixer!.process(l: src[0], r: src[1], frames: n, dst: sc.baseAddress!)
-        for c in 0..<12 { let d = dst[c]; var k = c; for i in 0..<n { d[i] = sc[k]; k += 12 } }
+        for c in 0..<nc { let d = dst[c]; var k = c; for i in 0..<n { d[i] = sc[k]; k += nc } }
       }
     } else {
-      if upmixer != nil { upmixer = nil }   // ★ off: the next ON starts clean (no stale tail)
       memcpy(dst[0], src[0], n * 4); memcpy(dst[1], src[inCh > 1 ? 1 : 0], n * 4)
-      for c in 2..<12 { memset(dst[c], 0, n * 4) }
+      for c in 2..<nc { memset(dst[c], 0, n * 4) }
     }
     return o
   }
@@ -4077,9 +4089,10 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
                                   interleaved: false) else {
       NSLog("[VibePowerModule] AVAudioFormat init failed"); return
     }
-    let want714 = VibePowerModule.macUpmix && VibeSpatialPlayerNode.upmixMode != 0 && fmt714 != nil
-    engine.connect(player, to: engine.mainMixerNode, format: want714 ? fmt714! : fmt)
-    audioQ.sync { playerIs714 = want714; upmixer = nil }
+    let mc = (VibePowerModule.macUpmix && VibeSpatialPlayerNode.upmixMode != 0) ? spatialFormat(for: engine) : nil
+    engine.connect(player, to: engine.mainMixerNode, format: mc ?? fmt)
+    audioQ.sync { playerIs714 = mc != nil; playerMC = mc; upmixer = nil }
+    if let mc { VibeCrumbs.log("audio out: SPATIAL SOUND \(mc.channelCount == 8 ? "5.1.2" : "7.1.4") — output has \(engine.outputNode.outputFormat(forBus: 0).channelCount) ch") }
     // ★ The Mac VOLUME / MUTE (setMacOutputGain) — every new engine starts at it, or a route change
     //   or a self-heal would put a muted Mac back at full volume. Unity everywhere but a Mac.
     engine.mainMixerNode.outputVolume = pageDucked ? 0 : macOutputGain   // ★ a rebuild mid-clip stays quiet
@@ -6193,7 +6206,10 @@ final class VibeHistoryCardManager: RCTViewManager {
 final class VibeUpmix51 {
   static let N = 2048, H = 512, B = N / 2 + 1
   let height: Bool
-  var channels: Int { height ? 12 : 6 }
+  /** ★★ 12-22 5.1.2 (Stuart: "5.1.2 its what both of my home systems are and what I'd argue is the majority of home systems")
+   *  — 8 channels, which HDMI carries as plain PCM, so the heights reach a receiver's ceiling / up-firing pair. */
+  let top2: Bool
+  var channels: Int { top2 ? 8 : (height ? 12 : 6) }
   private let log2n = vDSP_Length(11)
   private let fft: FFTSetup
   private var win = [Float](repeating: 0, count: VibeUpmix51.N)
@@ -6220,8 +6236,9 @@ final class VibeUpmix51 {
   private var yi = [[Float]](repeating: [Float](repeating: 0, count: B), count: VibeUpmix51.nSpec)
 
   /** height false: 5.1 (MPEG_5_1_A: L R C LFE Ls Rs). true: 7.1.4 (Atmos_7_1_4: L R C LFE Ls Rs Rls Rrs Vhl Vhr Ltr Rtr). */
-  init(height: Bool) {
-    self.height = height
+  init(height: Bool, top2: Bool = false) {
+    self.height = height || top2
+    self.top2 = top2
     fft = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2))!
     let n = VibeUpmix51.N
     for i in 0..<n { win[i] = sqrtf(0.5 - 0.5 * cosf(2 * .pi * Float(i) / Float(n))) }
@@ -6234,7 +6251,9 @@ final class VibeUpmix51 {
     }
     let ms = { (m: Double) in Int((m * 48).rounded(.down)) }   // as numpy's int(ms·sr/1000)
     let c: Float = sqrtf(2), lfe: Float = powf(10, -16.0 / 20)
-    if height {   // E2
+    if top2 {     // 5.1.2 (Atmos_5_1_2: L R C LFE Ls Rs Ltm Rtm): D3's bed + E2's front tops as the one top pair
+      outs = [(0, 1, 0), (1, 1, 0), (2, c, 0), (3, lfe, 0), (4, 0.7, ms(12)), (5, 0.7, ms(12)), (6, 1.0, ms(8)), (7, 1.0, ms(8))]
+    } else if height {   // E2
       outs = [(0, 1, 0), (1, 1, 0), (2, c, 0), (3, lfe, 0), (4, 0.56, ms(12)), (5, 0.56, ms(12)),
               (4, 0.56, ms(12) + ms(9)), (5, 0.56, ms(12) + ms(9)), (6, 1.0, ms(8)), (7, 1.0, ms(8)), (6, 0.8, ms(17)), (7, 0.8, ms(17))]
     } else {      // D3
