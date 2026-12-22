@@ -1398,26 +1398,16 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     UserDefaults.standard.set(v, forKey: "vibe.upmixMode")
     VibeSpatialPlayerNode.upmixMode = v
     guard VibePowerModule.runsOnMac else { return }
-    /* ★★★ 12-22 THE ONE PLACE THE OUTPUT CHANGES: ON = the renderer player (tuned 5.1.2, Apple's spatial renderer), OFF = the
-     *  plain engine player (stereo). The engine is rebuilt as a route change rebuilds it; the queue drops once and the
-     *  cushion gathers again, like a tune. */
-    onMain {
-      guard self.isRunning, self.audioEngine != nil else { return }
-      VibePowerModule.h6Route = VibePowerModule.decideH6()
-      if (self.playerNode is VibeSpatialPlayerNode) == VibePowerModule.spatialOn {   // same player: H6 on/off needs no rebuild
-        self.audioQ.async { self.h6 = nil }
-        VibeCrumbs.log("audio out: SPATIAL SOUND \(VibeSpatialPlayerNode.upmixMode != 0 ? "ON — H6" : "OFF — plain stereo engine")")
-        return
-      }
-      self.audioQ.sync {
-        self.queuedSeconds = 0; self.bumpHealGen(); self.preRoll = 0; self.preRollBufs.removeAll(keepingCapacity: true)
-        self.jitterTarget = self.kJitterBase
-      }
-      self.playerNode?.stop(); (self.playerNode as? VibeSpatialPlayerNode)?.halt(); self.audioEngine?.stop()
-      self.playerNode = nil; self.audioEngine = nil; self.audioFormat = nil
-      self.startEngine()
-      VibeCrumbs.log("audio out: SPATIAL SOUND \(VibePowerModule.spatialOn ? "ON — tuned 5.1.2 → Apple's renderer" : (VibePowerModule.h6Route ? "ON — H6" : "OFF — plain stereo engine"))")
-    }
+    // ★★★ 12-22 the switch rebuilds the engine (the player's format may change: stereo ↔ 5.1.2 channels), like a tune
+    onMain { self.rebuildForSpatial(why: "SPATIAL SOUND \(v != 0 ? "ON" : "OFF")") }
+  }
+  private func rebuildForSpatial(why: String) {
+    guard isRunning, !quiet, audioEngine != nil else { return }
+    audioQ.sync { queuedSeconds = 0; bumpHealGen(); preRoll = 0; preRollBufs.removeAll(keepingCapacity: true) }
+    playerNode?.stop(); (playerNode as? VibeSpatialPlayerNode)?.halt(); audioEngine?.stop()
+    playerNode = nil; audioEngine = nil; audioFormat = nil
+    VibeCrumbs.log("audio out: \(why) — rebuilding")
+    startEngine()
   }
   @objc func getUpmixMode(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     resolve(["mode": VibeSpatialPlayerNode.upmixMode, "mac": VibePowerModule.runsOnMac])
@@ -2240,7 +2230,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
         self.preRoll = 0
         self.preRollBufs.removeAll(keepingCapacity: true)
         self.upmixer?.reset()   // ★ 12-22 the old station's tail out of SPATIAL SOUND too
-        self.h6?.reset()
+        self.h6?.reset(); self.folder?.reset()
         let player = self.playerNode
         DispatchQueue.main.async {
           player?.stop()  // discards scheduled buffers
@@ -2606,29 +2596,29 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
    *  into the renderer (VibeSpatialPlayerNode); OFF = the plain engine output that never glitched. The switch rebuilds
    *  the engine with the right player (setUpmixMode). The 19:02 stutter had the renderer only 64 ms ahead → the cushion
    *  floor is 270 ms with it on (kJitterBase). */
-  static var spatialOn: Bool { runsOnMac && VibeSpatialPlayerNode.upmixMode != 0 && !h6Route }
-  /* ★★★ 12-22 H6 FOR HEADPHONES APPLE DOES NOT SPATIALISE (Stuart, 7095 on wired SteelSeries: the renderer "is wider and
-   *  the bass is thundering, but not the precise positioning" — a fold; our H6 file on the same headphones: "the sub bass is
-   *  insanity", "the width is nice"). Decided at each engine start (a route change rebuilds the engine): headphones —
-   *  wired or Bluetooth — with Spatial Audio NOT on → H6 on the plain engine; everything else (AirPods / Beats with it on,
-   *  the MacBook's speakers, HDMI) → the renderer. The route is logged so a Mac that reports it differently shows up. */
-  static var h6Route = false
-  static func decideH6() -> Bool {
-    guard runsOnMac, VibeSpatialPlayerNode.upmixMode != 0 else { return false }
+  /* ★★★ 12-22 ~21:00 THE RENDERER IS OUT FOR GOOD (Stuart, 7097 with a 150 ms head-start: "straight away a broken mess";
+   *  TEF broke up too — the shared factor was the output). SPATIAL SOUND lives on the plain engine that never glitches. */
+  static var spatialOn: Bool { false }
+  /* ★★★ 12-22 SPATIAL SOUND ON THE ENGINE, BY OUTPUT (decided at each engine start; a route change rebuilds):
+   *   1 = any HEADPHONES (wired, Bluetooth, AirPods): H6, our own virtual speakers ("the sub bass is insanity");
+   *   2 = a stereo output that is not headphones (the MacBook's speakers): our TUNED 5.1.2 folded to stereo by US, LFE
+   *       IN — macOS's own fold drops the LFE (measured), and Stuart: "the plain 5.1.2 upmix is already adding width and
+   *       bass presence";
+   *   3 = an output with 8+ channels (HDMI to a receiver): the tuned 5.1.2 as real channels;
+   *   0 = OFF: plain stereo. */
+  static var spatialPath = 0
+  static func decidePath(outCh: Int) -> Int {
+    guard runsOnMac, VibeSpatialPlayerNode.upmixMode != 0 else { return 0 }
     let outs = AVAudioSession.sharedInstance().currentRoute.outputs
-    let spatial = outs.contains { $0.isSpatialAudioEnabled }
     let phoneTypes: [AVAudioSession.Port] = [.headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP]
-    /* ★★★ AirPods / Beats ALWAYS take the renderer (Stuart's screenshots, 7095: on the renderer the AirPods Max offer Spatial
-     *  Audio Off / Fixed / Head Tracked — "Stereo" / "Multichannel" — so Apple's own control decides). Sending them to H6
-     *  would put them on the engine, where Control Centre says "Not Available": no way back to Fixed. */
-    let apple = outs.contains { let n = $0.portName.lowercased(); return n.contains("airpods") || n.contains("beats") }
-    let phones = outs.contains { phoneTypes.contains($0.portType) }
-    let h6 = phones && !apple && !spatial
-    VibeCrumbs.log("audio route: " + outs.map { "\($0.portType.rawValue) '\($0.portName)' spatial=\($0.isSpatialAudioEnabled)" }.joined(separator: ", ")
-                   + " → SPATIAL SOUND via \(h6 ? "H6 (ours)" : "Apple's renderer")")
-    return h6
+    let p = outCh >= 8 ? 3 : (outs.contains { phoneTypes.contains($0.portType) } ? 1 : 2)
+    VibeCrumbs.log("audio route: " + outs.map { "\($0.portType.rawValue) '\($0.portName)'" }.joined(separator: ", ")
+                   + ", \(outCh) ch → SPATIAL SOUND " + ["off", "H6 (headphones)", "tuned 5.1.2 folded (speakers)", "tuned 5.1.2 channels"][p])
+    return p
   }
   private var h6: VibeH6?
+  private var folder: VibeUpmix51?
+  private var foldScratch = [Float]()
   /* ★★★ 12-22 SPATIAL SOUND ON THE ENGINE (Stuart, AVAudioEngine playing our 7.1.4: "this sounds sexy as hell, the bass is
    *  incredible I can hear a banjo or something rear left, Christine McVie is above and behind"). ON = the player runs at
    *  7.1.4 and VibeUpmix51 fills it (the engine's mixer maps it to the output: folded for AirPods, spread on a multichannel
@@ -2658,28 +2648,47 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   private var playerMC: AVAudioFormat?
   /** On the Mac: the stereo buffer as the player's fixed 7.1.4 (upmixed when SPATIAL SOUND is on). Elsewhere: unchanged. audioQ. */
   private func toPlayer(_ b: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
-    if VibePowerModule.h6Route, VibeSpatialPlayerNode.upmixMode != 0, b.format.channelCount == 2, b.format.sampleRate == 48000,
+    if VibePowerModule.spatialPath == 2, b.format.channelCount == 2, b.format.sampleRate == 48000,
+       let src = b.floatChannelData, let o = AVAudioPCMBuffer(pcmFormat: b.format, frameCapacity: b.frameLength), let dst = o.floatChannelData {
+      // ★★ our own fold of the tuned 5.1.2 (the engine's, measured, plus the LFE it drops)
+      if folder == nil { folder = VibeUpmix51(height: false, top2: true, tuned: true) }
+      let n = Int(b.frameLength); o.frameLength = b.frameLength
+      if foldScratch.count < n * 8 { foldScratch = [Float](repeating: 0, count: n * 8) }
+      foldScratch.withUnsafeMutableBufferPointer { sc in
+        folder!.process(l: src[0], r: src[1], frames: n, dst: sc.baseAddress!)
+        let k: Float = 0.70710678
+        for i in 0..<n {
+          let x = sc.baseAddress! + i * 8
+          var l = x[0] + k * x[2] + k * x[4] + k * x[6] + x[3], r = x[1] + k * x[2] + k * x[5] + k * x[7] + x[3]
+          if abs(l) > 0.9 { l = (l < 0 ? -1 : 1) * (0.9 + 0.1 * tanhf((abs(l) - 0.9) / 0.1)) }
+          if abs(r) > 0.9 { r = (r < 0 ? -1 : 1) * (0.9 + 0.1 * tanhf((abs(r) - 0.9) / 0.1)) }
+          dst[0][i] = l; dst[1][i] = r
+        }
+      }
+      return o
+    }
+    if VibePowerModule.spatialPath == 1, b.format.channelCount == 2, b.format.sampleRate == 48000,
        let src = b.floatChannelData, let o = AVAudioPCMBuffer(pcmFormat: b.format, frameCapacity: b.frameLength), let dst = o.floatChannelData {
       if h6 == nil { h6 = VibeH6() }
       o.frameLength = b.frameLength
       h6!.process(l: src[0], r: src[1], frames: Int(b.frameLength), outL: dst[0], outR: dst[1])
       return o
     }
-    guard VibePowerModule.macUpmix, playerIs714, let f = playerMC, let src = b.floatChannelData,
+    guard VibePowerModule.spatialPath == 3, playerIs714, let f = playerMC, let src = b.floatChannelData,
           let o = AVAudioPCMBuffer(pcmFormat: f, frameCapacity: b.frameLength), let dst = o.floatChannelData else { return b }
     let n = Int(b.frameLength); o.frameLength = b.frameLength
     let inCh = Int(b.format.channelCount)
     let on = inCh == 2 && b.format.sampleRate == 48000
     let nc = Int(f.channelCount)
     if on {
-      if upmixer == nil || upmixer!.channels != nc { upmixer = VibeUpmix51(height: nc == 12, top2: nc == 8) }
+      if upmixer == nil || upmixer!.channels != nc { upmixer = VibeUpmix51(height: nc == 12, top2: nc == 8, tuned: nc == 8) }
       if upmixScratch.count < n * nc { upmixScratch = [Float](repeating: 0, count: n * nc) }
       upmixScratch.withUnsafeMutableBufferPointer { sc in
         upmixer!.process(l: src[0], r: src[1], frames: n, dst: sc.baseAddress!)
         /* ★★ 12-22 −2 dB TRIM (Stuart: "the loudness is what gives it the punch, maybe a 2dB trim to give some headroom") — the
          *  engine's fold sums every channel: Fleetwood Mac came out +7.4 LU over the stereo, peaking −0.3 dBFS. Keep the
          *  loudness, buy 2 dB for hot stations. */
-        let g: Float = 0.794328   // 10^(−2/20)
+        let g: Float = nc == 8 ? 1 : 0.794328   // 10^(−2/20) — the tuned 5.1.2 carries its own
         for c in 0..<nc { let d = dst[c]; var k = c; for i in 0..<n { d[i] = sc[k] * g; k += nc } }
       }
     } else {
@@ -4094,16 +4103,9 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   private func recheckSpatialRoute() {
     guard VibePowerModule.runsOnMac, VibeSpatialPlayerNode.upmixMode != 0 else { return }
     onMain {
-      guard self.isRunning, !self.quiet, self.audioEngine != nil else { return }
-      let want = VibePowerModule.decideH6()
-      if want == VibePowerModule.h6Route { return }
-      VibeCrumbs.log("audio route changed → SPATIAL SOUND via \(want ? "H6" : "Apple's renderer") — rebuilding")
-      self.audioQ.sync {
-        self.queuedSeconds = 0; self.bumpHealGen(); self.preRoll = 0; self.preRollBufs.removeAll(keepingCapacity: true)
-      }
-      self.playerNode?.stop(); (self.playerNode as? VibeSpatialPlayerNode)?.halt(); self.audioEngine?.stop()
-      self.playerNode = nil; self.audioEngine = nil; self.audioFormat = nil
-      self.startEngine()
+      guard let e = self.audioEngine else { return }
+      let want = VibePowerModule.decidePath(outCh: Int(e.outputNode.outputFormat(forBus: 0).channelCount))
+      if want != VibePowerModule.spatialPath { self.rebuildForSpatial(why: "output changed") }
     }
   }
 
@@ -4142,8 +4144,8 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
         self.queuedSeconds = 0; self.bumpHealGen(); self.preRoll = 0; self.preRollBufs.removeAll(keepingCapacity: true)
       }
     }
-    VibePowerModule.h6Route = VibePowerModule.decideH6()
-    if !VibePowerModule.h6Route { audioQ.async { self.h6 = nil } }
+    VibePowerModule.spatialPath = VibePowerModule.decidePath(outCh: Int(engine.outputNode.outputFormat(forBus: 0).channelCount))
+    audioQ.async { self.h6 = nil; self.folder = nil }
     if VibePowerModule.spatialOn { audioQ.async { if self.jitterTarget < self.kJitterBase { self.jitterTarget = self.kJitterBase } } }
     engine.attach(player)
     guard let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32,
@@ -4152,7 +4154,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
                                   interleaved: false) else {
       NSLog("[VibePowerModule] AVAudioFormat init failed"); return
     }
-    let mc = (VibePowerModule.macUpmix && VibeSpatialPlayerNode.upmixMode != 0) ? spatialFormat(for: engine) : nil
+    let mc = VibePowerModule.spatialPath == 3 ? fmt512 : nil
     engine.connect(player, to: engine.mainMixerNode, format: mc ?? fmt)
     audioQ.sync { playerIs714 = mc != nil; playerMC = mc; upmixer = nil }
     if let mc { VibeCrumbs.log("audio out: SPATIAL SOUND \(mc.channelCount == 8 ? "5.1.2" : "7.1.4") — output has \(engine.outputNode.outputFormat(forBus: 0).channelCount) ch") }
