@@ -5680,7 +5680,6 @@ final class VibeAudioCardView: UIView {
    *  is ≥ 6 dB over its own floor AND within 45 dB of the loudest audio now (fainter than that, the music masks it). The
    *  highest audible column, eased over ~2 s, holds through silence; shown to 0.1 kHz. */
   private var colAvg = [Double](repeating: .nan, count: VibeAudioCardView.wfCols)
-  private var colFloor = [Double](repeating: .nan, count: VibeAudioCardView.wfCols)
   private var maxHz = Double.nan
   private var maxRows = 0
   private let maxLine = CALayer()
@@ -5709,7 +5708,7 @@ final class VibeAudioCardView: UIView {
       maxLabel.font = UIFont.systemFont(ofSize: 9, weight: .bold)
       maxLabel.foregroundColor = UIColor.white.cgColor
       maxLabel.backgroundColor = UIColor.black.withAlphaComponent(0.55).cgColor
-      maxLabel.cornerRadius = 2; maxLabel.alignmentMode = .center
+      maxLabel.cornerRadius = 2; maxLabel.alignmentMode = .center; maxLabel.truncationMode = .none
       maxLine.isHidden = true; maxLabel.isHidden = true
       layer.addSublayer(maxLine); layer.addSublayer(maxLabel)
     }
@@ -5749,23 +5748,30 @@ final class VibeAudioCardView: UIView {
 
   private func clearWf() {
     seq = 0; top = .nan; noise = .nan; for i in ring.indices { ring[i] = 0 }
-    for c in colAvg.indices { colAvg[c] = .nan; colFloor[c] = .nan }
+    for c in colAvg.indices { colAvg[c] = .nan }
     maxHz = .nan; maxRows = 0; maxLine.isHidden = true; maxLabel.isHidden = true
     if kind == "wf" { draw() }
   }
 
+  /* ★★ 12-22 v2 (Stuart, 7083 on Radio X DAB+: the line sat at 1.7 kHz with music plainly to ~14 kHz). v1 judged each column
+   *  against ITS OWN quietest recent level — steady treble barely moves in a second, so it read as noise and only the
+   *  pumping bass passed. Now: the 2-s average spectrum; the noise reference is the QUIETEST part of it (the empty band above
+   *  the filter / encoder, or the hiss); a column is audible ≥ 10 dB over that and within 70 dB of the loudest column; the
+   *  highest such column that its lower neighbour agrees with (a lone whistle does not count). */
   private func updateMax(_ f: [Double], loud: Double) {
     let cols = VibeAudioCardView.wfCols
-    var hi = -1
     for c in 0..<cols {
       let v = max(-160, f[c])
-      colAvg[c] = colAvg[c].isNaN ? v : colAvg[c] + 0.1 * (v - colAvg[c])
-      let a = colAvg[c]
-      colFloor[c] = colFloor[c].isNaN || a < colFloor[c] ? a : colFloor[c] + 0.05
-      if a - colFloor[c] >= 6 && a >= loud - 45 && a > -150 { hi = c }
+      colAvg[c] = colAvg[c].isNaN ? v : colAvg[c] + 0.05 * (v - colAvg[c])
     }
     maxRows += 1
-    guard hi >= 0, maxRows >= 15, topHz > 100 else { placeMax(); return }   // ~1.5 s to learn the floors; silence holds
+    guard maxRows >= 15, topHz > 100 else { placeMax(); return }
+    let srt = colAvg.sorted()
+    let ref = srt[max(0, Int(Double(cols) * 0.05))], peak = srt[cols - 1]
+    let thr = max(ref + 10, peak - 70)   // ★ 70 dB (Stuart: on DAB+ "I kind of expect … 15KHz+" — the faint top end is still heard)
+    var hi = -1
+    for c in stride(from: cols - 1, to: 0, by: -1) where colAvg[c] >= thr && colAvg[c - 1] >= thr { hi = c; break }
+    guard hi >= 0, peak > -150 else { placeMax(); return }   // silence: the line holds
     let hz = Double(hi + 1) / Double(cols) * topHz
     maxHz = maxHz.isNaN ? hz : maxHz + 0.05 * (hz - maxHz)
     placeMax()
@@ -5780,7 +5786,8 @@ final class VibeAudioCardView: UIView {
     maxLine.isHidden = false; maxLabel.isHidden = false
     maxLine.frame = CGRect(x: max(0, x - 0.5), y: 0, width: 1, height: h)
     if (maxLabel.string as? String) != text { maxLabel.string = text }
-    let lw: CGFloat = 92, lh: CGFloat = 13
+    let font = UIFont.systemFont(ofSize: 9, weight: .bold)
+    let lw = ceil((text as NSString).size(withAttributes: [.font: font]).width) + 8, lh: CGFloat = 13
     let lx = x + 3 + lw <= w ? x + 3 : max(0, x - 3 - lw)   // beside the line, on whichever side has room
     maxLabel.frame = CGRect(x: lx, y: 3, width: lw, height: lh)
     CATransaction.commit()
