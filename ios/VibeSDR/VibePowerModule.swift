@@ -472,7 +472,9 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
    *  start at 150 ms; a real underrun (not a retune's flush) re-arms AND grows the target 60 ms, up to 400 ms; 45 s of
    *  clean PLAYED audio gives one step back. The cap scales with the target (×2.5, as the web's trim), never below
    *  liveEdgeCap. audioQ-only; published under avLock for audioPlayoutMs. */
-  private let kJitterBase: Double = 0.15
+  /* ★★★ 12-22 SPATIAL SOUND: the renderer must never run near dry (19:02: 64 ms ahead → a stutter inside macOS with no
+   *  underrun of ours). 270 ms with it on keeps ≥150 ms through a 120 ms late burst; 150 ms off, as before. */
+  private var kJitterBase: Double { VibePowerModule.spatialOn ? 0.27 : 0.15 }
   private let kJitterMax: Double = 0.40
   private let kJitterStep: Double = 0.06
   private let kJitterDecay: Double = 45
@@ -1395,29 +1397,25 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     let v = min(2, max(0, m.intValue)) == 0 ? 0 : 2
     UserDefaults.standard.set(v, forKey: "vibe.upmixMode")
     VibeSpatialPlayerNode.upmixMode = v
-    guard VibePowerModule.macUpmix else { return }
-    /* ★★★ 12-22 THE ONE PLACE THE OUTPUT FORMAT CHANGES: the player reconnected at 7.1.4 (ON) or stereo (OFF). Handled like a
-     *  tune — the queue dropped once, the cushion gathered again — and buffers are held off while the link changes. */
+    guard VibePowerModule.runsOnMac else { return }
+    /* ★★★ 12-22 THE ONE PLACE THE OUTPUT CHANGES: ON = the renderer player (tuned 5.1.2, Apple's spatial renderer), OFF = the
+     *  plain engine player (stereo). The engine is rebuilt as a route change rebuilds it; the queue drops once and the
+     *  cushion gathers again, like a tune. */
     onMain {
-      guard let engine = self.audioEngine, let player = self.playerNode, let st = self.audioFormat else { return }
-      let mc = v != 0 ? self.spatialFormat(for: engine) : nil
-      let want714 = mc != nil
-      let now714: Bool = self.audioQ.sync { self.playerIs714 }
-      if want714 == now714 { return }
+      guard self.isRunning, self.audioEngine != nil else { return }
+      if (self.playerNode is VibeSpatialPlayerNode) == VibePowerModule.spatialOn { return }
       self.audioQ.sync {
-        self.upmixSwitching = true
         self.queuedSeconds = 0; self.bumpHealGen(); self.preRoll = 0; self.preRollBufs.removeAll(keepingCapacity: true)
+        self.jitterTarget = self.kJitterBase
       }
-      player.stop()
-      engine.disconnectNodeOutput(player)
-      engine.connect(player, to: engine.mainMixerNode, format: mc ?? st)
-      self.audioQ.sync { self.playerIs714 = want714; self.playerMC = mc; self.upmixer = nil; self.upmixSwitching = false }
-      if !self.isMuted, engine.isRunning { player.play() }
-      VibeCrumbs.log("audio out: SPATIAL SOUND \(mc == nil ? "OFF — stereo" : (mc!.channelCount == 8 ? "ON — 5.1.2" : "ON — 7.1.4"))")
+      self.playerNode?.stop(); (self.playerNode as? VibeSpatialPlayerNode)?.halt(); self.audioEngine?.stop()
+      self.playerNode = nil; self.audioEngine = nil; self.audioFormat = nil
+      self.startEngine()
+      VibeCrumbs.log("audio out: SPATIAL SOUND \(VibePowerModule.spatialOn ? "ON — tuned 5.1.2 → Apple's renderer" : "OFF — plain stereo engine")")
     }
   }
   @objc func getUpmixMode(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
-    resolve(["mode": VibeSpatialPlayerNode.upmixMode, "mac": VibePowerModule.macUpmix])
+    resolve(["mode": VibeSpatialPlayerNode.upmixMode, "mac": VibePowerModule.runsOnMac])
   }
   @objc func setLevelHistoryMer(_ v: NSNumber) { let d = v.doubleValue; DispatchQueue.main.async { VibeLevelHistory.setMer(d) } }
   func setCardDemand(spec: Bool, wfTop: Double, cols: Int) {
@@ -2597,14 +2595,19 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
    *  renderer path stuttered inside macOS with our queue never dry (19:02: min 64 ms ahead, no underrun) and flushed itself
    *  3× in 7 s. The Mac is back on the AVAudioEngine output that ran clean all morning, and SPATIAL SOUND rides on it
    *  (macUpmix below). VibeSpatialPlayerNode is kept, unused, until this has run a few days. */
-  static let spatialOn: Bool = false
+  /* ★★★ 12-22 ~20:40 BACK, AS SPATIAL SOUND ON (Stuart, Apple's renderer on the MacBook speakers v our own H6: "its not even
+   *  close apples renderer is fucking incredible it can make these mac speakers do impossible things"). ON = our TUNED 5.1.2
+   *  into the renderer (VibeSpatialPlayerNode); OFF = the plain engine output that never glitched. The switch rebuilds
+   *  the engine with the right player (setUpmixMode). The 19:02 stutter had the renderer only 64 ms ahead → the cushion
+   *  floor is 270 ms with it on (kJitterBase). */
+  static var spatialOn: Bool { runsOnMac && VibeSpatialPlayerNode.upmixMode != 0 }
   /* ★★★ 12-22 SPATIAL SOUND ON THE ENGINE (Stuart, AVAudioEngine playing our 7.1.4: "this sounds sexy as hell, the bass is
    *  incredible I can hear a banjo or something rear left, Christine McVie is above and behind"). ON = the player runs at
    *  7.1.4 and VibeUpmix51 fills it (the engine's mixer maps it to the output: folded for AirPods, spread on a multichannel
    *  device). OFF = the player is plain STEREO. ★★★ THE SWITCH IS THE ONLY THING THAT CHANGES THE OUTPUT FORMAT (Stuart:
    *  "if I hook my mac up to my atmos system it will see 7.1.4 and not engage its upmixer" — OFF must arrive as stereo so
    *  a receiver runs its own). A tune, a station change, a route change: never. */
-  static let macUpmix: Bool = runsOnMac
+  static let macUpmix: Bool = false   // ★ 12-22 ~20:40 superseded by the renderer (spatialOn); kept for HDMI tests
   private var upmixer: VibeUpmix51?
   /** What the player is CONNECTED at right now (audioQ). toPlayer follows this, never the switch directly — a 12-channel
    *  buffer into a stereo-connected player would throw. `upmixSwitching` drops buffers during the reconnect. */
@@ -4085,6 +4088,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
         self.queuedSeconds = 0; self.bumpHealGen(); self.preRoll = 0; self.preRollBufs.removeAll(keepingCapacity: true)
       }
     }
+    if VibePowerModule.spatialOn { audioQ.async { if self.jitterTarget < self.kJitterBase { self.jitterTarget = self.kJitterBase } } }
     engine.attach(player)
     guard let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32,
                                   sampleRate: ENGINE_RATE,
@@ -5762,12 +5766,12 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
     // ★★★ 5.1 when on and the audio is 48 kHz stereo (the upmix's filters are laid out for 48 kHz)
     let mode = (inCh == 2 && sr == 48000) ? VibeSpatialPlayerNode.upmixMode : 0
     if upmixWas != mode {
-      let newCh = mode == 0 ? inCh : (mode == 2 ? 12 : 6)
+      let newCh = mode == 0 ? inCh : 8   // ★★★ 12-22 ON = the TUNED 5.1.2 (Stuart's Fleetwood Mac test through Apple's renderer)
       if upmixWas != nil, newCh != descCh {
         freshRenderer()
-        VibeCrumbs.log("spatial out: SURROUND \(["off", "5.1", "7.1.4"][min(2, max(0, mode))]) — fresh renderer")
+        VibeCrumbs.log("spatial out: SURROUND \(mode == 0 ? "off" : "tuned 5.1.2") — fresh renderer")
       }
-      upmix = mode == 0 ? nil : VibeUpmix51(height: mode == 2)
+      upmix = mode == 0 ? nil : VibeUpmix51(height: false, top2: true, tuned: true)
       upmixWas = mode
     }
     let six = upmix != nil
@@ -5779,6 +5783,7 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
       var d: CMAudioFormatDescription?
       var lay = AudioChannelLayout()
       lay.mChannelLayoutTag = ch == 12 ? kAudioChannelLayoutTag_Atmos_7_1_4   // L R C LFE Ls Rs Rls Rrs Vhl Vhr Ltr Rtr
+                            : ch == 8 ? kAudioChannelLayoutTag_Atmos_5_1_2    // L R C LFE Ls Rs Ltm Rtm
                                        : kAudioChannelLayoutTag_MPEG_5_1_A     // L R C LFE Ls Rs
       let st: OSStatus = six
         ? CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: &asbd, layoutSize: MemoryLayout<AudioChannelLayout>.size,
@@ -6239,7 +6244,14 @@ final class VibeUpmix51 {
   private var yi = [[Float]](repeating: [Float](repeating: 0, count: B), count: VibeUpmix51.nSpec)
 
   /** height false: 5.1 (MPEG_5_1_A: L R C LFE Ls Rs). true: 7.1.4 (Atmos_7_1_4: L R C LFE Ls Rs Rls Rrs Vhl Vhr Ltr Rtr). */
-  init(height: Bool, top2: Bool = false) {
+  /* ★★★ 12-22 THE TUNING (Stuart, our 5.1.2 through Apple's renderer on the MacBook speakers: "ooooo I knew these speakers
+   *  could do bass, but wow") — from the H6 headphone work, as channels: LFE +6 dB ("the +6dB on the solo is insanely
+   *  good"), +2.4 dB 80–200 Hz on L R C ("B … the bass is more of an anchor"), tops +3 dB ("the 3dB boost is good"), and −2 dB
+   *  on everything for headroom ("maybe a 2dB trim"). The file used a look-ahead band; live, a peaking EQ at 126 Hz. */
+  let tuned: Bool
+  private var eqB = [Float](repeating: 0, count: 5), eqZ1 = [Float](repeating: 0, count: 3), eqZ2 = [Float](repeating: 0, count: 3)
+  init(height: Bool, top2: Bool = false, tuned: Bool = false) {
+    self.tuned = tuned && top2
     self.height = height || top2
     self.top2 = top2
     fft = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2))!
@@ -6255,7 +6267,14 @@ final class VibeUpmix51 {
     let ms = { (m: Double) in Int((m * 48).rounded(.down)) }   // as numpy's int(ms·sr/1000)
     let c: Float = sqrtf(2), lfe: Float = powf(10, -16.0 / 20)
     if top2 {     // 5.1.2 (Atmos_5_1_2: L R C LFE Ls Rs Ltm Rtm): D3's bed + E2's front tops as the one top pair
-      outs = [(0, 1, 0), (1, 1, 0), (2, c, 0), (3, lfe, 0), (4, 0.7, ms(12)), (5, 0.7, ms(12)), (6, 1.0, ms(8)), (7, 1.0, ms(8))]
+      let t: Float = self.tuned ? 0.794328 : 1                 // −2 dB headroom
+      let lf: Float = self.tuned ? 1.995262 : 1, tp: Float = self.tuned ? 1.412538 : 1   // LFE +6 dB, tops +3 dB
+      outs = [(0, t, 0), (1, t, 0), (2, c * t, 0), (3, lfe * lf * t, 0), (4, 0.7 * t, ms(12)), (5, 0.7 * t, ms(12)),
+              (6, tp * t, ms(8)), (7, tp * t, ms(8))]
+      if self.tuned {   // RBJ peaking EQ: 126 Hz, Q 0.9, +2.4 dB
+        let A = powf(10, 2.4 / 40), w = 2 * Float.pi * 126 / 48000, al = sinf(w) / (2 * 0.9), a0 = 1 + al / A
+        eqB = [(1 + al * A) / a0, -2 * cosf(w) / a0, (1 - al * A) / a0, -2 * cosf(w) / a0, (1 - al / A) / a0]
+      }
     } else if height {   // E2
       outs = [(0, 1, 0), (1, 1, 0), (2, c, 0), (3, lfe, 0), (4, 0.56, ms(12)), (5, 0.56, ms(12)),
               (4, 0.56, ms(12) + ms(9)), (5, 0.56, ms(12) + ms(9)), (6, 1.0, ms(8)), (7, 1.0, ms(8)), (6, 0.8, ms(17)), (7, 0.8, ms(17))]
@@ -6276,6 +6295,7 @@ final class VibeUpmix51 {
     out = [Float](repeating: 0, count: VibeUpmix51.H * channels); rd = 0
     smoothStarted = false
     for j in 0..<dly.count { for i in 0..<dly[j].count { dly[j][i] = 0 }; dPos[j] = 0 }
+    for j in 0..<3 { eqZ1[j] = 0; eqZ2[j] = 0 }
   }
 
   /** frames of stereo in → the same number of frames, interleaved in the layout's order, into dst. */
@@ -6411,6 +6431,9 @@ final class VibeUpmix51 {
             for i in 0..<H {
               var v = src[i] * o.gain
               if o.delay > 0 { let x = d[p]; d[p] = v; p += 1; if p == o.delay { p = 0 }; v = x }
+              if tuned, j < 3 {   // the 80–200 Hz anchor on L R C (transposed direct form II)
+                let y = eqB[0] * v + eqZ1[j]; eqZ1[j] = eqB[1] * v - eqB[3] * y + eqZ2[j]; eqZ2[j] = eqB[2] * v - eqB[4] * y; v = y
+              }
               // ★ a gentle knee over 0.9 — the reference's level on a hot FM station must not hard-clip
               if v > 0.9 || v < -0.9 { let av = abs(v); v = (v < 0 ? -1 : 1) * (0.9 + 0.1 * tanhf((av - 0.9) / 0.1)) }
               o0[i * nc + j] = v
