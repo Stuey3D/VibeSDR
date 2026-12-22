@@ -1390,6 +1390,13 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   /** ★★ 12-22 the native SNR / MER history (VibeLevelHistory): sampling while the card is on the rail; DAB's MER when it
    *  changes (NaN / < −100 = not DAB → the meter's SNR). Called on a change, never per frame. */
   @objc func setLevelHistory(_ on: Bool) { DispatchQueue.main.async { VibeLevelHistory.setSampling(on) } }
+  /** ★★★ 12-22 the Mac's SURROUND 5.1 switch (VibeUpmix51) — kept across launches; iPhone/iPad report mac: false. */
+  @objc func setUpmix51(_ on: Bool) {
+    VibeSpatialPlayerNode.upmixOn = on; UserDefaults.standard.set(on, forKey: "vibe.upmix51")
+  }
+  @objc func getUpmix51(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    resolve(["on": VibeSpatialPlayerNode.upmixOn, "mac": VibePowerModule.spatialOn])
+  }
   @objc func setLevelHistoryMer(_ v: NSNumber) { let d = v.doubleValue; DispatchQueue.main.async { VibeLevelHistory.setMer(d) } }
   func setCardDemand(spec: Bool, wfTop: Double, cols: Int) {
     audioQ.async { [weak self] in
@@ -5542,6 +5549,7 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
   private var pending: [Int: () -> Void] = [:]
   private var pendingId = 0
   private var reanchors = 0, first = true
+  private var lastLoggedSix = false
 
   init(mixer: AVAudioMixerNode) {
     self.mixer = mixer
@@ -5584,22 +5592,42 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
    *  flush drops the old audio and the output plays silence until the new station's first buffer, anchored as before. */
   override func stop() {
     super.stop()
+    dropQueued()
+  }
+  private func dropQueued() {
     renderer.flush()
+    upmix.reset()
     let fire: [() -> Void] = q.sync { let f = Array(pending.values); pending.removeAll(); pendingEnd.removeAll(); nextPts = .invalid; return f }
     fire.forEach { $0() }
   }
+  /* ★★★ 12-22 SURROUND 5.1 (VibeUpmix51): stereo goes out as six channels for macOS's own multichannel spatial renderer.
+   *  On by default; the Audio sheet's SURROUND 5.1 switch (Mac) turns it off → plain stereo (Spatialise Stereo's input). */
+  static var upmixOn: Bool = UserDefaults.standard.object(forKey: "vibe.upmix51") as? Bool ?? true
+  private let upmix = VibeUpmix51()
+  private var upmixWas: Bool?
+  private var up6 = [Float]()
 
   override func scheduleBuffer(_ buffer: AVAudioPCMBuffer, completionHandler: AVAudioNodeCompletionHandler? = nil) {
-    let frames = Int(buffer.frameLength), ch = Int(buffer.format.channelCount), sr = buffer.format.sampleRate
-    guard frames > 0, ch > 0, let src = buffer.floatChannelData else { completionHandler?(); return }
+    let frames = Int(buffer.frameLength), inCh = Int(buffer.format.channelCount), sr = buffer.format.sampleRate
+    guard frames > 0, inCh > 0, let src = buffer.floatChannelData else { completionHandler?(); return }
+    // ★★★ 5.1 when on and the audio is 48 kHz stereo (the upmix's filters are laid out for 48 kHz)
+    let six = VibeSpatialPlayerNode.upmixOn && inCh == 2 && sr == 48000
+    if let was = upmixWas, was != six { dropQueued(); VibeCrumbs.log("spatial out: SURROUND 5.1 \(six ? "on" : "off")") }
+    upmixWas = six
+    let ch = six ? 6 : inCh
     if fmtDesc == nil || descRate != sr || descCh != ch {
       var asbd = AudioStreamBasicDescription(mSampleRate: sr, mFormatID: kAudioFormatLinearPCM,
         mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, mBytesPerPacket: UInt32(4 * ch),
         mFramesPerPacket: 1, mBytesPerFrame: UInt32(4 * ch), mChannelsPerFrame: UInt32(ch), mBitsPerChannel: 32, mReserved: 0)
       var d: CMAudioFormatDescription?
-      guard CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: &asbd, layoutSize: 0, layout: nil,
-              magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &d) == noErr, let dd = d
-      else { completionHandler?(); return }
+      var lay = AudioChannelLayout()
+      lay.mChannelLayoutTag = kAudioChannelLayoutTag_MPEG_5_1_A   // L R C LFE Ls Rs
+      let st: OSStatus = six
+        ? CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: &asbd, layoutSize: MemoryLayout<AudioChannelLayout>.size,
+            layout: &lay, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &d)
+        : CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: &asbd, layoutSize: 0, layout: nil,
+            magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &d)
+      guard st == noErr, let dd = d else { completionHandler?(); return }
       fmtDesc = dd; descRate = sr; descCh = ch
     }
     let bytes = frames * ch * 4
@@ -5613,7 +5641,8 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
     guard CMBlockBufferGetDataPointer(bb, atOffset: 0, lengthAtOffsetOut: &lenAt, totalLengthOut: &total,
             dataPointerOut: &ptr) == noErr, let raw = ptr else { completionHandler?(); return }
     raw.withMemoryRebound(to: Float.self, capacity: frames * ch) { dst in
-      for c in 0..<ch { let s = src[c]; var o = c; for i in 0..<frames { dst[o] = s[i]; o += ch } }
+      if six { upmix.process(l: src[0], r: src[1], frames: frames, dst: dst) }
+      else { for c in 0..<ch { let s = src[c]; var o = c; for i in 0..<frames { dst[o] = s[i]; o += ch } } }
     }
     let dur = CMTime(value: CMTimeValue(frames), timescale: CMTimeScale(sr))
     let now = sync.currentTime()
@@ -5650,7 +5679,7 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
     // ★ the node's volume × the Mac fader (the main mixer's gain — the node itself is silent, so it would not apply)
     renderer.volume = max(0, min(1, volume * (mixer?.outputVolume ?? 1)))
     renderer.enqueue(sb)
-    if first { first = false; VibeCrumbs.log("spatial out: first buffer \(frames) fr \(ch) ch \(Int(sr)) Hz, status \(renderer.status.rawValue)") }
+    if first || six != lastLoggedSix { first = false; lastLoggedSix = six; VibeCrumbs.log("spatial out: buffer \(frames) fr \(ch) ch \(Int(sr)) Hz, status \(renderer.status.rawValue)") }
     if renderer.status == .failed { VibeCrumbs.log("spatial out FAILED: \(renderer.error?.localizedDescription ?? "?")") }
     guard let done = completionHandler else { return }
     // ★ the completion when its last frame is due (the node's moment), or at once on a flush (stop)
@@ -6007,4 +6036,155 @@ final class VibeHistoryCardView: UIView {
 final class VibeHistoryCardManager: RCTViewManager {
   override static func requiresMainQueueSetup() -> Bool { true }
   override func view() -> UIView! { VibeHistoryCardView() }
+}
+
+
+// MARK: - ★★★ 12-22 SURROUND UPMIX FOR THE MAC'S SPATIAL OUTPUT (Stuart: "we need to do a Dolby Pro Logic style spatialise and
+//   output multichannel so that the OS can do its own binaural mix"). Stereo → 5.1 (L R C LFE Ls Rs), handed to the renderer as
+//   six PCM channels: macOS then renders them with its OWN multichannel spatial engine — on AirPods the real virtual speakers,
+//   centre and sub, which Spatialise Stereo only approximates. Proven offline 12-22: D3 "is what I hear with apple's renderer"
+//   (tools/upmix51_reference.py — this is that script, streaming, bin for bin). No codec anywhere: the stream stays stereo Opus.
+//   ~43 ms (one 2048 frame). Mains/centre/LFE/surround levels as D3, including its ×2 overlap-add gain (D3 was not normalised).
+final class VibeUpmix51 {
+  static let N = 2048, H = 512, B = N / 2 + 1
+  private let log2n = vDSP_Length(11)
+  private let fft: FFTSetup
+  private var win = [Float](repeating: 0, count: VibeUpmix51.N)
+  private var inL = [Float](repeating: 0, count: VibeUpmix51.N), inR = [Float](repeating: 0, count: VibeUpmix51.N)
+  private var fill = 0
+  private var acc = [[Float]](repeating: [Float](repeating: 0, count: VibeUpmix51.N), count: 6)
+  private var out: [Float] = []        // interleaved 6 ch, read from `rd`
+  private var rd = 0
+  private var pll = [Float](repeating: 0, count: B), prr = [Float](repeating: 0, count: B)
+  private var plrR = [Float](repeating: 0, count: B), plrI = [Float](repeating: 0, count: B)
+  private var smoothStarted = false
+  private var lp7 = [Float](repeating: 0, count: B), lpm = [Float](repeating: 0, count: B), shelf = [Float](repeating: 0, count: B)
+  private let sDelay = Int(0.012 * 48000)
+  private var dBL: [Float], dBR: [Float]
+  private var dPos = 0
+  // scratch
+  private var tre = [Float](repeating: 0, count: VibeUpmix51.N / 2), tim = [Float](repeating: 0, count: VibeUpmix51.N / 2)
+  private var tmp = [Float](repeating: 0, count: VibeUpmix51.N)
+  private var lr = [Float](repeating: 0, count: B), li = [Float](repeating: 0, count: B)
+  private var rr = [Float](repeating: 0, count: B), ri = [Float](repeating: 0, count: B)
+  private var yr = [[Float]](repeating: [Float](repeating: 0, count: B), count: 6), yi = [[Float]](repeating: [Float](repeating: 0, count: B), count: 6)
+
+  init() {
+    fft = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2))!
+    let n = VibeUpmix51.N
+    for i in 0..<n { win[i] = sqrtf(0.5 - 0.5 * cosf(2 * .pi * Float(i) / Float(n))) }
+    for k in 0..<VibeUpmix51.B {
+      let f = Float(k) * 48000 / Float(n)
+      lp7[k] = 1 / (1 + powf(f / 7000, 4))
+      lpm[k] = 1 / sqrtf(1 + powf(f / 120, 8))
+      shelf[k] = 1 + (powf(10, 4.0 / 20) - 1) / (1 + powf(f / 90, 2))
+    }
+    dBL = [Float](repeating: 0, count: sDelay); dBR = [Float](repeating: 0, count: sDelay)
+    reset()
+  }
+  deinit { vDSP_destroy_fftsetup(fft) }
+
+  /** A flush (station change): the old station's tail is dropped; the output keeps its steady ~43 ms. */
+  func reset() {
+    for i in 0..<VibeUpmix51.N { inL[i] = 0; inR[i] = 0 }
+    fill = 0
+    for c in 0..<6 { for i in 0..<VibeUpmix51.N { acc[c][i] = 0 } }
+    out = [Float](repeating: 0, count: VibeUpmix51.H * 6); rd = 0
+    smoothStarted = false
+    for i in 0..<sDelay { dBL[i] = 0; dBR[i] = 0 }; dPos = 0
+  }
+
+  /** frames of stereo in → the same number of 5.1 frames (interleaved L R C LFE Ls Rs) into dst. */
+  func process(l: UnsafePointer<Float>, r: UnsafePointer<Float>, frames: Int, dst: UnsafeMutablePointer<Float>) {
+    let N = VibeUpmix51.N, H = VibeUpmix51.H
+    for i in 0..<frames {
+      inL[N - H + fill] = l[i]; inR[N - H + fill] = r[i]; fill += 1
+      if fill == H {
+        frame()
+        inL.withUnsafeMutableBufferPointer { p in memmove(p.baseAddress!, p.baseAddress! + H, (N - H) * 4) }
+        inR.withUnsafeMutableBufferPointer { p in memmove(p.baseAddress!, p.baseAddress! + H, (N - H) * 4) }
+        fill = 0
+      }
+    }
+    let n = frames * 6
+    out.withUnsafeBufferPointer { p in
+      let avail = p.count - rd
+      let take = min(avail, n)
+      memcpy(dst, p.baseAddress! + rd, take * 4)
+      if take < n { memset(dst + take, 0, (n - take) * 4) }
+    }
+    rd += min(n, out.count - rd)
+    if rd > 48000 * 6 { out.removeFirst(rd); rd = 0 }
+  }
+
+  private func forward(_ x: [Float], _ re: inout [Float], _ im: inout [Float]) {
+    let N = VibeUpmix51.N
+    vDSP_vmul(x, 1, win, 1, &tmp, 1, vDSP_Length(N))
+    tre.withUnsafeMutableBufferPointer { pr in tim.withUnsafeMutableBufferPointer { pi in
+      var sc = DSPSplitComplex(realp: pr.baseAddress!, imagp: pi.baseAddress!)
+      tmp.withUnsafeBytes { raw in vDSP_ctoz(raw.bindMemory(to: DSPComplex.self).baseAddress!, 2, &sc, 1, vDSP_Length(N / 2)) }
+      vDSP_fft_zrip(fft, &sc, 1, log2n, FFTDirection(kFFTDirection_Forward))
+    } }
+    // zrip gives 2× the DFT; ×0.5 so spectra are the DFT (the masks use ratios — this is only for the record)
+    re[0] = tre[0] * 0.5; im[0] = 0; re[N / 2] = tim[0] * 0.5; im[N / 2] = 0
+    for k in 1..<(N / 2) { re[k] = tre[k] * 0.5; im[k] = tim[k] * 0.5 }
+  }
+  /** spectrum → windowed frame added into acc[c] (the DFT inverse, as numpy's irfft). */
+  private func inverse(_ re: [Float], _ im: [Float], _ c: Int, _ gain: Float) {
+    let N = VibeUpmix51.N
+    tre[0] = re[0]; tim[0] = re[N / 2]
+    for k in 1..<(N / 2) { tre[k] = re[k]; tim[k] = im[k] }
+    tre.withUnsafeMutableBufferPointer { pr in tim.withUnsafeMutableBufferPointer { pi in
+      var sc = DSPSplitComplex(realp: pr.baseAddress!, imagp: pi.baseAddress!)
+      vDSP_fft_zrip(fft, &sc, 1, log2n, FFTDirection(kFFTDirection_Inverse))
+      tmp.withUnsafeMutableBytes { raw in vDSP_ztoc(&sc, 1, raw.bindMemory(to: DSPComplex.self).baseAddress!, 2, vDSP_Length(N / 2)) }
+    } }
+    // zrip's inverse of the packed DFT = N·x, so ×1/N is numpy's irfft (checked against D3 sample for sample); × window; × gain
+    let s = gain / Float(N)
+    for i in 0..<N { acc[c][i] += tmp[i] * s * win[i] }
+  }
+
+  private func frame() {
+    let N = VibeUpmix51.N, H = VibeUpmix51.H, B = VibeUpmix51.B
+    forward(inL, &lr, &li); forward(inR, &rr, &ri)
+    let a: Float = 0.8
+    for k in 0..<B {
+      let pl = lr[k] * lr[k] + li[k] * li[k], pr = rr[k] * rr[k] + ri[k] * ri[k]
+      let xr = lr[k] * rr[k] + li[k] * ri[k], xi = li[k] * rr[k] - lr[k] * ri[k]    // L·conj(R)
+      if smoothStarted {
+        pll[k] = a * pll[k] + (1 - a) * pl; prr[k] = a * prr[k] + (1 - a) * pr
+        plrR[k] = a * plrR[k] + (1 - a) * xr; plrI[k] = a * plrI[k] + (1 - a) * xi
+      } else { pll[k] = pl; prr[k] = pr; plrR[k] = xr; plrI[k] = xi }
+      let m = sqrtf(plrR[k] * plrR[k] + plrI[k] * plrI[k])
+      let coh = m / sqrtf(pll[k] * prr[k] + 1e-20)
+      let sim = 2 * m / (pll[k] + prr[k] + 1e-20)
+      let gc = 0.8 * powf(min(max((sim - 0.3) / 0.7, 0), 1), 1.5) * coh
+      let amb = powf(min(max(1 - coh, 0), 1), 0.7)
+      let cr = gc * 0.5 * (lr[k] + rr[k]), ci = gc * 0.5 * (li[k] + ri[k])
+      let sh = shelf[k]
+      yr[0][k] = (lr[k] - cr) * sh; yi[0][k] = (li[k] - ci) * sh         // L
+      yr[1][k] = (rr[k] - cr) * sh; yi[1][k] = (ri[k] - ci) * sh         // R
+      yr[2][k] = cr * sh; yi[2][k] = ci * sh                             // C
+      yr[3][k] = 0.5 * (lr[k] + rr[k]) * lpm[k]; yi[3][k] = 0.5 * (li[k] + ri[k]) * lpm[k]   // LFE
+      yr[4][k] = amb * lr[k] * lp7[k]; yi[4][k] = amb * li[k] * lp7[k]   // Ls
+      yr[5][k] = amb * rr[k] * lp7[k]; yi[5][k] = amb * ri[k] * lp7[k]   // Rs
+    }
+    smoothStarted = true
+    let gains: [Float] = [1, 1, sqrtf(2), powf(10, -16.0 / 20), 0.7, 0.7]
+    for c in 0..<6 { inverse(yr[c], yi[c], c, gains[c]) }
+    // the first H samples are final → out (surrounds through their 12 ms delay), acc moves on
+    var block = [Float](repeating: 0, count: H * 6)
+    for i in 0..<H {
+      var o = i * 6
+      block[o] = acc[0][i]; block[o + 1] = acc[1][i]; block[o + 2] = acc[2][i]; block[o + 3] = acc[3][i]
+      let bl = dBL[dPos], br = dBR[dPos]; dBL[dPos] = acc[4][i]; dBR[dPos] = acc[5][i]; dPos = (dPos + 1) % sDelay
+      block[o + 4] = bl; block[o + 5] = br
+      // ★ a gentle knee over 0.9 — D3's ×2 level on a hot FM station must not hard-clip
+      for _ in 0..<6 { let v = block[o]; let av = abs(v); if av > 0.9 { block[o] = (v < 0 ? -1 : 1) * (0.9 + 0.1 * tanhf((av - 0.9) / 0.1)) }; o += 1 }
+    }
+    out.append(contentsOf: block)
+    for c in 0..<6 {
+      acc[c].withUnsafeMutableBufferPointer { p in memmove(p.baseAddress!, p.baseAddress! + H, (N - H) * 4); memset(p.baseAddress! + (N - H), 0, H * 4) }
+    }
+  }
 }

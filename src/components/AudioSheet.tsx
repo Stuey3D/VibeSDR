@@ -6,6 +6,7 @@ import { useNativeMeterValues } from '../hooks/useNativeMeterValues';
 import { RECORD_BUFFER_CHOICES, type RecordBufferSeconds } from '../services/recordBuffer';
 import {
   Modal, PanResponder, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions, Animated,
+  NativeModules,
 } from 'react-native';
 import { RotateSheet, SheetRise, useRisingPressRetention } from './RotateFade';
 import Slider from '@react-native-community/slider';
@@ -914,6 +915,13 @@ export default function AudioSheet({
   // the squelch bar all register themselves; the game controller drives this unchanged.
   const { navCtx, scrollProps } = usePanelNav(visible, { onTimeout: onClose });
   const mac = useMacAudio();   // ★ the Mac-only VOLUME / MUTE — onMac false everywhere else
+  // ★★★ 12-22 SURROUND 5.1 (Mac): stereo → 5.1 for macOS's own multichannel spatial renderer — read once; null = not offered
+  const [surround, setSurround] = useState<boolean | null>(null);
+  useEffect(() => {
+    const g = (NativeModules as { VibePowerModule?: { getUpmix51?: () => Promise<{ on: boolean; mac: boolean }> } }).VibePowerModule?.getUpmix51;
+    if (!mac.onMac || !g) return;
+    g().then((r) => { if (r?.mac) setSurround(!!r.on); }).catch(() => {});
+  }, [mac.onMac]);
 
   return (
     <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}
@@ -984,6 +992,17 @@ export default function AudioSheet({
                 : <Toggle label="MUTE" on={mac.state.muted} onPress={toggleMacAudioMute} padH={10}
                     a11y={mac.state.muted ? 'Unmute' : 'Mute'} />}
             </View>
+          )}
+
+          {/* ★★★ 12-22 SURROUND 5.1 (Mac only — the output it feeds is the Mac's): the stereo is upmixed to 5.1 and macOS renders
+              it with its own multichannel spatial audio (AirPods: virtual speakers, centre, sub). Off = plain stereo. */}
+          {mac.onMac && surround != null && (
+            <BtnRow end>
+              <Text style={[st.bwLabel, { flex: 1 }]}>SURROUND 5.1</Text>
+              <Toggle label={surround ? 'ON' : 'OFF'} on={surround} padH={10}
+                onPress={() => { const v = !surround; setSurround(v); NativeModules.VibePowerModule?.setUpmix51?.(v); }}
+                a11y={surround ? 'Play plain stereo' : 'Upmix to 5.1 surround for spatial audio'} />
+            </BtnRow>
           )}
 
           {/* ★★ V12 two servers: THIS server's MUTE, at the TOP of the sheet (Stuart, 2026-10-30, iPhone: "when in dual server
