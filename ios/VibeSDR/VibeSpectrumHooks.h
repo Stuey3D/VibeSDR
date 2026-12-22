@@ -9,6 +9,8 @@ extern "C" {
 void vibeMeterUberSignal(double snr, double dbfs);
 /** ★★ 12-22 the native SNR history card's read (meter_core.cpp): 1 + the reading and the bar's map, 0 = none. */
 int vibeMeterSnrNow(double* snr, int* map);
+/** ★★ 12-22 the native cards' read (meter_core.cpp): level, raw, sql, gate, levelDbm, snrShowDb, map, active, sqlAutoOk. */
+int vibeMeterNowRead(double* out, int n);
 #ifdef __cplusplus
 }
 #endif

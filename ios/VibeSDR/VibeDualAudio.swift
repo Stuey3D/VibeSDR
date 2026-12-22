@@ -347,6 +347,7 @@ final class VibeDualAudio: NSObject {
     observers.removeAll()
     pLock.lock(); let p = playerRef; playerRef = nil; gen &+= 1; pLock.unlock()
     p?.stop()
+    (p as? VibeSpatialPlayerNode)?.halt()   // ★ 12-22 the clock stops only when the voice goes (a flush keeps it running)
     engine?.stop()
     engine = nil
   }

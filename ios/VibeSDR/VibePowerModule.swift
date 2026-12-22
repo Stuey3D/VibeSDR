@@ -2426,7 +2426,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       DispatchQueue.main.async {
         if muted {
           self.closeFmdxWs()
-          self.playerNode?.stop(); self.audioEngine?.stop()
+          self.playerNode?.stop(); (self.playerNode as? VibeSpatialPlayerNode)?.halt(); self.audioEngine?.stop()
         } else {
           try? AVAudioSession.sharedInstance().setActive(true)
           self.startEngine()
@@ -2501,7 +2501,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     healthTimer?.invalidate(); healthTimer = nil
     closeAudioWs()
     isRunning = false
-    playerNode?.stop(); audioEngine?.stop()   // releases the audio route (AirPods)
+    playerNode?.stop(); (playerNode as? VibeSpatialPlayerNode)?.halt(); audioEngine?.stop()   // releases the audio route (AirPods)
     // KEEP the media session + remote commands so ▶ reconnects; show it as a
     // clearly "Disconnected" card (handled in updateNowPlaying / refreshArtwork).
     DispatchQueue.main.async {
@@ -4020,7 +4020,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       guard let self, self.isRunning, !self.quiet else { return }   // ★ quiet: rebuilt when it ends, never started now
       NSLog("[VibePowerModule] config change — restarting")
       DispatchQueue.main.async {
-        self.playerNode?.stop(); self.audioEngine?.stop()
+        self.playerNode?.stop(); (self.playerNode as? VibeSpatialPlayerNode)?.halt(); self.audioEngine?.stop()
         self.playerNode = nil;   self.audioEngine = nil; self.audioFormat = nil
         self.startEngine()
       }
@@ -5523,7 +5523,9 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
     }
     f.forEach { $0() }
   }
-  deinit { settleTimer?.cancel() }
+  private var flushObs: NSObjectProtocol?
+  private var autoFlushes = 0
+  deinit { settleTimer?.cancel(); if let o = flushObs { NotificationCenter.default.removeObserver(o) } }
   /** ★★★ 12-22 HOW MUCH IS LEFT TO PLAY, BY THE CLOCK (s; 0 = dry). The owner's live-edge cap and its "ran dry → gather
    *  the cushion again" test read THIS, not their completion-kept count: 7075's log had the output run dry (RE-ANCHOR)
    *  while the module's count still said a few ms were queued — no re-arm, a 30 ms restart, and a stutter on every hiccup
@@ -5543,6 +5545,16 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
     super.init()
     if #available(iOS 15.0, macOS 12.0, *) { renderer.allowedAudioSpatializationFormats = .monoStereoAndMultichannel }
     sync.addRenderer(renderer)
+    /* ★★ 12-22 macOS may FLUSH the renderer itself (an output change, or data it could not take in time) — everything we
+     *  queued is gone while our timeline still counts it. Logged, and the next buffer re-anchors at once. */
+    flushObs = NotificationCenter.default.addObserver(forName: .AVSampleBufferAudioRendererWasFlushedAutomatically,
+                                                      object: renderer, queue: nil) { [weak self] _ in
+      guard let self else { return }
+      self.autoFlushes += 1
+      if self.autoFlushes <= 5 || self.autoFlushes % 50 == 0 { VibeCrumbs.log("spatial out FLUSHED BY macOS #\(self.autoFlushes) — re-anchoring") }
+      let fire: [() -> Void] = self.q.sync { let f = Array(self.pending.values); self.pending.removeAll(); self.pendingEnd.removeAll(); self.nextPts = .invalid; return f }
+      fire.forEach { $0() }
+    }
     let t = DispatchSource.makeTimerSource(flags: .strict, queue: q)
     t.schedule(deadline: .now() + 0.01, repeating: 0.01, leeway: .milliseconds(1))
     t.setEventHandler { [weak self] in self?.settleDue() }
@@ -5558,11 +5570,18 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
     super.pause()
     sync.rate = 0
   }
-  /** A FLUSH, as the node's: what is queued is dropped, and its completions fire NOW (the module's accounting expects it). */
+  /** ★ 12-22 the engine itself is going (leaving a server, a rebuild, the route released): the clock stops too, so the
+   *  output is let go (a station change only flushes — stop() — and keeps it running). */
+  func halt() { sync.rate = 0 }
+  /** A FLUSH, as the node's: what is queued is dropped, and its completions fire NOW (the module's accounting expects it).
+   *  ★★★ 12-22 17:20 THE CLOCK KEEPS RUNNING (Stuart: "its switching station whilst you are building that causes it"). This
+   *  used to set the synchronizer's rate to 0 and play() set it back to 1 — on EVERY station change macOS stopped and
+   *  restarted the renderer's whole output, and a restart on a fully loaded Mac cut in and out until it caught up (with
+   *  nothing in our log: our timeline never ran dry). The engine path never stopped its output on a switch either. Now a
+   *  flush drops the old audio and the output plays silence until the new station's first buffer, anchored as before. */
   override func stop() {
     super.stop()
     renderer.flush()
-    sync.rate = 0
     let fire: [() -> Void] = q.sync { let f = Array(pending.values); pending.removeAll(); pendingEnd.removeAll(); nextPts = .invalid; return f }
     fire.forEach { $0() }
   }

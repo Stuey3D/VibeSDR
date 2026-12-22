@@ -636,3 +636,16 @@ extern "C" int vibeMeterSnrNow(double* snr, int* map) {
     *snr = v; *map = m.mapNow & 3;
     return 1;
 }
+
+/* ★★ 12-22 the native cards' meter read (ios VibeCardView — peak hold, squelch bar): out[0] level (bar 0..1), [1] raw,
+ *  [2] sql (0..1, −1 off), [3] gate (−1 / 0 / 1), [4] levelDbm, [5] snrShowDb, [6] bar map, [7] active, [8] sqlAutoOk.
+ *  Returns how many it filled (0 = n too small). */
+extern "C" int vibeMeterNowRead(double* out, int n) {
+    if (n < 9) return 0;
+    vibespec::MeterHub& h = vibespec::meterHub();
+    std::lock_guard<std::mutex> lk(h.mx);
+    const vibespec::MeterOut& m = h.core.last();
+    out[0] = m.level; out[1] = m.raw; out[2] = m.sql; out[3] = m.gate; out[4] = m.levelDbm; out[5] = m.snrShowDb;
+    out[6] = m.mapNow & 3; out[7] = m.active ? 1 : 0; out[8] = m.sqlAutoOk ? 1 : 0;
+    return 9;
+}
