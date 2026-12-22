@@ -2553,27 +2553,10 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     ProcessInfo.processInfo.isiOSAppOnMac || ProcessInfo.processInfo.isMacCatalystApp
 
   /* ★★ 12-22 SPATIALISE STEREO ON THE MAC (Stuart: AirPods offer it for the app on the iPhone, never on the Mac — the
-   *  AVAudioEngine output is not one macOS spatialises). An OPT-IN switch, off by default (Stuart 10-17: "I don't want to
-   *  break things to get it"); remembered; takes effect by rebuilding the engine (the route-change path). Mac only. */
-  static let spatialChanged = Notification.Name("VibeSpatialOutputChanged")
-  static var spatialOn: Bool = runsOnMac && UserDefaults.standard.bool(forKey: "vibeSpatialOutput")
-  @objc func setSpatialOutput(_ on: Bool) {
-    let want = VibePowerModule.runsOnMac && on
-    UserDefaults.standard.set(want, forKey: "vibeSpatialOutput")
-    guard want != VibePowerModule.spatialOn else { return }
-    VibePowerModule.spatialOn = want
-    VibeCrumbs.log("spatial output \(want ? "ON" : "OFF")")
-    NotificationCenter.default.post(name: VibePowerModule.spatialChanged, object: nil)   // ★ the second server's voice follows
-    DispatchQueue.main.async {
-      guard self.audioEngine != nil else { return }
-      self.playerNode?.stop(); self.audioEngine?.stop()
-      self.playerNode = nil;   self.audioEngine = nil; self.audioFormat = nil
-      self.startEngine()
-    }
-  }
-  @objc func getSpatialOutput(_ resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
-    resolve(["on": VibePowerModule.spatialOn, "mac": VibePowerModule.runsOnMac])
-  }
+   *  AVAudioEngine output is not one macOS spatialises). ★★★ THE MAC'S ONLY PATH since 12-22 ~17:10 (Stuart, after 7070–7082
+   *  ran clean even at a load of 18: "remove that switch … if people dont want spatial they disable it on the airpods like
+   *  they would for any other app"). iPhone / iPad keep the AVAudioPlayerNode — iOS already spatialises it. */
+  static let spatialOn: Bool = runsOnMac
   @objc func setMacOutputGain(_ gain: NSNumber) {
     let g = VibePowerModule.runsOnMac ? Float(max(0, min(1, gain.doubleValue))) : 1
     VibeDualAudio.masterGain = g   // ★ V12 two servers: the Mac fader is the second voice's level too
@@ -3998,7 +3981,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
      *   dropouts, and it never stopped while Buddy was on the wrist. */
     vibeSetRealAudioPlaying(true)
     let engine = AVAudioEngine()
-    // ★★ 12-22 SPATIALISE STEREO (Mac, opt-in — setSpatialOutput): the same player node, whose buffers go to the renderer
+    // ★★ 12-22 SPATIALISE STEREO (the Mac's output since 12-22 — spatialOn): the same player node, whose buffers go to the renderer
     //    macOS spatialises instead (VibeSpatialPlayerNode at the foot of this file). OFF = exactly the engine path as before.
     let player: AVAudioPlayerNode = VibePowerModule.spatialOn ? VibeSpatialPlayerNode(mixer: engine.mainMixerNode) : AVAudioPlayerNode()
     engine.attach(player)
@@ -5500,7 +5483,7 @@ struct ClientNrSide {
 }
 
 
-/* ★★ 12-22 THE SPATIAL OUTPUT, SECOND ATTEMPT — opt-in, Mac only (VibePowerModule.setSpatialOutput).
+/* ★★ 12-22 THE SPATIAL OUTPUT, SECOND ATTEMPT — the Mac's only output since 12-22 (VibePowerModule.spatialOn; was an opt-in switch).
  *  WHY: macOS offers AirPods "Spatialise Stereo" to AVSampleBufferAudioRenderer (allowedAudioSpatializationFormats), not to
  *  an AVAudioEngine. HOW: an AVAudioPlayerNode SUBCLASS — the module's every call (scheduleBuffer / play / pause / stop /
  *  isPlaying) is unchanged; the node itself stays in the engine but is given nothing, so it plays silence, and its buffers

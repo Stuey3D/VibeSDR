@@ -318,7 +318,7 @@ final class VibeDualAudio: NSObject {
   private func build() {
     guard wanted, engine == nil else { return }
     let e = AVAudioEngine()
-    // ★★ 12-22 the Mac's AIRPODS SPATIAL switch treats BOTH servers alike (Stuart: "all audio needs to be treated the same"
+    // ★★ 12-22 the Mac's spatial output takes BOTH servers alike (Stuart: "all audio needs to be treated the same"
     //    — either server may be the better one, and it must not matter which way round they were connected)
     let p: AVAudioPlayerNode = VibePowerModule.spatialOn ? VibeSpatialPlayerNode(mixer: e.mainMixerNode) : AVAudioPlayerNode()
     e.attach(p)
@@ -333,9 +333,6 @@ final class VibeDualAudio: NSObject {
     pLock.lock(); playerRef = p; gen &+= 1; pLock.unlock()
     q.async { self.queued = 0; self.held.removeAll(); self.heldSecs = 0 }
     let nc = NotificationCenter.default
-    observers.append(nc.addObserver(forName: VibePowerModule.spatialChanged, object: nil, queue: .main) { [weak self] _ in
-      self?.rebuild("spatial output switched")
-    })
     observers.append(nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: e, queue: .main) { [weak self] _ in
       self?.rebuild("configuration change")
     })
