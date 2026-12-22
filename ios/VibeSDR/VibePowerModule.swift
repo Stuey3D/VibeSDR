@@ -1392,7 +1392,25 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   @objc func setLevelHistory(_ on: Bool) { DispatchQueue.main.async { VibeLevelHistory.setSampling(on) } }
   /** ★★★ 12-22 the Mac's SURROUND switch, OFF / 5.1 / 7.1.4 (VibeUpmix51) — kept across launches; iPhone/iPad report mac: false. */
   @objc func setUpmixMode(_ m: NSNumber) {
-    let v = min(2, max(0, m.intValue)); VibeSpatialPlayerNode.upmixMode = v; UserDefaults.standard.set(v, forKey: "vibe.upmixMode")
+    let v = min(2, max(0, m.intValue))
+    UserDefaults.standard.set(v, forKey: "vibe.upmixMode")
+    /* ★★★ 12-22 a layout change is handled like a tune: the queue is dropped ONCE and the cushion gathered again, so the
+     *  fresh renderer (VibeSpatialPlayerNode.freshRenderer) starts full — and it is not counted as an underrun (7087 grew
+     *  the jitter target to 400 ms after a few switches). */
+    audioQ.async { [weak self] in
+      guard let self else { VibeSpatialPlayerNode.upmixMode = v; return }
+      VibeSpatialPlayerNode.upmixMode = v
+      guard self.playerNode is VibeSpatialPlayerNode else { return }
+      self.queuedSeconds = 0
+      self.bumpHealGen()
+      self.preRoll = 0
+      self.preRollBufs.removeAll(keepingCapacity: true)
+      let player = self.playerNode
+      DispatchQueue.main.async {
+        player?.stop()
+        if !self.isMuted { player?.play() }
+      }
+    }
   }
   @objc func getUpmixMode(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     resolve(["mode": VibeSpatialPlayerNode.upmixMode, "mac": VibePowerModule.spatialOn])
@@ -5508,8 +5526,8 @@ struct ClientNrSide {
  *  ended, and it re-anchors only on a true UNDERRUN (the clock has passed the end of everything queued) — the module's
  *  own pre-roll then gathers its cushion again, as on the engine path. Re-anchors are counted into the crumbs. */
 final class VibeSpatialPlayerNode: AVAudioPlayerNode {
-  private let renderer = AVSampleBufferAudioRenderer()
-  private let sync = AVSampleBufferRenderSynchronizer()
+  private var renderer = AVSampleBufferAudioRenderer()
+  private var sync = AVSampleBufferRenderSynchronizer()
   private weak var mixer: AVAudioMixerNode?
   /* ★★★ 12-22 TOP PRIORITY (Stuart, 15:22: "cut in and out repeatedly" while a build loaded the Mac — "I wonder if the
    *  thread priority … hasnt been set to realtime"). The completions below keep the module's `queuedSeconds`; on a
@@ -5580,10 +5598,19 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
   init(mixer: AVAudioMixerNode) {
     self.mixer = mixer
     super.init()
-    if #available(iOS 15.0, macOS 12.0, *) { renderer.allowedAudioSpatializationFormats = .monoStereoAndMultichannel }
-    sync.addRenderer(renderer)
+    attachRenderer()
     /* ★★ 12-22 macOS may FLUSH the renderer itself (an output change, or data it could not take in time) — everything we
      *  queued is gone while our timeline still counts it. Logged, and the next buffer re-anchors at once. */
+    let t = DispatchSource.makeTimerSource(flags: .strict, queue: q)
+    t.schedule(deadline: .now() + 0.01, repeating: 0.01, leeway: .milliseconds(1))
+    t.setEventHandler { [weak self] in self?.settleDue() }
+    t.resume()
+    settleTimer = t
+  }
+
+  private func attachRenderer() {
+    if #available(iOS 15.0, macOS 12.0, *) { renderer.allowedAudioSpatializationFormats = .monoStereoAndMultichannel }
+    sync.addRenderer(renderer)
     if #available(macOS 12.0, iOS 15.0, *) {
       cfgObs = NotificationCenter.default.addObserver(forName: .AVSampleBufferAudioRendererOutputConfigurationDidChange,
                                                       object: renderer, queue: nil) { _ in VibeCrumbs.log("spatial DIAG OUTPUT CONFIGURATION CHANGED (macOS / AirPods)") }
@@ -5596,11 +5623,27 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
       let fire: [() -> Void] = self.q.sync { let f = Array(self.pending.values); self.pending.removeAll(); self.pendingEnd.removeAll(); self.nextPts = .invalid; return f }
       fire.forEach { $0() }
     }
-    let t = DispatchSource.makeTimerSource(flags: .strict, queue: q)
-    t.schedule(deadline: .now() + 0.01, repeating: 0.01, leeway: .milliseconds(1))
-    t.setEventHandler { [weak self] in self?.settleDue() }
-    t.resume()
-    settleTimer = t
+  }
+  /** ★★★ 12-22 A FRESH RENDERER FOR A NEW CHANNEL LAYOUT (Stuart: SURROUND back on, on the Mac's speakers → "stuck making a
+   *  clicking and popping sound"; the log: our feed fine, no flush, no underrun). macOS's renderer does not take a change of
+   *  layout mid-stream reliably — so it never gets one: each layout starts on its own renderer and clock, exactly like a
+   *  launch (which has never failed). The old one is stopped and let go. The owner flushes and re-gathers its cushion first
+   *  (setUpmixMode — as a tune does), so the new one starts with a full cushion. */
+  private func freshRenderer() {
+    let old = renderer, oldSync = sync
+    oldSync.rate = 0; old.flush()
+    if let o = flushObs { NotificationCenter.default.removeObserver(o); flushObs = nil }
+    if let o = cfgObs { NotificationCenter.default.removeObserver(o); cfgObs = nil }
+    oldSync.removeRenderer(old, at: .zero, completionHandler: nil)
+    let fire: [() -> Void] = q.sync {
+      renderer = AVSampleBufferAudioRenderer(); sync = AVSampleBufferRenderSynchronizer()
+      let f = Array(pending.values); pending.removeAll(); pendingEnd.removeAll(); nextPts = .invalid
+      lastWall = 0; return f
+    }
+    attachRenderer()
+    sync.setRate(1.0, time: .zero)
+    fmtDesc = nil; lastVol = -1
+    fire.forEach { $0() }
   }
 
   override func play() {
@@ -5643,7 +5686,11 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
     // ★★★ 5.1 when on and the audio is 48 kHz stereo (the upmix's filters are laid out for 48 kHz)
     let mode = (inCh == 2 && sr == 48000) ? VibeSpatialPlayerNode.upmixMode : 0
     if upmixWas != mode {
-      if upmixWas != nil { VibeCrumbs.log("spatial out: SURROUND \(["off", "5.1", "7.1.4"][min(2, max(0, mode))])") }
+      let newCh = mode == 0 ? inCh : (mode == 2 ? 12 : 6)
+      if upmixWas != nil, newCh != descCh {
+        freshRenderer()
+        VibeCrumbs.log("spatial out: SURROUND \(["off", "5.1", "7.1.4"][min(2, max(0, mode))]) — fresh renderer")
+      }
       upmix = mode == 0 ? nil : VibeUpmix51(height: mode == 2)
       upmixWas = mode
     }
