@@ -10,6 +10,7 @@ import { readFileSync } from 'fs';
 import {
   SnapTracker, SnapHome, SNAP_FOCUS_MS, snapCands, snapFrame, snapPillWords, snapPillPlace, snapStored, hfdlViaStation, hfdlStationAt,
   AUTO_FOLLOW_LABEL, SNAP_HOLD_MS, SNAP_PRIME_MS, SNAP_FRESH_MS, SNAP_BOX_MS, SNAP_PT_MS, type SnapCand,
+  autoChoiceStored, autoChoiceStore, autoChoicePress, autoLatestLabel, autoFitLabel,
 } from '../src/mapkit/mapSnap';
 import { HFDL_SNAP_MAX_GL, HFDL_FLY_GL, hfdlSnapBox } from '../src/mapkit/hfdlFeatures';
 import { avPlaneItems, avCompose, type AvPlane, type AvStation } from '../src/services/aviationMap';
@@ -103,20 +104,29 @@ ok(AUTO_FOLLOW_LABEL === 'AUTO \u00b7 follow latest' && /export const AUTO_FOLLO
 
 // ── 4. wired where it must be (and nowhere it must not) ──
 eq(TRACK_KINDS.filter((k) => trackKindCfg(k).snap), ['dsc', 'airsea'], 'SNAP on the Air & Sea map and the DSC map only');
+// ★★★ 12-21 TWO AUTO KEYS, ONE OWNER (Stuart, the Lenovo's PiAware + UberSDR HFDL map)
+eq([autoChoicePress('snap', 'fit'), autoChoicePress('fit', 'snap'), autoChoicePress('snap', 'snap'), autoChoicePress('fit', 'fit'), autoChoicePress('off', 'fit'), autoChoicePress('off', 'snap')],
+   ['fit', 'snap', 'off', 'off', 'fit', 'snap'], 'one owner: the other key takes over, the lit one = neither');
+eq([autoChoiceStored(null), autoChoiceStored('1'), autoChoiceStored('0'), autoChoiceStored('fit')], ['snap', 'snap', 'off', 'fit'], 'stored: default follow (as before), old 1/0 still read');
+eq(['snap', 'fit', 'off'].map((c) => autoChoiceStored(autoChoiceStore(c as 'snap' | 'fit' | 'off'))), ['snap', 'fit', 'off'], 'stored round trip');
+ok(autoChoiceStore('fit') !== '1', 'an older build reads fit as not-following (never an unasked flight)');
+eq([autoLatestLabel({ hfdl: true, dsc: false }), autoLatestLabel({ hfdl: false, dsc: true }), autoLatestLabel({ hfdl: true, dsc: true }), autoFitLabel('ADS-B'), autoFitLabel('')],
+   ['AUTO \u00b7 latest HFDL', 'AUTO \u00b7 latest DSC', 'AUTO \u00b7 latest HFDL / DSC', 'AUTO \u00b7 fit to ADS-B', 'AUTO \u00b7 fit'], 'the keys\' words (Stuart\'s)');
 const ntm = readFileSync('src/components/nativemap/NativeTrackMap.tsx', 'utf8');
 ok(/if \(Date\.now\(\) < snapFlyUntil\.current\) return;/.test(ntm), 'native: no rebuild during a SNAP flight');
-ok(/if \(snapMode\(\) && !firstFit\.current\) return;/.test(ntm), 'native: AUTO is SNAP — the auto fit never moves the camera (its opening frame excepted)');
-ok(/if \(k === 'auto' && snapMode\(\)\)/.test(ntm) && !/k === 'snap'/.test(ntm), 'native: AUTO toggles following; no SNAP key');
+// ★★★ 12-21 TWO AUTO KEYS, ONE OWNER (Stuart): the fit is held only while SNAP is the chosen owner
+ok(/if \(snapOwns\(\) && !firstFit\.current\) return;/.test(ntm) && /const snapOwns = \(\) => snapMode\(\) && choiceRef\.current !== 'fit';/.test(ntm), 'native: while AUTO · latest owns the camera the auto fit never moves it (its opening frame excepted); AUTO · fit to … runs it');
+ok(/if \(\(k === 'auto' \|\| k === 'snap'\) && snapMode\(\)\)/.test(ntm) && /autoChoicePress\(choiceRef\.current, k === 'snap' \? 'snap' : 'fit'\)/.test(ntm), 'native: the two keys pick ONE owner (auto = fit to …, snap = latest)');
 ok(/snapTr\.current\.touch\(Date\.now\(\)\)/.test(ntm), 'native: a hand on the map holds SNAP');
-ok(/auto: sn \?\? auto\.current, aircraft: cfg\.acKeys, \.\.\.\(sn \? \{ snap: sn \} : \{\}\)/.test(ntm), 'native: AUTO reads as SNAP only while there is something to follow');
+ok(/const sn = snapMode\(\) \? /.test(ntm) && /\.\.\.\(sn \? \{ snap: sn, choice: choiceRef\.current, snapKinds:/.test(ntm), 'native: the follow key (and the owner) only while there is something to follow');
 ok(/glide\(center, zoom, false, ms\)/.test(ntm) && /easing: 'ease'/.test(ntm), 'native: MapLibre\'s own ease (the UberSDR map\'s)');
 const chrome = readFileSync('src/components/MapChrome.tsx', 'utf8');
 ok(/autoWords\(c\.auto, !!m\.autoFollow \|\| !!c\.snap, c\.snap \? SNAP_WHAT : 'flight'\)/.test(chrome) && !/SNAP_LABEL/.test(chrome), 'the MAP card: AUTO follows the latest HFDL / DSC, no separate SNAP key');
 const web = readFileSync('web/client/src/mapChrome.ts', 'utf8'), webSnap = readFileSync('web/client/src/mapSnapWeb.ts', 'utf8');
 ok(/snapCands\(items\)/.test(webSnap) && /map\.flyToBounds\(/.test(webSnap) && /map\.flyTo\(/.test(webSnap), 'web: the same rule, flown with the map\'s own animation');
 ok(/if \(this\.snap\?\.deferFeed\(items\)\) return;/.test(web) && /this\.snap\?\.items\(items\)/.test(web), 'web: nothing is fed to the map under a flight');
-ok(/btn: this\.fitBtn,/.test(web) && !/snapBtn/.test(web) && /this\.setMode\(r\.any\)/.test(webSnap), 'web: AUTO is SNAP while there is something to follow; no separate key');
-ok(/if \(!this\.mode \|\| !\(e\.target instanceof Node\)/.test(webSnap) && /e\.stopPropagation\(\); this\.toggle\(\);/.test(webSnap), 'web: AUTO\'s press toggles following before the auto fit sees it');
+ok(/btn: this\.fitBtn, snapBtn:/.test(web) && /class="btn fit snapKey" type="button" hidden/.test(web) && /this\.setMode\(r\.any\)/.test(webSnap) && /k\.hidden = !?true|k\.hidden = false/.test(webSnap), 'web: a second key, AUTO · latest, only while there is something to follow');
+ok(/if \(!this\.mode \|\| !\(e\.target instanceof Node\)\) return;/.test(webSnap) && /e\.stopPropagation\(\); this\.press\('snap'\);/.test(webSnap) && /e\.stopPropagation\(\); this\.press\('fit'\);/.test(webSnap), 'web: either key is caught before the auto fit sees it and picks ONE owner');
 ok(/this\.snap\?\.touch\(\)/.test(web), 'web: a hand on the map holds SNAP');
 ok(/mixed: true, snap: true/.test(readFileSync('web/client/src/main.ts', 'utf8')), 'web: the Air & Sea view has SNAP');
 ok(/ring\(/.test(readFileSync('web/mapkit/adsblayer.js', 'utf8')) && /ring: ring/.test(readFileSync('web/mapkit/tracklayer.js', 'utf8')), 'web: the layers\' own arrival rings, reused');

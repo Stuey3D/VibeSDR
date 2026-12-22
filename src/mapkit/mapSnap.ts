@@ -50,7 +50,8 @@ export const SNAP_STORE = 'vibesdr.airSeaSnap';          // ★ AUTO's state whe
 export const SNAP_WHAT = 'HFDL or DSC position';
 /** AUTO's label where it follows — the same words as the UberSDR HFDL map's AUTO (MapChrome AUTO_FOLLOW_LABEL) */
 export const AUTO_FOLLOW_LABEL = 'AUTO \u00b7 follow latest';
-export const SNAP_HELP = 'AUTO \u00b7 follow latest HFDL / DSC (MAP): the camera flies to each new HFDL or DSC position as it is heard \u2014 an HFDL aircraft with the ground station it was heard via, a DSC ship on its own \u2014 and nothing else moves it; press AUTO again to leave the camera where it is. FIT frames everything once. Never ADS-B. After a few seconds on it the camera goes back to the view it left. Move the map and it holds for a few seconds.';
+/* ★★★ 12-21 the TWO keys described (AGENTS.md: the copy follows the control) */
+export const SNAP_HELP = 'Two AUTO keys (MAP) where there are HFDL or DSC positions, one at a time: AUTO \u00b7 latest HFDL flies the camera to each new position as it is heard \u2014 an HFDL aircraft with the ground station it was heard via, a DSC ship on its own \u2014 and after a few seconds goes back to the view it left; AUTO \u00b7 fit to (FIT TO\u2019s layer, e.g. ADS-B) instead glides gently to keep that layer in view, as the ADS-B map does, and new positions only glow. Pressing one turns the other off; pressing the lit one leaves the camera where it is. FIT frames once. Move the map and it holds for a few seconds.';
 /** ★★ 12-16 Stuart: "the focus on the aircraft and groundstation can time out after a few seconds and return to the full
  *  zoomed out level rather than waiting for another signal to trigger a move" — the time on the latest before going home */
 export const SNAP_FOCUS_MS = 6000;
@@ -64,6 +65,27 @@ export const HFDL_PAD_PT = 60;
 
 /** Default: SNAP on (the UberSDR map's default), unless this device has said otherwise. */
 export function snapStored(v: string | null | undefined): boolean { return v == null ? true : v === '1'; }
+
+/* ★★★ 12-21 TWO AUTO KEYS, ONE AT A TIME (Stuart, the Lenovo's Air & Sea map with its PiAware ADS-B feed AND an UberSDR HFDL
+ *  feed: "There should be 2 auto buttons … Auto – Fit to ADSB, Auto – Latest HFDL … only one at a time or 2 animations will
+ *  fight each other for control of the map"). Where there is HFDL / DSC to follow, the camera has ONE owner, chosen here:
+ *    'snap' — AUTO · latest HFDL: each new position is flown to (as since 12-15); the auto fit is held.
+ *    'fit'  — AUTO · fit to <FIT TO's layer>: the ADS-B map's gentle glide keeps that layer in view; positions still glow,
+ *             ring and fill the pill, but the camera never flies to them.
+ *    'off'  — neither: the camera stays where it is put.
+ *  Pressing the lit key turns it off; pressing the other moves the camera to it. Stored as SNAP_STORE: '1' snap, '0' off,
+ *  'fit' fit (an older build reads 'fit' as off — never a flight nobody asked for). */
+export type AutoChoice = 'snap' | 'fit' | 'off';
+export function autoChoiceStored(v: string | null | undefined): AutoChoice { return v === 'fit' ? 'fit' : snapStored(v) ? 'snap' : 'off'; }
+export function autoChoiceStore(c: AutoChoice): string { return c === 'snap' ? '1' : c === 'fit' ? 'fit' : '0'; }
+/** A key pressed: the lit one → off; the other → it. */
+export function autoChoicePress(now: AutoChoice, pressed: 'snap' | 'fit'): AutoChoice { return now === pressed ? 'off' : pressed; }
+/** The follow key's label: what there is to follow on this map now ('AUTO · latest HFDL' — Stuart's words). */
+export function autoLatestLabel(kinds: { hfdl: boolean; dsc: boolean }): string {
+  return 'AUTO \u00b7 latest ' + (kinds.hfdl && kinds.dsc ? 'HFDL / DSC' : kinds.dsc ? 'DSC' : 'HFDL');
+}
+/** The fit key's label beside it: FIT TO's layer by name ('AUTO · fit to ADS-B'); bare where there is no FIT TO. */
+export function autoFitLabel(what: string | null | undefined): string { return what ? 'AUTO \u00b7 fit to ' + what : 'AUTO \u00b7 fit'; }
 
 /** The candidates among a map's items (those a builder marked), with a usable place. */
 export function snapCands(items: readonly unknown[]): SnapCand[] {

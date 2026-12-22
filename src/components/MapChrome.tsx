@@ -47,7 +47,7 @@ import { ismMapIcon, type IsmDevice } from '../services/ism';
 const meshXml = (kind: string) => ismMapIcon({ kind, ntype: 'repeater', seen: 0 } as unknown as IsmDevice).html
   .replace(/\swidth="[^"]*"/, ' width="16"').replace(/\sheight="[^"]*"/, ' height="16"').replace(/\sstyle="[^"]*"/, '');
 const MESH_CHIP_XML: Record<'mesh' | 'meshtastic', string> = { mesh: meshXml('meshcore'), meshtastic: meshXml('meshtastic') };
-import { SNAP_HELP, SNAP_WHAT } from '../mapkit/mapSnap';   // ★★★ 12-15 AUTO follows the latest HFDL / DSC (SNAP)
+import { SNAP_HELP, SNAP_WHAT, autoLatestLabel, autoFitLabel, type AutoChoice } from '../mapkit/mapSnap';   // ★★★ 12-15 AUTO follows the latest HFDL / DSC (SNAP)
 
 /** ★ b101 a tab's figure only when there is something to count (the web's mapChrome setTabs: `t.n > 0`) — "SONDES" while
  *  searching, never "SONDES 0" or a floor-of-one "SONDES 1" with none heard. */
@@ -68,7 +68,9 @@ export interface MapLayerRow { id: string; label: string; words: string; n?: num
   /** ★★★ beta97 hotfix how many of the layer's items have a position (the map draws only those): "0/25" when they differ */
   nPos?: number }
 export interface MapStatsSection { mode: string; rows: Array<{ key: string; label: string; value: string; name: string }> }
-export interface MapCtlState { auto: 'on' | 'off' | 'paused'; /** ★★★ 12-15 present = AUTO here FOLLOWS the latest HFDL / DSC (SNAP, mapSnap.ts) — its state; absent = the auto fit */ snap?: 'on' | 'off'; rings?: boolean; range?: boolean; rangeOffered?: boolean; labels?: boolean; aircraft: boolean;
+export interface MapCtlState { auto: 'on' | 'off' | 'paused'; /** ★★★ 12-15 present = AUTO here FOLLOWS the latest HFDL / DSC (SNAP, mapSnap.ts) — its state; absent = the auto fit */ snap?: 'on' | 'off';
+  /** ★★★ 12-21 with `snap`: who owns the camera (the two AUTO keys, one at a time) and what there is to follow */
+  choice?: AutoChoice; snapKinds?: { hfdl: boolean; dsc: boolean }; rings?: boolean; range?: boolean; rangeOffered?: boolean; labels?: boolean; aircraft: boolean;
   /** ★★ 12-14 false = the receiver's place is unknown: RINGS greyed, with the reason (the web's mapChrome noRx) */
   rx?: boolean }
 export interface MapGainHandlers { onAgc: (on: boolean) => void; onSet: (at: number) => void; onUnlock?: (password: string) => Promise<boolean>;
@@ -127,7 +129,7 @@ export interface MapChromeProps {
   layers: { rows: MapLayerRow[]; toggled: Record<string, boolean>; onToggle: (id: string, on: boolean) => void;
             fam: Array<{ glyph: ModeIconName | 'mesh' | 'meshtastic'; n: number; colour: string; pos?: number; words?: string }>; note?: string } | null;
   stats: { sections: MapStatsSection[]; onPick: (key: string) => void } | null;
-  map: { ctl: MapCtlState; onCtl: (k: 'auto' | 'fit' | 'rings' | 'range' | 'labels' | 'centre') => void;
+  map: { ctl: MapCtlState; onCtl: (k: 'auto' | 'snap' | 'fit' | 'rings' | 'range' | 'labels' | 'centre') => void;
          ranges?: Array<{ id: string; label: string; words: string }>; range?: string; onRange?: (id: string) => void;
          fitTo?: { groups: Array<{ id: string; label: string; n: number }>; pick: string; onPick: (id: string) => void };
          sources?: Array<{ id: string; name: string; what: string; on: boolean }>; onSource?: (id: string, on: boolean) => void;
@@ -895,9 +897,25 @@ function MapCard({ at, m, onClose }: { at: { x: number; y: number; w: number; ma
         </View></NavRow>
       )}
       <NavRow><View style={styles.keyRow}>
-        {/* ★★★ 12-15 AUTO FOLLOWS on the HFDL map, and wherever HFDL / DSC positions are to follow (c.snap — Air & Sea, DSC) */}
+        {/* ★★★ 12-21 where HFDL / DSC positions are to follow (c.snap — Air & Sea, DSC): TWO keys, ONE owner (Stuart: "Auto – Fit
+             to ADSB, Auto – Latest HFDL … only one at a time"); the lit one pressed = neither. The UberSDR HFDL map (autoFollow)
+             keeps its one AUTO · follow latest. */}
+        {c.snap && !m.autoFollow ? (() => {
+          const fg = m.fitTo?.groups.find((x) => x.id === m.fitTo!.pick) ?? m.fitTo?.groups[0];
+          const fitL = autoFitLabel(fg?.label), latL = autoLatestLabel(c.snapKinds ?? { hfdl: true, dsc: false });
+          const fitOn = c.choice === 'fit' && c.auto === 'on', latOn = c.snap === 'on';
+          return (<>
+            <ChipKey style={[styles.key, fitOn && styles.keyOn, styles.keyWide]}
+                     words={c.choice === 'fit' ? `${fitL} is ${c.auto === 'paused' ? 'paused while you move the map — press to carry on' : 'on — press to leave the camera be'}` : `${fitL}: press to keep it in view instead`}
+                     onPress={() => m.onCtl('auto')}><AutoGlyph state={c.choice === 'fit' ? c.auto : 'off'} /><Text style={[styles.keyTxt, fitOn && { color: '#111' }]}>{fitL}</Text></ChipKey>
+            <ChipKey style={[styles.key, latOn && styles.keyOn, styles.keyWide]}
+                     words={latOn ? `${latL} is on — the camera goes to the newest ${SNAP_WHAT} as it is heard, then back; press to leave the camera be` : `${latL}: press to follow the newest ${SNAP_WHAT}`}
+                     onPress={() => m.onCtl('snap')}><Text style={[styles.keyTxt, latOn && { color: '#111' }]}>{latL}</Text></ChipKey>
+          </>);
+        })() : (
         <ChipKey style={[styles.key, c.auto === 'on' && styles.keyOn, (m.autoFollow || !!c.snap) && styles.keyWide]} words={autoWords(c.auto, !!m.autoFollow || !!c.snap, c.snap ? SNAP_WHAT : 'flight')}
                  onPress={() => m.onCtl('auto')}><AutoGlyph state={c.auto} />{(m.autoFollow || !!c.snap) && <Text style={[styles.keyTxt, c.auto === 'on' && { color: '#111' }]}>{AUTO_FOLLOW_LABEL}</Text>}</ChipKey>
+        )}
         <Key label="FIT" words={m.far ? `Frame it now. ${m.far}` : 'Frame it now'} onPress={() => m.onCtl('fit')} />
         {!!m.fitTo && m.fitTo.groups.length > 1 && <Key label="FIT TO ⌄" on={fitOpen} words="Choose which layer FIT frames" onPress={() => setFitOpen((v) => !v)} />}
         {c.aircraft && <Key label="RINGS" on={!!c.rings && c.rx !== false} dim={c.rx === false}

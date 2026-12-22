@@ -12,6 +12,7 @@ import { navtexSubject } from '../utils/navtex';
 import { MODE_ICONS } from '../utils/modeIcons';
 import { radiosOf } from './mapScope';
 import { clientMapRows } from '../utils/mapCeiling';   // ★★ beta98-2 the host's map ceiling (4 096 … 32 768), never a fixed count
+import { groupNum } from '../utils/groupNum';   // ★★ 12-21 not toLocaleString (per row, per update)
 
 export interface NavCand { name: string; iso: string; lat: number; lon: number; km?: number }
 export interface NavRecent { t: number; id: string; f: string }
@@ -91,7 +92,7 @@ export function navSince(range: string): number { return NAV_RANGES.find((r) => 
 /** The band's colour: 518 kHz (international, English) cyan, 490 kHz (national language) violet, 4209.5 kHz (HF) amber. */
 export const NAV_BAND_COLOURS: Record<string, string> = { '518': '#4fc3f7', '490': '#c792ea', '4209.5': '#ffb74d', '424': '#9fe870' };
 /** ★ beta95 NM on the shipping maps (Stuart 11-25) — the server sends km. "4.2 NM" / "1,204 NM". */
-const nmTxt = (km: number) => { const nm = km / 1.852; return `${nm < 10 ? nm.toFixed(1) : Math.round(nm).toLocaleString('en-GB')} NM`; };
+const nmTxt = (km: number) => { const nm = km / 1.852; return `${nm < 10 ? nm.toFixed(1) : groupNum(nm)} NM`; };
 function escN(v: string): string { return v.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string)); }
 /** ★ Fades over a week since last heard (to 0.45) — a station heard last month is still drawn, quieter. */
 export function navAgeOpacity(seen: number): number {
@@ -109,7 +110,7 @@ export function navGalSummary(r: NavReport | null): string | null {
   if (!r || !r.stations.length) return null;
   const far = r.stations.reduce((b, x) => (x.km !== undefined && x.km > (b?.km ?? 0) ? x : b), null as NavStation | null);
   return `AVIATION & MARITIME MAP · NAVTEX stations received: ${navSites(r).length} sites · ${r.stations.length} stations · ${r.messages} messages`
-    + (far ? ` · furthest ${far.name} ${Math.round(far.km! / 1.852).toLocaleString('en-GB')} NM` : '');
+    + (far ? ` · furthest ${far.name} ${groupNum(far.km! / 1.852)} NM` : '');
 }
 /** The row's sub-line (both clients). */
 export const NAV_GAL_WORDS = 'Every NAVTEX message in this gallery, by the station that sent it — a listener’s decoder and background decoding';

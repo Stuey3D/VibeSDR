@@ -11,6 +11,7 @@
  * Colours are CSS strings ('#rrggbb', '#rgb', '#rrggbbaa', 'rgb()', 'rgba()'), straight from the faceplate tokens.
  */
 import React from 'react';
+import { useScreenCovered } from '../../hooks/useScreenCovered';
 import { Platform, UIManager, requireNativeComponent, type NativeSyntheticEvent, type StyleProp, type ViewStyle } from 'react-native';
 
 function hasView(name: string): boolean {
@@ -109,13 +110,19 @@ const NativeMeter = GPU_METERS_OK ? requireNativeComponent<GpuMeterProps & { poi
 const NativeReadout = GPU_METERS_OK ? requireNativeComponent<GpuReadoutProps & { pointerEvents?: 'none' }>('VibeGpuReadout') : null;
 
 /** A GPU meter — null off iOS / in an older binary (check GPU_METERS_OK and keep the JS meter then). */
+/* ★★★ 12-21 COVERED = PAUSED. An opaque full-screen overlay (the map, recordings, About) hides every meter; nothing told the
+ *  GPU meters, so they stepped and drew on under it — and on Android a meter is a TextureView, so each of its frames redrew
+ *  the whole hidden radio screen (Moto G35, Air & Sea map open: the window under it 26 fps). The radio screen idles as if
+ *  minimised (Stuart 12-21). The hook is called before the null check so the hook order never changes. */
 export function GpuMeter(props: GpuMeterProps): React.ReactElement | null {
+  const covered = useScreenCovered();
   if (!NativeMeter) return null;
-  return <NativeMeter pointerEvents="none" {...props} />;
+  return <NativeMeter pointerEvents="none" {...props} paused={!!props.paused || covered} />;
 }
 
 /** A GPU readout — null off iOS / in an older binary. */
 export function GpuReadout(props: GpuReadoutProps): React.ReactElement | null {
+  const covered = useScreenCovered();
   if (!NativeReadout) return null;
-  return <NativeReadout pointerEvents="none" {...props} />;
+  return <NativeReadout pointerEvents="none" {...props} paused={!!props.paused || covered} />;
 }

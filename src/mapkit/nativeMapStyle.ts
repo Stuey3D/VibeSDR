@@ -22,6 +22,12 @@ export interface NativeStyleInputs {
 
 export function prepareNativeStyle(src: any, o: NativeStyleInputs): any {
   const st = JSON.parse(JSON.stringify(src));
+  /* ★★★ 12-21 NO FADES (Stuart: "yes do it"). MapLibre fades every label and icon in over 300 ms each time a layer's data
+   *  is replaced — and the aircraft layer is replaced once a second, others as their data changes — drawing at the full
+   *  refresh rate for each fade. On the Moto G35 with the Air & Sea map up the map's renderer ran in bursts at 60 fps,
+   *  41 % of a core. The style's root transition sets BOTH the placement fade and paint transitions: 0 = drawn at once,
+   *  only when something changed. Shared by every native map (Android + iOS: the same MapLibre core). */
+  st.transition = { duration: 0, delay: 0 };
   const hasDetail = !!o.detailUrl;
   st.glyphs = o.glyphs;
   st.sources.basic = { ...st.sources.basic, url: o.basicUrl };

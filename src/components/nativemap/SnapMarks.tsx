@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, UIManager, requireNativeComponent } from 'react-native';
 import { Marker } from '@maplibre/maplibre-react-native';
-import { Src, Lyr } from './mlSource';
+import { Src, Lyr, useMapFps } from './mlSource';
 import { SNAP_FOCUS_MS, snapAge, snapVia, SNAP_RING_MS, SNAP_RING_REPEATS, SNAP_HFDL_RGB, type SnapCand } from '../../mapkit/mapSnap';
 
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -33,7 +33,7 @@ function pointsOf(c: SnapCand | null, a: number): GeoJSON.FeatureCollection {
  *  the MapLibre paint path below, as before. */
 const hasView = (n: string) => { try { return !!(UIManager as unknown as { hasViewManagerConfig?: (x: string) => boolean }).hasViewManagerConfig?.(n); } catch { return false; } };
 export const PULSE_OK = (Platform.OS === 'ios' || Platform.OS === 'android') && hasView('VibePulse');   // ★ 12-18 Android: VibePulse.kt
-type PulseProps = { rgb: string; mode: 'glow' | 'rings'; radius?: number; seq?: number; ringMs?: number; repeats?: number; halfMs?: number; animate: boolean;
+type PulseProps = { rgb: string; mode: 'glow' | 'rings'; radius?: number; seq?: number; ringMs?: number; repeats?: number; halfMs?: number; animate: boolean; fps?: number;
                     pointerEvents?: 'none'; style?: unknown };
 const NativePulse = PULSE_OK ? requireNativeComponent<PulseProps>('VibePulse') : null;
 const PULSE_BOX = 84;   // 2 × (39 + stroke) — the rings' reach
@@ -44,21 +44,23 @@ function rgbOf(c: unknown): string {
 }
 /** The glows over `fc`'s points (a `gs` point is a station: radius 30). */
 export function PulseGlows(p: { fc: GeoJSON.FeatureCollection; animate: boolean; idp: string }) {
+  const fps = useMapFps();   // ★★★ 12-21 the FRAME RATE setting is the limiter (mlSource.ts)
   if (!NativePulse) return null;
   return (<>{p.fc.features.map((f, i) => {
     const c = (f.geometry as GeoJSON.Point).coordinates, pr = (f.properties ?? {}) as { c?: string; gs?: number };
     return (<Marker key={`${p.idp}g${i}`} id={`${p.idp}g${i}`} lngLat={[c[0], c[1]]} anchor="center">
-      <NativePulse pointerEvents="none" mode="glow" rgb={rgbOf(pr.c)} radius={pr.gs ? 30 : 26} halfMs={GLOW_HALF_MS} animate={p.animate} style={{ width: PULSE_BOX, height: PULSE_BOX }} />
+      <NativePulse pointerEvents="none" mode="glow" rgb={rgbOf(pr.c)} radius={pr.gs ? 30 : 26} halfMs={GLOW_HALF_MS} animate={p.animate} fps={fps} style={{ width: PULSE_BOX, height: PULSE_BOX }} />
     </Marker>);
   })}</>);
 }
 /** The rings over `fc`'s points — a new `seq` rings again (×repeats). */
 export function PulseRings(p: { fc: GeoJSON.FeatureCollection | null; seq: number; animate: boolean; idp: string }) {
+  const fps = useMapFps();   // ★★★ 12-21 the FRAME RATE setting is the limiter (mlSource.ts)
   if (!NativePulse || !p.fc) return null;
   return (<>{p.fc.features.map((f, i) => {
     const c = (f.geometry as GeoJSON.Point).coordinates, pr = (f.properties ?? {}) as { c?: string };
     return (<Marker key={`${p.idp}r${i}`} id={`${p.idp}r${i}`} lngLat={[c[0], c[1]]} anchor="center">
-      <NativePulse pointerEvents="none" mode="rings" rgb={rgbOf(pr.c)} seq={p.seq} ringMs={SNAP_RING_MS - 34} repeats={SNAP_RING_REPEATS} animate={p.animate} style={{ width: PULSE_BOX, height: PULSE_BOX }} />
+      <NativePulse pointerEvents="none" mode="rings" rgb={rgbOf(pr.c)} seq={p.seq} ringMs={SNAP_RING_MS - 34} repeats={SNAP_RING_REPEATS} animate={p.animate} fps={fps} style={{ width: PULSE_BOX, height: PULSE_BOX }} />
     </Marker>);
   })}</>);
 }

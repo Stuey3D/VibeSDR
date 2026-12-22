@@ -596,6 +596,8 @@ type GpuViewProps = {
   lut?: number[]; visibleRows?: number; rowPx?: number; colPx?: number; sharp?: number; contrast?: number; drawH?: number;
   specTop?: number; wfTop?: number; fillOpacity?: number; stops?: number[]; peakColor?: number[]; specShow?: boolean; peakHold?: boolean; capHz?: number;
   stamps?: NativeStamp[]; stampRowPt?: number; stampBand?: number; stampFontPt?: number; stampColor?: number[];
+  /** ★★★ 12-21 covered (useScreenCovered): the native frame loop stops until it lifts. A binary built before it ignores it. */
+  paused?: boolean;
 };
 /** ★★ 12-18 a scale stamp as the native view draws it (VibeGpuWaterfall.mm rebuildStamps): laid out here, once. */
 type NativeStamp = { id: number; frame: number; born: number; xs: number[]; labels: string[]; time: string };
@@ -3836,7 +3838,7 @@ function WaterfallView({
           <VibeGpuWaterfall key={oneSurf ? 'both' : 'wf'} part={oneSurf ? 'both' : 'wf'} pointerEvents="none"
                             style={{ position: 'absolute', left: 0, top: oneSurf ? 0 : wfTop, width, height: oneSurf ? wfTop + wfH : wfH }}
                             {...(oneSurf ? { specTop, wfTop, fillOpacity: specFillPct / 100, stops: gpuStops, peakColor: gpuPeakColor, specShow, peakHold } : null)}
-                            capHz={gpuCapHz}
+                            capHz={gpuCapHz} paused={covered}
                             lut={gpuLut} visibleRows={shaderRows} rowPx={uRowPxV} colPx={uColPxV} drawH={wfRenderH}
                             stamps={NATIVE_STAMPS ? gpuStampList : undefined} stampRowPt={stampRowPt} stampBand={STAMP_BAND}
                             stampFontPt={STAMP_FONT_PT} stampColor={gpuStampCol}

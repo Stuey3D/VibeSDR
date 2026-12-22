@@ -16,6 +16,7 @@ import type { TrackItem, TrackRow } from './tracks';
 import { fadeOf } from './liveMaps';
 import { flagEmoji } from './adsbInfo';
 import { storedAgo } from './storedLayers';
+import { groupNum } from '../utils/groupNum';   // ★★ 12-21 not toLocaleString: 12.7 % of the Air & Sea map's JS on the Moto
 
 export interface NdbHeard { id: string; name: string; cc: string; khz: number; lat: number; lon: number; best: number; km: number | null; first: number; last: number }
 export interface NdbHeardReport {
@@ -65,7 +66,7 @@ const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '
 const hm = (t: number) => { const d = new Date(t * 1000); return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
 const day = (t: number) => new Date(t * 1000).toISOString().slice(0, 10);
 const when = (t: number, nowSec: number) => `${day(t) === day(nowSec) ? '' : day(t) + ' '}${hm(t)} UTC`;
-const nmTxt = (v: number) => `${v < 10 ? v.toFixed(1) : Math.round(v).toLocaleString('en-GB')} NM`;
+const nmTxt = (v: number) => `${v < 10 ? v.toFixed(1) : groupNum(v)} NM`;
 const khzTxt = (k: number) => k.toFixed(1);
 /** The distance words: from the receiver when it is known, else the card's own (km → NM). */
 function distOf(b: NdbHeard, rx: LatLon | null): { nm: number; brg: number | null } | null {

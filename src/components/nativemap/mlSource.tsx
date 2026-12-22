@@ -18,6 +18,8 @@
 import React, { memo, useRef } from 'react';
 import { GeoJSONSource, Layer } from '@maplibre/maplibre-react-native';
 import { probeOn, probeSend, probeStringify } from '../../mapkit/mapProbe';
+import { useFaceplateSettings } from '../../contexts/FaceplateContext';
+import { frameRateCapHz } from '../../constants/faceplate';
 
 const json = new WeakMap<object, string>();
 /** the data's JSON, made once per object */
@@ -54,3 +56,19 @@ export function layerPropsSame(a: Record<string, unknown>, b: Record<string, unk
   return true;
 }
 export const Lyr = memo(Layer as React.ComponentType<any>, layerPropsSame) as unknown as typeof Layer;
+
+/** ★★★ 12-21 THE MAPS FOLLOW FRAME RATE (Stuart: "the map needs to run at the chosen frame rate so if the app is set to 30,
+ *  30 — if it's set to auto, which on the Mac or iPhone is 120, then it should be at least 60"). Until now the setting never
+ *  reached MapLibre (the Moto G35 map glided at 60 with 30 set). 30 → 30 · 60 → 60 · MAX → the panel's · AUTO → what AUTO
+ *  runs at, never under 60 (the panel's own maximum until AUTO steps down). Every native map: Android setMaximumFps, iOS
+ *  preferredFramesPerSecond. Always a number — the Android wrapper hands -1 straight to setMaximumFps. */
+export function useMapFps(): number {
+  const { settings, frameRateAutoHz, maxRefreshHz } = useFaceplateSettings();
+  const panel = maxRefreshHz && maxRefreshHz > 0 ? maxRefreshHz : 60;
+  switch (settings.frameRate) {
+    case '30': return 30;
+    case '60': return Math.min(60, panel);
+    case 'max': return panel;
+    default: return Math.min(panel, Math.max(60, frameRateCapHz(settings, frameRateAutoHz) || panel));
+  }
+}

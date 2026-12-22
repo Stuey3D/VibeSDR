@@ -84,7 +84,9 @@ object VibeGpuRenderThread {
             // ★ a frame is drawn when its interval has (nearly) passed — 2 ms early is fine: vsync jitter, never a skip
             if (lastTick == 0L || nowMs - lastTick / 1_000_000.0 >= interval - 2.0) {
                 lastTick = frameTimeNanos
-                val r1 = if (views > 0) try { VibeGpuNative.nativeTick(nowMs) } catch (_: Throwable) { -1 } else -1
+                // ★★★ 12-21 COVERED (the map, recordings, About over the radio screen): the views are not ticked at all —
+                //    the engine keeps the rows (ringDirty) and the uncover's wake() draws the whole picture at once
+                val r1 = if (views > 0 && pausedIds.isEmpty()) try { VibeGpuNative.nativeTick(nowMs) } catch (_: Throwable) { -1 } else if (views > 0) 0 else -1
                 val r2 = if (meters > 0) try { VibeGpuMeterNative.nativeTick(nowMs) } catch (_: Throwable) { -1 } else -1
                 val r = max(r1, r2)
                 mode = if (r < 0) 1 else r
@@ -105,11 +107,20 @@ object VibeGpuRenderThread {
         schedule()
     }
     private var meters = 0
+    /** ★★★ 12-21 the views that say "paused" (useScreenCovered: an opaque overlay hides them). Any one pauses the views'
+     *  ticks — the wf and spec parts are one picture. Moto G35, Air & Sea map: the hidden waterfall drew 14 fps under it. */
+    private val pausedIds = HashSet<Int>()
+    fun setPaused(id: Int, p: Boolean) = handler.post {
+        val was = pausedIds.isNotEmpty()
+        if (p) pausedIds.add(id) else pausedIds.remove(id)
+        if (was && pausedIds.isEmpty() && running) { mode = 2; lastTick = 0; choreo?.removeFrameCallback(frame); schedule() }
+    }
     private fun start() { if (!running) { running = true; mode = 2; lastTick = 0; schedule() } }
     private fun stopIfIdle() { if (views == 0 && meters == 0 && running) { running = false; choreo?.removeFrameCallback(frame) } }
     fun attached() = handler.post { views++; start() }
     fun detached(id: Int) = handler.post {
         VibeGpuNative.nativeRemoveView(id)
+        pausedIds.remove(id)
         views = max(0, views - 1)
         stopIfIdle()
     }
@@ -150,6 +161,8 @@ class VibeGpuWaterfallView(context: Context) : FrameLayout(context), TextureView
     /** Nothing of React's is drawn behind this view (set before mount; the JS keys the view on it, so a change remounts). */
     var solid = false
     var part = "wf"; set(v) { field = v; VibeGpuNative.nativeSetPart(gid, v); VibeGpuRenderThread.wake() }
+    /** ★★★ 12-21 covered by an opaque overlay: no ticks at all until it lifts (VibeGpuRenderThread.setPaused). */
+    var paused = false; set(v) { if (field != v) { field = v; VibeGpuRenderThread.setPaused(gid, v) } }
     // the numeric props, in gles_renderer.cpp nativeProps order
     val props = doubleArrayOf(100.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.85, 1.0, 1.0, 0.0, 0.0, 13.0)
     private var propsDirty = true
@@ -250,6 +263,7 @@ class VibeGpuWaterfallView(context: Context) : FrameLayout(context), TextureView
         reAdd = false
         gid = ids.getAndIncrement()
         VibeGpuNative.nativeAddView(gid, part)
+        if (paused) VibeGpuRenderThread.setPaused(gid, true)   // ★ 12-21 still covered under its new id
         propsDirty = true; stopsDirty = stops != null || peak != null; stampsDirty = stampList != null
         lastLut?.let { VibeGpuNative.nativeLut(gid, it) }
         commit()
@@ -350,6 +364,7 @@ class VibeGpuWaterfallManager : SimpleViewManager<VibeGpuWaterfallView>() {
 
     @ReactProp(name = "part") fun setPart(v: VibeGpuWaterfallView, p: String?) { v.part = p ?: "wf" }
     @ReactProp(name = "solid") fun setSolid(v: VibeGpuWaterfallView, b: Boolean) { v.solid = b }
+    @ReactProp(name = "paused") fun setPaused(v: VibeGpuWaterfallView, b: Boolean) { v.paused = b }
     @ReactProp(name = "lut") fun setLut(v: VibeGpuWaterfallView, a: ReadableArray?) {
         if (a == null || a.size() < 1024) return
         val b = ByteArray(1024) { a.getInt(it).toByte() }

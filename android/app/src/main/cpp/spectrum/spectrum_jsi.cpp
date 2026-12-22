@@ -82,6 +82,9 @@ std::string vibeSetNamedThreadQos(const char* want, int tier) {   // tier: 3 UTI
 #elif defined(__APPLE__) && __has_include(<hermes-engine/hermes/hermes.h>)
 #  include <hermes-engine/hermes/hermes.h>
 #  define VIBE_JS_PROFILE 1
+#elif defined(__ANDROID__) && defined(VIBE_JS_PROFILE_ANDROID) && __has_include(<hermes/hermes.h>)
+#  include <hermes/hermes.h>   // ★ 12-21 the profiler build only (CMake VIBE_JS_PROFILE_ANDROID): libhermesvm linked
+#  define VIBE_JS_PROFILE 1
 #endif
 #if defined(__ANDROID__)
 #include <jni.h>

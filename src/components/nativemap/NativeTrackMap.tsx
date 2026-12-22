@@ -21,7 +21,7 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { PixelRatio, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Camera, Images, Map as MLMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
-import { Src, Lyr, geoJsonOf } from './mlSource';
+import { Src, Lyr, geoJsonOf, useMapFps } from './mlSource';
 import { probeRender } from '../../mapkit/mapProbe';
 import { useMapAway } from './useMapAway';
 import type { TrackItem } from '../../services/tracks';
@@ -43,7 +43,7 @@ import HtmlCard, { cardTitle, cardWords } from './HtmlCard';
 import AcPopup from './AcPopup';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SnapGlow, SnapPill } from './SnapMarks';
-import { SnapTracker, SnapHome, snapCands, snapFrame, snapPillPlace, snapStored, SNAP_STORE, HFDL_PAD_PT, SNAP_BOX_MS, type SnapCand } from '../../mapkit/mapSnap';
+import { SnapTracker, SnapHome, snapCands, snapFrame, snapPillPlace, autoChoiceStored, autoChoiceStore, autoChoicePress, type AutoChoice, SNAP_STORE, HFDL_PAD_PT, SNAP_BOX_MS, type SnapCand } from '../../mapkit/mapSnap';
 
 import { BASE_ICONS, STYLE_SRC, resolveUrls, type Urls } from './basemap';
 
@@ -95,6 +95,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
   useEffect(() => { setProfile(p.profile || cfg.profile); }, [p.profile, cfg.profile]);
   const onFailRef = useRef(p.onFail); onFailRef.current = p.onFail;
   useEffect(() => { let live = true; resolveUrls().then((u) => { if (live) setUrls(u); }, (e) => onFailRef.current('pack: ' + String(e?.message ?? e))); return () => { live = false; }; }, []);
+  const mapFps = useMapFps();   // ★★★ 12-21 ≤30, FRAME RATE obeyed (mlSource.ts)
   const style = useMemo(() => {
     if (!urls) return null;
     try { return prepareNativeStyle(STYLE_SRC, { basicUrl: urls.basic, reliefUrl: urls.relief, runwaysUrl: urls.runways, glyphs: urls.glyphs, profile }); }
@@ -160,9 +161,17 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
    *  auto fit never moves the camera then (its first framing excepted); FIT frames everything once. None: AUTO = the auto fit.
    *  to it, its glow and pill follow, rings on arrival. Remembered on this device. The key only while there is something to
    *  follow (no dead key). A flight HOLDS the auto fit (cardsState 'paused') — FIT or AUTO hands the camera back. ── */
-  const [snapOn, setSnapOn] = useState(true);
+  /* ★★★ 12-21 TWO AUTO KEYS, ONE OWNER (Stuart, the Lenovo's PiAware + UberSDR HFDL map: "Auto – Fit to ADSB, Auto – Latest
+   *  HFDL … only one at a time"): 'snap' = AUTO · latest HFDL flies to each new position (the auto fit held), 'fit' = AUTO ·
+   *  fit to FIT TO's layer glides as the ADS-B map's, positions glow but are never flown to; 'off' = neither (mapSnap.ts). */
+  const [choice, setChoice] = useState<AutoChoice>('snap');
+  const choiceRef = useRef(choice); choiceRef.current = choice;
+  const snapOn = choice === 'snap';
   const snapOnRef = useRef(snapOn); snapOnRef.current = snapOn;
-  useEffect(() => { if (cfg.snap) AsyncStorage.getItem(SNAP_STORE).then((v) => setSnapOn(snapStored(v))).catch(() => {}); }, [cfg.snap]);
+  useEffect(() => { if (cfg.snap) AsyncStorage.getItem(SNAP_STORE).then((v) => setChoice(autoChoiceStored(v))).catch(() => {}); }, [cfg.snap]);
+  /** what there is to follow (the follow key's words: AUTO · latest HFDL / DSC) */
+  const [snapKinds, setSnapKinds] = useState({ hfdl: false, dsc: false });
+  const snapKindsRef = useRef(snapKinds); snapKindsRef.current = snapKinds;
   const snapTr = useRef(new SnapTracker());
   const [snapLatest, setSnapLatest] = useState<SnapCand | null>(null);
   const [snapAny, setSnapAny] = useState(false);
@@ -179,9 +188,13 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
   const snapFlying = useCallback(() => Date.now() < snapFlyUntil.current, []);
   /** AUTO is SNAP on this map now (something to follow) */
   const snapMode = () => cfg.snap && snapAnyRef.current;
+  /** ★★★ 12-21 nothing but SNAP moves the camera: there is something to follow and the fit is not the chosen owner */
+  const snapOwns = () => snapMode() && choiceRef.current !== 'fit';
   useEffect(() => {
     if (!cfg.snap) return;
-    const now = Date.now(), r = snapTr.current.update(snapCands(p.items), now);
+    const cs = snapCands(p.items), now = Date.now(), r = snapTr.current.update(cs, now);
+    const hf = cs.some((c) => c.kind === 'hfdl'), ds = cs.some((c) => c.kind === 'dsc');
+    setSnapKinds((was) => (was.hfdl === hf && was.dsc === ds ? was : { hfdl: hf, dsc: ds }));
     setSnapAny((was) => (was === r.any ? was : r.any));
     setSnapLatest((was) => (was === r.latest || (was && r.latest && was.key === r.latest.key && was.t === r.latest.t && was.lat === r.latest.lat && was.lon === r.latest.lon && was.via === r.latest.via && was.gs?.lat === r.latest.gs?.lat) ? was : r.latest));
     if (r.arrived) snapGo(r.arrived, r.fly && snapOnRef.current);
@@ -622,7 +635,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
     if (k) { if (auto.current !== 'off') { if (auto.current === 'on') { auto.current = 'paused'; tell(true); } held.current = true; } return; }
     if (!held.current) return;
     held.current = false;
-    if (auto.current === 'paused') { auto.current = 'on'; az.current?.reset(); if (!snapMode()) fitNow(); tell(true); }   // ★★★ 12-15 where AUTO is SNAP nothing else moves the camera
+    if (auto.current === 'paused') { auto.current = 'on'; az.current?.reset(); if (!snapOwns()) fitNow(); tell(true); }   // ★★★ 12-15 where AUTO is SNAP nothing else moves the camera
   };
   /** tracklayer focus(): fly in to the item at the kind's focus zoom at least (0.9 s) */
   const flyToItem = (k: string) => {
@@ -733,7 +746,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
     const t = setInterval(() => {
       const v = view.current;
       if (!v || auto.current !== 'on') return;
-      if (snapMode() && !firstFit.current) return;   // ★★★ 12-15 AUTO is SNAP here: only the opening frame is the auto fit's
+      if (snapOwns() && !firstFit.current) return;   // ★★★ 12-15 SNAP owns the camera here: only the opening frame is the auto fit's
       const tg = target();
       if (!tg) return;
       if (firstFit.current) { fitNow(); return; }
@@ -798,14 +811,17 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
   const sig = useRef('');
   const tell = (force = false) => {
     const v = view.current;
-    const sn = snapMode() ? (snapOnRef.current ? 'on' : 'off') : null;   // ★★★ 12-15 AUTO is SNAP here
-    const o = { t: 'cardsState', auto: sn ?? auto.current, aircraft: cfg.acKeys, ...(sn ? { snap: sn } : {}), rings: !!prefs.rings, range: !!prefs.range, rangeOffered: !!rangeData || liveRange.current.n > 0,
+    // ★★★ 12-21 where there is something to follow: TWO keys — snap = the follow key's state, auto = the fit key's (lit only
+    //    while the fit is the chosen owner), choice + kinds for their words
+    const sn = snapMode() ? (snapOnRef.current ? 'on' : 'off') : null;
+    const fitState = sn ? (choiceRef.current === 'fit' ? auto.current : 'off') : auto.current;
+    const o = { t: 'cardsState', auto: fitState, aircraft: cfg.acKeys, ...(sn ? { snap: sn, choice: choiceRef.current, snapKinds: { ...snapKindsRef.current } } : {}), rings: !!prefs.rings, range: !!prefs.range, rangeOffered: !!rangeData || liveRange.current.n > 0,
                 labels: prefs.labels !== false, mpp: v ? Math.round(mppOf(v) * 100) / 100 : 0 };
     const s = JSON.stringify(o);
     if (!force && s === sig.current) return;
     sig.current = s; pr.current.onMessage(o);
   };
-  useEffect(() => { tell(true); }, [prefs.rings, prefs.range, prefs.labels, rangeData, liveV > 0, snapOn, snapAny]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { tell(true); }, [prefs.rings, prefs.range, prefs.labels, rangeData, liveV > 0, choice, snapAny, snapKinds]);   // eslint-disable-line react-hooks/exhaustive-deps
   const legendOn = useRef(false);
   const sendLegend = () => {
     const ac = () => airSeaLegend(!!prefs.rangeAll, !!prefs.range && (!!rangeData || liveRange.current.n > 0));
@@ -822,10 +838,13 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
       switch (fn) {
         case '__cardsCtl': {
           const k = String(a[0]);
-          if (k === 'auto' && snapMode()) {   // ★★★ 12-15 AUTO is SNAP here: follow the latest HFDL / DSC, or leave the camera be
-            const on = !snapOnRef.current;
-            snapOnRef.current = on; setSnapOn(on); AsyncStorage.setItem(SNAP_STORE, on ? '1' : '0').catch(() => {});
-            if (!on) snapHomeOff();   // ★ not following: the camera stays where it is
+          if ((k === 'auto' || k === 'snap') && snapMode()) {   // ★★★ 12-21 the two keys: AUTO · fit to … ('auto') and AUTO · latest ('snap')
+            const c = autoChoicePress(choiceRef.current, k === 'snap' ? 'snap' : 'fit');
+            choiceRef.current = c; snapOnRef.current = c === 'snap'; setChoice(c);
+            AsyncStorage.setItem(SNAP_STORE, autoChoiceStore(c)).catch(() => {});
+            if (c !== 'snap') snapHomeOff();   // ★ not following: no going home
+            if (c === 'fit') { auto.current = 'on'; held.current = false; az.current?.reset(); fitNow(); }
+            tell(true);
           }
           else if (k === 'auto') { auto.current = auto.current === 'on' ? 'off' : 'on'; if (auto.current === 'on') { az.current?.reset(); fitNow(); } }
           else if (k === 'fit') { auto.current = 'on'; held.current = false; fitNow(); }   // ★ where AUTO is SNAP: a one-off frame
@@ -860,7 +879,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
         case '__cardShut': choose(null); return;   // ★★★ 12-15 the folded LIST's chip pressed: the card gives way
         case '__trkListW': { const w = Number(a[0]) || 0, h = Number(a[1]) || 0; obst.current = w > 0 && h > 0 ? { w: w + 20, h: h + 20 } : null;
           setListFoot((o) => (o.w === w && o.h === h ? o : { w, h })); return; }
-        case '__cardsFitTo': group.current = String(a[0] ?? ''); az.current?.reset(); if (auto.current === 'on' && !snapMode()) fitNow(); return;
+        case '__cardsFitTo': group.current = String(a[0] ?? ''); az.current?.reset(); if (auto.current === 'on' && !snapOwns()) fitNow(); return;
         case '__trkFit': auto.current = 'on'; held.current = false; fitNow(); tell(true); return;
         case '__trkProfile': if (typeof a[0] === 'string') setProfile(a[0]); return;
         case '__trkNote': setNote(String(a[0] ?? '')); return;
@@ -917,7 +936,7 @@ const NativeTrackMap = forwardRef<NativeTrackHandle, NativeTrackProps>(function 
   if (!style) return <View style={StyleSheet.absoluteFill} />;
   return (
     <View style={StyleSheet.absoluteFill} onLayout={(e) => { size.current = { w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height }; if (view.current) { view.current.w = size.current.w; view.current.h = size.current.h; } }}>
-      <MLMap ref={mapRef} style={StyleSheet.absoluteFill} mapStyle={geoJsonOf(style)} attribution={false} logo={false} compass={false}
+      <MLMap ref={mapRef} style={StyleSheet.absoluteFill} mapStyle={geoJsonOf(style)} preferredFramesPerSecond={mapFps} attribution={false} logo={false} compass={false}
         touchRotate={false} touchPitch={false}
         onDidFailLoadingMap={() => p.onFail('map failed to load')}
         onDidFinishLoadingMap={() => { startCheck(); setTimeout(() => pr.current.onReady?.(), 0); mapRef.current?.getViewState().then((vs) => onRegion({ center: vs.center, zoom: vs.zoom }, true), () => {}); }}

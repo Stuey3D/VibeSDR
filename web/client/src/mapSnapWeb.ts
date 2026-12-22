@@ -14,13 +14,18 @@
  *   · A HAND ON THE MAP (pointer down, wheel) holds SNAP for SNAP_HOLD_MS — the pill and the glow still follow.
  */
 import {
-  SnapTracker, SnapHome, SNAP_BOX_MS, snapCands, snapFrame, snapPillWords, snapStored, SNAP_STORE, SNAP_PRIME_MS, SNAP_WHAT, AUTO_FOLLOW_LABEL, SNAP_HFDL_RGB, HFDL_PAD_PT,
+  SnapTracker, SnapHome, SNAP_BOX_MS, snapCands, snapFrame, snapPillWords, SNAP_STORE, autoChoiceStored, autoChoiceStore,
+  autoChoicePress, autoLatestLabel, autoFitLabel, type AutoChoice, SNAP_PRIME_MS, SNAP_WHAT, SNAP_HFDL_RGB, HFDL_PAD_PT,
   type SnapCand,
 } from '../../../src/mapkit/mapSnap';
 
 export interface WebSnapHost {
   host: HTMLElement;
   btn: HTMLButtonElement;
+  /** ★★★ 12-21 the second key — AUTO · latest HFDL — beside the fit's (shown only where there is something to follow) */
+  snapBtn: HTMLButtonElement;
+  /** FIT TO's layer by name ('ADS-B'), or '' — the fit key's words */
+  fitWhat: () => string;
   map: () => any;                       // eslint-disable-line @typescript-eslint/no-explicit-any
   L: () => any;                         // eslint-disable-line @typescript-eslint/no-explicit-any
   af: () => any;                        // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -68,7 +73,11 @@ const reduced = () => { try { return matchMedia('(prefers-reduced-motion: reduce
 
 export class WebSnap {
   private tr = new SnapTracker();
-  on = true;
+  /** ★★★ 12-21 who owns the camera where there is something to follow (mapSnap.ts AutoChoice) — one at a time */
+  choice: AutoChoice = 'snap';
+  /** SNAP flies (the follow key is lit) */
+  get on(): boolean { return this.choice === 'snap'; }
+  private kinds = { hfdl: false, dsc: false };
   /** ★★★ AUTO is SNAP: there is HFDL / DSC on the map to follow (the auto fit is held) */
   mode = false;
   private bornAt = Date.now();
@@ -87,39 +96,56 @@ export class WebSnap {
   private selAfter = '';
   constructor(private h: WebSnapHost) {
     addCss();
-    try { this.on = snapStored(localStorage.getItem(SNAP_STORE)); } catch { this.on = true; }
+    try { this.choice = autoChoiceStored(localStorage.getItem(SNAP_STORE)); } catch { this.choice = 'snap'; }
     this.pill = document.createElement('div');
     this.pill.className = 'snapPill'; this.pill.hidden = true;
     this.pill.innerHTML = '<button type="button"><span class="tf"></span><span class="tg"></span><span class="ta"></span></button>';
     (this.pill.firstChild as HTMLButtonElement).onclick = () => { const c = this.latest; if (!c) return; this.selAfter = c.key; this.fly(c); };
     h.host.appendChild(this.pill);
-    // ★ AUTO pressed while it is SNAP's: caught before the auto fit's own click (capture, on its row)
+    // ★★★ 12-21 the two keys, caught before the auto fit's own click (capture, on their row): one owner at a time
     h.btn.parentElement?.addEventListener('click', (e) => {
-      if (!this.mode || !(e.target instanceof Node) || !h.btn.contains(e.target)) return;
-      e.stopPropagation(); this.toggle();
+      if (!this.mode || !(e.target instanceof Node)) return;
+      if (h.snapBtn.contains(e.target)) { e.stopPropagation(); this.press('snap'); }
+      else if (h.btn.contains(e.target)) { e.stopPropagation(); this.press('fit'); }
     }, true);
   }
-  /** AUTO's words while it is SNAP's */
+  /** the camera's owner in words (the MAP chip's title, the keys' titles) */
   words(): string {
-    return this.on ? `${AUTO_FOLLOW_LABEL} is on \u2014 the camera goes to the newest ${SNAP_WHAT} as it is heard, then back to the view it left; press to stop following`
-      : `${AUTO_FOLLOW_LABEL} is off \u2014 the camera stays where it is; press to follow the newest ${SNAP_WHAT}`;
+    const latest = autoLatestLabel(this.kinds), fit = autoFitLabel(this.h.fitWhat());
+    return this.choice === 'snap' ? `${latest} is on \u2014 the camera goes to the newest ${SNAP_WHAT} as it is heard, then back to the view it left; press it again to leave the camera be, or ${fit} to keep the layer in view instead`
+      : this.choice === 'fit' ? `${fit} is on \u2014 the camera glides to keep it in view; new positions glow but are not flown to (${latest} does that)`
+      : `Neither AUTO is on \u2014 the camera stays where it is`;
   }
-  /** the AUTO key drawn as SNAP's (over the auto fit's own paint) — or handed back */
+  /** ★★★ 12-21 the two keys drawn (over the auto fit's own paint of its key), or the one AUTO handed back */
   private paint() {
-    const b = this.h.btn;
-    if (!this.mode) { if (b.dataset.snap) { delete b.dataset.snap; b.textContent = 'AUTO'; } return; }
-    b.dataset.snap = '1'; b.textContent = AUTO_FOLLOW_LABEL;
-    b.classList.toggle('on', this.on); b.classList.remove('paused');
-    b.setAttribute('aria-pressed', String(this.on)); b.title = this.words();
+    const b = this.h.btn, k = this.h.snapBtn;
+    if (!this.mode) {
+      k.hidden = true;
+      if (b.dataset.snap) { delete b.dataset.snap; b.textContent = 'AUTO'; }
+      return;
+    }
+    k.hidden = false;
+    k.textContent = autoLatestLabel(this.kinds);
+    k.classList.toggle('on', this.choice === 'snap');
+    k.setAttribute('aria-pressed', String(this.choice === 'snap')); k.title = this.words();
+    b.dataset.snap = '1'; b.textContent = autoFitLabel(this.h.fitWhat());
+    if (this.choice !== 'fit') { b.classList.remove('on', 'paused'); b.setAttribute('aria-pressed', 'false'); }   // the fit's own paint, while it is not the owner
+    b.title = this.words();
   }
-  toggle() {
-    this.on = !this.on;
-    if (!this.on) { this.home.touch(); clearTimeout(this.homeT); }
-    try { localStorage.setItem(SNAP_STORE, this.on ? '1' : '0'); } catch { /* private */ }
+  /** a key pressed: the lit one → off, the other → it (and the camera goes there at once) */
+  press(k: 'snap' | 'fit') {
+    this.choice = autoChoicePress(this.choice, k);
+    if (this.choice !== 'snap') { this.home.touch(); clearTimeout(this.homeT); }
+    try { localStorage.setItem(SNAP_STORE, autoChoiceStore(this.choice)); } catch { /* private */ }
+    try {
+      const af = this.h.af();
+      if (this.choice === 'fit') { af?.resume?.(); af?.fitNow?.(); } else this.hold();
+    } catch (e) { console.error('[snap] press', e); }
     this.paint(); this.h.changed();
   }
-  /** the auto fit held while AUTO is SNAP's — FIT's one frame (or anything else) let it run: hold it again */
+  /** the auto fit held while it is not the camera's owner — FIT's one frame (or anything else) let it run: hold it again */
   private hold() {
+    if (this.choice === 'fit') return;
     try { const af = this.h.af(), st = af?.state?.(); if (st?.on && !st.paused) af.pause(); } catch (e) { console.error('[snap] hold', e); }
   }
   /** HFDL / DSC came or went: AUTO becomes SNAP's (the opening frame stays the auto fit's) or the auto fit again */
@@ -128,7 +154,7 @@ export class WebSnap {
     this.mode = any;
     try {
       const af = this.h.af();
-      if (any) { if (Date.now() - this.bornAt < SNAP_PRIME_MS) af?.fitNow?.(); else this.hold(); }
+      if (any) { if (Date.now() - this.bornAt < SNAP_PRIME_MS || this.choice === 'fit') af?.fitNow?.(); else this.hold(); }
       else { const st = af?.state?.(); if (st?.on && st.paused) af.resume(); }
     } catch (e) { console.error('[snap] mode', e); }
     this.hold();
@@ -176,7 +202,10 @@ export class WebSnap {
   }
   /** the items drawn (the map's own feed) */
   items(items: readonly unknown[]) {
-    const r = this.tr.update(snapCands(items), Date.now());
+    const cs = snapCands(items);
+    const kinds = { hfdl: cs.some((c) => c.kind === 'hfdl'), dsc: cs.some((c) => c.kind === 'dsc') };
+    if (kinds.hfdl !== this.kinds.hfdl || kinds.dsc !== this.kinds.dsc) { this.kinds = kinds; this.paint(); }
+    const r = this.tr.update(cs, Date.now());
     this.setMode(r.any);
     this.latest = r.latest;
     this.pillSync();

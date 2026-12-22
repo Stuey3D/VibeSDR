@@ -3349,7 +3349,10 @@ export default function MapOverlay(
             if (m && (m as any).t === 'cardsState') {   // ★★★ beta97 the MAP card's keys, read back (checked, never trusted)
               const q = m as any;
               const auto = q.auto === 'paused' ? 'paused' : q.auto === 'off' ? 'off' : 'on';
-              setCardsCtl({ auto, ...(q.snap === 'on' || q.snap === 'off' ? { snap: q.snap } : {}), aircraft: q.aircraft === true, rings: q.rings === true, range: q.range === true, rangeOffered: q.rangeOffered === true, labels: q.labels !== false,
+              // ★★★ 12-21 the two AUTO keys' owner + what there is to follow (checked like the rest)
+              const choice = q.choice === 'snap' || q.choice === 'fit' || q.choice === 'off' ? q.choice : undefined;
+              const kinds = q.snapKinds && typeof q.snapKinds === 'object' ? { hfdl: q.snapKinds.hfdl === true, dsc: q.snapKinds.dsc === true } : undefined;
+              setCardsCtl({ auto, ...(q.snap === 'on' || q.snap === 'off' ? { snap: q.snap, ...(choice ? { choice } : {}), ...(kinds ? { snapKinds: kinds } : {}) } : {}), aircraft: q.aircraft === true, rings: q.rings === true, range: q.range === true, rangeOffered: q.rangeOffered === true, labels: q.labels !== false,
                             rx: !!(rxLat || rxLon) });   // ★★ 12-14 RINGS greyed without the receiver's place
               const mpp = Number(q.mpp);
               if (Number.isFinite(mpp) && mpp > 0 && mpp < 1e6) setCardsMpp(mpp);
