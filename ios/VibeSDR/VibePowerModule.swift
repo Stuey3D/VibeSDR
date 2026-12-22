@@ -2638,7 +2638,11 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       if upmixScratch.count < n * nc { upmixScratch = [Float](repeating: 0, count: n * nc) }
       upmixScratch.withUnsafeMutableBufferPointer { sc in
         upmixer!.process(l: src[0], r: src[1], frames: n, dst: sc.baseAddress!)
-        for c in 0..<nc { let d = dst[c]; var k = c; for i in 0..<n { d[i] = sc[k]; k += nc } }
+        /* ★★ 12-22 −2 dB TRIM (Stuart: "the loudness is what gives it the punch, maybe a 2dB trim to give some headroom") — the
+         *  engine's fold sums every channel: Fleetwood Mac came out +7.4 LU over the stereo, peaking −0.3 dBFS. Keep the
+         *  loudness, buy 2 dB for hot stations. */
+        let g: Float = 0.794328   // 10^(−2/20)
+        for c in 0..<nc { let d = dst[c]; var k = c; for i in 0..<n { d[i] = sc[k] * g; k += nc } }
       }
     } else {
       memcpy(dst[0], src[0], n * 4); memcpy(dst[1], src[inCh > 1 ? 1 : 0], n * 4)
