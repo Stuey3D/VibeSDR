@@ -7,6 +7,7 @@
  *   Reset Interface Settings
  */
 
+import { AUDIO_CARD_OK } from './native/AudioCard';
 import { WIDGETS, setWidgetSide, type WidgetPick, type WidgetSide } from './widgets/widgetPrefs';
 import { portLabel, portNamesFrom, coverageFrom, useAerialList, aerialRows, aerialStatus, bandInputsFrom, bandInputRows, switchChip, type AerialRow } from '../utils/antennaPortNames';
 import { usePadField } from './ControllerKeyboard';
@@ -988,7 +989,7 @@ function WidgetCardsPane({ onBack, picks, onPicks, volume }: {
     <View style={styles.subPanel}>
       <BackRow title="WIDGET CARDS" onPress={onBack} />
       <Text style={styles.wfNote}>Little cards on the edges of the waterfall — tap a tab to slide one out. Your controls stay exactly where they are.</Text>
-      {WIDGETS.filter((w) => w.id !== 'vol' || volume).map((w) => {
+      {WIDGETS.filter((w) => (w.id !== 'vol' || volume) && ((w.id !== 'spec' && w.id !== 'wf') || AUDIO_CARD_OK)).map((w) => {
         const side = picks.find((p) => p.id === w.id)?.side ?? null;
         const set = (s: WidgetSide | null) => onPicks?.(setWidgetSide(picks, w.id, s));
         return (

@@ -87,7 +87,6 @@ RCT_EXTERN_METHOD(setVibeClientHiss:(BOOL)on)
 RCT_EXTERN_METHOD(setFmdxNr:(BOOL)on strength:(nonnull NSNumber *)strength adaptive:(BOOL)adaptive)   // ★★ 12-10 NR on FM-DX audio, on the phone
 RCT_EXTERN_METHOD(setFmdxNrSnr:(nonnull NSNumber *)db)
 RCT_EXTERN_METHOD(setStereoMeter:(BOOL)on)   // ★★ 12-12 the TEF screen's measured stereo (VibeAudioSide)
-RCT_EXTERN_METHOD(setAudioAnalyserFine:(nonnull NSNumber *)maxHz cols:(nonnull NSNumber *)cols)   // ★★ 12-22 the audio waterfall card's fine rows
 RCT_EXTERN_METHOD(setSpatialOutput:(BOOL)on)   // ★★ 12-22 Mac: AirPods Spatialise Stereo (opt-in)
 RCT_EXTERN_METHOD(getSpatialOutput:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(setAudioAnalyser:(BOOL)on)   // ★★ 12-10 the TEF / FM-DX screen's hi-fi analyser   // ★★ b101 AGC New / Old (the hiss ease) on a shared tuner
@@ -128,4 +127,13 @@ RCT_EXTERN_METHOD(getCrumbs:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromise
 RCT_EXTERN_METHOD(clearCrumbs)
 RCT_EXTERN_METHOD(startDiscovery)
 RCT_EXTERN_METHOD(stopDiscovery)
+@end
+
+// ★★★ 12-22 the native audio cards (VibePowerModule.swift VibeAudioCardView) — JS mounts them, nothing per frame
+#import <React/RCTViewManager.h>
+@interface RCT_EXTERN_MODULE(VibeAudioCardManager, RCTViewManager)
+RCT_EXPORT_VIEW_PROPERTY(kind, NSString)
+RCT_EXPORT_VIEW_PROPERTY(colour, NSString)
+RCT_EXPORT_VIEW_PROPERTY(topHz, double)
+RCT_EXPORT_VIEW_PROPERTY(lut, NSArray)
 @end

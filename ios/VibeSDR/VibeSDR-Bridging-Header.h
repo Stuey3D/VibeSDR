@@ -10,3 +10,4 @@
 #import "VibeSpectrumHooks.h"  // ★ 12-17 the spectrum engine reads the audio delay natively (av_playout_hook.h)
 #import "VibeVoiceClean.h"  // the client NR + noise blanker on UberSDR audio (vibedsp/voice_clean), C API
 #import <VibeTlsTrust/VibeTlsCore.h>   // per-server certificate pins (GitHub #52)
+#import <React/RCTViewManager.h>

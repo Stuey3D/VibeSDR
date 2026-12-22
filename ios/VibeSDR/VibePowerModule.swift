@@ -1377,18 +1377,22 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
    *  or a voice harmonic stays a line), L+R. Sent every 3rd measure (~10 rows a second) as "f" in the same event; 0 = off. */
   private var anaFineMax: Double = 0, anaFineCols = 0, anaFineK = 0
   private var anaPwL = [Float](), anaPwR = [Float]()
-  @objc func setAudioAnalyserFine(_ maxHz: NSNumber, cols: NSNumber) {
-    let m = maxHz.doubleValue, c = cols.intValue
-    audioQ.async { [weak self] in
-      guard let self else { return }
-      self.anaFineMax = m > 100 ? min(m, 24000) : 0; self.anaFineCols = c > 8 ? min(c, 512) : 0; self.anaFineK = 0
-    }
-  }
   @objc func setAudioAnalyser(_ on: Bool) {
     audioQ.async { [weak self] in
       guard let self else { return }
       self.anaOn = on
-      if !on { self.anaPos = 0; self.anaSince = 0; self.anaPkL = 0; self.anaPkR = 0 }
+      if !on && !self.anaCards { self.anaPos = 0; self.anaSince = 0; self.anaPkL = 0; self.anaPkR = 0 }
+    }
+  }
+  /* ★★★ 12-22 THE NATIVE AUDIO CARDS (VibeAudioCardHub, foot of this file): an open card runs the analyser without JS —
+   *  `anaOn` stays the TEF screen's (JS) switch and is the only thing that sends "VibeAudioBands". */
+  private var anaCards = false
+  func setCardDemand(spec: Bool, wfTop: Double, cols: Int) {
+    audioQ.async { [weak self] in
+      guard let self else { return }
+      self.anaCards = spec || wfTop > 0
+      self.anaFineMax = wfTop > 100 ? min(wfTop, 24000) : 0; self.anaFineCols = wfTop > 100 ? cols : 0; self.anaFineK = 0
+      if !self.anaCards && !self.anaOn { self.anaPos = 0; self.anaSince = 0; self.anaPkL = 0; self.anaPkR = 0 }
     }
   }
   /* ★★ 12-12 ONE MEASURE PER 1/30 s OF AUDIO, wherever it falls in the buffer (Stuart: "the spectrum analysers flicker far
@@ -1429,18 +1433,23 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       k += 1
       if k <= skip { continue }   // (its peak carries into the next)
       let lb = anaBands(anaL, sr, &anaPwL), rb = anaBands(anaR, sr, &anaPwR)
-      var body: [String: Any] = ["l": lb, "r": rb, "pl": db(anaPkL), "pr": db(anaPkR), "t": Double(i + 1) * 1000 / sr]
+      let body: [String: Any] = ["l": lb, "r": rb, "pl": db(anaPkL), "pr": db(anaPkR), "t": Double(i + 1) * 1000 / sr]
+      var fine: [Double]? = nil
       if anaFineCols > 0 {
         anaFineK += 1
-        if anaFineK >= 3 { anaFineK = 0; body["f"] = anaFine(sr) }
+        if anaFineK >= 3 { anaFineK = 0; fine = anaFine(sr) }
       }
+      let js = anaOn, cards = anaCards
       anaPkL = 0; anaPkR = 0
       /* ★★ 12-22 IN STEP WITH THE EARS (Stuart, 7072: "the audio spectrum seems to be out of sync with the audio"). This
        *  measure is taken as the audio ARRIVES — ahead of the playback cushion (queuedSeconds, or the pre-roll still being
        *  gathered) and of the output's own latency (the Mac's, AirPods' Bluetooth, the spatial renderer's). Held back by
        *  exactly that, so the bars move with what is heard. Capped: a stall never parks a second of frames. */
       let lead = min(1.5, queuedSeconds + (preRoll < jitterTarget ? preRoll : 0) + anaOutLat)
-      DispatchQueue.main.asyncAfter(deadline: .now() + lead) { [weak self] in self?.sendEvent(withName: "VibeAudioBands", body: body) }
+      DispatchQueue.main.asyncAfter(deadline: .now() + lead) { [weak self] in
+        if js { self?.sendEvent(withName: "VibeAudioBands", body: body) }
+        if cards { VibeAudioCardHub.deliver(l: lb, r: rb, f: fine) }
+      }
     }
   }
   /* ★★ 12-12 STEREO, MEASURED (Stuart: "stereo icon missing in the app" — Horizon 104.7 on the VibeServer TEF, the web's
@@ -2839,7 +2848,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
                                       Int32(buf.frameLength), Int32(buf.format.sampleRate))
     }
     if sideOn { sideFeed(buf) }   // ★★ 12-12 the TEF screen's measured stereo (the web's measureSide)
-    if anaOn { anaFeed(buf) }   // ★★ 12-10 the TEF / FM-DX screen's hi-fi analyser (only while it is on screen)
+    if anaOn || anaCards { anaFeed(buf) }   // ★★ 12-10 (+ 12-22 the native audio cards) the TEF / FM-DX screen's hi-fi analyser (only while it is on screen)
     if recArmed { writeRecording(buf) }
     if ringOn, let chans = buf.floatChannelData {
       recRing.append(left: chans[0], right: buf.format.channelCount > 1 ? chans[1] : nil, frames: Int(buf.frameLength))
@@ -5642,3 +5651,158 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
   }
 }
 
+
+// MARK: - ★★★ 12-22 THE AUDIO CARDS, NATIVE (Stuart: "everything native, anything I ask for in future must never use
+//   javascript unless there is no other way"). The JS cards took the Mac app from ~0.27 W to 0.6–0.7 W: 30 events a second
+//   over the bridge, a React re-render each, a Skia image a row. Now the analyser hands its measures straight to these views
+//   (on the main thread, held back by the playback cushion as before) — JS only mounts them and passes the colour, the
+//   palette and the filter top. Nothing per frame crosses the bridge.
+
+/** Who wants the analyser, and for what — main thread only. */
+final class VibeAudioCardHub {
+  static let views = NSHashTable<VibeAudioCardView>.weakObjects()
+  static func changed() {
+    var spec = false, wfTop = 0.0
+    for v in views.allObjects {
+      if v.kind == "spec" { spec = true }
+      if v.kind == "wf", v.topHz > 100 { wfTop = max(wfTop, v.topHz) }
+    }
+    VibePowerModule.shared?.setCardDemand(spec: spec, wfTop: wfTop, cols: VibeAudioCardView.wfCols)
+  }
+  static func deliver(l: [Double], r: [Double], f: [Double]?) {
+    for v in views.allObjects { v.feed(l: l, r: r, f: f) }
+  }
+}
+
+@objc(VibeAudioCardView)
+final class VibeAudioCardView: UIView {
+  static let wfCols = 160, wfRows = 90
+  @objc var kind: NSString = "" { didSet { rebuild() } }
+  @objc var colour: NSString = "#7cfc00" { didSet { barColour = VibeAudioCardView.parse(colour as String); restyle() } }
+  @objc var topHz: Double = 0 { didSet { if topHz != oldValue { clearWf(); if window != nil { VibeAudioCardHub.changed() } } } }
+  @objc var lut: NSArray = [] { didSet { lutBytes = lut.compactMap { ($0 as? NSNumber)?.uint8Value }; if lutBytes.count < 1024 { lutBytes = [] } } }
+
+  private var barColour = UIColor.green
+  private var bars: [CALayer] = []
+  private var held = [Double](repeating: 0, count: 15)
+  private var lutBytes: [UInt8] = []
+  private var ring = [UInt8](repeating: 0, count: VibeAudioCardView.wfCols * VibeAudioCardView.wfRows)
+  private var seq = 0
+  private var top = Double.nan, noise = Double.nan
+  private var rgba = [UInt8](repeating: 0, count: VibeAudioCardView.wfCols * VibeAudioCardView.wfRows * 4)
+
+  override init(frame: CGRect) { super.init(frame: frame); isUserInteractionEnabled = false; clipsToBounds = true }
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window != nil { VibeAudioCardHub.views.add(self) } else { VibeAudioCardHub.views.remove(self) }
+    VibeAudioCardHub.changed()
+  }
+
+  private func rebuild() {
+    bars.forEach { $0.removeFromSuperlayer() }; bars = []
+    if kind == "spec" {
+      backgroundColor = .clear
+      for _ in 0..<15 { let b = CALayer(); b.cornerRadius = 1.5; layer.addSublayer(b); bars.append(b) }
+      restyle()
+    } else if kind == "wf" {
+      backgroundColor = .black
+      layer.contentsGravity = .resize
+    }
+    setNeedsLayout()
+    if window != nil { VibeAudioCardHub.changed() }
+  }
+  private func restyle() { for b in bars { b.backgroundColor = barColour.cgColor } }
+
+  override func layoutSubviews() { super.layoutSubviews(); layoutBars() }
+  private func layoutBars() {
+    guard !bars.isEmpty else { return }
+    let n = CGFloat(bars.count), gap: CGFloat = 3, w = bounds.width, h = bounds.height
+    let bw = max(1, (w - (n - 1) * gap) / n)
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    for (i, b) in bars.enumerated() {
+      let v = CGFloat(held[i]), bh = max(2, v * h)
+      b.frame = CGRect(x: CGFloat(i) * (bw + gap), y: h - bh, width: bw, height: bh)
+      b.opacity = Float(0.35 + 0.65 * v)
+    }
+    CATransaction.commit()
+  }
+
+  func feed(l: [Double], r: [Double], f: [Double]?) {
+    if kind == "spec", l.count == 15, r.count == 15 {
+      var moved = false
+      for i in 0..<15 {
+        let v = max(0, min(1, ((l[i] + r[i]) / 2 + 70) / 60))
+        let nv = max(v, held[i] - 0.033)   // the JS card's fall (0.04 at 25/s), per second the same
+        if abs(nv - held[i]) > 0.002 { moved = true }
+        held[i] = nv
+      }
+      if moved { layoutBars() }
+    } else if kind == "wf", let f, f.count == VibeAudioCardView.wfCols {
+      addRow(f)
+    }
+  }
+
+  private func clearWf() { seq = 0; top = .nan; noise = .nan; for i in ring.indices { ring[i] = 0 }; if kind == "wf" { draw() } }
+
+  /** The JS card's levelling, rule for rule: the row's 97th percentile (eased) is the palette's top, its 30th + 4 dB (eased
+   *  slowly) the floor, kept 20–60 dB under the top; v = 1 + x^1.4 · 254. */
+  private func addRow(_ f: [Double]) {
+    let srt = f.filter { $0 > -190 }.sorted()
+    if !srt.isEmpty {
+      let q = srt[min(srt.count - 1, Int(Double(srt.count) * 0.97))]
+      top = top.isNaN ? q : top + (q > top ? 0.25 : 0.04) * (q - top)
+      let n = srt[Int(Double(srt.count) * 0.3)] + 4
+      noise = noise.isNaN ? n : noise + 0.03 * (n - noise)
+    }
+    let t = top.isNaN ? -30 : top
+    let lo = max(t - 60, min(t - 20, noise.isNaN ? t - 60 : noise)), span = t - lo
+    let cols = VibeAudioCardView.wfCols, row = (seq % VibeAudioCardView.wfRows) * cols
+    for c in 0..<cols {
+      let x = (f[c] - lo) / span
+      ring[row + c] = f[c] <= -190 || x <= 0 ? 1 : UInt8(max(1, min(255, (1 + pow(min(1, x), 1.4) * 254).rounded())))
+    }
+    seq += 1
+    draw()
+  }
+
+  private func draw() {
+    let cols = VibeAudioCardView.wfCols, rows = VibeAudioCardView.wfRows, n = min(seq, rows)
+    let haveLut = lutBytes.count >= 1024
+    for y in 0..<rows {
+      let o = y * cols * 4
+      if y >= n { for c in 0..<cols { rgba[o + c * 4] = 0; rgba[o + c * 4 + 1] = 0; rgba[o + c * 4 + 2] = 0; rgba[o + c * 4 + 3] = 255 }; continue }
+      let src = ((seq - 1 - y) % rows) * cols
+      for c in 0..<cols {
+        let v = Int(ring[src + c]), p = o + c * 4
+        if haveLut { rgba[p] = lutBytes[v * 4]; rgba[p + 1] = lutBytes[v * 4 + 1]; rgba[p + 2] = lutBytes[v * 4 + 2] }
+        else { rgba[p] = 0; rgba[p + 1] = UInt8(v); rgba[p + 2] = 0 }
+        rgba[p + 3] = 255
+      }
+    }
+    let img: CGImage? = rgba.withUnsafeBytes { raw in
+      guard let prov = CGDataProvider(data: Data(raw) as CFData) else { return nil }
+      return CGImage(width: cols, height: rows, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: cols * 4,
+                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                     provider: prov, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    layer.contents = img
+    CATransaction.commit()
+  }
+
+  static func parse(_ s: String) -> UIColor {
+    var h = s.trimmingCharacters(in: .whitespaces); if h.hasPrefix("#") { h.removeFirst() }
+    if h.count == 3 { h = h.map { "\($0)\($0)" }.joined() }
+    guard h.count == 6 || h.count == 8, let v = UInt64(h, radix: 16) else { return .green }
+    let a = h.count == 8 ? CGFloat(v & 0xff) / 255 : 1, rgb = h.count == 8 ? v >> 8 : v
+    return UIColor(red: CGFloat((rgb >> 16) & 0xff) / 255, green: CGFloat((rgb >> 8) & 0xff) / 255, blue: CGFloat(rgb & 0xff) / 255, alpha: a)
+  }
+}
+
+@objc(VibeAudioCardManager)
+final class VibeAudioCardManager: RCTViewManager {
+  override static func requiresMainQueueSetup() -> Bool { true }
+  override func view() -> UIView! { VibeAudioCardView() }
+}

@@ -16,7 +16,7 @@ export const WIDGETS: { id: WidgetId; label: string; colour: string; note: strin
   { id: 'sql',     label: 'SQUELCH',        colour: '#4FD1E8', note: 'The squelch bar and auto squelch.' },
   { id: 'noise',   label: 'NOISE CONTROLS', colour: '#2EC4B6', note: 'Noise reduction, noise blanker and notch.' },
   { id: 'spec',    label: 'AUDIO SPECTRUM', colour: '#4C8DFF', note: 'The audio you hear, as 15 bands.' },
-  { id: 'wf',      label: 'AUDIO WATERFALL', colour: '#A98BFF', note: 'The audio you hear as 15 bands, scrolling down — the last few seconds.' },
+  { id: 'wf',      label: 'AUDIO WATERFALL', colour: '#A98BFF', note: 'The audio you hear, scrolling down: fine detail from 0 to the top of your filter.' },
   { id: 'now',     label: 'NOW PLAYING',    colour: '#FF6FB0', note: 'The station\'s name and text (RDS, DAB), or the bookmark you are on.' },
   { id: 'bm',      label: 'BOOKMARKS',      colour: '#E0A33A', note: 'Your bookmarks for this server — tap one to tune to it.' },
   { id: 'peak',    label: 'PEAK HOLD',      colour: '#E8B4F8', note: 'The strongest signal and best SNR since you opened it, with a reset.' },

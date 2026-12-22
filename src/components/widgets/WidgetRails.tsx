@@ -9,11 +9,10 @@
  *  ★★ A card draws ONLY while open. The one thing alive while closed: the RECORDER tab breathes while recording.
  *  ★ A narrow window (a phone) opens one card at a time; a wide one, one per side.
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Image, NativeEventEmitter, NativeModules, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Image, NativeModules, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import Svg, { Path, Line, Defs, LinearGradient, Stop } from 'react-native-svg';
-import { AlphaType, Canvas, ColorType, Image as SkImage, Skia, type SkImage as SkImageT } from '@shopify/react-native-skia';
-import { DEFAULT_PALETTE, getColorLUT } from '../../assets/colormapUtils';
+import AudioCard from '../native/AudioCard';
 import { useDual } from '../../services/dualServer';
 import { earIcon } from '../../services/dualMix';
 import { SIG_BAR_ZONES_SNR, SIG_BAR_ZONES_SNR_PK } from '../../constants/sigBar';
@@ -329,33 +328,13 @@ function NoiseBody({ nr, nb, notch, nrLevel, colour }: WidgetHooks['noise'] & { 
   );
 }
 
-const BANDS = ['25', '40', '63', '100', '160', '250', '400', '630', '1k', '1.6k', '2.5k', '4k', '6.3k', '10k', '16k'];
+/* ★★★ 12-22 AUDIO SPECTRUM + AUDIO WATERFALL — NATIVE (native/AudioCard → VibeAudioCardView). The JS versions took the
+ *  Mac app from ~0.27 W to 0.6–0.7 W (30 bridge events a second, a React render each, a Skia image a row); the levelling,
+ *  ballistics and palette rules moved over rule for rule. Only the static labels are React. */
 function SpecBody({ colour, width }: { colour: string; width: number }) {
-  const [lv, setLv] = useState<number[]>(() => BANDS.map(() => 0));
-  const held = useRef<number[]>(BANDS.map(() => 0));
-  useEffect(() => {
-    const mod = NativeModules.VibePowerModule as { setAudioAnalyser?: (on: boolean) => void } | undefined;
-    if (!mod?.setAudioAnalyser) return;
-    const em = new NativeEventEmitter(NativeModules.VibePowerModule);
-    let last = 0;
-    const sub = em.addListener('VibeAudioBands', (b: { l?: number[]; r?: number[] }) => {
-      if (!b?.l || !b?.r) return;
-      const n = Date.now(); if (n - last < 40) return; last = n;   // ~25 a second is plenty for a card
-      held.current = held.current.map((h, i) => {
-        const db = (b.l![i] + b.r![i]) / 2; const v = Math.max(0, Math.min(1, (db + 70) / 60));
-        return Math.max(v, h - 0.04);
-      });
-      setLv(held.current);
-    });
-    mod.setAudioAnalyser(true);
-    return () => { sub.remove(); mod.setAudioAnalyser!(false); };
-  }, []);
-  const bw = (width - (BANDS.length - 1) * 3) / BANDS.length, H = 80;
   return (
     <View>
-      <View style={{ height: H, flexDirection: 'row', alignItems: 'flex-end', gap: 3 }}>
-        {lv.map((v, i) => <View key={i} style={{ width: bw, height: Math.max(2, v * H), backgroundColor: colour, opacity: 0.35 + 0.65 * v, borderRadius: 1.5 }} />)}
-      </View>
+      <AudioCard kind="spec" colour={colour} style={{ height: 80, width }} />
       <View style={[styles.row, { justifyContent: 'space-between', marginTop: 3 }]}>
         <Text style={styles.tiny}>25 Hz</Text><Text style={styles.tiny}>1 kHz</Text><Text style={styles.tiny}>16 kHz</Text>
       </View>
@@ -363,84 +342,13 @@ function SpecBody({ colour, width }: { colour: string; width: number }) {
   );
 }
 
-/** ★★ 12-22 AUDIO WATERFALL — FINE (Stuart: the 15-band version "is far too coarse"). The native analyser's own 4096-point
- *  FFT kept fine (VibePowerModule setAudioAnalyserFine): WF_COLS linear columns from 0 Hz to the top of the listener's audio
- *  filter, ~10 rows a second, newest on top, in the user's waterfall palette; levels follow the audio (its floor low in
- *  the palette, 50 dB above it at the top). One Skia image, redrawn only while the card is open. */
-const WF_COLS = 160, WF_ROWS = 90, WF_H = 120;
+const WF_H = 120;
 function WfBody({ colour, width, topHz, palette }: { colour: string; width: number; topHz: number; palette: string }) {
-  const lut = useMemo(() => getColorLUT(palette || DEFAULT_PALETTE), [palette]);
-  const ring = useRef(new Uint8Array(WF_COLS * WF_ROWS));
-  const seq = useRef(0);
-  const floor = useRef(NaN);
-  const noise = useRef(NaN);
-  const [img, setImg] = useState<SkImageT | null>(null);
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    const mod = NativeModules.VibePowerModule as { setAudioAnalyser?: (on: boolean) => void; setAudioAnalyserFine?: (hz: number, cols: number) => void } | undefined;
-    if (!mod?.setAudioAnalyser || !mod.setAudioAnalyserFine) return;
-    const em = new NativeEventEmitter(NativeModules.VibePowerModule);
-    const sub = em.addListener('VibeAudioBands', (b: { f?: number[] }) => {
-      const f = b?.f; if (!f || f.length !== WF_COLS) return;
-      /* ★★ 12-22 LEVELS FROM THE TOP, NOT THE FLOOR (Stuart, 7072 on DAB: "may need to look into the contrast" — solid white
-       *  to 15 kHz). The 20th-percentile floor sat in the empty band above the encoder's cut-off, so all the music was 50 dB
-       *  over it and saturated. Now: the row's 97th percentile, eased, is the top of the palette and 60 dB under it the
-       *  bottom — music's own slope, harmonics and drum hits show as shades, and the cut-off band stays dark. */
-      const srt = f.filter((v) => v > -190).sort((a, z) => a - z);
-      if (srt.length) {
-        const q = srt[Math.min(srt.length - 1, Math.floor(srt.length * 0.97))];
-        floor.current = isNaN(floor.current) ? q : floor.current + (q > floor.current ? 0.25 : 0.04) * (q - floor.current);
-        // ★★ 12-22 (Stuart, SSB on 40 m: between overs the noise filled the card bright) — the BOTTOM follows the noise too:
-        //    the row's 30th percentile, eased slowly, a few dB up, is the palette's floor, so hiss sits dark and a voice
-        //    stands out of it. Kept 20–60 dB under the top: never a flat white wall on pure noise, never a cut-off band
-        //    above a DAB encoder's edge setting the scale (the reason the top leads).
-        const n = srt[Math.floor(srt.length * 0.3)] + 4;
-        noise.current = isNaN(noise.current) ? n : noise.current + 0.03 * (n - noise.current);
-      }
-      const top = isNaN(floor.current) ? -30 : floor.current;
-      const lo = Math.max(top - 60, Math.min(top - 20, isNaN(noise.current) ? top - 60 : noise.current));
-      const span = top - lo;
-      const row = (seq.current % WF_ROWS) * WF_COLS;
-      for (let c = 0; c < WF_COLS; c++) {
-        const x = (f[c] - lo) / span;   // 0 … 1 from the noise (or 60 dB down) to the top
-        const v = f[c] <= -190 || x <= 0 ? 1 : Math.round(1 + Math.pow(Math.min(1, x), 1.4) * 254);
-        ring.current[row + c] = v;
-      }
-      seq.current++;
-      setTick((t) => (t + 1) & 0xffff);
-    });
-    mod.setAudioAnalyser(true);
-    return () => { sub.remove(); mod.setAudioAnalyserFine!(0, 0); mod.setAudioAnalyser!(false); };
-  }, []);
-  // ★ the filter's top decides the span: told again whenever it changes (a new mode, a dragged passband)
-  useEffect(() => {
-    const mod = NativeModules.VibePowerModule as { setAudioAnalyserFine?: (hz: number, cols: number) => void } | undefined;
-    mod?.setAudioAnalyserFine?.(topHz, WF_COLS);
-    seq.current = 0; ring.current.fill(0);
-  }, [topHz]);
-  useEffect(() => {
-    const n = Math.min(seq.current, WF_ROWS);
-    const rgba = new Uint8Array(WF_COLS * WF_ROWS * 4);
-    for (let y = 0; y < WF_ROWS; y++) {
-      const o = y * WF_COLS * 4;
-      if (y >= n) { for (let c = 0; c < WF_COLS; c++) { rgba[o + c * 4 + 3] = 255; } continue; }
-      const src = ((seq.current - 1 - y) % WF_ROWS) * WF_COLS;
-      for (let c = 0; c < WF_COLS; c++) {
-        const li = ring.current[src + c] * 4, p = o + c * 4;
-        rgba[p] = lut[li]; rgba[p + 1] = lut[li + 1]; rgba[p + 2] = lut[li + 2]; rgba[p + 3] = 255;
-      }
-    }
-    const data = Skia.Data.fromBytes(rgba);
-    const next = Skia.Image.MakeImage({ width: WF_COLS, height: WF_ROWS, colorType: ColorType.RGBA_8888, alphaType: AlphaType.Opaque }, data, WF_COLS * 4);
-    data.dispose();
-    setImg((prev) => { if (prev) setTimeout(() => prev.dispose(), 300); return next; });
-  }, [tick, lut]);
-  useEffect(() => () => { setImg((prev) => { if (prev) setTimeout(() => prev.dispose(), 300); return null; }); }, []);
   const kHz = (hz: number) => (hz >= 1000 ? `${(hz / 1000).toFixed(hz % 1000 ? 1 : 0)} kHz` : `${Math.round(hz)} Hz`);
   return (
     <View>
       <View style={{ height: WF_H, width, backgroundColor: '#000', borderRadius: 3, overflow: 'hidden' }}>
-        {img && <Canvas style={StyleSheet.absoluteFill}><SkImage image={img} x={0} y={0} width={width} height={WF_H} fit="fill" /></Canvas>}
+        <AudioCard kind="wf" colour={colour} topHz={topHz} palette={palette} style={StyleSheet.absoluteFill} />
       </View>
       <View style={[styles.row, { justifyContent: 'space-between', marginTop: 3 }]}>
         <Text style={styles.tiny}>0</Text><Text style={styles.tiny}>{kHz(topHz / 2)}</Text><Text style={[styles.tiny, { color: colour }]}>{kHz(topHz)}</Text>
