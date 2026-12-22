@@ -6523,24 +6523,20 @@ final class VibeUpmix51 {
  *  fold's 80–200 Hz band as the anchor ("B … the bass is more of an anchor"). Reference: tools/h6_reference.py; this
  *  matches it sample for sample on Fleetwood Mac. ~0.1 % of a core on top of the upmix. */
 /* ★★★ 12-22 THE SPATIAL OUTPUT'S LEVEL (Stuart's 7098 OBS recording: SPATIAL SOUND ON pinned the output red at 0 dB on DAB).
- *  H6 and the speaker fold are +7.4 LU over their input — tuned on a quiet master (Fleetwood Mac, −17.6 LUFS, peaks
- *  −7.5), where it fits and IS the sound (Stuart: "the volume boost is part of the reason it sounds so good"). A broadcast
- *  station arrives near full scale: the same +7 dB lived in the old per-sample tanh knee — squashed, not louder. So the
- *  boost now takes what the HEADROOM allows: a slow stage (down ~0.3 s, back up ~3 s — no pumping on each beat) holds
- *  the peaks near −1.4 dBFS, then a fast stereo-linked limiter at −1 dBFS (instant, ~120 ms back) catches what gets past.
- *  A quiet source keeps the full boost; a loud one gets as much as fits; nothing is ever bent. */
+ *  H6 and the speaker fold were +7.4 LU over their input — tuned on a quiet master (Fleetwood Mac, −17.6 LUFS), where it
+ *  fitted; a broadcast station near full scale lived in the old per-sample tanh knee, squashed. Stuart: "make it ONE
+ *  level — this is where the planned EQ preamp and compressor/limiter will help". So a fixed −7.4 dB: ON is as loud as
+ *  OFF on every source (a fair A/B; loudness is the listener's, from the preamp/compressor to come). A stereo-linked
+ *  limiter at −1 dBFS (instant, ~120 ms back) is only a SAFETY for the odd summed bass peak — never a level control. */
 struct VibeSpatialLimiter {
-  private var g: Float = 1, gs: Float = 1
-  private static let ceil: Float = 0.891251, slowTop: Float = 0.85
+  private var g: Float = 1
+  private static let trim: Float = 0.426580, ceil: Float = 0.891251
   private static let rel: Float = 1 - expf(-1 / (0.12 * 48000))
-  private static let sAtk: Float = 1 - expf(-1 / (0.3 * 48000)), sRel: Float = 1 - expf(-1 / (3.0 * 48000))
-  mutating func reset() { g = 1; gs = 1 }
+  mutating func reset() { g = 1 }
   @inline(__always) mutating func run(_ l: Float, _ r: Float, _ ol: inout Float, _ or: inout Float) {
-    let pk = max(abs(l), abs(r))
-    let want: Float = pk * gs > Self.slowTop ? Self.slowTop / pk : 1
-    if want < gs { gs += (want - gs) * Self.sAtk } else { gs += (1 - gs) * Self.sRel }
-    let a = l * gs, b = r * gs, p2 = pk * gs
-    let need: Float = p2 > Self.ceil ? Self.ceil / p2 : 1
+    let a = l * Self.trim, b = r * Self.trim
+    let pk = max(abs(a), abs(b))
+    let need: Float = pk > Self.ceil ? Self.ceil / pk : 1
     if need < g { g = need } else { g += (1 - g) * Self.rel }
     ol = a * g; or = b * g
   }
