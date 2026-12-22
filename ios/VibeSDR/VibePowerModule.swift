@@ -5690,6 +5690,18 @@ final class VibeAudioCardView: UIView {
   private var seq = 0
   private var top = Double.nan, noise = Double.nan
   private var rgba = [UInt8](repeating: 0, count: VibeAudioCardView.wfCols * VibeAudioCardView.wfRows * 4)
+  /* ★★ 12-22 MAX AUDIBLE FREQUENCY (Stuart: "a little thin line that shows the maximum audible frequency … an averaging
+   *  system so it doesnt act like its having a fit … no point in having it go to 8.5KHz if its only 1dB above the noise").
+   *  Per column: its level averaged over ~1 s (a lone speckle does not count, steady faint detail does) and its own noise
+   *  floor (the quietest it has been lately, creeping up 0.5 dB/s — steady hiss sits on it). A column is AUDIBLE when it
+   *  is ≥ 6 dB over its own floor AND within 45 dB of the loudest audio now (fainter than that, the music masks it). The
+   *  highest audible column, eased over ~2 s, holds through silence; shown to 0.1 kHz. */
+  private var colAvg = [Double](repeating: .nan, count: VibeAudioCardView.wfCols)
+  private var colFloor = [Double](repeating: .nan, count: VibeAudioCardView.wfCols)
+  private var maxHz = Double.nan
+  private var maxRows = 0
+  private let maxLine = CALayer()
+  private let maxLabel = CATextLayer()
 
   override init(frame: CGRect) { super.init(frame: frame); isUserInteractionEnabled = false; clipsToBounds = true }
   required init?(coder: NSCoder) { fatalError() }
@@ -5709,13 +5721,21 @@ final class VibeAudioCardView: UIView {
     } else if kind == "wf" {
       backgroundColor = .black
       layer.contentsGravity = .resize
+      maxLine.backgroundColor = UIColor.white.withAlphaComponent(0.85).cgColor
+      maxLabel.fontSize = 9; maxLabel.contentsScale = UIScreen.main.scale
+      maxLabel.font = UIFont.systemFont(ofSize: 9, weight: .bold)
+      maxLabel.foregroundColor = UIColor.white.cgColor
+      maxLabel.backgroundColor = UIColor.black.withAlphaComponent(0.55).cgColor
+      maxLabel.cornerRadius = 2; maxLabel.alignmentMode = .center
+      maxLine.isHidden = true; maxLabel.isHidden = true
+      layer.addSublayer(maxLine); layer.addSublayer(maxLabel)
     }
     setNeedsLayout()
     if window != nil { VibeAudioCardHub.changed() }
   }
   private func restyle() { for b in bars { b.backgroundColor = barColour.cgColor } }
 
-  override func layoutSubviews() { super.layoutSubviews(); layoutBars() }
+  override func layoutSubviews() { super.layoutSubviews(); layoutBars(); if kind == "wf" { placeMax() } }
   private func layoutBars() {
     guard !bars.isEmpty else { return }
     let n = CGFloat(bars.count), gap: CGFloat = 3, w = bounds.width, h = bounds.height
@@ -5744,7 +5764,44 @@ final class VibeAudioCardView: UIView {
     }
   }
 
-  private func clearWf() { seq = 0; top = .nan; noise = .nan; for i in ring.indices { ring[i] = 0 }; if kind == "wf" { draw() } }
+  private func clearWf() {
+    seq = 0; top = .nan; noise = .nan; for i in ring.indices { ring[i] = 0 }
+    for c in colAvg.indices { colAvg[c] = .nan; colFloor[c] = .nan }
+    maxHz = .nan; maxRows = 0; maxLine.isHidden = true; maxLabel.isHidden = true
+    if kind == "wf" { draw() }
+  }
+
+  private func updateMax(_ f: [Double], loud: Double) {
+    let cols = VibeAudioCardView.wfCols
+    var hi = -1
+    for c in 0..<cols {
+      let v = max(-160, f[c])
+      colAvg[c] = colAvg[c].isNaN ? v : colAvg[c] + 0.1 * (v - colAvg[c])
+      let a = colAvg[c]
+      colFloor[c] = colFloor[c].isNaN || a < colFloor[c] ? a : colFloor[c] + 0.05
+      if a - colFloor[c] >= 6 && a >= loud - 45 && a > -150 { hi = c }
+    }
+    maxRows += 1
+    guard hi >= 0, maxRows >= 15, topHz > 100 else { placeMax(); return }   // ~1.5 s to learn the floors; silence holds
+    let hz = Double(hi + 1) / Double(cols) * topHz
+    maxHz = maxHz.isNaN ? hz : maxHz + 0.05 * (hz - maxHz)
+    placeMax()
+  }
+
+  private func placeMax() {
+    guard !maxHz.isNaN, topHz > 100, bounds.width > 0 else { return }
+    let w = bounds.width, h = bounds.height
+    let x = (CGFloat(min(maxHz, topHz) / topHz) * w).rounded()
+    let text = String(format: "%.1f kHz MAX AUDIBLE", (maxHz / 100).rounded() / 10)
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    maxLine.isHidden = false; maxLabel.isHidden = false
+    maxLine.frame = CGRect(x: max(0, x - 0.5), y: 0, width: 1, height: h)
+    if (maxLabel.string as? String) != text { maxLabel.string = text }
+    let lw: CGFloat = 92, lh: CGFloat = 13
+    let lx = x + 3 + lw <= w ? x + 3 : max(0, x - 3 - lw)   // beside the line, on whichever side has room
+    maxLabel.frame = CGRect(x: lx, y: 3, width: lw, height: lh)
+    CATransaction.commit()
+  }
 
   /** The JS card's levelling, rule for rule: the row's 97th percentile (eased) is the palette's top, its 30th + 4 dB (eased
    *  slowly) the floor, kept 20–60 dB under the top; v = 1 + x^1.4 · 254. */
@@ -5758,6 +5815,7 @@ final class VibeAudioCardView: UIView {
     }
     let t = top.isNaN ? -30 : top
     let lo = max(t - 60, min(t - 20, noise.isNaN ? t - 60 : noise)), span = t - lo
+    updateMax(f, loud: t)
     let cols = VibeAudioCardView.wfCols, row = (seq % VibeAudioCardView.wfRows) * cols
     for c in 0..<cols {
       let x = (f[c] - lo) / span
