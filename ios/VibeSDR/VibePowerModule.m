@@ -141,3 +141,10 @@ RCT_EXPORT_VIEW_PROPERTY(lut, NSArray)
 @end
 @interface RCT_EXTERN_MODULE(VibeHistoryCardManager, RCTViewManager)
 @end
+
+// ★★★ 12-22 the TEF screen's hi-fi analyser, native (VibePowerModule.swift VibeHifiView) — JS mounts it, nothing per frame
+@interface RCT_EXTERN_MODULE(VibeHifiManager, RCTViewManager)
+RCT_EXPORT_VIEW_PROPERTY(lut, NSArray)
+RCT_EXPORT_VIEW_PROPERTY(ink, NSString)
+RCT_EXPORT_VIEW_PROPERTY(calm, BOOL)
+@end

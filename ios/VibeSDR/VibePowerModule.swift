@@ -1459,7 +1459,8 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       k += 1
       if k <= skip { continue }   // (its peak carries into the next)
       let lb = anaBands(anaL, sr, &anaPwL), rb = anaBands(anaR, sr, &anaPwR)
-      let body: [String: Any] = ["l": lb, "r": rb, "pl": db(anaPkL), "pr": db(anaPkR), "t": Double(i + 1) * 1000 / sr]
+      let plv = db(anaPkL), prv = db(anaPkR), tms = Double(i + 1) * 1000 / sr
+      let body: [String: Any] = ["l": lb, "r": rb, "pl": plv, "pr": prv, "t": tms]
       var fine: [Double]? = nil
       if anaFineCols > 0 {
         anaFineK += 1
@@ -1474,7 +1475,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       let lead = min(1.5, queuedSeconds + (preRoll < jitterTarget ? preRoll : 0) + anaOutLat)
       DispatchQueue.main.asyncAfter(deadline: .now() + lead) { [weak self] in
         if js { self?.sendEvent(withName: "VibeAudioBands", body: body) }
-        if cards { VibeAudioCardHub.deliver(l: lb, r: rb, f: fine) }
+        if cards { VibeAudioCardHub.deliver(l: lb, r: rb, f: fine, pl: plv, pr: prv, t: tms) }
       }
     }
   }
@@ -5927,16 +5928,18 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
 /** Who wants the analyser, and for what — main thread only. */
 final class VibeAudioCardHub {
   static let views = NSHashTable<VibeAudioCardView>.weakObjects()
+  static let hifi = NSHashTable<VibeHifiView>.weakObjects()   // ★★★ 12-22 the TEF screen's analyser, native
   static func changed() {
-    var spec = false, wfTop = 0.0
+    var spec = !hifi.allObjects.isEmpty, wfTop = 0.0
     for v in views.allObjects {
       if v.kind == "spec" { spec = true }
       if v.kind == "wf", v.topHz > 100 { wfTop = max(wfTop, v.topHz) }
     }
     VibePowerModule.shared?.setCardDemand(spec: spec, wfTop: wfTop, cols: VibeAudioCardView.wfCols)
   }
-  static func deliver(l: [Double], r: [Double], f: [Double]?) {
+  static func deliver(l: [Double], r: [Double], f: [Double]?, pl: Double = -200, pr: Double = -200, t: Double = 0) {
     for v in views.allObjects { v.feed(l: l, r: r, f: f) }
+    for v in hifi.allObjects { v.feed(l: l, r: r, pl: pl, pr: pr, t: t) }
   }
 }
 
@@ -6625,4 +6628,239 @@ final class VibeH6 {
       }
     }
   }
+}
+
+
+// MARK: - ★★★ 12-22 THE TEF SCREEN'S HI-FI ANALYSER, NATIVE (Stuart: 1.7 W "on the simplest radio screen to render. Let me
+//   guess the spectrum analyser and vu meter are still javascript" — they were: a 30 Hz JS timer rebuilding a Skia picture
+//   of ~750 segments). The same look and the same ballistics as src/utils/hifiAnalyser.ts (the web's tefUi drawSa): two
+//   banks of 15 third-octave columns × 22 VFD segments, LEFT / RIGHT level rows of 40, palette from 30 % up, ghosts at
+//   0.11, peak caps in the palette's top colour; fast attack, full scale falls in 0.45 s (1.5 s calm), caps held 0.9 s
+//   (meters 1.2 s); each measure shown at its place in the audio (the pacer). One CALayer a segment: a frame changes only
+//   the segments whose state changed, Core Animation composites on the GPU, and the link stops when the bars are at rest.
+//   Fed by VibeAudioCardHub — nothing crosses to JS; JS mounts it and passes the palette, the ink and "calm".
+@objc(VibeHifiView)
+final class VibeHifiView: UIView {
+  private static let nB = 15, saSegs = 22, lvSegs = 40
+  private static let saTop = -12.0, saFloor = -78.0, lvFloor = -48.0, lvTop = 0.0
+  private static let labels = ["25", "40", "63", "100", "160", "250", "400", "630", "1k", "1.6k", "2.5k", "4k", "6.3k", "10k", "16k"]
+  @objc var lut: NSArray = [] { didSet { lutBytes = lut.compactMap { ($0 as? NSNumber)?.uint8Value }; if lutBytes.count < 1024 { lutBytes = [] }; built = .zero; setNeedsLayout() } }
+  @objc var ink: NSString = "0,230,0" { didSet {
+    let p = (ink as String).split(separator: ",").map { CGFloat(Double($0.trimmingCharacters(in: .whitespaces)) ?? 0) / 255 }
+    if p.count >= 3 { inkC = (p[0], p[1], p[2]) }; built = .zero; setNeedsLayout() } }
+  @objc var calm: Bool = false
+
+  private var lutBytes: [UInt8] = []
+  private var inkC: (CGFloat, CGFloat, CGFloat) = (0, 230.0 / 255, 0)
+  // ballistics (hifiStep)
+  private var lvl = [[Double]](repeating: [Double](repeating: VibeHifiView.saFloor, count: VibeHifiView.nB), count: 2)
+  private var pk = [[Double]](repeating: [Double](repeating: VibeHifiView.saFloor, count: VibeHifiView.nB), count: 2)
+  private var pkAt = [[Double]](repeating: [Double](repeating: 0, count: VibeHifiView.nB), count: 2)
+  private var lv = [VibeHifiView.lvFloor, VibeHifiView.lvFloor], lvPk = [VibeHifiView.lvFloor, VibeHifiView.lvFloor], lvPkAt = [0.0, 0.0]
+  private var at = 0.0
+  // pacing (paceIn / paceOut)
+  private struct M { let l: [Double]; let r: [Double]; let pl: Double; let pr: Double }
+  private var q: [(due: Double, m: M)] = []
+  private var last: M?; private var lastDue = 0.0
+  // layers
+  private var saSeg: [[[CALayer]]] = [], saCapL: [[CALayer]] = [], lvSeg: [[CALayer]] = [], lvCapL: [CALayer] = []
+  private var saLitS: [[Int]] = [], saCapS: [[Int]] = [], lvLitS: [Int] = [], lvCapS: [Int] = []
+  private var saGeo = (bottom: CGFloat(0), segH: CGFloat(0), segFill: CGFloat(0))
+  private var lvGeo: [(CGFloat) -> CGFloat] = []
+  private var built = CGSize.zero
+  private var link: CADisplayLink?
+
+  override init(frame: CGRect) { super.init(frame: frame); isUserInteractionEnabled = false; backgroundColor = .clear }
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window != nil { VibeAudioCardHub.hifi.add(self) } else { VibeAudioCardHub.hifi.remove(self); link?.invalidate(); link = nil }
+    VibeAudioCardHub.changed()
+  }
+  override func layoutSubviews() { super.layoutSubviews(); if bounds.size != built { build() } }
+
+  private func segCol(_ frac: Double) -> CGColor {
+    if lutBytes.count >= 1024 {
+      let i = max(0, min(255, Int(((0.3 + 0.7 * frac) * 255).rounded()))) * 4
+      return UIColor(red: CGFloat(lutBytes[i]) / 255, green: CGFloat(lutBytes[i + 1]) / 255, blue: CGFloat(lutBytes[i + 2]) / 255, alpha: 1).cgColor
+    }
+    return UIColor(red: inkC.0, green: inkC.1, blue: inkC.2, alpha: 1).cgColor
+  }
+  private var capCol: CGColor {
+    lutBytes.count >= 1024 ? UIColor(red: CGFloat(lutBytes[1020]) / 255, green: CGFloat(lutBytes[1021]) / 255, blue: CGFloat(lutBytes[1022]) / 255, alpha: 1).cgColor
+                           : UIColor(red: inkC.0, green: inkC.1, blue: inkC.2, alpha: 1).cgColor
+  }
+
+  private func build() {
+    built = bounds.size
+    layer.sublayers?.forEach { $0.removeFromSuperlayer() }
+    saSeg = []; saCapL = []; lvSeg = []; lvCapL = []
+    let w = bounds.width, h = bounds.height
+    guard w > 40, h > 40 else { return }
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    let gap: CGFloat = 24, labH: CGFloat = 18, lvTop: CGFloat = 3, lvRowH: CGFloat = 12
+    let bankW = (w - gap - 16) / 2
+    let lvSegW = bankW / CGFloat(Self.lvSegs), lvFillW = max(2, lvSegW * 0.72), lvScale = lvTop + lvRowH + 11
+    let lvX = { (ch: Int, f: CGFloat) -> CGFloat in ch == 1 ? w - 8 - f * bankW : 8 + f * bankW }
+    let font = UIFont(name: "Menlo-Bold", size: 10) ?? UIFont.monospacedSystemFont(ofSize: 10, weight: .semibold)
+    let text = { (t: String, x: CGFloat, y: CGFloat, a: CGFloat, align: Int) in   // y = baseline; align -1 l, 0 c, 1 r
+      let tl = CATextLayer(); tl.string = t; tl.font = font; tl.fontSize = 10; tl.contentsScale = UIScreen.main.scale
+      tl.foregroundColor = UIColor(red: self.inkC.0, green: self.inkC.1, blue: self.inkC.2, alpha: a).cgColor
+      let tw = ceil((t as NSString).size(withAttributes: [.font: font]).width)
+      let tx = align < 0 ? x : align > 0 ? x - tw : x - tw / 2
+      tl.frame = CGRect(x: tx, y: y - font.ascender, width: tw + 1, height: ceil(font.lineHeight))
+      self.layer.addSublayer(tl)
+    }
+    let cap = capCol
+    lvGeo = []
+    for ch in 0..<2 {
+      let segX = { (k: Int) -> CGFloat in ch == 1 ? lvX(1, CGFloat(k) / CGFloat(Self.lvSegs)) - lvFillW : lvX(0, CGFloat(k) / CGFloat(Self.lvSegs)) }
+      var row: [CALayer] = []
+      for k in 0..<Self.lvSegs {
+        let l = CALayer(); l.frame = CGRect(x: segX(k), y: lvTop, width: lvFillW, height: lvRowH)
+        l.backgroundColor = segCol(Double(k) / Double(Self.lvSegs - 1)); l.opacity = 0.11
+        layer.addSublayer(l); row.append(l)
+      }
+      lvSeg.append(row)
+      let c = CALayer(); c.backgroundColor = cap; c.isHidden = true; c.frame = CGRect(x: 0, y: lvTop, width: lvFillW, height: lvRowH)
+      layer.addSublayer(c); lvCapL.append(c)
+      lvGeo.append({ k in segX(Int(k)) })
+      text(ch == 1 ? "RIGHT" : "LEFT", lvX(ch, 0), lvScale, 0.75, ch == 1 ? 1 : -1)
+      for d in [-36.0, -24.0, -12.0, -6.0] { text(String(Int(d)), lvX(ch, CGFloat((d - Self.lvFloor) / (Self.lvTop - Self.lvFloor))), lvScale, 0.55, 0) }
+    }
+    text("0", w / 2, lvScale, 0.55, 0)
+    let n = Self.nB, colW = bankW / CGFloat(n), barW = max(3, colW * 0.68)
+    let top = lvScale + 6, bottom = h - labH
+    let segH = (bottom - top) / CGFloat(Self.saSegs), segFill = max(1.5, segH * 0.72)
+    saGeo = (bottom, segH, segFill)
+    let every = colW >= 22 ? 1 : colW >= 12 ? 2 : 3
+    for ch in 0..<2 {
+      let x0 = 8 + CGFloat(ch) * (bankW + gap)
+      var bank: [[CALayer]] = [], caps: [CALayer] = []
+      for i in 0..<n {
+        let cx = x0 + CGFloat(i) * colW + (colW - barW) / 2
+        var col: [CALayer] = []
+        for k in 0..<Self.saSegs {
+          let l = CALayer(); l.frame = CGRect(x: cx, y: bottom - CGFloat(k + 1) * segH + (segH - segFill) / 2, width: barW, height: segFill)
+          l.backgroundColor = segCol(Double(k) / Double(Self.saSegs - 1)); l.opacity = 0.11
+          layer.addSublayer(l); col.append(l)
+        }
+        bank.append(col)
+        let c = CALayer(); c.backgroundColor = cap; c.isHidden = true; c.frame = CGRect(x: cx, y: 0, width: barW, height: segFill)
+        layer.addSublayer(c); caps.append(c)
+        if i % every == 0 { text(Self.labels[i], cx + barW / 2, h - 5, 0.6, 0) }
+      }
+      saSeg.append(bank); saCapL.append(caps)
+    }
+    saLitS = [[Int]](repeating: [Int](repeating: 0, count: n), count: 2); saCapS = [[Int]](repeating: [Int](repeating: -2, count: n), count: 2)
+    lvLitS = [0, 0]; lvCapS = [-2, -2]
+    CATransaction.commit()
+    render()
+  }
+
+  // ── the measures, from the analyser (main thread) ───────────────────────────────────────────────────────────────────
+  func feed(l: [Double], r: [Double], pl: Double, pr: Double, t: Double) {
+    guard l.count >= Self.nB, r.count >= Self.nB else { return }
+    let now = CACurrentMediaTime() * 1000
+    var due = now + max(0, min(600, t.isFinite ? t : 0))
+    if let tail = q.last?.due, due <= tail { due = tail + 1 }
+    q.append((due, M(l: l, r: r, pl: pl, pr: pr)))
+    while q.count > 1, q[q.count - 1].due - q[0].due > 600 { q.removeFirst() }
+    if link == nil, window != nil {
+      let k = CADisplayLink(target: self, selector: #selector(tick))
+      if #available(iOS 15.0, *) { k.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 30, preferred: 30) } else { k.preferredFramesPerSecond = 30 }
+      k.add(to: .main, forMode: .common); link = k
+    }
+  }
+  private func paceOut(_ now: Double) -> M? {
+    var got: (due: Double, m: M)?
+    while let f = q.first, f.due <= now { got = q.removeFirst() }
+    if let g = got { last = g.m; lastDue = g.due; return g.m }
+    if let m = last, now - lastDue <= 160 { return m }
+    last = nil; return nil
+  }
+
+  @objc private func tick() {
+    let now = CACurrentMediaTime() * 1000
+    let m = paceOut(now)
+    step(m, now)
+    render()
+    // at rest: nothing queued, nothing held, every bar, cap and meter on the floor → the link stops until the next measure
+    if q.isEmpty && last == nil && lv.allSatisfy({ $0 <= Self.lvFloor }) && lvPk.allSatisfy({ $0 <= Self.lvFloor })
+        && lvl.allSatisfy({ $0.allSatisfy { $0 <= Self.saFloor } }) && pk.allSatisfy({ $0.allSatisfy { $0 <= Self.saFloor } }) {
+      link?.invalidate(); link = nil; at = 0
+    }
+  }
+
+  private func step(_ m: M?, _ now: Double) {
+    let dt = at > 0 ? min(0.2, max(0, (now - at) / 1000)) : 0.033
+    at = now
+    let fallS = calm ? 1.5 : 0.45
+    let rise = calm ? 1 - exp(-dt / 0.12) : 1
+    let up = { (from: Double, to: Double) -> Double in rise >= 1 ? to : from + (to - from) * rise }
+    let fall = ((Self.saTop - Self.saFloor) / fallS) * dt
+    for ch in 0..<2 {
+      let bands = m.map { ch == 0 ? $0.l : $0.r }
+      for i in 0..<Self.nB {
+        let raw = bands?[i] ?? -200
+        let v = max(Self.saFloor, min(Self.saTop, raw.isFinite ? raw : -200))
+        let l = lvl[ch][i]
+        lvl[ch][i] = v > l ? up(l, v) : max(v, l - fall)
+        if lvl[ch][i] >= pk[ch][i] { pk[ch][i] = lvl[ch][i]; pkAt[ch][i] = now }
+        else if now - pkAt[ch][i] > 900 { pk[ch][i] = max(Self.saFloor, pk[ch][i] - ((Self.saTop - Self.saFloor) / 2.2) * dt) }
+      }
+      let rawP = m.map { ch == 0 ? $0.pl : $0.pr }
+      let p = rawP.map { max(Self.lvFloor, min(Self.lvTop, $0.isFinite ? $0 : -200)) } ?? Self.lvFloor
+      lv[ch] = p > lv[ch] ? up(lv[ch], p) : max(p, lv[ch] - ((Self.lvTop - Self.lvFloor) / fallS) * dt)
+      if lv[ch] >= lvPk[ch] { lvPk[ch] = lv[ch]; lvPkAt[ch] = now }
+      else if now - lvPkAt[ch] > 1200 { lvPk[ch] = max(Self.lvFloor, lvPk[ch] - ((Self.lvTop - Self.lvFloor) / 2.5) * dt) }
+    }
+  }
+
+  private func render() {
+    guard saSeg.count == 2, lvSeg.count == 2 else { return }
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    let saSpan = Self.saTop - Self.saFloor, lvSpan = Self.lvTop - Self.lvFloor
+    for ch in 0..<2 {
+      for i in 0..<Self.nB {
+        let lit = Int((((lvl[ch][i] - Self.saFloor) / saSpan) * Double(Self.saSegs)).rounded())
+        let pSeg = min(Self.saSegs - 1, Int((((pk[ch][i] - Self.saFloor) / saSpan) * Double(Self.saSegs)).rounded()) - 1)
+        let was = saLitS[ch][i]
+        if lit != was {
+          for k in min(lit, was)..<max(lit, was) where k >= 0 && k < Self.saSegs { saSeg[ch][i][k].opacity = k < lit ? 1 : 0.11 }
+          saLitS[ch][i] = lit
+        }
+        let capShow = pSeg >= 0 && pSeg >= lit - 1 ? pSeg : -1
+        if capShow != saCapS[ch][i] {
+          saCapS[ch][i] = capShow
+          let c = saCapL[ch][i]
+          if capShow < 0 { c.isHidden = true } else {
+            c.isHidden = false
+            c.frame.origin.y = saGeo.bottom - CGFloat(capShow + 1) * saGeo.segH + (saGeo.segH - saGeo.segFill) / 2
+          }
+        }
+      }
+      let lit = Int((((lv[ch] - Self.lvFloor) / lvSpan) * Double(Self.lvSegs)).rounded())
+      let pseg = Int((((lvPk[ch] - Self.lvFloor) / lvSpan) * Double(Self.lvSegs)).rounded()) - 1
+      let was = lvLitS[ch]
+      if lit != was {
+        for k in min(lit, was)..<max(lit, was) where k >= 0 && k < Self.lvSegs { lvSeg[ch][k].opacity = k < lit ? 1 : 0.11 }
+        lvLitS[ch] = lit
+      }
+      let capShow = pseg >= 0 && pseg >= lit - 1 ? min(Self.lvSegs - 1, pseg) : -1
+      if capShow != lvCapS[ch] {
+        lvCapS[ch] = capShow
+        let c = lvCapL[ch]
+        if capShow < 0 { c.isHidden = true } else { c.isHidden = false; c.frame.origin.x = lvGeo[ch](CGFloat(capShow)) }
+      }
+    }
+    CATransaction.commit()
+  }
+}
+
+@objc(VibeHifiManager)
+final class VibeHifiManager: RCTViewManager {
+  override static func requiresMainQueueSetup() -> Bool { true }
+  override func view() -> UIView! { VibeHifiView() }
 }

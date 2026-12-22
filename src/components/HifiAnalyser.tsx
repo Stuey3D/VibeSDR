@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, NativeEventEmitter, NativeModules, Platform, View, type LayoutChangeEvent } from 'react-native';
+import { AppState, NativeEventEmitter, NativeModules, Platform, UIManager, View, requireNativeComponent, type LayoutChangeEvent } from 'react-native';
 import { Canvas, Picture, Skia, createPicture, matchFont, type SkPicture } from '@shopify/react-native-skia';
 import { useSharedValue } from 'react-native-reanimated';
 import {
@@ -28,7 +28,31 @@ type Bands = { l?: number[]; r?: number[]; pl?: number; pr?: number; t?: number 
 const EMPTY_PIC: SkPicture = createPicture(() => {});
 const FONT = matchFont({ fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }), fontSize: 10, fontWeight: '600' });
 
-export default function HifiAnalyser({ height, lut, ink }: Props) {
+/* ★★★ 12-22 NATIVE on iOS / the Mac (VibeHifiView, VibePowerModule.swift — Stuart: 1.7 W on the TEF screen, "the spectrum
+ *  analyser and vu meter are still javascript"). The analyser feeds it on the native side; JS mounts it and passes the
+ *  palette, the ink and calm — nothing per frame. The Skia version below stays only where the native view is absent. */
+const hasHifi = (() => {
+  if (Platform.OS !== 'ios') return false;
+  try { return !!(UIManager as unknown as { hasViewManagerConfig?: (n: string) => boolean }).hasViewManagerConfig?.('VibeHifi') || !!UIManager.getViewManagerConfig?.('VibeHifi'); }
+  catch { return false; }
+})();
+const NativeHifi = hasHifi
+  ? requireNativeComponent<{ lut?: number[]; ink: string; calm: boolean; style?: object; pointerEvents?: 'none' }>('VibeHifi') : null;
+
+export default function HifiAnalyser(props: Props) {
+  const calm = !useMotionEffects();
+  const lutArr = useMemo(() => (props.lut ? Array.from(props.lut) : []), [props.lut]);
+  if (NativeHifi) {
+    return (
+      <View style={{ height: props.height }} accessibilityLabel="Audio spectrum analyser and left / right level meters">
+        <NativeHifi lut={lutArr} ink={props.ink} calm={calm} style={{ flex: 1 }} pointerEvents="none" />
+      </View>
+    );
+  }
+  return <SkiaHifi {...props} />;
+}
+
+function SkiaHifi({ height, lut, ink }: Props) {
   const [w, setW] = useState(0);
   /* ★★ 12-10 NEVER null: Skia's <Picture> throws on a null picture at the first frame ("Invalid prop value for SkTextBlob"
    *  — its SkPicture converter's message) and took the whole TEF screen down on iOS build 615. Start with an empty one. */
