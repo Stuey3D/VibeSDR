@@ -51,8 +51,11 @@
 //     still is (the plan: "legacy usage for MGM below 50.300 is accepted"); 4 m "70.250 centre of activity MS"; 2 m the
 //     MS procedure's "MGM range of 144.360 to 144.397" (144.360, MSK144's frequency since 2018); 70 cm "432.370 meteor
 //     scatter centre of activity". Audio 200–2800 Hz above each dial (MSK144 sits at 1500 Hz ± 1.2 kHz).
-//   • 60 m WSPR is 5.3647 (inside the WRC-15 allocation 5351.5–5366.5 kHz that every region shares), not the older
-//     national 5.2872, which would stretch the 60 m passband to 73 kHz for one beacon frequency.
+//   • 60 m WSPR is 5.3647 (inside the WRC-15 allocation 5351.5–5366.5 kHz that every region shares) AND the older
+//     national 5.2872 (★★ 12-21, Stuart: "yes add that" — UberSDR's skimmer on the same aerial, 3 h: 53 spots there beside
+//     88 on 5.3647, +60 % of 60 m's WSPR, mostly UK/EU). 5.2872 sits 70 kHz below the cluster, so it rides an EXTRA
+//     slice of its own (kMaxSpanHz) — the main 60 m passband is unchanged. A wide radio in Band mode decodes both; the
+//     5.3647 dial stays FIRST (a tune to "60 m WSPR" goes there).
 //
 // ★★ A BAND'S PASSBAND IS WORKED OUT FROM THE REGISTERED MODES ONLY (spanOf). With FT8 + FT4 registered, 20 m is
 //    14.0738–14.0838 MHz (10 kHz); when WSPR registers it grows to 14.0973 (23.5 kHz) by itself. The passband never covers
@@ -116,7 +119,7 @@ inline const std::vector<Dial>& publishedDials() {
         {"FT4", "6m",   50318000}, {"FT4", "2m", 144170000},
         // WSPR (WSJT-X's WSPR dials; 60 m and 2 m — see the file note; none on 6 m / 70 cm yet)
         {"WSPR", "2200m",  136000}, {"WSPR", "630m",  474200}, {"WSPR", "160m", 1836600}, {"WSPR", "80m", 3568600},
-        {"WSPR", "60m",   5364700}, {"WSPR", "40m",  7038600}, {"WSPR", "30m", 10138700}, {"WSPR", "20m", 14095600},
+        {"WSPR", "60m",   5364700}, {"WSPR", "60m",   5287200}, {"WSPR", "40m",  7038600}, {"WSPR", "30m", 10138700}, {"WSPR", "20m", 14095600},
         {"WSPR", "17m",  18104600}, {"WSPR", "15m", 21094600}, {"WSPR", "12m", 24924600}, {"WSPR", "10m", 28124600},
         {"WSPR", "4m",   70091000}, {"WSPR", "2m", 144490500},
         // FST4 (V12 — PSKReporter's FST4 receivers 2026-10-31: 475.1–475.5 and 136.5 kHz; WSJT-X's LF/MF dials)

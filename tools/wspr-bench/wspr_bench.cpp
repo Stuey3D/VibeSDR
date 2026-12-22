@@ -4,6 +4,7 @@
 //   wspr_bench wav FILE.wav START_UTC DIAL_HZ [--ref SPOTS.jsonl] [--passes N] [--cycles N] [--cands N]
 //       START_UTC  UTC (unix seconds) of the file's first sample (tools/ubersdr-rec prints it as start_utc=)
 //       --ref      the UberSDR's own WSPR spots (one JSON object per line, as /ws/dxcluster sends digital_spot data)
+//       --known    a file of calls, "CALL [GRID]" a line, the server has already heard — OSD's guard (wspr::knownCalls)
 //       --cal      also print "C slotUtc pass measured busy refSnr|NA message spread reported" per spot — the input of fit-cal.py, which
 //                  fits the reported SNR's calibration (kCal0, kCal1 in wspr_decoder.cpp) to reference reports
 //   wspr_bench sweep [--from -26] [--to -32] [--step 0.5] [--trials 40] [--passes N] [--cycles N]
@@ -22,6 +23,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <ctime>
+#include <sstream>
 #include <map>
 #include <set>
 #include <string>
@@ -246,6 +249,12 @@ static int cmdCrowd(int argc, char** argv) {
 
 int main(int argc, char** argv) {
     if (argc < 2) { std::fprintf(stderr, "wspr_bench wav|sweep|noise|crowd ...\n"); return 2; }
+    // ★★★ 12-21 --known FILE: one call per line — seeds wspr::knownCalls() as a server that has listened for days would have it
+    if (const char* kf = arg(argc, argv, "--known", nullptr)) {
+        std::ifstream f(kf); std::string c; int n = 0;
+        while (std::getline(f, c)) if (!c.empty()) { std::istringstream ls(c); std::string call, grid; ls >> call >> grid; wspr::knownCalls().note(call, grid, (int64_t)std::time(nullptr)); ++n; }
+        std::fprintf(stderr, "known calls: %d\n", n);
+    }
     if (!std::strcmp(argv[1], "wav")) return cmdWav(argc, argv);
     if (!std::strcmp(argv[1], "sweep")) return cmdSweep(argc, argv);
     if (!std::strcmp(argv[1], "noise")) return cmdNoise(argc, argv);

@@ -115,6 +115,7 @@
 #include <sys/file.h>
 #include <time.h>
 #include <unistd.h>
+#include "decoders/cw_send_gate.h"   // ★★★ 12-21 CW / RTTY spots go through the send gate
 
 namespace vibe {
 
@@ -2105,12 +2106,8 @@ private:
              *  decoder, the CW skimmer and background CW skimming all spot here. The reporter keeps its own rules (owner
              *  switch + callsign, plausible calls only, each station once a batch, call + band + mode once an hour). */
             if (std::isfinite(rfHz) && rfHz > 0 && satVia().empty()) {   // ★★★ beta97 never a spot via a satellite (setSatVia)
-                vibe::spotreport::Spot rs;
-                rs.mode = "CW"; rs.call = sp.call; rs.rfHz = rfHz;
-                rs.snr = std::isfinite(sp.snrDb) ? (int)std::lround(sp.snrDb) : 0;
-                rs.slotUtc = (double)std::chrono::duration_cast<std::chrono::milliseconds>(
-                                 std::chrono::system_clock::now().time_since_epoch()).count() / 1000.0;
-                vibe::spotreport::Reporter::shared().note(rs);
+                // ★★★ 12-21 through the send gate (decoders/cw_send_gate.h): held, checked for a cut-short call, then the reporter
+                gateOffer_("CW", sp.call, sp.how, rfHz, sp.snrDb);
             }
             toStations_("CW", sp.call, std::string(), std::isfinite(sp.snrDb) ? (int)std::lround(sp.snrDb) : 0, rfHz, sp.utcMs / 1000);
             toMsgLog_("CW", sp.call, std::string(), std::isfinite(sp.snrDb) ? (int)std::lround(sp.snrDb) : 0, rfHz, sp.utcMs / 1000.0, NAN, std::string(), sp.how);
@@ -2145,8 +2142,22 @@ private:
     void skimTextMsg_(const char* mode, const std::string& call, double rfHz, float snr, const std::string& text) {
         // ★ Stuart 11-30: "keep the main list and map to the confirmed spots and the live to the cw/rtty being decoded" — an
         //   over with no call (or a false one) is never stored; the LIVE view (skimLive_) shows it while it is on the air.
+        // ★★★ 12-21 every over's words go to the send gate FIRST, call or not: a cut-short spot is caught by the longer read
+        if (std::isfinite(rfHz) && rfHz > 0) vibe::cwgate::shared().noteText(text, rfHz, gateNow_());
         if (call.empty() || vibe::callentity::judge(call, std::string()) == vibe::callentity::kNoEntity) return;
         toMsgLog_(mode, call, std::string(), std::isfinite(snr) ? (int)std::lround(snr) : 0, rfHz, 0, NAN, text, "TEXT");
+    }
+    static double gateNow_() {
+        return (double)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count() / 1000.0;
+    }
+    /** ★★★ 12-21 a CW / RTTY spot to the send gate (its call also counts as a read for the truncation rule). */
+    void gateOffer_(const char* mode, const std::string& call, const std::string& how, double rfHz, double snrDb) {
+        auto& g = vibe::cwgate::shared();
+        const double t = gateNow_();
+        g.noteWord(call, rfHz, t);
+        vibe::cwgate::Spot s; s.mode = mode; s.call = call; s.how = how; s.rfHz = rfHz; s.utc = t;
+        s.snr = std::isfinite(snrDb) ? (int)std::lround(snrDb) : 0;
+        g.offer(s);
     }
     /** ★★ V12 11-30 a skimmer's signal list (its "…_signals" frame) into the LIVE view (vibe_skim_live.h), by this host. */
     void skimLive_(const char* kind, const std::string& j) {
@@ -2217,7 +2228,7 @@ private:
             if (t) t->cwSpot(sp.call, rfHz, 0.0f, sp.snrDb, sp.how);
             // ★★ V12 beta90 (Stuart: the per-band skimmers feed PSK Reporter 24/7): the listener's RTTY skimmer and background
             //    decoding's, as ADIF RTTY, under the reporter's own rules.
-            noteReporter_("RTTY", sp.call, sp.snrDb, rfHz);
+            if (std::isfinite(rfHz) && rfHz > 0 && satVia().empty()) gateOffer_("RTTY", sp.call, sp.how, rfHz, sp.snrDb);   // ★★★ 12-21 the send gate
             toStations_("RTTY", sp.call, std::string(), (int)std::lround(sp.snrDb), rfHz, sp.utcMs / 1000);
             toMsgLog_("RTTY", sp.call, std::string(), (int)std::lround(sp.snrDb), rfHz, sp.utcMs / 1000.0, NAN, std::string(), sp.how);
         };
@@ -2969,7 +2980,12 @@ private:
          *  listener's run or background decoding — goes to the process's reporter, which drops it at once unless the owner
          *  switched reporting on with a callsign. The station heard only: nothing about who was listening. Cheap (a map
          *  insert under a lock); the network is the reporter's own thread, every five minutes. */
-        if (via.empty()) {
+        /* ★★★ 12-22 Band mode's CW / RTTY chips (background skimming) spot HERE, not through buildCwLocked_ — they go through
+         *  the send gate too (its words first, for the truncation rule), and only the gate hands them to the reporter. */
+        if (via.empty() && (m == "CW" || m == "RTTY")) {
+            if (!sp.textMade && !sp.text.empty()) vibe::cwgate::shared().noteText(sp.text, rfHz, gateNow_());
+            gateOffer_(m.c_str(), c, sp.how, rfHz, (double)sp.snr);
+        } else if (via.empty()) {
             vibe::spotreport::Spot rs;
             rs.mode = m; rs.call = c; rs.grid = g; rs.snr = sp.snr; rs.rfHz = rfHz; rs.slotUtc = (double)ts / 1000.0;
             rs.dt = std::isfinite(sp.dt) ? sp.dt : 0.f; rs.drift = std::isfinite(sp.drift) ? sp.drift : 0.f;

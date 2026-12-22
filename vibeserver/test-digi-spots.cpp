@@ -464,6 +464,15 @@ int main(int argc, char** argv) {
         // ★ V12 2026-10-27: + JTTY (14.090) inside and PSK (14.070) at the bottom — 20 m now opens at the PSK segment.
         ok(s20.ok && near(s20.loHz, 14070000 + 150 - 250, 60) && near(s20.hiHz, 14095600 + 1650 + 250, 60) && s20.modes.size() == 8,
            "20 m with FT8+FT4+FT2+JS8+WSPR+JTTY+PSK+FST4W (on WSPR's dial): " + std::to_string(s20.loHz) + "–" + std::to_string(s20.hiHz) + " (" + std::to_string((int)s20.widthHz()) + " Hz)");
+        {   // ★★ 12-21 60 m WSPR on BOTH dials (Stuart: 5.2872 beside 5.3647): 5.2872 rides an EXTRA slice of its own; the main
+            //    60 m passband (the cluster round FT8 5.357, WSPR 5.3647 at its top) does not move.
+            const digi::Span s60 = digi::spanOf(*digi::bandById("60m"), ms);
+            bool extraHasIt = false;
+            for (const auto& e : s60.extras)
+                if (e.loHz < 5287200 + 1400 && e.hiHz > 5287200 + 1600) for (const auto& m : e.modes) if (m == "WSPR") extraHasIt = true;
+            ok(s60.ok && extraHasIt && s60.loHz > 5300000 && near(s60.hiHz, 5364700 + 1650 + 250, 60) && s60.widthHz() <= digi::kMaxSpanHz,
+               "60 m: WSPR 5.2872 on an extra slice, the main span unchanged (" + std::to_string(s60.loHz) + "–" + std::to_string(s60.hiHz) + ")");
+        }
         const digi::Span s2200 = digi::spanOf(*digi::bandById("2200m"), ms);
         // ★ V12 wave 2: FST4W on WSPR's 136.0 and FST4 (136.0 + 250…1800 Hz, inside the band's 137.8 top) join it.
         ok(s2200.ok && s2200.modes.size() == 3 && s2200.modes[0] == "WSPR", "2200 m: WSPR, FST4W and FST4 now they are registered");

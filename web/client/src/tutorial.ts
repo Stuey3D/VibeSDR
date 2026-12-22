@@ -65,7 +65,7 @@ function binauralCopy(): string {
   if (!am && !iq) return tuneS;
   const amS = 'BINAURAL AM puts the lower sideband in your left ear and the upper in your right, both locked to the carrier, '
     + 'so interference on one side stays in one ear and the programme sits in the middle';
-  const iqS = 'BINAURAL I/Q plays the audio as its two quadrature channels, 90\u00b0 apart, so notes of different pitch sit '
+  const iqS = 'BINAURAL I/Q, in CW, plays the audio as its two quadrature channels, 90\u00b0 apart, so CW signals of different pitch sit '
     + 'in different places';
   // ★★★ b101 LAYERS (binauralModes.ts): they combine, none switches another off
   const combine = (tune ? ` With BINAURAL TUNING on as well, it places the signal while you tune and hands over to ${am && iq ? 'them' : 'it'} once you are on the signal.` : '')

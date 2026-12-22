@@ -25,7 +25,7 @@ import { PanResponder, Pressable, ScrollView, Share, StyleSheet, Text, View, use
 // ★★ A REAL FILE, NOT A data: URL — see save() below for why.
 import { File, Paths } from 'expo-file-system';
 import { WEFAX_ALIGN_ZERO, chartAlignStep, drawnAlign, wefaxOffset, type ChartAlignState, type WefaxAlign, type WefaxFormat } from '../utils/wefaxAlign';
-import { addToHist, crispLevels, crispLine, fillLostLines, newHist } from '../utils/wefaxCrisp';
+import { addToHist, crispLevels, crispLine, despeckle, fillLostLines, newHist } from '../utils/wefaxCrisp';
 import { HELL_STRIP_ROWS, HellPager } from '../services/feldHell';   // ★ V12 FELD HELL: a page of strips
 import { OUTLINE_INK, type Outline } from '../utils/lrptOutline';   // ★ V12 METEOR LRPT's MAP OUTLINE on the live picture
 // ★★★ beta96 METEOR LRPT's live preview with its gaps squashed to short bands + FIT / FOLLOW (src/utils/lrptGaps.ts)
@@ -184,7 +184,8 @@ function paintRows(buf: PixBuf, y0: number, y1: number) {
   const lv = buf.hist ? crispLevels(buf.hist) : null;
   if (crispTmp.out.length < w) crispTmp.out = new Uint8Array(w);
   const out = crispTmp.out;
-  const row = (j: number) => (j >= 0 && j <= last && j < buf.h ? al.subarray(j * w, (j + 1) * w) : undefined);
+  const row0 = (j: number) => (j >= 0 && j <= last && j < buf.h ? al.subarray(j * w, (j + 1) * w) : undefined);
+  const row = lv ? despeckle(row0, w, lv) : row0;   // ★★★ 12-22 the weak-chart despeckle (utils/wefaxCrisp)
   for (let y = Math.max(0, y0); y <= y1 && y < buf.h; y++) {
     if (lv) crispLine(row, y, w, lv, out);
     else out.set(al.subarray(y * w, (y + 1) * w));

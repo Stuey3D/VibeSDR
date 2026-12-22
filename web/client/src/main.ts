@@ -230,7 +230,7 @@ import { cuPct, dabCuSegments } from '../../../src/utils/dabCapacity';
 import { airbandStepFrom, airbandChannel, airbandEntry, airbandPassband,
          type AirDesig, type AirChannel } from '../../../src/utils/airband';
 import { limiter } from '../../../src/utils/limit';
-import { addToHist, crispLevels, crispLine, fillLostLines, newHist } from '../../../src/utils/wefaxCrisp';
+import { addToHist, crispLevels, crispLine, despeckle, fillLostLines, newHist } from '../../../src/utils/wefaxCrisp';
 import { tuneHintLabel } from '../../../src/utils/tuneHint';
 import { rttyTonesLabel, type RttyTones } from '../../../src/utils/rttyTones';   // ★★ b101 RTTY's tone line (0x09)
 import { rttyFraming, RTTY_WEATHER, type RttyParity } from '../../../src/utils/rttySpec';
@@ -20305,7 +20305,8 @@ function paintDecRows(y0: number, y1: number, w: number) {
   const lv = crispLevels(decLiveHist);
   if (decCrispOut.a.length < w) decCrispOut.a = new Uint8Array(w);
   const out = decCrispOut.a, last = decLiveMaxY;
-  const row = (j: number) => (j >= 0 && j <= last ? decLiveAl[j] : undefined);
+  const row0 = (j: number) => (j >= 0 && j <= last ? decLiveAl[j] : undefined);
+  const row = lv ? despeckle(row0, w, lv) : row0;   // ★★★ 12-22 the weak-chart despeckle (src/utils/wefaxCrisp)
   const ys = Math.max(0, y0), n = y1 - ys + 1;
   if (n <= 0) return;
   const img = decLiveCtx.createImageData(w, n);

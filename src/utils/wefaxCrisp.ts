@@ -66,6 +66,55 @@ export function crispLine(row: (j: number) => ArrayLike<number> | undefined, y: 
   }
 }
 
+/* ★★★ WEAK-CHART DESPECKLE (2026-12-22 — Stuart, shown the Athens 8105 charts side by side: "the right image on those
+ *  look a lot better"). A weak chart's noise is SPECKLE ALONG THE LINE (the demodulator's noise is short horizontal runs);
+ *  what the chart draws runs on over several lines. So on noisy lines each pixel becomes the median of itself and the
+ *  pixels above and below it (the lines as DRAWN, after shift/slant) — the speckle goes, fronts, coasts, isobars and
+ *  wind barbs stay. ADAPTIVE: a line's noise = its mean |step| along the line, over the 9 lines around it, against the
+ *  chart's own ink→paper span; under 0.12 untouched, the full median from 0.16, blended between. Clean lines with text
+ *  are left alone: the median everywhere blurred Athens's "06:00" towards "08:00". Measured: 0 lines touched on 12 of
+ *  the 13 clean NOAA line charts of scripts/wefax-world (0.4 % on PYEA11), 55–76 % of the lines of the weak Athens
+ *  charts (12-22 recording). A chart with little ink→paper span (< 100: satellite pictures) is never touched.
+ *  Only for what is DRAWN (crispLine's rows) — the aligner's own rendering (wefaxAlign) is unchanged. Integer sums and
+ *  one double expression, so vibe_wefax_finish.h (despeckle) matches pixel for pixel. */
+export const DESPECKLE_LO = 0.12;
+export const DESPECKLE_RAMP = 0.04;
+export const DESPECKLE_MIN_SPAN = 100;
+export function despeckle(row: (j: number) => ArrayLike<number> | undefined, width: number, lv: [number, number]):
+  (j: number) => ArrayLike<number> | undefined {
+  const span = (lv[1] - lv[0]) / (CRISP_WHITE - CRISP_BLACK);
+  if (span < DESPECKLE_MIN_SPAN) return row;
+  const hfC = new Map<number, number>();
+  const outC = new Map<number, ArrayLike<number> | undefined>();
+  const hf = (j: number): number => {
+    const h = hfC.get(j);
+    if (h !== undefined) return h;
+    const r = row(j);
+    let s = -1;
+    if (r) { s = 0; for (let x = 1; x < width; x++) s += Math.abs(r[x] - r[x - 1]); }
+    hfC.set(j, s);
+    return s;
+  };
+  return (j: number) => {
+    if (outC.has(j)) return outC.get(j);
+    const self = row(j);
+    if (!self) { outC.set(j, undefined); return undefined; }
+    let S = 0, c = 0;
+    for (let k = j - 4; k <= j + 4; k++) { const h = hf(k); if (h >= 0) { S += h; c++; } }
+    const w = Math.min(1, Math.max(0, (S / (c * (width - 1)) / span - DESPECKLE_LO) / DESPECKLE_RAMP));
+    if (w <= 0) { outC.set(j, self); return self; }
+    const up = row(j - 1) ?? self, dn = row(j + 1) ?? self;
+    const o = new Uint8Array(width);
+    for (let x = 0; x < width; x++) {
+      const p = self[x], q = up[x], r = dn[x];
+      const med = Math.max(Math.min(q, p), Math.min(Math.max(q, p), r));
+      o[x] = Math.round(w * med + (1 - w) * p);
+    }
+    outC.set(j, o);
+    return o;
+  };
+}
+
 /* ★★ LOST LINES (2026-10-05). A line the client never got (a gap in the line numbers — dropped on the way, or
  *  skipped by the decoder) was left BLANK: a black stripe across the chart. A WEFAX chart changes little from one
  *  line to the next (120 lpm, ~0.2 mm a line), so the line above is the best guess there is — the way a fax

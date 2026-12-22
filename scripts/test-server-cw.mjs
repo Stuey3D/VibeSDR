@@ -52,7 +52,7 @@ function ws(port, pathq) {
       if (buf.length < off + len) break;
       const p = buf.subarray(off, off + len); buf = buf.subarray(off + len);
       if (op === 0x9) { const q = Buffer.alloc(6 + p.length); q[0] = 0x8a; q[1] = 0x80 | p.length; q.writeUInt32BE(0, 2); p.copy(q, 6); s.write(q); continue; }
-      if (op === 0x2 && !st.dropBin) st.bin.push(Buffer.from(p));
+      if (op === 0x2 && (!st.dropBin || st.keepBin)) st.bin.push(Buffer.from(p));
       if (op === 0x1) st.txt.push(p.toString());
     }
   });
@@ -183,6 +183,35 @@ function checkSpots(spots, label) {
   } finally { S.stop(); }
 }
 
+/** ★★★ 12-22 the listener's own AUDIO: frames → mono Float32 ([1] codec: 0 PCM, 3 Opus), then the loudest tone 100–1500 Hz
+ *  (keyed CW comes and goes, so the power is summed over every quarter second). test-server-band-dc.mjs's decoding. */
+let opusDec = null;
+async function pcmOf(bins) {
+  const out = [];
+  for (const b of bins) {
+    if (b.length < 7) continue;
+    if (b[1] === 0) { const ch = b[0] || 1, n = (b.length - 6) / 2; for (let i = 0; i < n; i += ch) out.push(b.readInt16LE(6 + 2 * i) / 32768); continue; }
+    if (b[1] !== 3) continue;
+    if (!opusDec) { const { OpusDecoder } = await import('opus-decoder'); opusDec = new OpusDecoder({ channels: 2 }); await opusDec.ready; }
+    let r; try { r = opusDec.decodeFrame(new Uint8Array(b.subarray(6))); } catch { continue; }
+    if (r && r.samplesDecoded) for (let i = 0; i < r.samplesDecoded; i++) out.push(r.channelData[0][i]);
+  }
+  return Float32Array.from(out);
+}
+function loudestHz(x, fs = 48000) {
+  const N = fs / 4; let best = NaN, bestP = 0;
+  for (let f = 100; f <= 1500; f += 20) {
+    let p = 0;
+    for (let k = 0; k + N <= x.length; k += N) {
+      let re = 0, im = 0;
+      for (let i = 0; i < N; i += 2) { const a = 2 * Math.PI * f * (k + i) / fs; re += x[k + i] * Math.cos(a); im -= x[k + i] * Math.sin(a); }
+      p += re * re + im * im;
+    }
+    if (p > bestP) { bestP = p; best = f; }
+  }
+  return best;
+}
+
 // ── 2. A range-locked radio: the skimmer is one more slice of the shared FFT ─────────────────────────────────────────
 {
   console.log('── range-locked radio (per-listener channels): the skimmer ──');
@@ -199,6 +228,19 @@ function checkSpots(spots, label) {
     ok(await until(() => jsons(B.dx, 'cw_spot').some((x) => x.data.callsign === 'EA3QP'), 45000), 'listener B (dial +10 kHz, 24 kHz) spots EA3QP, inside its segment');
     ok(!jsons(B.dx, 'cw_spot').some((x) => x.data.callsign === 'K1ABC' || x.data.callsign === 'DL1XYZ'), 'listener B never spots a station outside its segment');
     for (const L of [A, B]) for (const k of ['spec', 'aud', 'dx']) L[k].close();
+    /* ★★★ 12-22 A LISTENER'S OWN CHANNEL IN CW (Stuart, the Air's RX888: "if I put the VFO directly on the CW line there is
+     *  no audio or very low pitched audio"): tuned ON G4ABC, the tone is the 600 Hz beat note — and ONE SIGNAL, cut from
+     *  that same channel, still spots G4ABC at its RF. */
+    const C = await listener(S.port, 'cwlock03', CENTRE + 600, 'cwu');
+    await sleep(1500);
+    C.aud.bin.length = 0; C.aud.keepBin = true; await sleep(6000); C.aud.keepBin = false;
+    const pcm = await pcmOf(C.aud.bin); const hz = loudestHz(pcm.subarray(Math.min(pcm.length, 24000)));
+    ok(Math.abs(hz - 600) <= 60, `own channel, VFO on the carrier: the tone is ${hz} Hz (the 600 Hz beat note, not 0)`);
+    C.dx.send({ type: 'audio_extension_attach', extension_name: 'cw' });
+    ok(await until(() => jsons(C.dx, 'cw_spot').some((x) => x.data.callsign === 'G4ABC'), 40000), 'own channel, one signal: G4ABC spotted');
+    const cs = jsons(C.dx, 'cw_spot').find((x) => x.data.callsign === 'G4ABC');
+    ok(cs && Math.abs(cs.data.frequency - (CENTRE + 600)) <= 60, `own channel, one signal: the spot at its RF (${cs && cs.data.frequency}, tone ${cs && cs.data.audio} Hz)`);
+    for (const k of ['spec', 'aud', 'dx']) C[k].close();
   } finally { S.stop(); }
 }
 
