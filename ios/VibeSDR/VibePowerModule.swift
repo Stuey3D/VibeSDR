@@ -1392,28 +1392,13 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   @objc func setLevelHistory(_ on: Bool) { DispatchQueue.main.async { VibeLevelHistory.setSampling(on) } }
   /** ★★★ 12-22 the Mac's SURROUND switch, OFF / 5.1 / 7.1.4 (VibeUpmix51) — kept across launches; iPhone/iPad report mac: false. */
   @objc func setUpmixMode(_ m: NSNumber) {
-    let v = min(2, max(0, m.intValue))
+    let v = min(2, max(0, m.intValue)) == 0 ? 0 : 2
     UserDefaults.standard.set(v, forKey: "vibe.upmixMode")
-    /* ★★★ 12-22 a layout change is handled like a tune: the queue is dropped ONCE and the cushion gathered again, so the
-     *  fresh renderer (VibeSpatialPlayerNode.freshRenderer) starts full — and it is not counted as an underrun (7087 grew
-     *  the jitter target to 400 ms after a few switches). */
-    audioQ.async { [weak self] in
-      guard let self else { VibeSpatialPlayerNode.upmixMode = v; return }
-      VibeSpatialPlayerNode.upmixMode = v
-      guard self.playerNode is VibeSpatialPlayerNode else { return }
-      self.queuedSeconds = 0
-      self.bumpHealGen()
-      self.preRoll = 0
-      self.preRollBufs.removeAll(keepingCapacity: true)
-      let player = self.playerNode
-      DispatchQueue.main.async {
-        player?.stop()
-        if !self.isMuted { player?.play() }
-      }
-    }
+    // ★★ 12-22 on the engine path the player's format is fixed 7.1.4 — the switch only changes what fills it (toPlayer)
+    audioQ.async { VibeSpatialPlayerNode.upmixMode = v }
   }
   @objc func getUpmixMode(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
-    resolve(["mode": VibeSpatialPlayerNode.upmixMode, "mac": VibePowerModule.spatialOn])
+    resolve(["mode": VibeSpatialPlayerNode.upmixMode, "mac": VibePowerModule.macUpmix])
   }
   @objc func setLevelHistoryMer(_ v: NSNumber) { let d = v.doubleValue; DispatchQueue.main.async { VibeLevelHistory.setMer(d) } }
   func setCardDemand(spec: Bool, wfTop: Double, cols: Int) {
@@ -2232,6 +2217,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
         //   any tune would underrun again. See scheduleOut.
         self.preRoll = 0
         self.preRollBufs.removeAll(keepingCapacity: true)
+        self.upmixer?.reset()   // ★ 12-22 the old station's tail out of SPATIAL SOUND too
         let player = self.playerNode
         DispatchQueue.main.async {
           player?.stop()  // discards scheduled buffers
@@ -2588,7 +2574,44 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
    *  AVAudioEngine output is not one macOS spatialises). ★★★ THE MAC'S ONLY PATH since 12-22 ~17:10 (Stuart, after 7070–7082
    *  ran clean even at a load of 18: "remove that switch … if people dont want spatial they disable it on the airpods like
    *  they would for any other app"). iPhone / iPad keep the AVAudioPlayerNode — iOS already spatialises it. */
-  static let spatialOn: Bool = runsOnMac
+  /* ★★★ 12-22 ~19:10 RETIRED (Stuart: "now we are doing in house multichannel we can go back to our old audio stack"). The
+   *  renderer path stuttered inside macOS with our queue never dry (19:02: min 64 ms ahead, no underrun) and flushed itself
+   *  3× in 7 s. The Mac is back on the AVAudioEngine output that ran clean all morning, and SPATIAL SOUND rides on it
+   *  (macUpmix below). VibeSpatialPlayerNode is kept, unused, until this has run a few days. */
+  static let spatialOn: Bool = false
+  /* ★★★ 12-22 SPATIAL SOUND ON THE ENGINE (Stuart, AVAudioEngine playing our 7.1.4: "this sounds sexy as hell, the bass is
+   *  incredible I can hear a banjo or something rear left, Christine McVie is above and behind"). On the Mac the player
+   *  runs at a FIXED 7.1.4 format, always — the engine's mixer folds it to the output. ON = VibeUpmix51 fills all twelve;
+   *  OFF = left and right in the front pair, the rest silent = the stereo it always was. The format never changes, so
+   *  the switch costs no restart and no gap (Stuart's rule: a fixed output that never tears down). */
+  static let macUpmix: Bool = runsOnMac
+  private var upmixer: VibeUpmix51?
+  private var upmixScratch = [Float]()
+  private lazy var fmt714: AVAudioFormat? = {
+    guard let lay = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_Atmos_7_1_4) else { return nil }
+    return AVAudioFormat(standardFormatWithSampleRate: ENGINE_RATE, channelLayout: lay)
+  }()
+  /** On the Mac: the stereo buffer as the player's fixed 7.1.4 (upmixed when SPATIAL SOUND is on). Elsewhere: unchanged. audioQ. */
+  private func toPlayer(_ b: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
+    guard VibePowerModule.macUpmix, let f = fmt714, let src = b.floatChannelData,
+          let o = AVAudioPCMBuffer(pcmFormat: f, frameCapacity: b.frameLength), let dst = o.floatChannelData else { return b }
+    let n = Int(b.frameLength); o.frameLength = b.frameLength
+    let inCh = Int(b.format.channelCount)
+    let on = VibeSpatialPlayerNode.upmixMode != 0 && inCh == 2 && b.format.sampleRate == 48000
+    if on {
+      if upmixer == nil { upmixer = VibeUpmix51(height: true) }
+      if upmixScratch.count < n * 12 { upmixScratch = [Float](repeating: 0, count: n * 12) }
+      upmixScratch.withUnsafeMutableBufferPointer { sc in
+        upmixer!.process(l: src[0], r: src[1], frames: n, dst: sc.baseAddress!)
+        for c in 0..<12 { let d = dst[c]; var k = c; for i in 0..<n { d[i] = sc[k]; k += 12 } }
+      }
+    } else {
+      if upmixer != nil { upmixer = nil }   // ★ off: the next ON starts clean (no stale tail)
+      memcpy(dst[0], src[0], n * 4); memcpy(dst[1], src[inCh > 1 ? 1 : 0], n * 4)
+      for c in 2..<12 { memset(dst[c], 0, n * 4) }
+    }
+    return o
+  }
   @objc func setMacOutputGain(_ gain: NSNumber) {
     let g = VibePowerModule.runsOnMac ? Float(max(0, min(1, gain.doubleValue))) : 1
     VibeDualAudio.masterGain = g   // ★ V12 two servers: the Mac fader is the second voice's level too
@@ -4031,7 +4054,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
                                   interleaved: false) else {
       NSLog("[VibePowerModule] AVAudioFormat init failed"); return
     }
-    engine.connect(player, to: engine.mainMixerNode, format: fmt)
+    engine.connect(player, to: engine.mainMixerNode, format: VibePowerModule.macUpmix ? (fmt714 ?? fmt) : fmt)
     // ★ The Mac VOLUME / MUTE (setMacOutputGain) — every new engine starts at it, or a route change
     //   or a self-heal would put a muted Mac back at full volume. Unity everywhere but a Mac.
     engine.mainMixerNode.outputVolume = pageDucked ? 0 : macOutputGain   // ★ a rebuild mid-clip stays quiet
@@ -4263,7 +4286,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
         let d = Double(b.frameLength) / fmt.sampleRate
         let frames = Int64(b.frameLength)
         queuedSeconds += d
-        player.scheduleBuffer(b) { [weak self] in
+        player.scheduleBuffer(toPlayer(b)) { [weak self] in
           guard let self else { return }
           self.audioQ.async {
             self.queuedSeconds = max(0, self.queuedSeconds - d)
@@ -4277,7 +4300,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     queuedSeconds += dur
     let gen = currentHealGen()
     let frames = Int64(buf.frameLength)
-    player.scheduleBuffer(buf) { [weak self] in
+    player.scheduleBuffer(toPlayer(buf)) { [weak self] in
       guard let self else { return }
       self.audioQ.async {
         self.queuedSeconds = max(0, self.queuedSeconds - dur)

@@ -1000,14 +1000,14 @@ export default function AudioSheet({
               Mac's speakers); OFF = plain stereo. Without a spatial renderer macOS folds it down and the width sounds choppy —
               hence the note. */}
           {mac.onMac && surround != null && (
-            <View>
+            <View style={{ alignSelf: 'stretch', width: '100%' }}>
               <BtnRow end>
                 <Text style={[st.bwLabel, { flex: 1 }]}>SPATIAL SOUND</Text>
                 <Toggle label={surround ? 'ON' : 'OFF'} on={surround !== 0} padH={10}
                   onPress={() => { const m = surround ? 0 : 2; setSurround(m); NativeModules.VibePowerModule?.setUpmixMode?.(m); }}
                   a11y={surround ? 'Turn spatial sound off: plain stereo' : 'Turn spatial sound on: 7.1.4 surround for spatial audio'} />
               </BtnRow>
-              <Text style={[st.bwLabel, { opacity: 0.6, marginTop: 2 }]}>For spatial audio: AirPods or Beats, or the Mac's speakers</Text>
+              <Text style={[st.bwLabel, { opacity: 0.6, marginTop: 2, width: '100%', flexShrink: 0 }]}>For spatial audio: AirPods or Beats, or the Mac's speakers</Text>
             </View>
           )}
 
