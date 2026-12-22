@@ -474,7 +474,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
    *  liveEdgeCap. audioQ-only; published under avLock for audioPlayoutMs. */
   /* ★★★ 12-22 SPATIAL SOUND: the renderer must never run near dry (19:02: 64 ms ahead → a stutter inside macOS with no
    *  underrun of ours). 270 ms with it on keeps ≥150 ms through a 120 ms late burst; 150 ms off, as before. */
-  private var kJitterBase: Double { VibePowerModule.spatialOn ? 0.27 : 0.15 }
+  private var kJitterBase: Double { 0.15 }   // ★ 12-22 the renderer's extra lead is now its 150 ms head-start (VibeSpatialPlayerNode)
   private let kJitterMax: Double = 0.40
   private let kJitterStep: Double = 0.06
   private let kJitterDecay: Double = 45
@@ -5881,7 +5881,12 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
       // ★ contiguous; re-anchor ONLY when the clock has run past everything queued (a real underrun) or at the start
       if !nextPts.isValid || CMTimeCompare(nextPts, now) < 0 {
         re = nextPts.isValid
-        nextPts = CMTimeAdd(now, CMTime(value: 3, timescale: 100))   // 30 ms: room for the renderer to take it
+        /* ★★★ 12-22 150 ms HEAD-START, was 30 ms (Stuart: breakups "always on a start or change never in use"; 20:49:59 a tune →
+         *  "FLUSHED BY macOS"). Every macOS flush in the logs came right after a re-anchor: 30 ms is less than a Bluetooth
+         *  link's own delay, so the first new audio was already late and macOS dropped the queue. The 120 ms comes OFF the
+         *  cushion gathered on this path (kJitterBase 270 → 150), so tune → sound is no slower. THE LAST TEST of the
+         *  renderer: if it still flushes after tunes, SPATIAL SOUND goes to the engine (H6 / folded 5.1.2). */
+        nextPts = CMTimeAdd(now, CMTime(value: 15, timescale: 100))
       }
       pts = nextPts
       nextPts = CMTimeAdd(nextPts, dur)
