@@ -120,8 +120,9 @@ regions.
   personal weak-signal MGM beacons, and matches the RSGB's 144.492.
 - **WSPR on 6 m and 70 cm is left out.** The usual dials sit outside Region 1's MGM/beacon segments; a region-aware table
   is a later job.
-- **60 m WSPR** uses 5.3647, which is inside the WRC-15 allocation. The older 5.2872 would stretch the 60 m passband to
-  73 kHz.
+- **60 m WSPR** uses 5.3647, which is inside the WRC-15 allocation, and the older national 5.2872 as well (added 12-21:
+  on the same aerial UberSDR heard 53 spots there in 3 hours beside 88 on 5.3647). 5.2872 is 70 kHz below the 60 m
+  cluster, so it gets an extra slice of its own and the main 60 m passband does not change.
 
 **Span.** A band's span is worked out from the registered modes only. It is the cluster around the FT8 dial, at most
 48 kHz wide, plus a 250 Hz guard on each side. Dials further away are listed in `Span::outside`:
@@ -667,6 +668,129 @@ and misfired on a live server (the DSP thread's chunk stamps jitter by milliseco
 
 Band's minute line now also says `gaps bridged X s` and the tap's `front end ÷D`. Target on the Pi 2: `tap dropped` flat and
 `main slice ≥ 58 s fed` a minute.
+
+## WSPR: overlapping signals (2026-12-21, branch `digi-overlap`)
+
+Stuart asked for the overlapping-signals gap to be closed in every digital mode. WSPR went first because it was furthest
+behind.
+
+**The test.** UberSDR's skimmer recorded 3 hours of IQ (12:55–15:55 UTC) on the same antenna and decoded it live with
+WSJT-X's `wsprd -C 500 -o 4 -d`. We ran our decoder (`tools/wspr-bench`) on the same signal, converted to 12 kHz USB audio.
+Spots that print differently (the hashed six-character-locator message) were matched by frequency within the slot.
+Before the change, we decoded 80 % of UberSDR's signals on 40 m, 88 % on 80 m, and 91–97 % on 60 m. FST4W does not
+matter here: UberSDR decoded 2 FST4W spots in the 3 hours.
+
+**Where the misses were.** A bench-only trace (`-DVIBE_WSPR_TRACE`) logs every candidate and every decode attempt:
+
+- About 12 of the roughly 200 missed signals were never found as candidates. Nearly all the rest were found and
+  tried, and the Fano search gave up on them, about 45 of them strong.
+- Most of these were overlapping pairs: another signal within 5 Hz, both of which we missed. With neither decoded,
+  nothing could be subtracted.
+
+None of these moved the figure much:
+
+| Change | 40 m result |
+|---|---|
+| Three times the candidates, or more passes | No change |
+| Ten times the Fano budget | 83 %, at 8× the CPU |
+
+**The fix: OSD after Fano.** `osdDecode` is our own ordered-statistics decoder. WSPR's code is linear (zero start, zero
+tail), so its 50 × 162 generator is known. OSD:
+
+1. Takes the 50 most reliable independent coded bits.
+2. Decides the message from them.
+3. Tries flipping every one of them, and every pair among the 35 least reliable.
+4. Keeps the codeword that disagrees least with what was received.
+
+It runs only when every Fano look has failed, on the first look's soft bits.
+
+**The guard.** OSD always returns *some* codeword. Without a guard it reached 94 % on 40 m, but with about 1,100 junk
+spots in 3 hours. No threshold on bits changed or tone excess separated real from junk: the best one let in 1 junk spot
+for every 10 good. So an OSD answer becomes a spot only if both of these hold:
+
+- It is a type 1 or type 2 message. A hashed type 3 is never accepted from OSD.
+- Its call has already been heard, either in WSPR's own hash table or in `wspr::knownCalls()`.
+
+`knownCalls()` holds the calls this server heard in any digital mode, on any radio, over the last 7 days. It is fed by the
+station store (`local_sdr_shim.cpp` `vsStations`) and seeded from the store's day files at start-up. A wrong answer would
+have to land exactly on one of those calls, out of about 2.7 × 10⁸ possible, so a bigger list costs nothing in false
+decodes.
+
+**Result (same 3 h, share of UberSDR's signals we decode):**
+
+| Dial | Before | OSD, empty call list | OSD, call list as after days of listening |
+|---|---|---|---|
+| 40 m | 80.2 % | 84.6 % | 85.3 % |
+| 80 m | 88.1 % | 90.8 % | 93.6 % |
+| 60 m EU | 90.6 % | 92.5 % | 92.5 % |
+| 60 m | 96.6 % | 96.6 % | 96.6 % |
+
+The bench starts with an empty list, so the last column is seeded (`--known`) with the calls our plain decoder heard on
+any dial in those hours. A live server builds this list over days.
+
+**Checks.**
+
+- The new "only ours" spots are real stations. They are exact messages UberSDR decoded from the same station in other
+  slots, or hashed six-character-locator messages inside the station's known square.
+- Pure noise: 0 false decodes in 200 slots.
+- The synthetic crowded band: 160 → 163 decoded, 0 false.
+- CPU: up 3–4 %.
+
+**Tried and left off.** A per-symbol local-noise look and clipped soft bits for mid-strength signals (`WX_LOCAL`,
+`WX_CLIPMID`) gained 1 % for 55 % more CPU.
+
+**Then wsprd's own approach (same day).** UberSDR's WSPR is WSJT-X's open-source wsprd (`-C 500 -o 4 -d`). Reading it
+showed where its edge comes from. Its main search is shallower than ours. What it does differently: it runs OSD after
+every failed look, at 17 start times (±¼ symbol in 1/32 steps). It also accepts an OSD answer only for a call its
+saved `hashtable.txt` holds **from that same locator**. We now do the same, written our own way:
+
+- **OSD after every look.**
+- **Guard keyed on call plus 4-character square** (`KnownCalls::knowsAt`): a type 1 needs its square; a type 2 needs
+  its call; a type 3 is never accepted from OSD.
+- **Our plain decodes feed the list too**, as wsprd's hash file does.
+- **Timing nudges:** 8 each side of the refined start, **OSD only at a nudge, no Fano**. Fano at every nudge as well
+  reached 89.6 % for 12× the CPU.
+
+| Dial | Start of 12-21 | + OSD, call list | + wsprd-style guard and OSD at every look | + timing nudges (default now) |
+|---|---|---|---|---|
+| 40 m | 80.2 % | 85.3 % | 86.0 % | **89.1 %** (88.1 % starting with an empty list) |
+| 80 m | 88.1 % | 93.6 % | 94.2 % | **98.0 %** |
+| 80 m EU | 8/12 | 10/12 | 11/12 | **12/12** |
+| 60 m EU | 90.6 % | 92.5 % | 94.3 % | **96.2 %** |
+| 60 m | 96.6 % | 96.6 % | 96.6 % | **98.9 %** |
+
+CPU: 40 m went from 460 to 530 ms a 2-minute slot.
+
+**Checks:**
+
+- 0 false decodes in 400 slots of pure noise with 30,000 known calls and squares.
+- The synthetic crowded band: 166 of 200, 0 false.
+- 40 m with 30,000 known calls gave the same spots as with the real 182.
+- Every new spot that UberSDR did not decode in that slot was an exact message it decoded from that station in
+  another slot.
+
+**What is left on 40 m.** The remaining gap is overlapped pairs from stations we have never heard. Neither decodes, so
+neither can be subtracted.
+
+### Later that night: co-channel stations and pair confirmation
+
+The misses left on 40 m after the timing nudges were mostly of two kinds:
+- **A second station within 1 Hz of one already decoded** (13 of 151). Every pass skipped a candidate that close to a decoded signal. From pass 2 that signal has been subtracted, so whatever is left there is another station. Now only pass 1 skips them (`kXNear2 = 0`); a re-read of the first station is dropped by the duplicate check.
+- **A pair that spoils each other** (34 failed with an OSD answer whose call nobody had heard). `pairStage`: such an answer is a guess, never a spot. Subtract it and retry the failed neighbours within 8 Hz by the usual rules; one that decodes then comes out instead, and the guessed station is tried again by the same rules.
+
+| Same 3 h, 40 m | Share of UberSDR's signals | CPU per slot |
+|---|---|---|
+| Timing nudges (on the Air 19:41) | 89.1 % (88.1 % empty list) | 550 ms |
+| + co-channel | 91.8 % | 582 ms |
+| + pair confirmation | **93.0 %** (91.9 % empty list) | ~845 ms |
+
+Other dials: 80 m 98.6 %, 80 m EU 12/12, 60 m EU 96.2 %, 60 m 98.9 %.
+
+Checks (production build): 0 false in 400 noise slots with 30 000 known calls; the synthetic crowd 166 → **186** of 200, 0 false; every new spot only we decoded is an exact message UberSDR decoded from that station in another slot (the 27 unconfirmed 40 m spots are the same 27 as before), except one on 80 m — DK8FT JN58 30 at 15:44, 3570080 Hz — which wspr.live shows 89 other receivers spotting in that slot on that frequency.
+
+**Reported SNR of a co-channel station:** taking the first station away also takes some of the second where their tones coincide, so a second station within 1 Hz reads 1–4 dB low (test-wspr's crowded band: 10 such spots, worst 4.0 dB). test-wspr holds them to ±5 dB in their own check; every other spot keeps the old bounds (79 spots, worst 2.1 dB). A joint re-fit of the pair would fix it — not done. Pair-confirmation spots are measured at the moment they decode (the guess out, the spot itself still in).
+
+**Live, 12-21, timing-nudge build:** hourly distinct WSPR stations Air ÷ UberSDR, 160–20 m, about 84 % on the old build through the day and dusk → 95.7 % and 93.8 % in the first two full hours after the install.
 
 ## Not done / owed
 - **Band governor (2026-10-27):** the app (React Native) now has the Band key and the chips (2026-10-26 parity pass) but no per-mode owner setting in

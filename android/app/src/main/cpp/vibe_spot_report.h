@@ -68,6 +68,7 @@
 #include <unistd.h>
 #include <dirent.h>
 
+#include "decoders/cw_send_gate.h"   // ★★★ 12-21 the CW / RTTY send gate, drained on the reporter's tick
 #include "vibe_callsign_entity.h"   // ★ beta92 the false-decode filter (docs/v12/DIGI-MAP-FILTER.md)
 
 namespace vibe {
@@ -741,6 +742,7 @@ public:
 
     /** Run a batch if one is due (the thread calls it every few seconds; tests call it with a fake clock). */
     void tick() {
+        vibe::cwgate::shared().drain((double)nowS());   // ★★★ 12-21 release the CW / RTTY spots that have waited their hold (outside m_)
         std::unique_lock<std::mutex> l(m_);
         const long now = nowS();
         if (active_() && now >= nextFlush_) {

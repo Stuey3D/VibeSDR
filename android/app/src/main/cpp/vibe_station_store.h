@@ -568,6 +568,21 @@ public:
         return o;
     }
 
+    /** ★★★ 12-21 every call kept over the last `days` UTC days, with its grid, — the day files (every radio on the machine) and this
+     *  process's RAM rows — with when it was last heard; for the WSPR decoder's OSD guard (wspr::knownCalls). Reads files:
+     *  never from a decode or DSP thread (local_sdr_shim.cpp seeds it from a thread of its own at start-up). */
+    void forEachRecentCall(int days, const std::function<void(const std::string& call, const std::string& grid, const std::string& mode, int64_t last)>& fn) {
+        const int64_t today = dayOf(now());
+        for (int k = 0; k < days; ++k) {
+            const int64_t day = today - (int64_t)k * kDaySec;
+            const std::string path = dayPath(day);
+            std::vector<Station> rows;
+            if (!path.empty() && readDay(path, day, rows)) for (const Station& st : rows) fn(st.call, st.grid, st.mode, st.last);
+        }
+        std::lock_guard<std::mutex> lk(m_);
+        for (const auto& d : days_) for (const auto& kv : d.second.rows) fn(kv.second.s.call, kv.second.s.grid, kv.second.s.mode, kv.second.s.last);
+    }
+
     // ── for the tests and the admin line ──
     uint64_t spots() const { std::lock_guard<std::mutex> lk(m_); return spots_; }
     size_t lastRowsRead() const { return lastRowsRead_.load(); }

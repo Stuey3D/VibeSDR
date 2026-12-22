@@ -54,6 +54,9 @@ struct Spot {
     int    wpmLo = 0, wpmHi = 0;
     float  snrDb = 0;      ///< mark over noise in the decoder's own ≈ 47 Hz bin (see Skimmer::binHz)
     std::string how;       ///< "CQ", "TEST" or "DE" — what the station was doing when it was heard
+    /** ★★ V12 12-02 which reader spotted it: 0 the classical reader, 1 the NEURAL reader (decoders/cw_nn.h) — for scoring
+     *  (kiq-cw-replay's reader column); the spot itself is the same whoever read it. */
+    int    reader = 0;
     int64_t utcMs = 0;
     int     signalId = 0;
 };
@@ -92,6 +95,13 @@ public:
         /** ★★ b100 THE CALL BOOK (decoders/cw_callbook.h): copies by how likely the call is, and the busted rule. Off =
          *  the old flat spotRepeats and no busted rule (the bench's raw-accuracy runs only; every server path has it on). */
         bool   callBook = true;
+        /** ★★ V12 12-02 THE NEURAL READER (decoders/cw_nn.h, docs/v12/CW-NN.md): a .vcwn weights file. Empty = off (the
+         *  default — ON only once a weights file has passed the gate); the env VIBE_CW_NN=<file> sets it for the scoring
+         *  tools. A second reader beside the classical one on every confirmed signal, under the SAME rules (identify, the
+         *  copies, the call book, busts), spotting into the same per-signal "already spotted" so a call is never sent twice. */
+        std::string nnWeights;
+        /** Signals the neural reader runs on at once (the first confirmed; the rest keep the classical reader only). */
+        int    nnMaxSignals = 32;
     };
     explicit Skimmer(const Config& c);
     ~Skimmer();

@@ -223,6 +223,7 @@ struct SstvDecoder::Impl {
     enum class St { Idle, Confirm, Play } st = St::Idle;
     int64_t historyFrom = 0;              // P index before which the no-VIS search does not look (last picture's end)
     int64_t nextNoVis = 0;
+    bool holdProbe = false;            // ★★ 12-22 the no-VIS search run over a held-open picture's tail (holdStep)
 
     struct Cand { const Mode* m; double prior; };
     std::vector<Cand> cands; double confPhi0 = 0; double confDelta = 0; int confTries = 0; bool confFromVis = true;
@@ -245,6 +246,9 @@ struct SstvDecoder::Impl {
         bool wasStrong = false;
         std::vector<float> prevC[2];      // the last colour-difference rows (chromaClean)
         int minGood = 0;                  // lines known to be the picture's when it started (confirmed / found)
+        bool fromVis = false;             // ★★ 12-22 started from a header (only those are held open past an end)
+        int rejoinAt = -1;                // ★★ 12-22 the train came back here (held open) — taken back only if it holds
+        int provEnd = -1;                 // ★★ 12-22 judged over after this line — closed only at the mode's full length
     } pic;
 
     // scratch
@@ -688,7 +692,28 @@ struct SstvDecoder::Impl {
     void tick() {
         if (st == St::Confirm) confirmStep();
         if (st == St::Play) playStep();
+        if (st == St::Play) holdStep();
         if (st == St::Idle) idleStep();
+    }
+
+    /* ★★★ 12-22 A HELD-OPEN PICTURE MUST NOT BLIND THE RECEIVER (the 14.230 replay, 08:30–09:30: a Pasokon P7 false start held
+     *  open swallowed a COMPLETE Scottie S2 that followed it with no header, and a held S2 stub a Martin M2 — a VIS cuts a
+     *  held picture (onVis), but the search for a picture WITHOUT one ran only when idle). While a picture is judged over and
+     *  waits for its full length, the no-VIS search runs as it would idle, over the audio after its last good line only: a
+     *  train found there that is not the picture's own (another mode, or the same mode off its line clock) closes the held
+     *  picture at that line and hands over to the idle search at once (it starts the new one as it would have). The
+     *  picture's OWN train found there (same mode, on its clock) takes the end back, the clock re-timed to it. Only pictures
+     *  that began with a header are ever held (playStep). */
+    void holdStep() {
+        if (pic.provEnd < 0 || pic.rejoinAt >= 0) return;
+        if (pEnd() < nextNoVis) return;
+        nextNoVis = pEnd() + (int64_t)(2.5 * fsI);
+        const int64_t save = historyFrom;
+        historyFrom = std::max(historyFrom, (int64_t)(pic.phi + (pic.provEnd + 1) * pic.P));
+        holdProbe = true;
+        noVisSearch();
+        holdProbe = false;
+        if (st == St::Play && pic.provEnd >= 0) historyFrom = save;
     }
 
     /** The train score s at phi against the same lines at 24 other phases across the line (away from the pulse). */
@@ -774,7 +799,7 @@ struct SstvDecoder::Impl {
                 if (o.onMode) o.onMode(bm->index, bm->name);
                 status(std::string("Decoding ") + bm->name + "...");
             }
-            startPicture(*bm, bPhi, ms2s(bm->lineMs), confirmLines(*bm) * (confTries + 1), confDelta);
+            startPicture(*bm, bPhi, ms2s(bm->lineMs), confirmLines(*bm) * (confTries + 1), confDelta, confFromVis);
             return;
         }
         if (++confTries >= kConfirmTries) {
@@ -924,6 +949,39 @@ struct SstvDecoder::Impl {
         }
         if (dbg()) { std::fprintf(stderr, "novis %s back %d phi %.3f s P %.2f (P0 %.2f) tStart %.3f\n", m.name, back, phi / fsI, P, P0, tStart / fsI);
             for (int k = -3; k < 4; k++) std::fprintf(stderr, "  line %d e %.3f\n", k, eAt(phi + k * P + so, Ls)); }
+        if (holdProbe) {
+            // the held picture's own train, on its own clock: not a new picture (playStep decides whether it is back)
+            if (&m == pic.m) {
+                double d = std::fmod(phi - pic.phi, pic.P); if (d < 0) d += pic.P;
+                if (std::min(d, pic.P - d) < 0.05 * pic.P) {
+                    // ★★ 12-22 the held picture's own train, on its own clock, standing out over ~14 s (z ≥ 7.5 and the video in
+                    //   band): it IS back — the end taken back here (IT9JFO's S1, 09:31 replay: the 8 s rejoin test never got
+                    //   there, and the picture was cut in two when its clock drifted past this test 20 s later)
+                    if (dbg()) std::fprintf(stderr, "held %s (over after line %d): its own train found again \xe2\x80\x94 the end taken back\n", pic.m->name, pic.provEnd);
+                    // …on the train's clock: the period through line 0 and the line found (the held picture's clock had drifted
+                    //   off it — scored on it, the lines since the end showed no pulses and ended it again at once), and the
+                    //   lines since the end scored again on it
+                    const long k = std::lround((phi - pic.phi) / pic.P);
+                    if (k > 0) {
+                        const double nP = (phi - pic.phi) / (double)k;
+                        if (std::fabs(nP / pic.P - 1.0) < 0.002) {
+                            pic.P = nP;
+                            const double sc = pic.P / pic.P0, Lsc = ms2s(m.syncMs) * sc;
+                            for (int l = pic.provEnd + 1; l < pic.next; l++)
+                                pic.ev[l] = (float)eSync(pic.phi + l * pic.P + ms2s(m.syncOffMs) * sc, Lsc, ms2s(m.edgeMs) * sc);
+                        }
+                    }
+                    pic.provEnd = -1; pic.rejoinAt = -1; pic.lastFit = pic.next;
+                    return;
+                }
+            }
+            // another picture: the held one closes at its end, and the search that starts pictures when idle takes the new one
+            //   from there, at once (its own walk to the start — a picture started from this probe began late or early)
+            if (dbg()) std::fprintf(stderr, "held %s (over after line %d) closed: %s found after it\n", pic.m->name, pic.provEnd, m.name);
+            finishPicture(-1, pic.provEnd + 1);
+            nextNoVis = 0;
+            return;
+        }
         if (o.onMode) o.onMode(m.index, m.name);
         status(std::string("Decoding ") + m.name + "...");
         startPicture(m, phi, P, std::max(0, (int)((tEnd - phi) / P) - 1), 0.0);
@@ -955,8 +1013,9 @@ struct SstvDecoder::Impl {
     }
 
     // ═══ The picture ═══════════════════════════════════════════════════════════════════════════
-    void startPicture(const Mode& m, double phi, double P, int known, double delta) {
+    void startPicture(const Mode& m, double phi, double P, int known, double delta, bool fromVis = false) {
         pic = Pic();
+        pic.fromVis = fromVis;
         pic.minGood = known;
         pic.m = &m; pic.phi = phi; pic.P = P; pic.P0 = ms2s(m.lineMs);
         pic.nLines = m.H / m.rows; pic.delta = delta;
@@ -1246,7 +1305,7 @@ struct SstvDecoder::Impl {
             if (o.onLineQuality) for (int r = 0; r < m.rows; r++) o.onLineQuality(l * m.rows + r, pic.ev[l], (float)pic.snr);   // ★★ b101
             pic.next = l + 1;
             // the line clock, re-fitted to the whole train so far
-            if (pic.next >= 12 && pic.next - pic.lastFit >= (pic.next < 64 ? 8 : 16)) {
+            if (pic.provEnd < 0 && pic.next >= 12 && pic.next - pic.lastFit >= (pic.next < 64 ? 8 : 16)) {   // never fitted to the noise after an end
                 double phi = pic.phi, P = pic.P;
                 const double s = fit(m, phi, P, pic.P0, 0, pic.next, ms2s(m.syncMs) * 0.5, pic.lastFit ? 800 : 2500, false);
                 if (s > 0.02) { pic.phi = phi; pic.P = P; }
@@ -1280,6 +1339,35 @@ struct SstvDecoder::Impl {
             if (!ended && pic.next >= N8) { const double z8 = zOver(N8, sm); ended = z8 < 0.5 || sm < -0.05; }
             if (!ended && !pic.wasStrong && pic.next >= N16) ended = zOver(N16, sm) < 1.5;
             if (dbg() && (ended || (l % 8) == 0)) std::fprintf(stderr, "line %d ev %.3f sm %.3f strong %d ended %d\n", l, pic.ev[l], sm, (int)pic.wasStrong, (int)ended);
+            /* ★★★ 12-22 AN END IS PROVISIONAL UNTIL THE MODE'S FULL LENGTH (Stuart 12-21: "entries upon entries of just a thin
+             *  bar of noise"; vs UberSDR on 14.230 the Air saved 238 part pictures to its 0 — 115 of them the SAME mode starting
+             *  again inside the picture's own time: a fade longer than the end rule split one picture into pieces). The verdict
+             *  marks the last good line; the picture stays open. Its train standing clear again (8 s: pulses ≥ 0.3, or z ≥ 4) takes the mark
+             *  back — one picture. A new header still cuts it at once (onVis). Reaching the full length with the mark still set
+             *  closes it there, the rows below blanked (finishPicture) — never a noise tail, the WEFAX lesson.
+             *  ★★★ 12-22 REAL BAND NOISE (the 14.230 replay, a false no-VIS Scottie DX at 07:41): its train reached z 4.59 in a hold
+             *  and took the end back — 116 rows of noise where the old decoder kept 16. Synthetic noise never passed 3.91 (8 seeds ×
+             *  18 cases), real noise 4.68; a train that is really back climbs (z 8 → 25 within lines). So z ≥ 8 (or pulses ≥ 0.3) takes
+             *  the end back at once; z 4–8 only if it HOLDS — ~8 s more never ended and z ≥ 2 throughout (the noise fell to 1.65
+             *  within 6). */
+            if (pic.provEnd >= 0) {
+                if (pic.next >= N8) {
+                    const double z = ended ? 0.0 : zOver(N8, sm);
+                    if (pic.rejoinAt >= 0) {
+                        if (ended || (sm < 0.3 && z < 2.0)) {
+                            if (dbg()) std::fprintf(stderr, "line %d: the train came back at %d but did not hold (z %.2f)\n", l, pic.rejoinAt, z);
+                            pic.rejoinAt = -1;
+                        } else if (l - pic.rejoinAt >= N8 || sm >= 0.3 || z >= 8.0) {
+                            if (dbg()) std::fprintf(stderr, "line %d: the train is back since %d \xe2\x80\x94 the end at %d taken back\n", l, pic.rejoinAt, pic.provEnd);
+                            pic.provEnd = -1; pic.rejoinAt = -1; pic.lastFit = pic.next;
+                        }
+                    } else if (!ended && (sm >= 0.3 || z >= 8.0)) {
+                        if (dbg()) std::fprintf(stderr, "line %d: the train is back (z %.2f) \xe2\x80\x94 the end at %d taken back\n", l, z, pic.provEnd);
+                        pic.provEnd = -1; pic.lastFit = pic.next;
+                    } else if (!ended && z >= 4.0) pic.rejoinAt = l;
+                }
+                continue;
+            }
             if (ended) {
                 // the last line of signal: the end of the last ~2 s stretch whose train still stands clear (z ≥ 2.5)
                 const int W = std::max(8, (int)std::ceil(4.0 / lineS));
@@ -1290,11 +1378,17 @@ struct SstvDecoder::Impl {
                     double mu, sd;
                     if (s2 >= 0.3 || recentZ(e - W, e, s2, mu, sd) >= 2.0) { last = e - 1; break; }
                 }
-                finishPicture(-1, last + 1);
-                return;
+                // ★★★ 12-22 (the 14.230 replay 09:31–10:31) only a picture that began with a HEADER is held open: a train found
+                //   without one that ends at once is a false start far more often than a picture in a fade (noise PD-240 /
+                //   PD-290 "pictures" of 7–11 lines, each held open, chained into one another through the hold search and cut a
+                //   real Scottie S1 to pieces). Every split joined so far began with a header. Those end here, as before.
+                if (!pic.fromVis) { finishPicture(-1, last + 1); return; }
+                pic.provEnd = last;
+                if (dbg()) std::fprintf(stderr, "line %d: judged over after line %d \xe2\x80\x94 held open to the full length\n", l, last);
+                continue;
             }
         }
-        if (pic.next >= pic.nLines) finishPicture(-1, pic.nLines);
+        if (pic.next >= pic.nLines) finishPicture(-1, pic.provEnd >= 0 ? pic.provEnd + 1 : pic.nLines);
     }
 
     /** End the picture: fit its whole line clock, re-lay it if that moves anything, then `complete`, once.
@@ -1307,6 +1401,7 @@ struct SstvDecoder::Impl {
             if (cutAt >= 0) while (nGood > 0 && pic.phi + nGood * pic.P > (double)cutAt) nGood--;
         }
         nGood = std::min(nGood, pic.next);
+        if (pic.provEnd >= 0) nGood = std::min(nGood, pic.provEnd + 1);   // ★★ 12-22 a header after a held-open end: the end
         const bool ended = nGood < pic.nLines;
         bool redraw = false, sheared = false; double ppm = 0;
         double phi = pic.phi, P = pic.P;
@@ -1344,6 +1439,11 @@ struct SstvDecoder::Impl {
                 char b[96]; std::snprintf(b, sizeof b, "slant corrected \xe2\x80\x94 sender's clock %+.0f ppm", ppm);
                 status(b);
             }
+        }
+        // ★★ 12-22 rows drawn live past the end are noise — blanked even when the alignment was skipped (no redraw)
+        if (!redraw && ended && pic.rowsSent > nGood * m.rows) {
+            rowBuf.assign((size_t)m.W * 3, 0);
+            for (int y = nGood * m.rows; y < std::min(pic.rowsSent, m.H); y++) if (o.onLine) o.onLine(y, m.W, rowBuf.data());
         }
         if (ended) status("aligned \xe2\x80\x94 signal ended");
         if (o.onComplete) o.onComplete();

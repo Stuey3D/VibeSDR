@@ -16,6 +16,7 @@
 //  4. Cost: ms for a 1809×1291 chart on this machine.
 // Silent (no audio).
 #include "../android/app/src/main/cpp/vibe_wefax_finish.h"
+#include <random>
 #include "../android/app/src/main/cpp/vibe_lrpt_burn.h"
 
 #include <chrono>
@@ -423,11 +424,64 @@ static void paperMargin() {
     }
 }
 
+// ── 2d. ★★★ 12-22 the weak-chart despeckle (despeckle — Stuart: "the right image on those look a lot better") ──
+static void despeckleTest() {
+    std::printf("── 2d. the weak-chart despeckle (noisy lines only) ──\n");
+    const int W = 1809, H = 300;
+    std::mt19937 rng(7);
+    // a line chart: white paper, a 3-px vertical line and a 2-line horizontal stroke every 60 lines, diagonal fronts
+    auto chart = [&](double noise, int paper, int ink) {
+        std::vector<uint8_t> px((size_t)W * H);
+        std::normal_distribution<double> nd(0.0, noise);
+        for (int y = 0; y < H; y++) {
+            double run = 0;
+            for (int x = 0; x < W; x++) {
+                const bool line = (x % 300) < 3 || (y % 60) < 2 || std::abs((x - 2 * y) % 400) < 3;
+                if (x % 2 == 0) run = nd(rng);   // the demodulator's noise: short runs along the line
+                const double v = (line ? ink : paper) + run;
+                px[(size_t)y * W + x] = (uint8_t)std::lround(std::min(255.0, std::max(0.0, v)));
+            }
+        }
+        return px;
+    };
+    auto levels = [&](const std::vector<uint8_t>& px, double& lo, double& hi) {
+        uint32_t h[256] = {0}; for (uint8_t v : px) h[v]++; return vibe::wefaxfinish::crispLevels(h, lo, hi);
+    };
+    auto run = [&](const std::vector<uint8_t>& px, std::vector<uint8_t>& dst, std::vector<const uint8_t*>& outp, int& touched) {
+        std::vector<const uint8_t*> al(H); for (int y = 0; y < H; y++) al[y] = px.data() + (size_t)y * W;
+        double lo = 0, hi = 0; levels(px, lo, hi);
+        dst.assign((size_t)W * H, 0); outp.assign(H, nullptr);
+        vibe::wefaxfinish::despeckle(al.data(), H, W, lo, hi, dst.data(), outp.data());
+        touched = 0; for (int y = 0; y < H; y++) if (outp[y] != al[y]) touched++;
+    };
+    std::vector<uint8_t> dst; std::vector<const uint8_t*> outp; int t = 0;
+    const auto clean = chart(4.0, 245, 10);
+    run(clean, dst, outp, t);
+    CHECK(t == 0, "a clean chart: no line touched (%d)", t);
+    const auto flat = chart(25.0, 140, 100);   // little ink→paper span (a picture, not a line chart)
+    run(flat, dst, outp, t);
+    CHECK(t == 0, "a chart with an ink→paper span under 100: no line touched (%d)", t);
+    const auto weak = chart(110.0, 230, 10);   // ≈ the Athens 12-22 charts: line noise ≈ 0.15 of the span
+    run(weak, dst, outp, t);
+    CHECK(t > H * 8 / 10, "a weak chart: its noisy lines despeckled (%d of %d)", t, H);
+    // speckle on the paper (pixels well away from any stroke reading dark) falls; the vertical stroke stays dark
+    long sp0 = 0, sp1 = 0, n = 0; double ink0 = 0, ink1 = 0; int ni = 0;
+    for (int y = 5; y < H - 5; y++) for (int x = 0; x < W; x++) {
+        const bool near = (x % 300) < 6 || (x % 300) > 296 || (y % 60) < 4 || (y % 60) > 57 || std::abs((x - 2 * y) % 400) < 6;
+        const uint8_t a = weak[(size_t)y * W + x], b = outp[y][x];
+        if (!near) { n++; if (a < 128) sp0++; if (b < 128) sp1++; }
+        if ((x % 300) == 1 && (y % 60) > 5 && (y % 60) < 55) { ink0 += a; ink1 += b; ni++; }
+    }
+    CHECK(sp1 * 2 < sp0, "dark speckle on the paper at least halved (%ld → %ld of %ld)", sp0, sp1, n);
+    CHECK(ink1 / ni < 60, "the vertical line stays dark (mean %.0f → %.0f)", ink0 / ni, ink1 / ni);
+}
+
 int main() {
     double ms = 0;
     properties(ms);
     weakBar();
     paperMargin();
+    despeckleTest();
     std::printf("── 3. cost ──\n   a 1809×1291 Northwood-like chart: %.0f ms (align + crisp, this machine)\n", ms);
     CHECK(ms < 5000, "cost %.0f ms", ms);
     const int pr = parity();

@@ -17,7 +17,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chartAlignStep, wefaxFormat, wefaxOffset, wefaxPreset, type ChartAlignState } from '../src/utils/wefaxAlign.ts';
-import { addToHist, crispLevels, crispLine, fillLostLines, newHist } from '../src/utils/wefaxCrisp.ts';
+import { addToHist, crispLevels, crispLine, despeckle, fillLostLines, newHist } from '../src/utils/wefaxCrisp.ts';
 import { readPngGrey, toWidth } from './wefax-world/png.ts';
 import { synthetic } from './wefax-world/synthetic.ts';
 
@@ -53,7 +53,8 @@ export function clientFinish(rx: Rows, w: number, dial: number) {
   fillLostLines((j) => !!raw[j], (y) => { al[y] = al[y - 1]; }, 0, raw.length - 1);
   const lv = crispLevels(hist);
   const last = raw.length - 1;
-  const row = (j: number) => (j >= 0 && j <= last ? al[j] : undefined);
+  const row0 = (j: number) => (j >= 0 && j <= last ? al[j] : undefined);
+  const row = lv ? despeckle(row0, w, lv) : row0;   // ★★★ 12-22 the weak-chart despeckle (wefaxCrisp)
   const out: Uint8Array[] = [];
   for (let y = 0; y < raw.length; y++) {
     const o = new Uint8Array(w).fill(255);

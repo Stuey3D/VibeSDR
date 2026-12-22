@@ -7,6 +7,7 @@ extern "C" {
 #include "../../vibedsp/third_party/pffft/pffft.h"
 }
 #include <algorithm>
+#include <ctime>
 #include <cmath>
 #include <chrono>
 #include <cstring>
@@ -23,6 +24,15 @@ extern "C" {
   #define VIBE_WSPR_SSE2 1
 #endif
 
+/* ★ VIBE_WSPR_TRACE (tools/wspr-bench only): every candidate and every attempt's outcome on stdout, for the overlap
+ *  study (12-21) — "TC pass centreHz score" and "TA pass centreHz outcome". Never in the server build. */
+#ifdef VIBE_WSPR_TRACE
+#include <cstdio>
+#include <cstdlib>
+#define WTRACE(...) std::printf(__VA_ARGS__)
+#else
+#define WTRACE(...) ((void)0)
+#endif
 namespace vibe {
 namespace wspr {
 
@@ -365,6 +375,82 @@ bool fanoDecode(const float llr[kSymbols], long maxCycles, float delta, uint8_t 
     return true;
 }
 
+// ── ★★ 12-21 OSD (see the header) ───────────────────────────────────────────
+namespace {
+struct Cw { uint64_t w[3] = {0, 0, 0}; };                 // 162 coded bits, bit p of the codeword at w[p>>6] bit (p&63)
+inline void cwSet(Cw& c, int p) { c.w[p >> 6] |= 1ull << (p & 63); }
+inline int  cwGet(const Cw& c, int p) { return (int)((c.w[p >> 6] >> (p & 63)) & 1); }
+struct Gen { Cw row[kMsgBits]; Gen() {
+    for (int i = 0; i < kMsgBits; ++i) {                  // the codeword of message bit i alone (the code is linear)
+        uint32_t reg = 0;
+        for (int t = 0; t < kCodedBits; ++t) {
+            reg = (reg << 1) | (uint32_t)(t == i ? 1 : 0);
+            if (parity32(reg & kPoly1)) cwSet(row[i], 2 * t);
+            if (parity32(reg & kPoly2)) cwSet(row[i], 2 * t + 1);
+        }
+    }
+} };
+const Gen& gen() { static const Gen g; return g; }
+}  // namespace
+
+bool osdDecode(const float llr[kSymbols], int order, int pairsOf, uint8_t bits[7], float* disc, int* ndiff) {
+    // positions, most reliable first
+    int ord[kSymbols];
+    for (int p = 0; p < kSymbols; ++p) ord[p] = p;
+    std::sort(ord, ord + kSymbols, [&](int a, int b) { return std::fabs(llr[a]) > std::fabs(llr[b]); });
+    // row-reduce a copy of the generator on the columns in that order; T tracks each row as a combination of message bits
+    Cw g[kMsgBits]; uint64_t T[kMsgBits];
+    for (int i = 0; i < kMsgBits; ++i) { g[i] = gen().row[i]; T[i] = 1ull << i; }
+    int piv[kMsgBits]; int r = 0;
+    for (int k = 0; k < kSymbols && r < kMsgBits; ++k) {
+        const int col = ord[k];
+        int sel = -1;
+        for (int i = r; i < kMsgBits; ++i) if (cwGet(g[i], col)) { sel = i; break; }
+        if (sel < 0) continue;
+        std::swap(g[r], g[sel]); std::swap(T[r], T[sel]);
+        for (int i = 0; i < kMsgBits; ++i) if (i != r && cwGet(g[i], col)) {
+            g[i].w[0] ^= g[r].w[0]; g[i].w[1] ^= g[r].w[1]; g[i].w[2] ^= g[r].w[2]; T[i] ^= T[r]; }
+        piv[r++] = col;
+    }
+    if (r < kMsgBits) return false;
+    // order 0: the message whose codeword matches the hard decisions on the basis
+    Cw hard; for (int p = 0; p < kSymbols; ++p) if (llr[p] > 0) cwSet(hard, p);
+    Cw c0; uint64_t u0 = 0;
+    for (int i = 0; i < kMsgBits; ++i) if (cwGet(hard, piv[i])) { c0.w[0] ^= g[i].w[0]; c0.w[1] ^= g[i].w[1]; c0.w[2] ^= g[i].w[2]; u0 ^= T[i]; }
+    float aw[kSymbols]; for (int p = 0; p < kSymbols; ++p) aw[p] = std::fabs(llr[p]);
+    auto cost = [&](const Cw& c, int* nd) {
+        float s = 0; int n = 0;
+        for (int q = 0; q < 3; ++q) {
+            uint64_t d = (c.w[q] ^ hard.w[q]);
+            if (q == 2) d &= (1ull << (kSymbols - 128)) - 1;
+            while (d) { const int b = __builtin_ctzll(d); s += aw[q * 64 + b]; ++n; d &= d - 1; }
+        }
+        if (nd) *nd = n;
+        return s;
+    };
+    int bn = 0; float best = cost(c0, &bn); uint64_t bu = u0;
+    if (order >= 1) {
+        // the basis rows, least reliable pivot first (piv is in falling reliability)
+        const int m = std::min(kMsgBits, std::max(1, pairsOf));
+        for (int a = kMsgBits - 1; a >= 0; --a) {
+            Cw c1 = c0; c1.w[0] ^= g[a].w[0]; c1.w[1] ^= g[a].w[1]; c1.w[2] ^= g[a].w[2];
+            int n1; const float s1 = cost(c1, &n1);
+            if (s1 < best) { best = s1; bn = n1; bu = u0 ^ T[a]; }
+            if (order >= 2 && a >= kMsgBits - m)
+                for (int b = a - 1; b >= kMsgBits - m; --b) {
+                    Cw c2 = c1; c2.w[0] ^= g[b].w[0]; c2.w[1] ^= g[b].w[1]; c2.w[2] ^= g[b].w[2];
+                    int n2; const float s2 = cost(c2, &n2);
+                    if (s2 < best) { best = s2; bn = n2; bu = u0 ^ T[a] ^ T[b]; }
+                }
+        }
+    }
+    std::memset(bits, 0, 7);
+    for (int k = 0; k < kMsgBits; ++k) if ((bu >> k) & 1) bits[k / 8] |= (uint8_t)(0x80 >> (k % 8));
+    if (disc) *disc = best;
+    if (ndiff) *ndiff = bn;
+    return true;
+}
+
 // ── The hash table ──────────────────────────────────────────────────────────
 void CallHashTable::save(const std::string& callIn) {
     const std::string call = upper(callIn);
@@ -382,6 +468,60 @@ void CallHashTable::save(const std::string& callIn) {
     Entry& x = e_[freeAt >= 0 ? freeAt : oldest];
     std::snprintf(x.call, sizeof x.call, "%s", call.c_str());
     x.h = h; x.stamp = now;
+}
+void KnownCalls::note(const std::string& callIn, const std::string& gridIn, int64_t utc) {
+    const std::string call = upper(trim(callIn));
+    const std::string g4 = gridIn.size() >= 4 ? upper(gridIn.substr(0, 4)) : std::string();
+    if (call.size() < 3 || call.size() > 13) return;
+    if (utc <= 0) utc = (int64_t)std::time(nullptr);
+    std::lock_guard<std::mutex> lk(mtx_);
+    auto it = last_.find(call);
+    auto noteGrid = [&] {
+        if (g4.empty()) return;
+        auto& v = grids_[call];
+        for (auto& e : v) if (e.first == g4) { if (utc > e.second) e.second = utc; return; }
+        if (v.size() >= 4) v.erase(std::min_element(v.begin(), v.end(), [](const auto& x, const auto& y) { return x.second < y.second; }));
+        v.emplace_back(g4, utc);
+    };
+    if (it != last_.end()) { if (utc > it->second) it->second = utc; noteGrid(); return; }
+    if (last_.size() >= kCapacity) {                  // full: drop the stalest eighth in one sweep (rare)
+        std::vector<int64_t> ts; ts.reserve(last_.size());
+        for (const auto& kv : last_) ts.push_back(kv.second);
+        std::nth_element(ts.begin(), ts.begin() + ts.size() / 8, ts.end());
+        const int64_t cut = ts[ts.size() / 8];
+        for (auto i = last_.begin(); i != last_.end();) { if (i->second <= cut) { grids_.erase(i->first); i = last_.erase(i); } else ++i; }
+    }
+    last_.emplace(call, utc);
+    noteGrid();
+}
+bool KnownCalls::knows(const std::string& callIn, int64_t nowUtc) {
+    const std::string call = upper(trim(callIn));
+    if (nowUtc <= 0) nowUtc = (int64_t)std::time(nullptr);
+    std::lock_guard<std::mutex> lk(mtx_);
+    auto it = last_.find(call);
+    return it != last_.end() && nowUtc - it->second <= (int64_t)kDays * 86400;
+}
+bool KnownCalls::knowsAt(const std::string& callIn, const std::string& grid, int64_t nowUtc) {
+    if (grid.size() < 4) return false;
+    const std::string call = upper(trim(callIn)), g4 = upper(grid.substr(0, 4));
+    if (nowUtc <= 0) nowUtc = (int64_t)std::time(nullptr);
+    std::lock_guard<std::mutex> lk(mtx_);
+    auto it = grids_.find(call);
+    if (it == grids_.end()) return false;
+    for (const auto& e : it->second) if (e.first == g4 && nowUtc - e.second <= (int64_t)kDays * 86400) return true;
+    return false;
+}
+size_t KnownCalls::size() { std::lock_guard<std::mutex> lk(mtx_); return last_.size(); }
+void KnownCalls::clear() { std::lock_guard<std::mutex> lk(mtx_); last_.clear(); grids_.clear(); }
+KnownCalls& knownCalls() { static KnownCalls k; return k; }
+
+bool CallHashTable::knows(const std::string& callIn) {
+    const std::string call = upper(callIn);
+    if (call.empty() || call.size() > 13) return false;
+    const uint32_t h = callHash(call);
+    std::lock_guard<std::mutex> lk(mtx_);
+    for (int i = 0; i < kCapacity; ++i) if (e_[i].stamp && e_[i].h == h && call == e_[i].call) return true;
+    return false;
 }
 bool CallHashTable::lookup(uint32_t h, std::string& out) {
     std::lock_guard<std::mutex> lk(mtx_);
@@ -599,6 +739,41 @@ constexpr float  kMinExcess = 7.0f;            // a decode's tones must stand th
 constexpr float  kWeakSync = 0.20f;            // fit sync below this: noise-like (pure noise reaches ~0.19)
 constexpr float  kStrongSync = 0.30f;          // above this: strong enough for the clipped third look
 constexpr float  kStrongClip = 4.0f;           // |LLR| limit of that look
+#ifdef VIBE_WSPR_TRACE
+static int xenv(const char* n, int d) { const char* v = std::getenv(n); return v ? std::atoi(v) : d; }
+static float xenvf(const char* n, float d) { const char* v = std::getenv(n); return v ? (float)std::atof(v) : d; }
+static const int   kXLocal = xenv("WX_LOCAL", 0);      // extra look: per-symbol local noise
+static const int   kXClipMid = xenv("WX_CLIPMID", 0);  // extra look: clipped, for mid-strength too
+static const float kXClip = xenvf("WX_CLIP", 4.0f);
+static const int   kXSpan = xenv("WX_SPAN", 1);        // local noise: ± symbols
+static const int   kXOsd = xenv("WX_OSD", 2);          // OSD order after every look fails (0 = off)
+static const int   kXOsdPairs = xenv("WX_OSDPAIRS", 35);
+static const int   kXOsdMaxN = xenv("WX_OSDMAXN", 999);
+static const int   kXOsdLlr = xenv("WX_OSDLLR", 0);    // 0 = the first look's soft bits, 1 = the local-noise ones
+static const int   kXOsdKnown = xenv("WX_OSDKNOWN", 1); // OSD's answer only for a call already heard (the hash table)
+static const int   kXOsdAll = xenv("WX_OSDALL", 1);
+static const int   kXJit = xenv("WX_JIT", 8);          // timing nudges each side (wsprd: 8)
+static const int   kXJitStep = xenv("WX_JITSTEP", 1);  // in 1/32 symbol
+static const int   kXJitCheap = xenv("WX_JITCHEAP", 1); // at a nudge: OSD only (no Fano)     // OSD after every failed look (wsprd), not only the first
+static const int   kXGuardGrid = xenv("WX_GUARDGRID", 1); // a type 1 answer's call must be known FROM THAT SQUARE
+static const int   kXPair = xenv("WX_PAIR", 1);          // pair confirmation: subtract a failed signal's OSD guess, retry its neighbours
+static const float kXPairHz = xenvf("WX_PAIRHZ", 8.0f);
+static const int   kXPairMax = xenv("WX_PAIRMAX", 24);   // guesses tried per slot
+static const float kXNear2 = xenvf("WX_NEAR2", 0.0f);     // pass 2+: skip a candidate this close to a decoded signal (Hz)
+#else
+/* ★★★ 12-21 THE OVERLAP STUDY'S VERDICT (UberSDR's skimmer on the same 3 h of 40 m IQ, ~/vibesdr-ml/wspr/ab): after every
+ *  Fano look fails, ORDERED-STATISTICS DECODING (osdDecode, order 2 over the 35 least reliable basis bits) on the first
+ *  look's soft bits — and its answer is a spot ONLY for a call already in the hash table (heard cleanly, any band). 40 m:
+ *  80.2 → 84.6 % of UberSDR's signals, false decodes unchanged (33 → 34 unconfirmed), CPU unchanged. Without the guard
+ *  OSD reached 94 % but with ~1 100 junk spots in 3 h; no nd/excess threshold separated them (best: 1 junk per 10). The
+ *  local-noise and mid-strength clipped looks (WX_LOCAL, WX_CLIPMID) gave +1 % for +55 % CPU: off. */
+static constexpr int kXLocal = 0, kXClipMid = 0, kXSpan = 1, kXOsd = 2, kXOsdPairs = 35, kXOsdMaxN = 999, kXOsdLlr = 0, kXOsdKnown = 1, kXOsdAll = 1, kXGuardGrid = 1, kXJit = 8, kXJitStep = 1, kXJitCheap = 1, kXPair = 1, kXPairMax = 24;
+/* ★★ 12-21 later: CO-CHANNEL (kXNear2 = 0) — from pass 2 a candidate under a signal already decoded AND subtracted is
+ *  searched again (a second station within 1 Hz; the duplicate check drops a re-read of the first): 40 m 89.1 → 91.8 %
+ *  for +6 % CPU, crowd 166 → 185 of 200. PAIR CONFIRMATION (pairStage) on top: 93.0 % for ~+0.25 s per busy 2-min slot.
+ *  Both: 0 false in 400 noise slots with 30 000 known calls; every new spot an exact message UberSDR decoded elsewhere. */
+static constexpr float kXClip = 4.0f, kXPairHz = 8.0f, kXNear2 = 0.0f;
+#endif
 }
 
 WsprSlotDecoder::WsprSlotDecoder() {
@@ -676,6 +851,7 @@ int WsprSlotDecoder::search(int pass, std::vector<Cand>& cands, int maxCands) {
             if (best[j] > v || (best[j] == v && j < b)) peak = false;
         }
         if (peak) cands.push_back({v, b + kBLo, bestL[b], bestD[b]});
+        if (peak) WTRACE("TC %d %.2f %.2f\n", pass, 1500.0 + (b + kBLo - kHalf) * kBinHz + 1.5 * wspr::kBaud, v / kNoiseSigma);
     }
     std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
     if ((int)cands.size() > maxCands) cands.resize((size_t)maxCands);
@@ -962,6 +1138,27 @@ double WsprSlotDecoder::track(const Fit& f, const uint8_t* tones, bool apply) {
     return std::max(0.0, pw / pn - noise * pn / std::max(1, wsum));
 }
 
+/** ★★★ 12-21 OSD's guard (WSJT-X wsprd's rule): a type 3 never; a type 2 (prefix/suffix, no locator) if its call has been
+ *  heard; a type 1 only if its call has been heard FROM THAT 4-CHARACTER SQUARE. A wrong codeword landing on a known call
+ *  AND its usual square is about one in 2.7×10⁸ × 32 400 per known station. */
+/** How far a codeword's tones stand above the other three bins, in σ (the decode check, kMinExcess). */
+static double toneExcess(const float* P, const uint8_t* tones) {
+    double sigP = 0, othP = 0;
+    for (int k = 0; k < wspr::kSymbols; ++k) {
+        const float* p4 = P + 4 * k;
+        sigP += p4[tones[k]];
+        othP += (double)p4[0] + p4[1] + p4[2] + p4[3] - p4[tones[k]];
+    }
+    const double N3 = std::max(1e-30, othP / (3.0 * wspr::kSymbols));
+    return (sigP / N3 - wspr::kSymbols) / std::sqrt((double)wspr::kSymbols);
+}
+
+static bool osdKnown(const wspr::Message& m, int64_t utc) {
+    if (m.type == 3 || m.call.empty()) return false;
+    if (m.type == 1 && kXGuardGrid) return wspr::knownCalls().knowsAt(m.call, m.grid, utc);
+    return wspr::callHashes().knows(m.call) || wspr::knownCalls().knows(m.call, utc);
+}
+
 bool WsprSlotDecoder::refineAndDecode(const Cand& c, const WsprSlotOptions& o, double dialHz, double slotUtc, int pass,
                                       std::vector<WsprSpot>& out, WsprSlotStats& st,
                                       std::vector<std::pair<Fit, std::vector<uint8_t>>>& decoded) {
@@ -987,6 +1184,23 @@ bool WsprSlotDecoder::refineAndDecode(const Cand& c, const WsprSlotOptions& o, d
     float P[wspr::kSymbols * 4], C[wspr::kSymbols * 8];
     bm = evalFit(bt, bf, bd, P, C);
     st.refineMs += std::chrono::duration<double, std::milli>(clk::now() - t0c).count();
+    const double fTr = 1500.0 + f0c + 1.5 * wspr::kBaud + bf; (void)fTr;
+    uint8_t bits[7];
+    bool okF = false, viaOsd = false, haveGuess = false;
+    /* ★★ 12-21 TIMING NUDGES (WSJT-X wsprd tries 17 starts, ±1/4 symbol in 1/32 steps, with OSD on each): the best-sync
+     *  start of a signal half-buried by a neighbour is pulled by that neighbour; a nudge can be the start that decodes.
+     *  Only for a candidate whose sync says it is a signal, and only after every look at the refined start failed.
+     *  ★ At a nudge only OSD runs (kXJitCheap), never the Fano search: same 3 h of 40 m, 86.0 → 89.1 % of UberSDR's
+     *  signals for +14 % CPU; Fano at every nudge too reached 89.6 % for 12× the CPU. Every new spot was an exact message
+     *  UberSDR decoded from that station in another slot; 0 false in 400 noise slots with 30 000 known calls. */
+    const int btRef = bt;
+    const int nJit = bm >= kWeakSync ? 1 + 2 * kXJit : 1;
+    for (int jt = 0; jt < nJit && !okF; ++jt) {
+    if (jt > 0) {
+        const int d = ((jt + 1) / 2) * kXJitStep * (jt % 2 ? 1 : -1);
+        bt = btRef + d;
+        (void)evalFit(bt, bf, bd, P, C);
+    }
 
     /* ★★ CALIBRATED SOFT BITS. Per symbol the sync bit names the pair {s, s+2}; the data bit is which of the two holds
      *  the tone. Non-coherent FSK: LLR = ln I0(2A·|r1|/N) − ln I0(2A·|r0|/N), with the noise N per tone bin measured
@@ -1000,10 +1214,9 @@ bool WsprSlotDecoder::refineAndDecode(const Cand& c, const WsprSlotOptions& o, d
     const double Nn = std::max(1e-30, nsum / (2.0 * wspr::kSymbols));
     const double A2 = std::max(0.02 * Nn, ssum / wspr::kSymbols - 2.0 * Nn);
     const double A = std::sqrt(A2);
-    float llrChan[wspr::kSymbols], llr[wspr::kSymbols];
+    float llrChan[wspr::kSymbols], llr[wspr::kSymbols], llrOsd[wspr::kSymbols];
+    float llrLooks[6][wspr::kSymbols]; int nLooks = 0;   // ★ 12-21 every look's soft bits, for OSD (wsprd runs it after each)
     const auto t1c = clk::now();
-    uint8_t bits[7];
-    bool okF = false;
     /* ★★ UP TO THREE LOOKS, CHEAPEST FIRST. (1) one symbol at a time; (2) block soft bits (below) — about a decibel
      *  on a steady, phase-continuous path; (3) for a candidate whose sync says it is STRONG, the soft bits clipped at
      *  ±kStrongClip: a strong signal's LLRs are enormous, so one symbol hit by an overlapping station or a model
@@ -1011,12 +1224,38 @@ bool WsprSlotDecoder::refineAndDecode(const Cand& c, const WsprSlotOptions& o, d
      *  the code corrects it (real 40 m, 2026-10-26: a −3 dB station under another at 0.6 Hz decoded only this way).
      *  ★ A candidate whose fit barely beats noise gets a quarter of the cycle budget and one look: on pure noise
      *  every candidate is that, and the Fano search is ~90 % of the CPU. */
-    const int nTries = bm >= kStrongSync ? 3 : bm >= kWeakSync ? 2 : 1;
+    const int nBase = bm >= kStrongSync ? 3 : bm >= kWeakSync ? 2 : 1;
+    // ★ 12-21 overlap study: extra looks after the usual ones (never instead of them)
+    const bool xMid = kXClipMid && bm >= kWeakSync && bm < kStrongSync;
+    const bool xLoc = kXLocal && bm >= kWeakSync;
+    const int nTries = nBase + (xMid ? 1 : 0) + (xLoc ? 2 : 0);
+    float nLoc[wspr::kSymbols];
+    if (xLoc) {
+        for (int k = 0; k < wspr::kSymbols; ++k) {
+            double a = 0; int n = 0;
+            for (int j = std::max(0, k - kXSpan); j <= std::min(wspr::kSymbols - 1, k + kXSpan); ++j) {
+                const int s = wspr::kSyncVector[j]; a += P[4 * j + 1 - s] + P[4 * j + 3 - s]; n += 2; }
+            nLoc[k] = (float)std::max(Nn, a / n);
+        }
+    }
     const long budget = o.fanoCyclesPerBit * wspr::kCodedBits / (bm >= kWeakSync ? 1 : 4);
     for (int attempt = 0; attempt < nTries && !okF; ++attempt) {
-        const int nb = attempt == 1 ? 3 : 1;
-        const float clip = attempt == 2 ? kStrongClip : 0.f;
-        if (nb == 1) {
+        int nb = attempt == 1 ? 3 : 1;
+        float clip = attempt == 2 ? kStrongClip : 0.f;
+        bool local = false;
+        if (attempt >= nBase) {   // the extra looks
+            const int x = attempt - nBase;
+            if (xMid && x == 0) { nb = 1; clip = kXClip; }
+            else { nb = 1; local = true; clip = (x - (xMid ? 1 : 0)) == 1 ? kXClip : 0.f; }
+        }
+        if (nb == 1 && local) {
+            for (int k = 0; k < wspr::kSymbols; ++k) {
+                const int s = wspr::kSyncVector[k];
+                const float a0 = std::sqrt(P[4 * k + s]), a1 = std::sqrt(P[4 * k + s + 2]);
+                const double N = nLoc[k];
+                llrChan[k] = o.llrScale * (lnI0((float)(2 * A * a1 / N)) - lnI0((float)(2 * A * a0 / N)));
+            }
+        } else if (nb == 1) {
             for (int k = 0; k < wspr::kSymbols; ++k) {
                 const int s = wspr::kSyncVector[k];
                 const float a0 = std::sqrt(P[4 * k + s]), a1 = std::sqrt(P[4 * k + s + 2]);
@@ -1053,28 +1292,52 @@ bool WsprSlotDecoder::refineAndDecode(const Cand& c, const WsprSlotOptions& o, d
             llr[p] = llrChan[wspr::interleavePos(p)];
             if (clip > 0) llr[p] = std::max(-clip, std::min(clip, llr[p]));
         }
+        if (attempt == 0 || (kXOsdLlr == 1 && local && clip == 0)) std::memcpy(llrOsd, llr, sizeof llr);
+        if (nLooks < 6) std::memcpy(llrLooks[nLooks++], llr, sizeof llr);
         long cyc = 0;
+        if (jt > 0 && kXJitCheap) continue;   // ★ a nudge: soft bits for OSD only, no tree search
         okF = wspr::fanoDecode(llr, budget, o.fanoDelta, bits, &cyc, o.abort);
         st.fanoCycles += cyc;
     }
     st.fanoMs += std::chrono::duration<double, std::milli>(clk::now() - t1c).count();
-    if (!okF) { st.fanoFails++; return false; }
+    /* ★★★ 12-21 OSD, AS wsprd USES IT: after every look Fano failed on (not only the first), and an answer counts only if
+     *  the call is one this server has heard — with a type 1 message, FROM THAT 4-CHARACTER SQUARE (WSJT-X wsprd's own
+     *  rule, hashtable.txt + its locator table). The first look whose answer passes wins. */
+    if (!okF && kXOsd > 0 && bm >= kWeakSync) {
+        const int nTry = kXOsdAll ? nLooks : 1;
+        for (int li = 0; li < nTry && !okF; ++li) {
+            float d = 0; int nd = 0; uint8_t ob[7];
+            if (!wspr::osdDecode(kXOsdAll ? llrLooks[li] : llrOsd, kXOsd, kXOsdPairs, ob, &d, &nd) || nd > kXOsdMaxN) continue;
+            wspr::Message om;
+            if (!wspr::unpack(ob, om, &wspr::callHashes())) continue;
+            if (kXOsdKnown && !osdKnown(om, (int64_t)slotUtc)) {
+                WTRACE("TA %d %.2f osdunknown\n", pass, fTr);
+                if (guessOut_ && !haveGuess) {   // ★ pair confirmation's material: a clean-looking answer nobody vouches for yet
+                    uint8_t gt[wspr::kSymbols]; wspr::encodeBits(ob, gt);
+                    if (toneExcess(P, gt) >= kMinExcess) {
+                        haveGuess = true;
+                        guessOut_->fit.f0 = zMix_ + bf - 1.5 * wspr::kBaud; guessOut_->fit.t0 = bt; guessOut_->fit.drift = bd; guessOut_->fit.metric = bm;
+                        guessOut_->tones.assign(gt, gt + wspr::kSymbols);
+                    }
+                }
+                continue;
+            }
+            std::memcpy(bits, ob, 7); okF = true; viaOsd = true; WTRACE("TO %d %.2f %d %.1f\n", pass, fTr, nd, d);
+        }
+    }
+    if (okF && jt > 0) WTRACE("TJ %d %.2f %d %d\n", pass, fTr, bt - btRef, (int)viaOsd);
+    }   // the timing nudges
+    if (!okF) { bt = btRef; st.fanoFails++; WTRACE("TA %d %.2f fano\n", pass, fTr); if (guessOut_) guessOut_->ok = haveGuess; return false; }
     wspr::Message msg;
-    if (!wspr::unpack(bits, msg, &wspr::callHashes())) return false;
+    if (!wspr::unpack(bits, msg, &wspr::callHashes())) { WTRACE("TA %d %.2f unpack\n", pass, fTr); return false; }
 
     // ★ The decoded tones must stand clear of the noise across the whole transmission (a sequential decoder will
     //   always find SOME path; a false one leaves its tones near the noise).
     uint8_t tones[wspr::kSymbols];
     wspr::encodeBits(bits, tones);
-    double sigP = 0, othP = 0;
-    for (int k = 0; k < wspr::kSymbols; ++k) {
-        const float* p4 = P + 4 * k;
-        sigP += p4[tones[k]];
-        othP += (double)p4[0] + p4[1] + p4[2] + p4[3] - p4[tones[k]];
-    }
-    const double N3 = std::max(1e-30, othP / (3.0 * wspr::kSymbols));
-    const double excess = (sigP / N3 - wspr::kSymbols) / std::sqrt((double)wspr::kSymbols);
-    if (excess < kMinExcess) return false;
+    const double excess = toneExcess(P, tones);
+    if (viaOsd) WTRACE("TX %d %.2f %.2f %.3f\n", pass, fTr, excess, bm);
+    if (excess < kMinExcess) { WTRACE("TA %d %.2f excess\n", pass, fTr); return false; }
 
     WsprSpot sp;
     sp.slotUtc = slotUtc;
@@ -1094,16 +1357,76 @@ bool WsprSlotDecoder::refineAndDecode(const Cand& c, const WsprSlotOptions& o, d
     sp.dt = (float)(bt / kZRate - wspr::kLeadSec - wspr::kStartSec);
     sp.drift = bd;
     sp.type = msg.type; sp.dbm = msg.dbm; sp.grid = msg.grid; sp.pass = pass; sp.sync = bm;
-    if (msg.type == 3 && msg.call.empty()) return false;          // an unresolved hash is not a spot
+    if (msg.type == 3 && msg.call.empty()) { WTRACE("TA %d %.2f nohash\n", pass, fTr); return false; }   // an unresolved hash is not a spot
+
     sp.call = msg.call;
     sp.message = msg.text();
     if (msg.type != 3) wspr::callHashes().save(msg.call);
+    if (!viaOsd && msg.type != 3) wspr::knownCalls().note(msg.call, msg.type == 1 ? msg.grid : std::string(), (int64_t)slotUtc);   // ★ as wsprd's hashtable.txt: what we decode, we remember
     Fit f; f.f0 = zMix_ + bf - 1.5 * wspr::kBaud; f.t0 = bt; f.drift = bd; f.metric = bm;
-    for (const WsprSpot& e : out) if (e.message == sp.message) return true;   // already have it (an alias, pass 2)
+    for (const WsprSpot& e : out) if (e.message == sp.message) { WTRACE("TA %d %.2f dup\n", pass, fTr); return true; }   // already have it (an alias, pass 2)
     out.push_back(sp);
     decoded.emplace_back(f, std::vector<uint8_t>(tones, tones + wspr::kSymbols));
     st.decodes[pass - 1]++;
+    WTRACE("TA %d %.2f %s\n", pass, fTr, viaOsd ? "osdok" : "ok");
     return true;
+}
+
+/** ★★ 12-21 PAIR CONFIRMATION. Two stations a few hertz apart can each spoil the other's decode. A failed candidate's
+ *  OSD answer that stands clear of the noise but whose call nobody has heard is only a GUESS — never a spot by itself.
+ *  Subtract the guess and retry the failed neighbours: one that now decodes passed the usual tests on its own merits
+ *  (Fano or guarded OSD, the excess check). Then the guess goes back, the neighbour comes out instead, and the guessed
+ *  station is tried again by the same rules. A wrong guess removes energy that was not there, which leaves a neighbour
+ *  no easier to decode. */
+void WsprSlotDecoder::pairStage(std::vector<Guess>& fails, const WsprSlotOptions& o, double dialHz, double slotUtc, int pass,
+                                std::vector<WsprSpot>& out, WsprSlotStats& st,
+                                std::vector<std::pair<Fit, std::vector<uint8_t>>>& decoded, size_t& subtracted) {
+    std::vector<std::complex<float>>& x = *x_;
+    for (; subtracted < decoded.size(); ++subtracted) track(decoded[subtracted].first, decoded[subtracted].second.data(), true);
+    std::vector<int> order;
+    for (int i = 0; i < (int)fails.size(); ++i) if (fails[i].ok) order.push_back(i);
+    std::sort(order.begin(), order.end(), [&](int a, int b) { return fails[a].fit.metric > fails[b].fit.metric; });
+    if ((int)order.size() > kXPairMax) order.resize(kXPairMax);
+    auto candHz = [&](const Cand& c) { return (c.bin - kHalf) * kBinHz; };
+    std::vector<char> done(fails.size(), 0);
+    std::vector<std::complex<float>> keep;
+    for (int gi : order) {
+        if (o.abort && o.abort->load()) break;
+        if (done[gi]) continue;
+        Guess& g = fails[gi];
+        const double fg = g.fit.f0;
+        bool any = false;
+        for (int ni = 0; ni < (int)fails.size(); ++ni) {
+            if (ni == gi || done[ni]) continue;
+            const double fn = candHz(fails[ni].cand);
+            if (std::fabs(fn - fg) > kXPairHz || std::fabs(fn - fg) < 1.0) continue;
+            any = true; break;
+        }
+        if (!any) continue;
+        keep = x;
+        track(g.fit, g.tones.data(), true);
+        size_t before = decoded.size();
+        for (int ni = 0; ni < (int)fails.size(); ++ni) {
+            if (ni == gi || done[ni]) continue;
+            const double fn = candHz(fails[ni].cand);
+            if (std::fabs(fn - fg) > kXPairHz || std::fabs(fn - fg) < 1.0) continue;
+            if (refineAndDecode(fails[ni].cand, o, dialHz, slotUtc, pass, out, st, decoded) && decoded.size() > before) {
+                measurePass(decoded, before);   // ★ its power now: the guess out, itself still in
+                WTRACE("TP %.2f %.2f nb\n", 1500.0 + fg + 1.5 * wspr::kBaud, 1500.0 + fn + 1.5 * wspr::kBaud);
+                done[ni] = 1; before = decoded.size();
+            }
+        }
+        x.swap(keep);   // the guess goes back
+        if (decoded.size() == subtracted) continue;
+        for (; subtracted < decoded.size(); ++subtracted) track(decoded[subtracted].first, decoded[subtracted].second.data(), true);
+        const size_t b2 = decoded.size();
+        if (refineAndDecode(g.cand, o, dialHz, slotUtc, pass, out, st, decoded) && decoded.size() > b2) {
+            measurePass(decoded, b2);
+            WTRACE("TP %.2f self\n", 1500.0 + fg + 1.5 * wspr::kBaud);
+            done[gi] = 1;
+            for (; subtracted < decoded.size(); ++subtracted) track(decoded[subtracted].first, decoded[subtracted].second.data(), true);
+        }
+    }
 }
 
 void WsprSlotDecoder::decode(std::vector<std::complex<float>>& x, double dialHz, double slotUtc,
@@ -1117,6 +1440,7 @@ void WsprSlotDecoder::decode(std::vector<std::complex<float>>& x, double dialHz,
     const size_t outBase = out.size();   // out[outBase + i] is decoded[i]'s spot: refineAndDecode pushes both together
     const int maxPasses = std::max(1, std::min(3, o.maxPasses));
     double lastPassMs = 0;
+    std::vector<Guess> fails;   // ★ the last pass's failed candidates (pair confirmation)
     for (int pass = 1; pass <= maxPasses; ++pass) {
         if (o.abort && o.abort->load()) break;
         const auto tp = clk::now();
@@ -1129,13 +1453,15 @@ void WsprSlotDecoder::decode(std::vector<std::complex<float>>& x, double dialHz,
             st.subtractMs += std::chrono::duration<double, std::milli>(clk::now() - ts).count();
         }
         std::vector<Cand> cands;
+        fails.clear();   // ★ only the last residual's failures go to pair confirmation
         const auto ts = clk::now();
         const size_t firstOfPass = decoded.size();
         st.candidates[pass - 1] = search(pass, cands, o.maxCandidates);
         st.searchMs += std::chrono::duration<double, std::milli>(clk::now() - ts).count();
         for (const Cand& c : cands) {
             if (o.abort && o.abort->load()) break;
-            /* ★ A candidate on top of a signal already decoded is its residual; one TWO TONES (2.93 Hz) either side of
+            /* ★ (pass 1 only since 12-21: from pass 2 the decoded signal has been subtracted — kXNear2)
+             *  A candidate on top of a signal already decoded is its residual; one TWO TONES (2.93 Hz) either side of
              *  it is its alias — the sync pair is {s, s+2}, so a two-tone shift scores almost as well — and on a busy
              *  band those aliases were most of the failed Fano searches (most of the CPU). Pass 1 skips both; a real
              *  station sitting there is found by pass 2, once the strong one has been subtracted. */
@@ -1143,16 +1469,21 @@ void WsprSlotDecoder::decode(std::vector<std::complex<float>>& x, double dialHz,
             bool near = false;
             for (const auto& d : decoded) {
                 const double df = std::fabs(d.first.f0 - fc);
-                if (df < 1.0 || (pass == 1 && std::fabs(df - 2 * wspr::kBaud) < 0.6)) { near = true; break; }
+                if (df < (pass > 1 ? kXNear2 : 1.0) || (pass == 1 && std::fabs(df - 2 * wspr::kBaud) < 0.6)) { near = true; break; }
             }
-            if (near) continue;
-            refineAndDecode(c, o, dialHz, slotUtc, pass, out, st, decoded);
+            if (near) { WTRACE("TA %d %.2f near\n", pass, 1500.0 + fc + 1.5 * wspr::kBaud); continue; }
+            Guess g; g.cand = c;
+            if (kXPair) guessOut_ = &g;
+            const bool ok = refineAndDecode(c, o, dialHz, slotUtc, pass, out, st, decoded);
+            guessOut_ = nullptr;
+            if (kXPair && !ok) fails.push_back(std::move(g));
         }
         measurePass(decoded, firstOfPass);   // ★ each signal on the residual its pass searched, before the next pass subtracts
         lastPassMs = std::chrono::duration<double, std::milli>(clk::now() - tp).count();
         st.passMs[pass - 1] = lastPassMs;
         st.passes = pass;
     }
+    if (kXPair && !fails.empty() && !(o.abort && o.abort->load())) pairStage(fails, o, dialHz, slotUtc, std::max(1, st.passes), out, st, decoded, subtracted);
     reportSlot(out, outBase, decoded);   // ★ the floor from the last residual searched: the most signals taken away
     x_ = nullptr;
 }

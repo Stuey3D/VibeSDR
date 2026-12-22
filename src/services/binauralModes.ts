@@ -182,4 +182,4 @@ export function binauralRestate(want: { am: boolean | null; iq: boolean | null }
 export const BINAURAL_AM_HELP =
   'For headphones. The lower sideband in your left ear and the upper in your right, both locked to the carrier: interference on one side stays in one ear and the programme sits in the middle. With BINAURAL TUNING on too, it takes over once you are on the carrier; a second VFO on screen takes over from both.';
 export const BINAURAL_IQ_HELP =
-  'For headphones. The audio as its two quadrature channels (90° apart), left and right: notes and CW signals of different pitch sit in different places, and the noise spreads around them. With BINAURAL TUNING on too, it takes over once the dial rests on the signal; a second VFO on screen takes over from both.';
+  'For headphones, in CW. The audio as its two quadrature channels (90° apart), left and right: CW signals of different pitch sit in different places, and the noise spreads around them. With BINAURAL TUNING on too, it takes over once the dial rests on the signal; a second VFO on screen takes over from both.';

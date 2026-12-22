@@ -26,6 +26,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <random>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -236,24 +237,26 @@ static void reportedOnCrowd() {
         "OK1JJJ","SP9KKK","HA5LLL","YO3MMM","LZ2NNN","9A1OO","S51PP","OE3QQ","HB9RRR","LA9SS","OZ1TTT","EI2UU","GM4VVV"};
     static const char* grids[] = {"IO92","JO62","JN18","JN11","KP20","JO89","FN42","EN52","QF56","PM95","JO22","JO10","JO70","KN09","JN97",
         "KN34","KN22","JN75","JN76","JN78","JN47","JP99","JO55","IO63","IO85"};
-    std::vector<double> d;
+    std::vector<double> d, dCo;   // ★ dCo: a second station within 1 Hz of another, found once that one was subtracted
     float busyMax = 0, busyMin = 1;
     for (int t = 0; t < 4; ++t) {
         wspr::callHashes().clear();
         std::vector<float> a((size_t)(12000 * 120), 0.f);
         wsprsynth::addNoise(a, 8100 + (uint64_t)t);
-        std::map<std::string, double> req;
+        std::map<std::string, double> req, hzOf;
         wsprsynth::Rng r(500 + (uint64_t)t);
         for (int i = 0; i < 25; ++i) {
             wsprsynth::Sig s; s.msg = wsprsynth::msg1(calls[i], grids[i], 23 + (i % 3) * 7 - (i % 3 == 2 ? 1 : 0));
             if (s.msg.dbm == 36) s.msg.dbm = 37;
             s.snr = -6 - r.uni() * 23; s.centreHz = 1405 + r.uni() * 190; s.dt = r.uni() * 2 - 0.5; s.drift = r.uni() * 2 - 1;
             wsprsynth::addSignal(a, 12000, s, 1.0, 1900 + (uint64_t)(t * 100 + i));
-            req[s.msg.text()] = s.snr;
+            req[s.msg.text()] = s.snr; hzOf[s.msg.text()] = s.centreHz;
         }
         for (const auto& x : decodeSlot(a, 12000)) {
             if (!req.count(x.message)) continue;
-            d.push_back(x.snr - req[x.message]);
+            double nd = 1e9;
+            for (const auto& q : hzOf) if (q.first != x.message) nd = std::min(nd, std::fabs(q.second - hzOf[x.message]));
+            (x.pass > 1 && nd < 1.0 ? dCo : d).push_back(x.snr - req[x.message]);
             busyMax = std::max(busyMax, x.busy); busyMin = std::min(busyMin, x.busy);
         }
     }
@@ -266,6 +269,12 @@ static void reportedOnCrowd() {
     std::snprintf(what, sizeof what, "%zu spots: reported − truth mean %+.2f dB (|·| ≤ 0.25), sd %.2f (≤ 0.66), worst %.1f (≤ 2.7)",
                   d.size(), m, sd, worst);
     ok(d.size() >= 60 && std::fabs(m) <= 0.25 && sd <= 0.66 && worst <= 2.7, what);
+    /* ★ 12-21 CO-CHANNEL: from pass 2 a second station within 1 Hz of a decoded one is searched again (kXNear2). Taking
+     *  the first away also takes some of the second where their tones coincide, so it reads low — 1-4 dB here. Before,
+     *  such a station was not decoded at all. Its own, looser bound; the figure above is every other spot's. */
+    double coWorst = 0; for (double x : dCo) coWorst = std::max(coWorst, std::fabs(x));
+    std::snprintf(what, sizeof what, "%zu co-channel spots (< 1 Hz from another, pass 2+): worst %.1f dB (≤ 5)", dCo.size(), coWorst);
+    ok(coWorst <= 5.0, what);
     std::snprintf(what, sizeof what, "occupancy term in range on the busy band (%.2f … %.2f)", busyMin, busyMax);
     ok(busyMin >= 0 && busyMax <= 1 && busyMin > 0.05, what);
     std::vector<float> a((size_t)(12000 * 120), 0.f);
@@ -431,6 +440,36 @@ static void real() {
               "ubersdr_wspr_spots_20261026T1607.jsonl", 1793030851.951, 14095600, 5, 24, {"CT1DJG","EA3AGU","EA6ALL","EB1A","F1JSC","F4WCV","G0GCD","G4LEN","HA3MGA","HA4GHR","IU0JJD","IU1FIG","IU3UXD","N3TFX","OE1ELW","OE3KFB","OE6LHG","OH6CR","OH8RO","SV2BXH","VE3XIX","VK6XT"}, nullptr});
 }
 
+/* ★★★ 12-21 THE OVERLAP STUDY'S PARTS: OSD (the second chance after Fano) and the known-calls list that guards it. */
+static void osdAndKnown() {
+    std::printf("\n── ★★★ 12-21 OSD after Fano, and the calls the server has heard (its guard) ──\n");
+    using namespace vibe::wspr;
+    std::mt19937 rng(21); std::normal_distribution<float> nd(0, 1);
+    int osdOk = 0, fanoOk = 0, exact = 0; const int N = 200;
+    for (int t = 0; t < N; ++t) {
+        uint8_t bits[7] = {0}; for (int k = 0; k < kMsgBits; ++k) if (rng() & 1) bits[k / 8] |= (uint8_t)(0x80 >> (k % 8));
+        uint8_t tones[kSymbols]; encodeBits(bits, tones);
+        float llr[kSymbols], clean[kSymbols];
+        for (int p = 0; p < kSymbols; ++p) { const int c = (tones[interleavePos(p)] >> 1) & 1;
+            llr[p] = (c ? 1.f : -1.f) * 1.6f + nd(rng) * 2.0f; clean[p] = c ? 5.f : -5.f; }
+        uint8_t o[7]; float d; int n;
+        if (osdDecode(llr, 2, 35, o, &d, &n) && !std::memcmp(o, bits, 7)) ++osdOk;
+        long cyc; uint8_t f[7]; if (fanoDecode(llr, 5000L * kCodedBits, 2.0f, f, &cyc, nullptr) && !std::memcmp(f, bits, 7)) ++fanoOk;
+        if (osdDecode(clean, 0, 0, o, &d, &n) && !std::memcmp(o, bits, 7) && n == 0) ++exact;
+    }
+    ok(exact == N, "a clean codeword: OSD gives back its message exactly (" + std::to_string(exact) + "/" + std::to_string(N) + ")");
+    ok(osdOk > fanoOk + N / 20, "heavily corrupted codewords: OSD order 2 recovers clearly more than Fano (" + std::to_string(osdOk) + " v " + std::to_string(fanoOk) + ")");
+    KnownCalls& k = knownCalls(); k.clear();
+    const int64_t t0 = 1797800000;
+    k.note("g4abc", t0);
+    ok(k.knows("G4ABC", t0 + 3600) && k.knows(" g4abc ", t0 + 6 * 86400), "a call heard is known (case and spaces aside) for the week");
+    ok(!k.knows("G4ABC", t0 + 8 * 86400), "a call not heard for more than KnownCalls::kDays is forgotten");
+    ok(!k.knows("G4ABD", t0), "a different call is not known");
+    k.note("G4ABC", t0 + 8 * 86400);
+    ok(k.knows("G4ABC", t0 + 8 * 86400 + 60), "heard again: known again");
+    k.clear();
+}
+
 int main() {
     std::printf("test-wspr — the WSPR-2 decoder\n");
     protocol();
@@ -439,6 +478,7 @@ int main() {
     subtraction();
     reportedSweep();
     reportedOnCrowd();
+    osdAndKnown();
     live();
     real();
     std::printf("\n%s (%d failure%s)\n", fails ? "FAILED" : "ALL PASSED", fails, fails == 1 ? "" : "s");

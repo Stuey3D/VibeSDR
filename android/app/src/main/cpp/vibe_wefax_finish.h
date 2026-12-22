@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -127,6 +128,38 @@ inline bool crispLevels(const uint32_t* h, double& lo, double& hi) {
     lo = ink + CRISP_BLACK * (paper - ink);
     hi = ink + CRISP_WHITE * (paper - ink);
     return true;
+}
+
+/** ★★★ 12-22 despeckle (wefaxCrisp.ts despeckle — the weak-chart despeckle, Stuart: "the right image on those look a lot
+ *  better"): on NOISY lines, each pixel the median of itself and the pixels above and below (the lines as drawn), blended
+ *  in by the line's noise = Σ|step along the line| over the 9 lines around it ÷ (lines × (W−1)) ÷ the chart's ink→paper
+ *  span, 0 under 0.12, 1 from 0.16. A chart with a span under 100 is left alone. `al` = the drawn rows (nullptr = none);
+ *  `outp[y]` = the row to crisp — `al[y]` itself when untouched, else its despeckled copy in `dst` (W × H). */
+constexpr double DESPECKLE_LO = 0.12, DESPECKLE_RAMP = 0.04, DESPECKLE_MIN_SPAN = 100;
+inline void despeckle(const uint8_t* const* al, int H, int W, double lo, double hi, uint8_t* dst, const uint8_t** outp) {
+    VWF_EXACT
+    for (int y = 0; y < H; y++) outp[y] = al[y];
+    const double span = (hi - lo) / (CRISP_WHITE - CRISP_BLACK);
+    if (span < DESPECKLE_MIN_SPAN) return;
+    std::vector<long long> hf((size_t)H, -1);
+    for (int y = 0; y < H; y++) if (const uint8_t* r = al[y]) { long long t = 0; for (int x = 1; x < W; x++) t += std::abs((int)r[x] - (int)r[x - 1]); hf[y] = t; }
+    for (int y = 0; y < H; y++) {
+        const uint8_t* self = al[y];
+        if (!self) continue;
+        long long S = 0; int c = 0;
+        for (int k = y - 4; k <= y + 4; k++) if (k >= 0 && k < H && hf[k] >= 0) { S += hf[k]; c++; }
+        const double w = std::min(1.0, std::max(0.0, ((double)S / ((double)c * (double)(W - 1)) / span - DESPECKLE_LO) / DESPECKLE_RAMP));
+        if (w <= 0) continue;
+        const uint8_t* up = (y > 0 && al[y - 1]) ? al[y - 1] : self;
+        const uint8_t* dn = (y + 1 < H && al[y + 1]) ? al[y + 1] : self;
+        uint8_t* o = dst + (size_t)y * W;
+        for (int x = 0; x < W; x++) {
+            const int p = self[x], q = up[x], r = dn[x];
+            const int med = std::max(std::min(q, p), std::min(std::max(q, p), r));
+            o[x] = (uint8_t)jsRound(w * med + (1 - w) * p);
+        }
+        outp[y] = o;
+    }
 }
 
 /** fillLostLines: `received(j)`, `copyAbove(y)` as the TS. */
@@ -755,14 +788,18 @@ public:
         std::vector<const uint8_t*> al((size_t)H, nullptr);
         for (int y = 0; y < H; y++) if (drawn[y]) al[y] = px + (size_t)y * W;
         ensureBuf(H);
-        const Rows rows{al.data(), H};
+        // ★★★ 12-22 the weak-chart despeckle (despeckle above) on the drawn rows, then crisp
+        dsp.resize((size_t)H * W);
+        std::vector<const uint8_t*> dp((size_t)H, nullptr);
+        despeckle(al.data(), H, W, lo, hi, dsp.data(), dp.data());
+        const Rows rows{dp.data(), H};
         for (int y = 0; y < H; y++) if (drawn[y]) crispLine(rows, y, lo, hi, buf.data() + (size_t)y * W);
         for (int y = 0; y < H; y++) if (drawn[y]) std::memcpy(px + (size_t)y * W, buf.data() + (size_t)y * W, W);
         return res;
     }
 
     /** Free the big buffer (the finisher may be kept). */
-    void release() { std::vector<uint8_t>().swap(buf); }
+    void release() { std::vector<uint8_t>().swap(buf); std::vector<uint8_t>().swap(dsp); }
 
 private:
     void ensureBuf(int rowsNeeded) { const size_t need = (size_t)rowsNeeded * W; if (buf.size() < need) buf.resize(need); }
@@ -770,7 +807,7 @@ private:
     int W;
     std::vector<double> acc, sm, narrow, sorted, ink;
     std::vector<uint32_t> dark, darkSorted;
-    std::vector<uint8_t> inked, rowTmp, buf;
+    std::vector<uint8_t> inked, rowTmp, buf, dsp;
     std::vector<int> vsum, ys, lines;
     std::vector<float> vf;
     std::vector<double> centres;

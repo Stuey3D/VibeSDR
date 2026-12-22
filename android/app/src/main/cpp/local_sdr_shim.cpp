@@ -263,6 +263,8 @@ static const char* const kSatShared = vibe::sat::kSharedKey;   // ★ the shared
 #include "decoders/tone_id.h"         // ★ V12: CTCSS / DCS tone ID on NFM (its own discriminator on the channel IQ)
 #include "vibe_dmr_id.h"           // ★ V12 beta90: DMR ID → callsign (docs/v12/DMR-ID.md)
 #include "vibe_decoder_host.h"       // ★ per-listener decoders + the box-wide decoder slots (B6)
+#include "decoders/cw_send_gate.h"                // ★★★ 12-21 the CW / RTTY send gate (set up beside the message log)
+#include "decoders/digimodes/wspr_decoder.h"   // ★★★ 12-21 wspr::knownCalls() — OSD's guard, fed by the station store (vsStations)
 #include "vibe_shared_decoders.h"    // ★★★ a decoder on a shared dial is the room's (Stuart 11-24)
 #include "vibe_paging_gate.h"        // ★★★ V12 PAGING: where it may run (Android app / R36S handheld only) — one pure rule
 #include "vibe_drm_listener.h"       // ★ V12 DRM: a per-listener mode — the OFDM receiver + the OS audio decoder
@@ -6967,11 +6969,14 @@ static std::atomic<int>    g_vsOpusBitrate{64000};
  *  brought back exactly the sideband the listener had chosen to drop. Not offered there now (a control that cannot do
  *  what it says is not drawn), and the pipeline refuses it there as well. */
 static const char* const kBinAmModes[] = { "am", "sam", "dsb" };
-static const char* const kBinIqModes[] = { "usb", "lsb", "cwu", "cwl", "cw" };
+/* ★★★ 12-22 (Stuart: "binaural I/Q should be for CW mode only as it makes SSB voice really weird and as its designed for CW it
+ *  makes sense to only have it in CW mode") — CW only. A voice in I/Q is two phase-shifted copies of the speech, one per ear:
+ *  a CW tone placed in space is the point; speech pulled apart that way is just strange. The clients draw the row only for
+ *  the modes listed here, so SSB loses it everywhere at once. */
+static const char* const kBinIqModes[] = { "cwu", "cwl", "cw" };
 static inline bool binauralAmMode(const std::string& m) { for (const char* x : kBinAmModes) if (m == x) return true; return false; }
 /** 1 = USB-type audio (USB, CW), 2 = LSB, 0 = not a Binaural I/Q mode. */
 static inline int binauralIqSide(const std::string& m) {
-    if (m == "lsb") return 2;
     for (const char* x : kBinIqModes) if (m == x) return 1;
     return 0;
 }
@@ -7888,6 +7893,14 @@ static vibestations::Store& vsStations() {
                      [] { return vibe::gallery::shared().limitBytes(); });
         // ★★ beta92 the map's SPOTS: each PSK Reporter batch's reports, kept per window beside the stations
         vibe::spotreport::Reporter::shared().setSentHook([&st](long utc, size_t n) { st.noteSent((int64_t)utc, (uint32_t)n); });
+        /* ★★★ 12-21 WSPR's OSD answers only for a call this server has HEARD (wspr_decoder.h KnownCalls): every reception
+         *  any decoder on this radio keeps goes into the list as it happens, and the last week's day files (every radio on
+         *  the machine) seed it once, off this thread — a restart does not start it empty. */
+        st.subscribe([](const vibestations::Reception& r) { if (vibe::wspr::checkedMode(r.mode)) vibe::wspr::knownCalls().note(r.call, r.grid, (int64_t)r.utc); });
+        std::thread([&st] {
+            st.forEachRecentCall(vibe::wspr::KnownCalls::kDays, [](const std::string& c, const std::string& g, const std::string& m, int64_t t) {
+                if (vibe::wspr::checkedMode(m)) vibe::wspr::knownCalls().note(c, g, t); });
+        }).detach();
         return st;
     }();
     return s;
@@ -13619,6 +13632,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         { const double cap = g_vsMaxBandwidth.load();
           if (g_serveOnLan.load() && cap > 0 && bw > cap) bw = cap; }
         bw = vibedsp::RxPipeline::clampBwHz(rxModeFor(mp), bw);
+        /* ★★★ 12-22 CW ON A LISTENER'S OWN CHANNEL HAD NO BEAT NOTE (Stuart, Air RX888, 14.019 CW: "if I put the VFO directly
+         *  on the CW line there is no audio or very low pitched audio" — the audio-spectrum card showed it at 0 Hz). The CW
+         *  demod is the USB one: audio 0..bw with the tone meant to sit at bw/2, so the channel must be mixed at dial − bw/2.
+         *  The SHARED dial has always done that (setBandwidth / the mode change: demodOffset = −bw/2, the mode's own 1200 Hz
+         *  filter); this path tuned the channel ON the dial with the client's ±200 Hz — the carrier at 0 Hz. Same rule here:
+         *  the mode's CW width, the tone at +600 Hz. (The decoders' tap moves with it: tapOffsetHz, below.) */
+        const bool cwBeat = mp.kind == ModeParams::CW;
+        if (cwBeat) bw = vibedsp::RxPipeline::clampBwHz(rxModeFor(mp), std::min(mp.bandwidth, sampleRate * 0.8));
         // ★★★ THE CHANNEL IS SIZED BY THE DEMODULATOR, AND BY NOTHING ELSE.
         //     It used to be sized by max(audio, view) so one channel could serve both. That is
         //     tidy and it is wrong: changing the ZOOM then changed the channel WIDTH, which
@@ -13786,7 +13807,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         c->rx->setAmAutoBandwidth(c->autoBwOn.load() && autoBwFits(c->mode));
         c->rx->setMainsNotch(c->mainsOn.load() && mainsNotchFits(c->mode), mainsGridFor(c->mainsHz.load()));   // ★★ B105 LSB → FreeDV keeps the pipeline
         c->rx->setAutoPassbandOpen(apbOpenFor(c->vfoHz));   // ★★★ b101 SSB AUTO's ceiling for this listener's dial
-        c->rx->setTune(resid, rxModeFor(mp), bw);
+        c->rx->setTune(resid - (cwBeat ? bw * 0.5 : 0.0), rxModeFor(mp), bw);   // ★★★ 12-22 CW: the beat note (above)
         c->satRxMode = rxModeFor(mp); c->satBw = bw;   // ★ V12 sat Doppler: what satApplyClient re-points the NCO with
         // ★★ ITS NAME IN ITS OWN LOG LINES ("[pilot] …") — this listener and this dial, fixed here where both change.
         { char lb[96]; snprintf(lb, sizeof lb, "listener %.8s's own channel, %.4f MHz %s", c->session.c_str(), c->vfoHz / 1e6, c->mode.c_str());
@@ -41303,7 +41324,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  in it. Without this the host's CW BFO went on top: ONE SIGNAL heard G4ABC at ~1200 Hz, on the edge of its window
          *  (test-server-cw: weak copy, the spot's RF +600 Hz out — "flaky" since b101). Only the one pipeline's own dial: a
          *  listener's own channel (clientRetune) and VFO B are cut on their dial. */
-        if (session.empty() && !onB) e.tapOffsetHz = [this, modeOf] {
+        // ★★★ 12-22 …and a listener's OWN channel is mixed at dial − bw/2 for CW too now (clientRetune), so its tap is as well
+        if (!onB) e.tapOffsetHz = [this, modeOf] {
             const std::string md = modeOf();
             if (md == "cw" || md == "cwu" || md == "cwl" || md == "cwr") return -std::min(paramsFor(md).bandwidth, sampleRate * 0.8) * 0.5;
             return 0.0;
@@ -53294,6 +53316,22 @@ void LocalSdrShim::setGallery(const std::string& dir, double limitMb, bool publi
     }
     // ★★★ b101 and the DIGITAL SPOTS' messages (vibe_digi_msglog.h) the same way: <gallery>/.digimsgs, its own bound (128 MB)
     vibedigi::sharedLog().setDir(dir.empty() ? std::string() : dir + "/.digimsgs");
+    /* ★★★ 12-21 THE CW / RTTY SEND GATE (decoders/cw_send_gate.h): trusted = MASTER.SCP or a checksummed mode this week;
+     *  what passes goes to the reporter (which still sends no CW/RTTY — adifMode); every decision to <gallery>/.cwgate. */
+    {
+        static std::once_flag once;
+        std::call_once(once, [] {
+            auto& gate = vibe::cwgate::shared();
+            gate.setLists([](const std::string& c) { return cw::CallBook::shared().scp(c); },
+                          [](const std::string& c) { return vibe::wspr::knownCalls().knows(c); });
+            gate.setRelease([](const vibe::cwgate::Spot& s) {
+                vibe::spotreport::Spot rs;
+                rs.mode = s.mode; rs.call = s.call; rs.rfHz = s.rfHz; rs.snr = s.snr; rs.slotUtc = s.utc;
+                vibe::spotreport::Reporter::shared().note(rs);
+            });
+        });
+        vibe::cwgate::shared().setLogDir(dir.empty() ? std::string() : dir + "/.cwgate");
+    }
     g.setLimitBytes(limitMb > 0 ? (uint64_t)(limitMb * 1024.0 * 1024.0) : 0);
     /* ★★ V12 11-30 THE MESSAGE LOGS FOLLOW THE GALLERY SIZE (Stuart: "i've set my gallery to 10GB"): each may use a tenth of
      *  the owner's gallery size (never less than its own default — 96 / 128 MB), and keeps up to 7 days inside that; the oldest

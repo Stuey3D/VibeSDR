@@ -35,6 +35,7 @@
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#include <unordered_map>
 #include <string>
 #include <thread>
 #include <vector>
@@ -90,6 +91,13 @@ void encodeBits(const uint8_t bits[7], uint8_t tones[kSymbols]);
  *  `maxCycles`; `cycles` reports the work done. Exposed for the tests and the bench. */
 bool fanoDecode(const float llr[kSymbols], long maxCycles, float delta, uint8_t bits[7], long* cycles,
                 const std::atomic<bool>* abort = nullptr);
+/** ★★ 12-21 ORDERED-STATISTICS DECODING — the second chance when the Fano search gives up (an overlapped or weak
+ *  signal). The code is linear (zero start, zero tail), so its 50 × 162 generator is known: take the 50 most reliable
+ *  coded bits that are independent, decide the message from them, then flip every one and every pair of the `pairsOf`
+ *  least reliable of those 50 and keep the codeword that disagrees least (by |LLR|) with what was received. Returns
+ *  false only if no basis is found; the caller's own checks (unpack, the tones' excess over the noise) decide whether
+ *  the answer is a spot. `disc` = the winner's disagreement (Σ|LLR| where it differs), `ndiff` = how many bits. */
+bool osdDecode(const float llr[kSymbols], int order, int pairsOf, uint8_t bits[7], float* disc, int* ndiff);
 /** Channel position of encoder output bit p (the bit-reversal interleaver). */
 int interleavePos(int p);
 
@@ -101,6 +109,8 @@ public:
     static constexpr int kCapacity = 1024;
     void save(const std::string& call);
     bool lookup(uint32_t hash15, std::string& out);
+    /** ★★ 12-21 this exact call is in the table (heard recently) — OSD's guard; touches nothing. */
+    bool knows(const std::string& call);
     void clear();
     int  size();
 private:
@@ -111,6 +121,39 @@ private:
 };
 /** The one table every WSPR decoder on this server shares (a call heard on 40 m resolves its hash on 20 m). */
 CallHashTable& callHashes();
+
+/** ★★★ 12-21 THE CALLS THIS SERVER HAS HEARD — any digital mode, any radio on the machine, the last kDays — OSD's guard
+ *  (wspr_decoder.cpp). A wrong OSD answer would have to land on one of these exact calls out of ~2.7×10⁸ possible, so a
+ *  bigger list costs nothing in false decodes and lets OSD answer for a station that is new to WSPR's own hash table
+ *  (12-21, 3 h of 40 m: a list filled from every band kept 89 of 93 confirmed OSD decodes, against 68). Fed by the
+ *  station store (every reception, local_sdr_shim.cpp vsStations) and seeded from its day files at start-up. */
+class KnownCalls {
+public:
+    static constexpr int kDays = 7;
+    static constexpr size_t kCapacity = 32768;
+    void note(const std::string& call, int64_t utc) { note(call, std::string(), utc); }
+    /** `grid`: the locator it was heard from (4 or 6 characters, or none) — kept as its 4-character square. */
+    void note(const std::string& call, const std::string& grid, int64_t utc);
+    bool knows(const std::string& call, int64_t nowUtc = 0);
+    /** ★ wsprd's rule (WSJT-X lib/wsprd: an OSD decode stands only if hashtable.txt holds the call WITH THAT LOCATOR):
+     *  the call was heard from this 4-character square within kDays. */
+    bool knowsAt(const std::string& call, const std::string& grid4, int64_t nowUtc = 0);
+    size_t size();
+    void clear();
+private:
+    std::mutex mtx_;
+    std::unordered_map<std::string, int64_t> last_;
+    std::unordered_map<std::string, std::vector<std::pair<std::string, int64_t>>> grids_;   ///< call → squares heard from (≤ 4)
+};
+KnownCalls& knownCalls();
+/** ★★ 12-21 a mode whose messages carry a checksum (FT8/FT4/FT2/WSPR/JS8/FST4(W)/Q65/MSK144/JT65/JT9): only these feed
+ *  knownCalls() — a CW or RTTY read is no evidence a call exists (the skimmer's cut-short calls), and the list now vouches
+ *  for CW spots too (decoders/cw_send_gate.h). */
+inline bool checkedMode(const std::string& m) {
+    std::string u; for (char c : m) u += (char)((c >= 'a' && c <= 'z') ? c - 32 : c);
+    return u == "FT8" || u == "FT4" || u == "FT2" || u == "WSPR" || u == "JS8" || u == "MSK144" || u == "JT65" || u == "JT9"
+        || u.compare(0, 4, "FST4") == 0 || u.compare(0, 3, "Q65") == 0;
+}
 
 } // namespace wspr
 
@@ -201,6 +244,7 @@ public:
 
     struct Cand { float score; int bin, lag; float drift; };
     struct Fit  { double f0; int t0; float drift; float metric; };   // f0: tone-0 Hz rel. 1500; t0: z index (46.875 Hz)
+    struct Guess { Cand cand{}; Fit fit{}; std::vector<uint8_t> tones; bool ok = false; };   // a failed candidate's unvouched OSD answer
 
 private:
     int  search(int pass, std::vector<Cand>& cands, int maxCands);
@@ -211,6 +255,10 @@ private:
     /** Follow a decoded signal's complex amplitude through the slot; with `apply`, subtract it. Returns its mean power
      *  (per 375 Hz complex sample, the moving average's own noise taken off). */
     double track(const Fit& f, const uint8_t* tones, bool apply);
+    void   pairStage(std::vector<Guess>& fails, const WsprSlotOptions& o, double dialHz, double slotUtc, int pass,
+                     std::vector<WsprSpot>& out, WsprSlotStats& st,
+                     std::vector<std::pair<Fit, std::vector<uint8_t>>>& decoded, size_t& subtracted);
+    Guess* guessOut_ = nullptr;     // refineAndDecode leaves a failed candidate's OSD guess here (pair confirmation)
     double bandNoise();
     /** Each signal this pass decoded, measured on the residual the pass searched (into sigPow_). */
     void   measurePass(const std::vector<std::pair<Fit, std::vector<uint8_t>>>& decoded, size_t firstOfPass);

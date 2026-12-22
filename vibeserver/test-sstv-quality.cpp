@@ -330,7 +330,7 @@ static int rowsKept(const Decoded& d) {
 static void qsbFades() {
     struct Case { Mode m; double fade; };   // fade < 0: the sender stops at the fade
     std::vector<Case> cs;
-    for (Mode m : {S1, S2, M2}) for (double f : {3.0, 5.0, 7.0, -1.0}) cs.push_back({m, f});
+    for (Mode m : {S1, S2, M2}) for (double f : {3.0, 5.0, 7.0, 15.0, 30.0, -1.0}) cs.push_back({m, f});
     std::vector<Decoded> out(cs.size());
     std::vector<std::thread> th;
     for (size_t i = 0; i < cs.size(); i++) th.emplace_back([&, i] {
@@ -357,6 +357,42 @@ static void qsbFades() {
             ok(d.completes == 1 && r >= d.H * 35 / 100 && r <= d.H * 62 / 100, w);
         }
     }
+}
+
+/** ★★★ 12-22 (the 14.230 replay 08:30–09:30: a held-open false start swallowed a COMPLETE Scottie S2 that followed with
+ *  no header). A Martin M1 whose sender stops 10 % down is held open to its full length (~2 min) — and a Scottie S2 sent
+ *  WITHOUT its header 5 s later, over before that, must still come out: the M1 a stub ending near where it stopped (no
+ *  noise band), the S2 found while the M1 is held. */
+static void heldThenNoVis() {
+    const Card c = makeCard(320, 256);
+    Sched a = schedule(M1, c, 0.030);
+    { double tot = 0; size_t k = 0; for (; k < a.s.size(); k++) { tot += a.s[k].dur; if (tot > 0.66 + 0.10 * 256 * 0.446446) break; } a.s.resize(k); }
+    Sched b = schedule(S2, c, 0.030); b.s.erase(b.s.begin(), b.s.begin() + 13);                    // no VIS
+    auto au = render(a, 0.0, 0.0, 1u);                                                              // + 10 s of nothing after it
+    { const auto bu = render(b, 0.0, 0.0, 2u); au.insert(au.end(), bu.begin(), bu.end()); }
+    au.resize(au.size() + (size_t)(40 * 48000), 0.0f);                                              // the M1's full length passes
+    std::mt19937 rng(99); std::normal_distribution<float> nd(0.f, 0.3f);
+    for (auto& v : au) v += nd(rng);
+    std::vector<int16_t> pcm; float acc = 0; int n = 0;
+    for (float v : au) { acc += v; if (++n >= 4) { const int q = (int)std::lround(acc / 4.0f * 32767.0f); pcm.push_back((int16_t)std::max(-32768, std::min(32767, q))); n = 0; acc = 0; } }
+    struct P { std::string mode; int W = 0, H = 0; std::vector<uint8_t> px; };
+    std::vector<P> pics; std::string mode;
+    {
+        SstvDecoder dec(12000, true, true);
+        dec.onMode = [&](uint8_t, const std::string& nm) { mode = nm; };
+        dec.onImageStart = [&](int w, int h) { pics.push_back({mode, w, h, std::vector<uint8_t>((size_t)w * h * 3, 0)}); };
+        dec.onLine = [&](int y, int w, const uint8_t* rgb) { if (!pics.empty() && y >= 0 && y < pics.back().H && w == pics.back().W) std::memcpy(&pics.back().px[(size_t)y * w * 3], rgb, (size_t)w * 3); };
+        for (size_t i = 0; i < pcm.size(); i += 1024) dec.process(&pcm[i], (int)std::min<size_t>(1024, pcm.size() - i));
+    }
+    auto rows = [](const P& p) { int last = 0; for (int y = 0; y < p.H; y++) { long t = 0; for (int x = 0; x < p.W * 3; x++) t += p.px[(size_t)y * p.W * 3 + x]; if (t) last = y + 1; } return last; };
+    char w[200];
+    const int r0 = pics.size() > 0 ? rows(pics[0]) : 0, r1 = pics.size() > 1 ? rows(pics[1]) : 0;
+    std::snprintf(w, sizeof w, "a held-open M1 stub (%s, %d rows) does not hide a header-less S2 after it (%s, %d of 256 rows; %zu pictures)",
+                  pics.size() > 0 ? pics[0].mode.c_str() : "-", r0, pics.size() > 1 ? pics[1].mode.c_str() : "none", r1, pics.size());
+    for (size_t i = 2; i < pics.size(); i++) std::printf("    (extra picture %zu: %s, %d rows)\n", i, pics[i].mode.c_str(), rows(pics[i]));
+    // (where the S2 starts is the search's own business — found a few lines in, it may start a little early, as before 12-22,
+    //  the last lines then a second piece: a 4-line forward walk fixed that here but cut real weak pictures on 14.230)
+    ok(pics.size() >= 2 && pics[0].mode == "Martin M1" && r0 <= 256 * 20 / 100 && pics[1].mode == "Scottie S2" && r1 >= 200, w);
 }
 
 int main(int argc, char** argv) {
@@ -407,8 +443,12 @@ int main(int argc, char** argv) {
                 sc.s.erase(sc.s.begin(), sc.s.begin() + perLine * kJoinLines);
             }
             const int barRows = join ? H*3/4 - kJoinLines : H*3/4;
-            const auto a = render(sc, cases[i].ppm, en ? std::atof(en) : 0.1,
+            auto a = render(sc, cases[i].ppm, en ? std::atof(en) : 0.1,
                                   (es ? (unsigned)std::atoi(es) : 1000u) + (unsigned)i);
+            // ★★ 12-22 an end is provisional until the mode's full length (sstv_rx.cpp playStep): a JOINED picture counts
+            //   its lines from the join, so its full length lies kJoinLines past the transmission's — the receiver hears on
+            if (join) { std::mt19937 r2(4242u + (unsigned)i); std::normal_distribution<double> nz(0.0, 1.0);
+                        for (int k = 0; k < (int)(40.0 * 48000); k++) a.push_back((float)((en ? std::atof(en) : 0.1) * nz(r2))); }
             const Decoded d = decode(a);
             lives[i]  = (d.W == W) ? score(d.live, W, H, barRows) : Score{};
             finals[i] = (d.W == W) ? score(d.fin, W, H, barRows) : Score{};
@@ -474,6 +514,7 @@ int main(int argc, char** argv) {
     }
     robotFamily();
     qsbFades();
+    heldThenNoVis();
     std::printf("%s\n", fails ? "FAILED" : "all passed");
     return fails ? 1 : 0;
 }
