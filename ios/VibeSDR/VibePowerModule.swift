@@ -2196,7 +2196,10 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       /* ★ Scales with liveEdgeCap: under DRM the queue legitimately sits deeper, and a fixed
        *  0.35 would flush it on EVERY tune — the very stop/play this threshold was raised to
        *  avoid. Stays 0.05 s under the bound, as it was. */
-      if self.queuedSeconds > self.capNow - 0.05 {
+      // ★★ 12-22 on the Mac's spatial output, the renderer's own queue (its completions run late under load — a stale count
+      //    here flushed audio on tunes that had no backlog)
+      let qNow = (self.playerNode as? VibeSpatialPlayerNode)?.aheadSeconds() ?? self.queuedSeconds
+      if qNow > self.capNow - 0.05 {
         self.queuedSeconds = 0
         self.bumpHealGen()          // the stop below discards buffers; their completions are not "played"
         // ★ Re-arm the cushion. A flush leaves playback hard against the live edge, which is
