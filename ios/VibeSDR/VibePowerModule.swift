@@ -2231,7 +2231,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
         self.preRoll = 0
         self.preRollBufs.removeAll(keepingCapacity: true)
         self.upmixer?.reset()   // ★ 12-22 the old station's tail out of SPATIAL SOUND too
-        self.h6?.reset(); self.folder?.reset()
+        self.h6?.reset(); self.folder?.reset(); self.foldLim.reset()
         let player = self.playerNode
         DispatchQueue.main.async {
           player?.stop()  // discards scheduled buffers
@@ -2620,6 +2620,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   private var h6: VibeH6?
   private var folder: VibeUpmix51?
   private var foldScratch = [Float]()
+  private var foldLim = VibeSpatialLimiter()
   /* ★★★ 12-22 SPATIAL SOUND ON THE ENGINE (Stuart, AVAudioEngine playing our 7.1.4: "this sounds sexy as hell, the bass is
    *  incredible I can hear a banjo or something rear left, Christine McVie is above and behind"). ON = the player runs at
    *  7.1.4 and VibeUpmix51 fills it (the engine's mixer maps it to the output: folded for AirPods, spread on a multichannel
@@ -2660,10 +2661,8 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
         let k: Float = 0.70710678
         for i in 0..<n {
           let x = sc.baseAddress! + i * 8
-          var l = x[0] + k * x[2] + k * x[4] + k * x[6] + x[3], r = x[1] + k * x[2] + k * x[5] + k * x[7] + x[3]
-          if abs(l) > 0.9 { l = (l < 0 ? -1 : 1) * (0.9 + 0.1 * tanhf((abs(l) - 0.9) / 0.1)) }
-          if abs(r) > 0.9 { r = (r < 0 ? -1 : 1) * (0.9 + 0.1 * tanhf((abs(r) - 0.9) / 0.1)) }
-          dst[0][i] = l; dst[1][i] = r
+          let l = x[0] + k * x[2] + k * x[4] + k * x[6] + x[3], r = x[1] + k * x[2] + k * x[5] + k * x[7] + x[3]
+          foldLim.run(l, r, &dst[0][i], &dst[1][i])
         }
       }
       return o
@@ -6523,6 +6522,30 @@ final class VibeUpmix51 {
  *  CENTRED SUB (THX crossover, LR4) +6.6 dB from the engine's own fold of the 5.1.2 ("the sub stays centre"), and the
  *  fold's 80–200 Hz band as the anchor ("B … the bass is more of an anchor"). Reference: tools/h6_reference.py; this
  *  matches it sample for sample on Fleetwood Mac. ~0.1 % of a core on top of the upmix. */
+/* ★★★ 12-22 THE SPATIAL OUTPUT'S LEVEL (Stuart's 7098 OBS recording: SPATIAL SOUND ON pinned the output red at 0 dB on DAB).
+ *  H6 and the speaker fold are +7.4 LU over their input — tuned on a quiet master (Fleetwood Mac, −17.6 LUFS, peaks
+ *  −7.5), where it fits and IS the sound (Stuart: "the volume boost is part of the reason it sounds so good"). A broadcast
+ *  station arrives near full scale: the same +7 dB lived in the old per-sample tanh knee — squashed, not louder. So the
+ *  boost now takes what the HEADROOM allows: a slow stage (down ~0.3 s, back up ~3 s — no pumping on each beat) holds
+ *  the peaks near −1.4 dBFS, then a fast stereo-linked limiter at −1 dBFS (instant, ~120 ms back) catches what gets past.
+ *  A quiet source keeps the full boost; a loud one gets as much as fits; nothing is ever bent. */
+struct VibeSpatialLimiter {
+  private var g: Float = 1, gs: Float = 1
+  private static let ceil: Float = 0.891251, slowTop: Float = 0.85
+  private static let rel: Float = 1 - expf(-1 / (0.12 * 48000))
+  private static let sAtk: Float = 1 - expf(-1 / (0.3 * 48000)), sRel: Float = 1 - expf(-1 / (3.0 * 48000))
+  mutating func reset() { g = 1; gs = 1 }
+  @inline(__always) mutating func run(_ l: Float, _ r: Float, _ ol: inout Float, _ or: inout Float) {
+    let pk = max(abs(l), abs(r))
+    let want: Float = pk * gs > Self.slowTop ? Self.slowTop / pk : 1
+    if want < gs { gs += (want - gs) * Self.sAtk } else { gs += (1 - gs) * Self.sRel }
+    let a = l * gs, b = r * gs, p2 = pk * gs
+    let need: Float = p2 > Self.ceil ? Self.ceil / p2 : 1
+    if need < g { g = need } else { g += (1 - g) * Self.rel }
+    ol = a * g; or = b * g
+  }
+}
+
 final class VibeH6 {
   private let up = VibeUpmix51(height: false, top2: true)
   private var buf8 = [Float]()
@@ -6563,8 +6586,9 @@ final class VibeH6 {
   private var topHP = [BQ](repeating: .butter2(80, hp: true), count: 4)     // LR4 high-pass, L and R (2 stages each)
   private var subLP = [BQ](repeating: .butter2(80, hp: false), count: 4)    // LR4 low-pass of the fold, L and R
   private var b200 = [BQ](repeating: .butter2(200, hp: false), count: 4)   // LR4 low-pass 200 of the fold, L and R
-  /// for the reference check: no output knee
+  /// for the reference check: no output trim / limiter
   var knee = true
+  private var lim = VibeSpatialLimiter()
 
   init() {
     let a = 0.0875, c = 343.0, sr = 48000.0
@@ -6591,7 +6615,7 @@ final class VibeH6 {
   }
 
   func reset() {
-    up.reset(); bassLP.clear()
+    up.reset(); bassLP.clear(); lim.reset()
     for i in 0..<4 { topHP[i].clear(); subLP[i].clear(); b200[i].clear() }
     for s in 0..<spk.count { spk[s].hp.clear(); for e in 0..<2 { spk[s].ears[e].clear() } }
   }
@@ -6619,12 +6643,8 @@ final class VibeH6 {
         let sl = subLP[1].run(subLP[0].run(fl)), sR = subLP[3].run(subLP[2].run(fr))
         let ul = b200[1].run(b200[0].run(fl)), uR = b200[3].run(b200[2].run(fr))
         let sub = (sl + sR) / 2 * gs
-        var yl = Float(tl + sub + gb * (ul - sl)), yr = Float(tR + sub + gb * (uR - sR))
-        if knee {   // ★ a gentle knee over 0.9, as the upmix's
-          if abs(yl) > 0.9 { yl = (yl < 0 ? -1 : 1) * (0.9 + 0.1 * tanhf((abs(yl) - 0.9) / 0.1)) }
-          if abs(yr) > 0.9 { yr = (yr < 0 ? -1 : 1) * (0.9 + 0.1 * tanhf((abs(yr) - 0.9) / 0.1)) }
-        }
-        outL[i] = yl; outR[i] = yr
+        let yl = Float(tl + sub + gb * (ul - sl)), yr = Float(tR + sub + gb * (uR - sR))
+        if knee { lim.run(yl, yr, &outL[i], &outR[i]) } else { outL[i] = yl; outR[i] = yr }
       }
     }
   }
