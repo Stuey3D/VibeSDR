@@ -1007,7 +1007,7 @@ export default function AudioSheet({
                   onPress={() => { const m = surround ? 0 : 2; setSurround(m); NativeModules.VibePowerModule?.setUpmixMode?.(m); }}
                   a11y={surround ? 'Turn spatial sound off: plain stereo' : 'Turn spatial sound on: 7.1.4 surround for spatial audio'} />
               </BtnRow>
-              <Text style={[st.bwLabel, { opacity: 0.6, marginTop: 2, width: '100%', flexShrink: 0 }]}>Headphones: VibeSDR's own virtual surround. Speakers: a wider, fuller sound. HDMI to a receiver: 5.1.2</Text>
+              <Text style={[st.bwLabel, { opacity: 0.6, marginTop: 2, width: '100%', flexShrink: 0 }]}>Headphones: virtual speakers in a room, from measured ears. Speakers: a wider, fuller sound. HDMI to a receiver: 5.1.2</Text>
             </View>
           )}
 

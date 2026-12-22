@@ -310,6 +310,7 @@ DRM's own AAC. The iPhone and iPad app carries none of these decoders.
 | **NOAA / NCEI ETOPO2v2c** | public domain | Shaded relief and bathymetry |
 | **RESOLVE Ecoregions 2017** (Dinerstein et al.) | **CC BY 4.0** | Biome colouring |
 | **HydroLAKES / HydroSHEDS** | **CC BY 4.0** | Lakes and reservoirs |
+| **SADIE II** — AudioLab, University of York | Apache-2.0 | SPATIAL SOUND on headphones (Mac app): virtual speakers built from its KU100 dummy-head measurements (derived filters, `tools/sadie_bake.py`) |
 | **GeoNames** | **CC BY 4.0** | Towns and cities |
 | **OurAirports** (David Megginson) | public domain | Airfields and runways; the NDB beacon list |
 | **FAA NASR** (US Government) | public domain | US NDBs in the NDB beacon list |

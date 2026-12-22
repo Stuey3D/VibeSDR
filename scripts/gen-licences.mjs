@@ -154,6 +154,11 @@ const COMPONENTS = [
     deb: { files: 'UHD 4.9.0.1 (B2xx only) and Boost 1.83, linked statically; FPGA images and FX3 firmware in /usr/share/vibeserver/uhd-images',
            installed: 'LICENSE.uhd LICENSE.uhd-fpga LICENSE_1_0.txt.boost', lic: 'GPL-3+ and LGPL-3 and BSL-1.0' } },
 
+  // ── audio data ──
+  { id: 'sadie', n: 'SADIE II head-related impulse responses (KU100), as derived filters', l: 'Apache-2.0', on: ['apple'],
+    c: 'Copyright 2018, University of York (AudioLab, Department of Electronic Engineering)', t: ['texts:Apache-2.0.txt'],
+    note: 'Modified: combined offline into the virtual-speaker room filters of SPATIAL SOUND (tools/sadie_bake.py); the measurements themselves are not shipped.' },
+
   // ── audio decoders ──
   { id: 'faad2', n: 'FAAD2', v: '2.11.3', l: 'GPL-2.0-or-later', on: ['android', 'server'],
     c: 'Copyright (C) 2003-2005 M. Bakker, Nero AG, http://www.nero.com', t: [`file:${CPP}/sdr-kit/COPYING.faad2`],
