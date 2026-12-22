@@ -149,6 +149,7 @@ final class VibeDualAudio: NSObject {
   private var held: [AVAudioPCMBuffer] = []
   private var heldSecs: Double = 0
   private var pushes = 0
+  private var auxDrops = 0   // ★ 12-22 logged like the main voice's DROP, so the crumbs say which server clicked
   private static let preRollSecs = 0.22   // the main engine's cushion (kPreRollSeconds)
   private static let liveEdgeCap = 0.5
 
@@ -281,10 +282,16 @@ final class VibeDualAudio: NSObject {
     pLock.lock(); let p = playerRef; let g = gen; pLock.unlock()
     guard let player = p else { return }
     let d = Double(b.frameLength) / 48_000
-    if queued > VibeDualAudio.liveEdgeCap { return }   // a burst never builds latency
+    // ★★★ 12-22 the spatial output answers from its clock (VibeSpatialPlayerNode.aheadSeconds), as on the main voice
+    let qNow = (player as? VibeSpatialPlayerNode)?.aheadSeconds() ?? queued
+    if qNow > VibeDualAudio.liveEdgeCap {   // a burst never builds latency
+      auxDrops &+= 1
+      if auxDrops % 50 == 1 { VibeCrumbs.log(String(format: "aux audio DROP #%d (queue %.0f ms > cap)", auxDrops, qNow * 1000)) }
+      return
+    }
     // ★ A cushion before the first buffer plays, as the main engine has (VibePowerModule scheduleOut's pre-roll):
     //   without it the first network gap is an underrun.
-    if queued <= 0 && heldSecs < VibeDualAudio.preRollSecs {
+    if qNow <= 0.001 && heldSecs < VibeDualAudio.preRollSecs {
       held.append(b); heldSecs += d
       if heldSecs < VibeDualAudio.preRollSecs { return }
       let all = held; held.removeAll(); heldSecs = 0
@@ -311,7 +318,9 @@ final class VibeDualAudio: NSObject {
   private func build() {
     guard wanted, engine == nil else { return }
     let e = AVAudioEngine()
-    let p = AVAudioPlayerNode()
+    // ★★ 12-22 the Mac's AIRPODS SPATIAL switch treats BOTH servers alike (Stuart: "all audio needs to be treated the same"
+    //    — either server may be the better one, and it must not matter which way round they were connected)
+    let p: AVAudioPlayerNode = VibePowerModule.spatialOn ? VibeSpatialPlayerNode(mixer: e.mainMixerNode) : AVAudioPlayerNode()
     e.attach(p)
     e.connect(p, to: e.mainMixerNode, format: fmt)
     e.prepare()
@@ -324,6 +333,9 @@ final class VibeDualAudio: NSObject {
     pLock.lock(); playerRef = p; gen &+= 1; pLock.unlock()
     q.async { self.queued = 0; self.held.removeAll(); self.heldSecs = 0 }
     let nc = NotificationCenter.default
+    observers.append(nc.addObserver(forName: VibePowerModule.spatialChanged, object: nil, queue: .main) { [weak self] _ in
+      self?.rebuild("spatial output switched")
+    })
     observers.append(nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: e, queue: .main) { [weak self] _ in
       self?.rebuild("configuration change")
     })

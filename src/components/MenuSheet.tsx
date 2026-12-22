@@ -7,6 +7,7 @@
  *   Reset Interface Settings
  */
 
+import { WIDGETS, setWidgetSide, type WidgetPick, type WidgetSide } from './widgets/widgetPrefs';
 import { portLabel, portNamesFrom, coverageFrom, useAerialList, aerialRows, aerialStatus, bandInputsFrom, bandInputRows, switchChip, type AerialRow } from '../utils/antennaPortNames';
 import { usePadField } from './ControllerKeyboard';
 import { NavCtx, NavRow, NavSlot, usePanelNav, useNavButton, useNavRange, useListNav, noteTouchInteraction, revealIn, useKeyboardMode, useFullKeyboardAccessSuspected, NAV_ADJUST } from './PanelNav';
@@ -201,6 +202,11 @@ export interface MenuSheetProps {
   hapticsEnabled?: boolean;
   onHaptics?:      (on: boolean) => void;
   hapticsHardware?: boolean;   // false → device has no haptic motor, hide toggle
+  /** ★★★ 12-22 WIDGET CARDS (Stuart): which widgets sit on which edge — the WIDGET CARDS pane. */
+  widgetPicks?: WidgetPick[];
+  onWidgetPicks?: (p: WidgetPick[]) => void;
+  /** The VOLUME widget is only offered where the app has its own volume (a Mac). */
+  widgetVolume?: boolean;
   /** Per-control drum-or-keys. Two independent settings — the drums are the
    *  default, and either control can be swapped for the HiFi tuner keys. */
   vfoKeys?:    boolean;
@@ -972,6 +978,33 @@ function CtrlRow({ label, note, children }: { label: string; note?: string; chil
   );
 }
 
+/** ★★★ 12-22 WIDGET CARDS (Stuart): each widget OFF, on the LEFT edge or on the RIGHT edge of the waterfall. Saved for every
+ *  server; one a server cannot use (the gallery off a VibeServer, say) is simply not drawn there. */
+function WidgetCardsPane({ onBack, picks, onPicks, volume }: {
+  onBack: () => void; picks: WidgetPick[]; onPicks?: (p: WidgetPick[]) => void; volume: boolean;
+}) {
+  const styles = usePopupStyles(makeStyles);
+  return (
+    <View style={styles.subPanel}>
+      <BackRow title="WIDGET CARDS" onPress={onBack} />
+      <Text style={styles.wfNote}>Little cards on the edges of the waterfall — tap a tab to slide one out. Your controls stay exactly where they are.</Text>
+      {WIDGETS.filter((w) => w.id !== 'vol' || volume).map((w) => {
+        const side = picks.find((p) => p.id === w.id)?.side ?? null;
+        const set = (s: WidgetSide | null) => onPicks?.(setWidgetSide(picks, w.id, s));
+        return (
+          <CtrlRow key={w.id} label={w.label} note={w.note}>
+            <BtnRow>
+              <Btn label="OFF" active={side == null} onPress={() => set(null)} />
+              <Btn label="LEFT" active={side === 'L'} onPress={() => set('L')} />
+              <Btn label="RIGHT" active={side === 'R'} onPress={() => set('R')} />
+            </BtnRow>
+          </CtrlRow>
+        );
+      })}
+    </View>
+  );
+}
+
 function ControlCustomisationPane({
   onBack, drumMode, onDrumMode, vfoKeys, onVfoKeys, zoomKeys, onZoomKeys,
   wheelAction, onWheelAction, mediaSkip, onMediaSkip, hapticsEnabled, onHaptics, hapticsHardware,
@@ -1263,6 +1296,7 @@ function MenuSheetBody({
   mediaSkip = 'step', onMediaSkip,
   onDispReset, onDispSaveServer, onDispSaveGlobal,
   hapticsEnabled = false, onHaptics, hapticsHardware = true,
+  widgetPicks = [], onWidgetPicks, widgetVolume = false,
   vfoKeys = false, zoomKeys = false, onVfoKeys, onZoomKeys,
   wheelAction = 'zoom', onWheelAction,
   ptrFreqOn = true, onPtrFreq,
@@ -1360,6 +1394,8 @@ function MenuSheetBody({
   /** The CONTROL CUSTOMISATION pane (faceplates brief §1) — replaces the menu content, like
    *  DISPLAY SETTINGS. */
   const [custOpen, setCustOpen] = useState(false);
+  /** ★★★ 12-22 the WIDGET CARDS pane — replaces the menu content like CONTROL CUSTOMISATION. */
+  const [widgetsOpen, setWidgetsOpen] = useState(false);
 
   // ── Keyboard navigation of the sheet ────────────────────────────────────────
   // Up/down between rows, left/right within a row, Enter to activate. The machinery
@@ -1477,6 +1513,7 @@ function MenuSheetBody({
     if (bookmarksOpen)    { setBookmarksOpen(false); return true; }
     if (dispSettingsOpen) { setDispSettingsOpen(false); return true; }
     if (custOpen)         { setCustOpen(false); return true; }
+    if (widgetsOpen)      { setWidgetsOpen(false); return true; }
     // Nothing nested open — pass Back on: SDRScreen closes the menu itself.
     return false;
   };
@@ -1583,7 +1620,7 @@ function MenuSheetBody({
             {/* Display settings is its OWN view — it REPLACES the main menu
                 content instead of expanding inline over it (inline blended in
                 and was confusing to read). */}
-            {!dispSettingsOpen && !bookmarksOpen && !custOpen && (<>
+            {!dispSettingsOpen && !bookmarksOpen && !custOpen && !widgetsOpen && (<>
 
             {/* ── SDR CONTROLS (the radio's own controls submenu) ──
                 ★ Not "LOCAL HARDWARE" (Stuart, 2026-10-03): the heading showed over a REMOTE VibeServer's radio
@@ -2083,6 +2120,10 @@ function MenuSheetBody({
               </View>
             )}
 
+            {widgetsOpen && (
+              <WidgetCardsPane onBack={() => setWidgetsOpen(false)} picks={widgetPicks} onPicks={onWidgetPicks} volume={widgetVolume} />
+            )}
+
             {custOpen && (
               <ControlCustomisationPane
                 onBack={() => setCustOpen(false)}
@@ -2096,7 +2137,7 @@ function MenuSheetBody({
               />
             )}
 
-            {!dispSettingsOpen && !bookmarksOpen && !custOpen && (<>
+            {!dispSettingsOpen && !bookmarksOpen && !custOpen && !widgetsOpen && (<>
 
             {/* SERVER MAPS relocated to ModeSelector (§4.4) — same "what's on this
                signal" family as the decoders. */}
@@ -2116,6 +2157,12 @@ function MenuSheetBody({
               <Btn label={'CONTROL CUSTOMISATION  ›'} full
                 onPress={() => setCustOpen(true)} />
             </BtnRow>
+            {/* ★★★ 12-22 WIDGET CARDS — optional cards on the waterfall's edges, for power users (Stuart). The deck is untouched. */}
+            {onWidgetPicks && (
+              <BtnRow>
+                <Btn label={`WIDGET CARDS${widgetPicks.length ? ` (${widgetPicks.length})` : ''}  ›`} full onPress={() => setWidgetsOpen(true)} />
+              </BtnRow>
+            )}
             <BtnRow>
               <Btn label="⌨ KEYBOARD" full onPress={onKeyHelp} />
             </BtnRow>

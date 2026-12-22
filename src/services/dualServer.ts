@@ -100,6 +100,11 @@ export interface DualSide extends DualSideCore {
   /** The mode its screen SHOWS (dualMix.cardMode — DAB, ADS-B… over the idle demodulator), and in DAB the service. */
   mode: string;
   station?: string;
+  /** ★★ 12-22 THE NOW PLAYING CARD, both servers (Stuart: "LEFT EAR Radio X Class Rk / Aerosmith … RIGHT EAR 648 kHz SAM
+   *  Radio Caroline"): the name playing (RDS PS, DAB service, else the bookmark the dial is on) and its text (RadioText,
+   *  DLS). Noted by its screen while in front; while in the background its parked adapter's onMetadata keeps them live. */
+  nowName?: string;
+  nowText?: string;
   /** Its session limit as an absolute time (ms), and whether that limit is a guarantee rather than an end. */
   endsAt: number | null;
   soft: boolean;
@@ -496,6 +501,13 @@ function backgroundCallbacks(id: string): BackendCallbacks {
       const ps = String(st?.ps ?? '').trim();
       if (s && f > 0 && (s.freqHz !== f || (s.station ?? '') !== ps)) patchSide(id, { freqHz: f, station: ps });
     },
+    // ★ 12-22 the Now Playing card follows a background server's RDS / DAB name and text (cheap: only on a change)
+    onMetadata: (m: { stationName?: string; text?: string }) => {
+      const s = state.sides.find((x) => x.id === id);
+      if (!s) return;
+      const n = (m?.stationName ?? '').trim() || s.nowName, t = (m?.text ?? '').trim() || s.nowText;
+      if (n !== s.nowName || t !== s.nowText) patchSide(id, { nowName: n, nowText: t });
+    },
     onServerLost: lost,
     onServerBusy: () => serverEnded(id, 'the radio is busy'),
     onError: (m: string) => serverEnded(id, endedWhy(m)),
@@ -804,7 +816,7 @@ export function roleOnMount(params: Record<string, unknown> & DualRouteLike & { 
 }
 
 /** The screen in front keeps its side's card facts current (cheap: only on change). */
-export function noteStatus(id: string, p: Partial<Pick<DualSide, 'freqHz' | 'mode' | 'station' | 'endsAt' | 'soft' | 'name' | 'radioKey' | 'pinned' | 'quiet' | 'band'>>,
+export function noteStatus(id: string, p: Partial<Pick<DualSide, 'freqHz' | 'mode' | 'station' | 'nowName' | 'nowText' | 'endsAt' | 'soft' | 'name' | 'radioKey' | 'pinned' | 'quiet' | 'band'>>,
                            radioBase?: string | null) {
   const s = state.sides.find((x) => x.id === id);
   if (!s) return;

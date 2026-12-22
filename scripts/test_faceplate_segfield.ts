@@ -81,9 +81,9 @@ eq('DAB', segModeCells('DAB', false, cells).cells, ['D', 'A', 'B']);
 }
 
 // ── The readout ──
-eq('S9+27', segReadingCells('S9+27', 'smeter'), { cells: ['', '5', '9', '+', '2', '7'], dB: true, F: false, S: false });
-eq('S7 — no over, no unit', segReadingCells('S7', 'smeter'), { cells: ['', '5', '7', '', '', ''], dB: false, F: false, S: false });
-eq('S9+5', segReadingCells('S9+5', 'smeter').cells, ['', '5', '9', '+', '', '5']);
+eq('S9+27', segReadingCells('S9+27', 'smeter'), { cells: ['5', '-', '9', '+', '2', '7'], dB: true, F: false, S: false });
+eq('S7 — no over, no unit', segReadingCells('S7', 'smeter'), { cells: ['5', '-', '7', '', '', ''], dB: false, F: false, S: false });
+eq('S9+5', segReadingCells('S9+5', 'smeter').cells, ['5', '-', '9', '+', '', '5']);
 eq('-73 dBFS', segReadingCells('-73dB', 'dbfs'), { cells: ['-', '7', '3', '', '', ''], dB: true, F: true, S: true });
 eq('-7 dBFS — the minus beside its digit', segReadingCells('-7dB', 'dbfs').cells, ['', '-', '7', '', '', '']);
 eq('-105 dBFS — the ±1 half-digit', segReadingCells('-105dB', 'dbfs').cells, ['-1', '0', '5', '', '', '']);
@@ -94,7 +94,7 @@ eq('no reading — dark, no unit', segReadingCells('', 'snr'), { cells: ['', '',
 // Every value the meters can format lights only electrodes its cell has.
 const ALLOWED: Record<string, Set<string>> = {
   '-1': new Set(['', '-', '1', '-1']),
-  '8': new Set(['', '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']),
+  '8': new Set(['', '-', '-1', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']),
   '+': new Set(['', '+', '-']),
 };
 const units = ['snr', 'smeter', 'dbfs', 'dbf'] as const;
@@ -108,7 +108,7 @@ for (const u of units) for (let v = -150; v <= 150; v++) {
 }
 for (let db = -130; db <= 0; db++) {
   const t = sMeterText(db);
-  ok(`S-meter ${db} ("${t}") parses`, segReadingCells(t, 'smeter').cells[1] === '5');
+  ok(`S-meter ${db} ("${t}") parses`, segReadingCells(t, 'smeter').cells[0] === '5');
 }
 
 // ── The box holds both fields, at every portrait width (test_faceplate_meters covers the label side) ──

@@ -1372,6 +1372,18 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   private var anaPkL: Float = 0, anaPkR: Float = 0
   private var anaWin = [Float]()
   private var anaSetup: FFTSetup? = nil
+  /* ★★ 12-22 THE AUDIO WATERFALL CARD (Stuart: "far too coarse" — the 15 third-octave bands). The same 4096-point FFT, kept
+   *  fine: `cols` LINEAR columns from 0 to `maxHz` (the listener's audio filter top), each the strongest bin in it (a CW tone
+   *  or a voice harmonic stays a line), L+R. Sent every 3rd measure (~10 rows a second) as "f" in the same event; 0 = off. */
+  private var anaFineMax: Double = 0, anaFineCols = 0, anaFineK = 0
+  private var anaPwL = [Float](), anaPwR = [Float]()
+  @objc func setAudioAnalyserFine(_ maxHz: NSNumber, cols: NSNumber) {
+    let m = maxHz.doubleValue, c = cols.intValue
+    audioQ.async { [weak self] in
+      guard let self else { return }
+      self.anaFineMax = m > 100 ? min(m, 24000) : 0; self.anaFineCols = c > 8 ? min(c, 512) : 0; self.anaFineK = 0
+    }
+  }
   @objc func setAudioAnalyser(_ on: Bool) {
     audioQ.async { [weak self] in
       guard let self else { return }
@@ -1386,8 +1398,17 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
    *  own measure, taken at its sample, with `t` = ms into this buffer so JS shows it when that audio plays (hifiAnalyser.ts
    *  paceIn). Same ~30 measures a second as before on a steady stream — no more FFTs; a huge buffer (a stall's catch-up) is
    *  capped at its last 12. */
+  /** ★ 12-22 the output's own latency (s), read at most once a second — the analyser holds its frames back by it too. */
+  private var anaOutLat: Double = 0
+  private var anaOutLatAt: TimeInterval = 0
   private func anaFeed(_ buf: AVAudioPCMBuffer) {
     guard let ch = buf.floatChannelData else { return }
+    let up = ProcessInfo.processInfo.systemUptime
+    if up - anaOutLatAt > 1 {
+      anaOutLatAt = up
+      let ss = AVAudioSession.sharedInstance()
+      anaOutLat = max(0, min(0.5, ss.outputLatency + ss.ioBufferDuration))
+    }
     let n = Int(buf.frameLength), sr = buf.format.sampleRate
     let l = ch[0], r = buf.format.channelCount > 1 ? ch[1] : ch[0]
     let every = max(1, Int(sr / 30))
@@ -1407,10 +1428,19 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       anaSince = 0
       k += 1
       if k <= skip { continue }   // (its peak carries into the next)
-      let lb = anaBands(anaL, sr), rb = anaBands(anaR, sr)
-      let body: [String: Any] = ["l": lb, "r": rb, "pl": db(anaPkL), "pr": db(anaPkR), "t": Double(i + 1) * 1000 / sr]
+      let lb = anaBands(anaL, sr, &anaPwL), rb = anaBands(anaR, sr, &anaPwR)
+      var body: [String: Any] = ["l": lb, "r": rb, "pl": db(anaPkL), "pr": db(anaPkR), "t": Double(i + 1) * 1000 / sr]
+      if anaFineCols > 0 {
+        anaFineK += 1
+        if anaFineK >= 3 { anaFineK = 0; body["f"] = anaFine(sr) }
+      }
       anaPkL = 0; anaPkR = 0
-      DispatchQueue.main.async { [weak self] in self?.sendEvent(withName: "VibeAudioBands", body: body) }
+      /* ★★ 12-22 IN STEP WITH THE EARS (Stuart, 7072: "the audio spectrum seems to be out of sync with the audio"). This
+       *  measure is taken as the audio ARRIVES — ahead of the playback cushion (queuedSeconds, or the pre-roll still being
+       *  gathered) and of the output's own latency (the Mac's, AirPods' Bluetooth, the spatial renderer's). Held back by
+       *  exactly that, so the bars move with what is heard. Capped: a stall never parks a second of frames. */
+      let lead = min(1.5, queuedSeconds + (preRoll < jitterTarget ? preRoll : 0) + anaOutLat)
+      DispatchQueue.main.asyncAfter(deadline: .now() + lead) { [weak self] in self?.sendEvent(withName: "VibeAudioBands", body: body) }
     }
   }
   /* ★★ 12-12 STEREO, MEASURED (Stuart: "stereo icon missing in the app" — Horizon 104.7 on the VibeServer TEF, the web's
@@ -1444,7 +1474,24 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     DispatchQueue.main.async { [weak self] in self?.sendEvent(withName: "VibeAudioSide", body: ["sd": db]) }
   }
   private static let anaCentres: [Double] = [25, 40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 16000]
-  private func anaBands(_ ring: [Float], _ sr: Double) -> [Double] {
+  /** ★★ 12-22 the waterfall card's row: `anaFineCols` columns 0…anaFineMax Hz, the strongest bin of each (L+R), dB. */
+  private func anaFine(_ sr: Double) -> [Double] {
+    let half = anaN / 2, cols = anaFineCols
+    guard anaPwL.count == half, anaPwR.count == half, cols > 0 else { return [] }
+    let k = 1.0 / (4.0 * Double(anaN) * Double(anaN))
+    let hzPerBin = sr / Double(anaN), top = min(anaFineMax, sr / 2)
+    var out = [Double](repeating: -200, count: cols)
+    for c in 0..<cols {
+      let b0 = max(1, Int(Double(c) * top / Double(cols) / hzPerBin))
+      let b1 = min(half - 1, max(b0, Int(Double(c + 1) * top / Double(cols) / hzPerBin)))
+      var p: Float = 0
+      for b in b0...b1 { let v = anaPwL[b] + anaPwR[b]; if v > p { p = v } }
+      let d = Double(p) * k * 0.5
+      out[c] = d > 0 ? 10 * log10(d) : -200
+    }
+    return out
+  }
+  private func anaBands(_ ring: [Float], _ sr: Double, _ keep: inout [Float]) -> [Double] {
     let n = anaN, half = n / 2, log2n = vDSP_Length(12)
     if anaSetup == nil { anaSetup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)) }
     if anaWin.count != n { anaWin = [Float](repeating: 0, count: n); vDSP_blkman_window(&anaWin, vDSP_Length(n), 0) }
@@ -1464,6 +1511,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
         vDSP_zvmags(&sc, 1, &pw, 1, vDSP_Length(half))   // |X|² (zrip's own ×2 scale)
       }
     }
+    if anaFineCols > 0 { keep = pw }   // ★ 12-22 for the waterfall card's fine row (only while it is open)
     // zrip returns 2·X: |X/N|² = pw / (4 N²)
     let k = 1.0 / (4.0 * Double(n) * Double(n))
     let hzPerBin = sr / Double(n), third = pow(2.0, 1.0 / 3.0)
@@ -2495,6 +2543,28 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   private static let runsOnMac: Bool =
     ProcessInfo.processInfo.isiOSAppOnMac || ProcessInfo.processInfo.isMacCatalystApp
 
+  /* ★★ 12-22 SPATIALISE STEREO ON THE MAC (Stuart: AirPods offer it for the app on the iPhone, never on the Mac — the
+   *  AVAudioEngine output is not one macOS spatialises). An OPT-IN switch, off by default (Stuart 10-17: "I don't want to
+   *  break things to get it"); remembered; takes effect by rebuilding the engine (the route-change path). Mac only. */
+  static let spatialChanged = Notification.Name("VibeSpatialOutputChanged")
+  static var spatialOn: Bool = runsOnMac && UserDefaults.standard.bool(forKey: "vibeSpatialOutput")
+  @objc func setSpatialOutput(_ on: Bool) {
+    let want = VibePowerModule.runsOnMac && on
+    UserDefaults.standard.set(want, forKey: "vibeSpatialOutput")
+    guard want != VibePowerModule.spatialOn else { return }
+    VibePowerModule.spatialOn = want
+    VibeCrumbs.log("spatial output \(want ? "ON" : "OFF")")
+    NotificationCenter.default.post(name: VibePowerModule.spatialChanged, object: nil)   // ★ the second server's voice follows
+    DispatchQueue.main.async {
+      guard self.audioEngine != nil else { return }
+      self.playerNode?.stop(); self.audioEngine?.stop()
+      self.playerNode = nil;   self.audioEngine = nil; self.audioFormat = nil
+      self.startEngine()
+    }
+  }
+  @objc func getSpatialOutput(_ resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    resolve(["on": VibePowerModule.spatialOn, "mac": VibePowerModule.runsOnMac])
+  }
   @objc func setMacOutputGain(_ gain: NSNumber) {
     let g = VibePowerModule.runsOnMac ? Float(max(0, min(1, gain.doubleValue))) : 1
     VibeDualAudio.masterGain = g   // ★ V12 two servers: the Mac fader is the second voice's level too
@@ -3919,7 +3989,9 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
      *   dropouts, and it never stopped while Buddy was on the wrist. */
     vibeSetRealAudioPlaying(true)
     let engine = AVAudioEngine()
-    let player = AVAudioPlayerNode()
+    // ★★ 12-22 SPATIALISE STEREO (Mac, opt-in — setSpatialOutput): the same player node, whose buffers go to the renderer
+    //    macOS spatialises instead (VibeSpatialPlayerNode at the foot of this file). OFF = exactly the engine path as before.
+    let player: AVAudioPlayerNode = VibePowerModule.spatialOn ? VibeSpatialPlayerNode(mixer: engine.mainMixerNode) : AVAudioPlayerNode()
     engine.attach(player)
     guard let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32,
                                   sampleRate: ENGINE_RATE,
@@ -4112,9 +4184,11 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     // audio, drop instead of scheduling — latency stays bounded instead of
     // accumulating forever (runs on audioQ; queuedSeconds audioQ-only).
     let dur = Double(buf.frameLength) / fmt.sampleRate
-    if queuedSeconds > capNow {
+    // ★★★ 12-22 the spatial output answers from its clock (VibeSpatialPlayerNode.aheadSeconds) — never a stale count
+    let queuedNow = (player as? VibeSpatialPlayerNode)?.aheadSeconds() ?? queuedSeconds
+    if queuedNow > capNow {
       capDrops &+= 1
-      if capDrops % 50 == 1 { VibeCrumbs.log(String(format: "audio DROP #%d %.0f ms (queue %.0f ms > cap)", capDrops, dur * 1000, queuedSeconds * 1000)) }
+      if capDrops % 50 == 1 { VibeCrumbs.log(String(format: "audio DROP #%d %.0f ms (queue %.0f ms > cap)", capDrops, dur * 1000, queuedNow * 1000)) }
       return
     }
     /* ★★★ 12-14 RE-ARM THE CUSHION WHEN THE PLAYER RUNS DRY. Stuart's crackles on the M5 Pro (645, the Air's RX888
@@ -4122,7 +4196,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
      *  The pre-roll below was armed only at start and after a tune's flush; once a delivery hiccup spent it, playback
      *  sat hard against the live edge for good and every later hiccup (a screen stall) was a hole. Now an arrival
      *  that finds nothing queued gathers the 220 ms again: one short pause instead of a run of pops. */
-    if preRoll >= jitterTarget && queuedSeconds <= 0.001 {
+    if preRoll >= jitterTarget && queuedNow <= 0.001 {
       underruns &+= 1
       jitterCleanFor = 0
       if jitterTarget < kJitterMax { jitterTarget = min(kJitterMax, jitterTarget + kJitterStep) }
@@ -5415,3 +5489,156 @@ struct ClientNrSide {
     return s
   }
 }
+
+
+/* ★★ 12-22 THE SPATIAL OUTPUT, SECOND ATTEMPT — opt-in, Mac only (VibePowerModule.setSpatialOutput).
+ *  WHY: macOS offers AirPods "Spatialise Stereo" to AVSampleBufferAudioRenderer (allowedAudioSpatializationFormats), not to
+ *  an AVAudioEngine. HOW: an AVAudioPlayerNode SUBCLASS — the module's every call (scheduleBuffer / play / pause / stop /
+ *  isPlaying) is unchanged; the node itself stays in the engine but is given nothing, so it plays silence, and its buffers
+ *  go to the renderer's timeline instead.
+ *  ★★★ THE 09-15 FAULT (MP2 DAB "pure crackle", reverted 161ca1ac): the first cut RE-ANCHORED a buffer whenever it was
+ *  due less than 20 ms ahead of the clock — on DAB's paced, bursty arrival that jumped the timeline forward again and
+ *  again (a hole each time) though nothing had run dry. Now the timeline is CONTIGUOUS: each buffer starts where the last
+ *  ended, and it re-anchors only on a true UNDERRUN (the clock has passed the end of everything queued) — the module's
+ *  own pre-roll then gathers its cushion again, as on the engine path. Re-anchors are counted into the crumbs. */
+final class VibeSpatialPlayerNode: AVAudioPlayerNode {
+  private let renderer = AVSampleBufferAudioRenderer()
+  private let sync = AVSampleBufferRenderSynchronizer()
+  private weak var mixer: AVAudioMixerNode?
+  /* ★★★ 12-22 TOP PRIORITY (Stuart, 15:22: "cut in and out repeatedly" while a build loaded the Mac — "I wonder if the
+   *  thread priority … hasnt been set to realtime"). The completions below keep the module's `queuedSeconds`; on a
+   *  default-QoS queue they fired LATE under load, the module saw a queue over its live-edge cap that was not there and
+   *  DROPPED good buffers, again and again. The engine path's completions come off the realtime render thread. Now:
+   *  userInteractive like audioQ, and — the real fix — every enqueue first settles what the CLOCK says has played. */
+  private let q = DispatchQueue(label: "vibe.spatial.timeline", qos: .userInteractive)
+  private var pendingEnd: [Int: CMTime] = [:]
+  /* ★★★ 12-22 SETTLED EVERY 10 ms, LIKE A RENDER THREAD (Stuart: "a little crackle" on the second server under load). The
+   *  module checks its live-edge cap BEFORE it hands a buffer over, so settling only inside scheduleBuffer was one buffer
+   *  too late: a burst still met a stale count and one 20 ms buffer was dropped — a click. The engine path's completions
+   *  come continuously off the realtime thread; this timer does the same, on q (userInteractive), with no leeway. */
+  private var settleTimer: DispatchSourceTimer?
+  private func settleDue() {   // on q
+    guard !pendingEnd.isEmpty else { return }
+    let now = sync.currentTime()
+    var f: [() -> Void] = []
+    for (k, end) in pendingEnd where CMTimeCompare(end, now) <= 0 {
+      if let d = pending.removeValue(forKey: k) { f.append(d) }
+      pendingEnd.removeValue(forKey: k)
+    }
+    f.forEach { $0() }
+  }
+  deinit { settleTimer?.cancel() }
+  /** ★★★ 12-22 HOW MUCH IS LEFT TO PLAY, BY THE CLOCK (s; 0 = dry). The owner's live-edge cap and its "ran dry → gather
+   *  the cushion again" test read THIS, not their completion-kept count: 7075's log had the output run dry (RE-ANCHOR)
+   *  while the module's count still said a few ms were queued — no re-arm, a 30 ms restart, and a stutter on every hiccup
+   *  after a station change. One truth, the renderer's own timeline. */
+  func aheadSeconds() -> Double {
+    q.sync { nextPts.isValid ? max(0, CMTimeGetSeconds(CMTimeSubtract(nextPts, sync.currentTime()))) : 0 }
+  }
+  private var fmtDesc: CMAudioFormatDescription?
+  private var descRate = 0.0, descCh = 0
+  private var nextPts = CMTime.invalid
+  private var pending: [Int: () -> Void] = [:]
+  private var pendingId = 0
+  private var reanchors = 0, first = true
+
+  init(mixer: AVAudioMixerNode) {
+    self.mixer = mixer
+    super.init()
+    if #available(iOS 15.0, macOS 12.0, *) { renderer.allowedAudioSpatializationFormats = .monoStereoAndMultichannel }
+    sync.addRenderer(renderer)
+    let t = DispatchSource.makeTimerSource(flags: .strict, queue: q)
+    t.schedule(deadline: .now() + 0.01, repeating: 0.01, leeway: .milliseconds(1))
+    t.setEventHandler { [weak self] in self?.settleDue() }
+    t.resume()
+    settleTimer = t
+  }
+
+  override func play() {
+    super.play()
+    if sync.rate == 0 { sync.setRate(1.0, time: sync.currentTime()) }
+  }
+  override func pause() {
+    super.pause()
+    sync.rate = 0
+  }
+  /** A FLUSH, as the node's: what is queued is dropped, and its completions fire NOW (the module's accounting expects it). */
+  override func stop() {
+    super.stop()
+    renderer.flush()
+    sync.rate = 0
+    let fire: [() -> Void] = q.sync { let f = Array(pending.values); pending.removeAll(); pendingEnd.removeAll(); nextPts = .invalid; return f }
+    fire.forEach { $0() }
+  }
+
+  override func scheduleBuffer(_ buffer: AVAudioPCMBuffer, completionHandler: AVAudioNodeCompletionHandler? = nil) {
+    let frames = Int(buffer.frameLength), ch = Int(buffer.format.channelCount), sr = buffer.format.sampleRate
+    guard frames > 0, ch > 0, let src = buffer.floatChannelData else { completionHandler?(); return }
+    if fmtDesc == nil || descRate != sr || descCh != ch {
+      var asbd = AudioStreamBasicDescription(mSampleRate: sr, mFormatID: kAudioFormatLinearPCM,
+        mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, mBytesPerPacket: UInt32(4 * ch),
+        mFramesPerPacket: 1, mBytesPerFrame: UInt32(4 * ch), mChannelsPerFrame: UInt32(ch), mBitsPerChannel: 32, mReserved: 0)
+      var d: CMAudioFormatDescription?
+      guard CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: &asbd, layoutSize: 0, layout: nil,
+              magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &d) == noErr, let dd = d
+      else { completionHandler?(); return }
+      fmtDesc = dd; descRate = sr; descCh = ch
+    }
+    let bytes = frames * ch * 4
+    var block: CMBlockBuffer?
+    guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: bytes,
+            blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0, dataLength: bytes, flags: 0,
+            blockBufferOut: &block) == noErr, let bb = block, CMBlockBufferAssureBlockMemory(bb) == noErr
+    else { completionHandler?(); return }
+    var ptr: UnsafeMutablePointer<Int8>?
+    var lenAt = 0, total = 0
+    guard CMBlockBufferGetDataPointer(bb, atOffset: 0, lengthAtOffsetOut: &lenAt, totalLengthOut: &total,
+            dataPointerOut: &ptr) == noErr, let raw = ptr else { completionHandler?(); return }
+    raw.withMemoryRebound(to: Float.self, capacity: frames * ch) { dst in
+      for c in 0..<ch { let s = src[c]; var o = c; for i in 0..<frames { dst[o] = s[i]; o += ch } }
+    }
+    let dur = CMTime(value: CMTimeValue(frames), timescale: CMTimeScale(sr))
+    let now = sync.currentTime()
+    var pts = CMTime.zero
+    var re = false
+    // ★★★ settle by the CLOCK first: everything whose last frame is already due is played, whatever its timer is doing
+    let due: [() -> Void] = q.sync {
+      var f: [() -> Void] = []
+      for (k, end) in pendingEnd where CMTimeCompare(end, now) <= 0 {
+        if let d = pending.removeValue(forKey: k) { f.append(d) }
+        pendingEnd.removeValue(forKey: k)
+      }
+      return f
+    }
+    due.forEach { $0() }
+    q.sync {
+      // ★ contiguous; re-anchor ONLY when the clock has run past everything queued (a real underrun) or at the start
+      if !nextPts.isValid || CMTimeCompare(nextPts, now) < 0 {
+        re = nextPts.isValid
+        nextPts = CMTimeAdd(now, CMTime(value: 3, timescale: 100))   // 30 ms: room for the renderer to take it
+      }
+      pts = nextPts
+      nextPts = CMTimeAdd(nextPts, dur)
+    }
+    if re { reanchors += 1; if reanchors <= 5 || reanchors % 50 == 0 { VibeCrumbs.log("spatial out RE-ANCHOR #\(reanchors) (ran dry)") } }
+    var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: CMTimeScale(sr)), presentationTimeStamp: pts,
+                                    decodeTimeStamp: .invalid)
+    var frameBytes = ch * 4
+    var sample: CMSampleBuffer?
+    guard CMSampleBufferCreate(allocator: kCFAllocatorDefault, dataBuffer: bb, dataReady: true, makeDataReadyCallback: nil,
+            refcon: nil, formatDescription: fmtDesc, sampleCount: frames, sampleTimingEntryCount: 1,
+            sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &frameBytes,
+            sampleBufferOut: &sample) == noErr, let sb = sample else { completionHandler?(); return }
+    // ★ the node's volume × the Mac fader (the main mixer's gain — the node itself is silent, so it would not apply)
+    renderer.volume = max(0, min(1, volume * (mixer?.outputVolume ?? 1)))
+    renderer.enqueue(sb)
+    if first { first = false; VibeCrumbs.log("spatial out: first buffer \(frames) fr \(ch) ch \(Int(sr)) Hz, status \(renderer.status.rawValue)") }
+    if renderer.status == .failed { VibeCrumbs.log("spatial out FAILED: \(renderer.error?.localizedDescription ?? "?")") }
+    guard let done = completionHandler else { return }
+    // ★ the completion when its last frame is due (the node's moment), or at once on a flush (stop)
+    let end = CMTimeAdd(pts, dur)
+    let id: Int = q.sync { pendingId += 1; pending[pendingId] = done; pendingEnd[pendingId] = end; return pendingId }
+    _ = id   // ★ settled by the 10 ms timer (settleDue) — and at once by stop()
+  }
+}
+

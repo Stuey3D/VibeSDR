@@ -26,7 +26,7 @@ struct Cell { char s[4] = {0}; bool empty() const { return !s[0]; } void set(con
 constexpr double SEG14_ADV = 0.816, SEG14_GAP = 0.08, SEG14_PITCH = SEG14_ADV + SEG14_GAP;
 constexpr double SEG_READ_FONT_K = 0.8;
 constexpr int SEG_READ_CELLS = 6;
-inline const char* segReadGhost(int i) { static const char* g[6] = { "-1", "8", "8", "+", "8", "8" }; return g[i]; }
+inline const char* segReadGhost(int i) { static const char* g[6] = { "8", "8", "8", "+", "8", "8" }; return g[i]; }   // ★★ 12-22 a full 8 first (segField.ts)
 inline const char* segReadOver(int i) { static const char* g[6] = { "", "", "O", "V", "E", "R" }; return g[i]; }
 inline const char* segReadSql(int i) { static const char* g[6] = { "", "S", "Q", "L", "", "" }; return g[i]; }
 inline double segCellX(int i, double fs) { return i * SEG14_PITCH * fs; }
@@ -94,7 +94,8 @@ inline SegReading segReadingCells(const char* text, int unit) {
     int d; long over;
     if (detail::matchS(t, d, over)) {
         const long o = over > 0 ? std::min(99L, over) : 0;
-        r.cells[1].set("5"); char dg[2] = { char('0' + d), 0 }; r.cells[2].set(dg);
+        r.cells[0].set("5"); r.cells[1].set("-");   // ★★ 12-22 "S-8" (segField.ts — the S is a 5 on 14 segments)
+        char dg[2] = { char('0' + d), 0 }; r.cells[2].set(dg);
         if (o > 0) {
             r.cells[3].set("+");
             if (o >= 10) { char x[2] = { char('0' + o / 10), 0 }; r.cells[4].set(x); }

@@ -32,12 +32,15 @@ export const SEG_MODE_CELLS = 10;
 export const SEG_DEMOD_CELLS = 3;
 /** The stereo rings' slot, in cells, at the field's right-hand end (WFM only). */
 export const SEG_STEREO_CELLS = 3;
-/** The readout's cells: "-88+88". */
+/** The readout's cells: "888+88". */
 export const SEG_READ_CELLS = 6;
 /** ★ The readout's ghost — what each cell's electrodes are. Cell 1 is the classic meter's "±1" half-digit:
  *  the minus AND a "1", so −100 … −120 dBFS and 100+ dBf fit without a seventh cell (it reads "-88+88"
  *  with a "1" tucked in front, the way every 3½-digit meter's lead digit does). */
-export const SEG_READ_GHOST: readonly string[] = ['-1', '8', '8', '+', '8', '8'];
+export const SEG_READ_GHOST: readonly string[] = ['8', '8', '8', '+', '8', '8'];
+/* ★★ 12-22 Stuart: the first cell was a "-1" half-digit ghost (a dim "⊣") — now a FULL 8, so an S-meter reading can put its
+ *  S in it with a blank cell before the number: "S 8", never "58" (he read S5 as 55 dB more than once). The −1xx dBFS
+ *  readings still light "-1" in it (the middle bar and the right-hand pair are an 8's own segments). */
 /** ★★★ b101 the converter's overload word (sig.adcOvl, constants/sigBar.ts SIG_OVL_WORD) in the readout's six cells —
  *  right-aligned like the numbers ("S9+99" ends in the last cell), the legends dark. */
 export const SEG_READ_OVER: readonly string[] = ['', '', 'O', 'V', 'E', 'R'];
@@ -122,7 +125,9 @@ export function segReadingCells(text: string, unit: 'snr' | 'smeter' | 'dbfs' | 
   const s = /^S(\d)(?:\+(\d+))?$/i.exec(t);
   if (s) {
     const over = s[2] ? Math.min(99, parseInt(s[2], 10)) : 0;
-    const cells = ['', '5', s[1], '', '', ''];
+    // ★★ 12-22 "S-8" / "S-9+10" (Stuart, later the same day: "Put a dash between S and the number" — on a 14-segment face
+    //    the S IS a 5, so "S 8" read as "58"; the other faces draw a real S and keep "S8"). The dash in the cell between.
+    const cells = ['5', '-', s[1], '', '', ''];
     if (over > 0) {
       cells[3] = '+';
       if (over >= 10) cells[4] = String(Math.floor(over / 10));

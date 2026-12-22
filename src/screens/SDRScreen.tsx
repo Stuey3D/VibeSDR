@@ -320,6 +320,8 @@ import ModeSelector    from '../components/ModeSelector';
 import AudioSheet      from '../components/AudioSheet';
 import HealthPill, { healthSummary, type Health, type HealthLevel } from '../components/HealthPill';
 import EdgeChip, { HealthTabIcon, ClockTabIcon } from '../components/EdgeChip';
+import WidgetRails, { type WidgetHooks } from '../components/widgets/WidgetRails';
+import { loadWidgetPicks, saveWidgetPicks, type WidgetPick } from '../components/widgets/widgetPrefs';
 import StepPicker      from '../components/StepPicker';
 import PerfOverlay from '../components/PerfOverlay';
 import { PERF_OVERLAY_THIS_BUILD } from '../constants/perfOverlay';
@@ -414,7 +416,7 @@ import { loadActiveEibi, eibiLanguagesAt } from '../services/eibi';
 import { buildSignalIndex } from '../utils/signalSearch';
 import { knownSignalList, eibiKnownSignals, bookmarkSignals, knownTapPlan, dxDialSignals, dxServerNow, DX_DIAL_FETCH_MS, type KnownSignal, type KnownAvail, type DxDialEntry, parseSigTags, sameSatLabels, sigTagSignals, withSigTags, SIGTAG_STALE_MS, type SigTagEntry, parseSatLabels, SATLABEL_STALE_MS, type SatLabelEntry } from '../utils/knownSignals';
 import { dabBlockSignals, dabMuxNames, dabFreshGrades, type DabBlockGrade } from '../utils/dabBlockView';   // ★★ V12 DAB block labels + the block swapper
-import { tunedPassband, TUNED_SETTLE_MS } from '../utils/tunedStation';
+import { tunedPassband, tunedStation, utcMinutes, TUNED_SETTLE_MS } from '../utils/tunedStation';
 import { languagesNear, countryNear } from '../services/regionLanguages';
 import { getUserLocation, sessionLimitForUrl } from '../services/instancesApi';
 import { distanceKmToGrid, gridToLatLon, gridCentre, latLonToGrid } from '../services/grid';
@@ -12653,6 +12655,11 @@ export default function SDRScreen({ route, navigation }: Props) {
       if (v === '0') { setHapticsEnabled(false); setDrumHaptics(false); }
     }).catch(() => {});
   }, []);
+  // ★★★ 12-22 WIDGET CARDS (Stuart) — which widgets sit on which edge; saved for every server (widgetPrefs.ts)
+  const [widgetPicks, setWidgetPicks] = useTrackedState<WidgetPick[]>([]);
+  useEffect(() => { loadWidgetPicks().then(setWidgetPicks); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  const onWidgetPicks = useCallback((p: WidgetPick[]) => { setWidgetPicks(p); saveWidgetPicks(p); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  const widgetNrLevel = useRef(8);   // the NR widget turns a VibeServer's NR back on at the level it last had
   const onHaptics = useCallback((on: boolean) => {
     setHapticsEnabled(on);
     setDrumHaptics(on);
@@ -17310,13 +17317,22 @@ export default function SDRScreen({ route, navigation }: Props) {
   const dualMode = cardMode({ mode: String(status.mode), dab: dualDab, adsb: adsbOn, ism: ismOn, ais: aisOn, ndb: ndbOn });
   const dualStation = cardStation({ dab: dualDab, service: liveStation.badge === 'DAB' ? liveStation.name : null,
                                     ensemble: dabState?.label, channel: dabState?.channel });
+  // ★ 12-22 the bookmark the dial is on, for the Now Playing card's two-server view — only while two are paired
+  const dualTunedName = useMemo(() => (dualShape.phase !== 'off' && status.frequency
+    ? tunedStation(vtsBookmarks.current, status.frequency, utcMinutes(), tunedPassband(status.mode, status.bandwidthLow, status.bandwidthHigh))?.name
+    : undefined),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [dualShape.phase, status.frequency, status.mode, status.bandwidthLow, status.bandwidthHigh, searchBookmarks]);
   useEffect(() => {
     if (!dualMyId || dualShape.phase === 'off') return;
     noteStatus(dualMyId, { freqHz: status.frequency, mode: dualMode, station: dualStation, endsAt: dualEndsAt,
                            soft: limitSoft || borrowed, name: dualName, radioKey: dualRadioKey,
-                           pinned: !!radioAuthSuffix, quiet: audioQuiet, band: spotsBandOn && !abOn }, radioBase);
+                           pinned: !!radioAuthSuffix, quiet: audioQuiet, band: spotsBandOn && !abOn,
+                           // ★ 12-22 the Now Playing card's two-server view (dualServer DualSide.nowName)
+                           nowName: (liveStation.name ?? '').trim() || dualTunedName || undefined,
+                           nowText: (liveStation.text ?? '').trim() || (liveStation.progText ?? '').trim() || undefined }, radioBase);
   }, [dualMyId, dualShape.phase, status.frequency, dualMode, dualStation, dualEndsAt, limitSoft, borrowed, dualName,
-      dualRadioKey, radioBase, radioAuthSuffix, audioQuiet, spotsBandOn, abOn]);
+      dualRadioKey, radioBase, radioAuthSuffix, audioQuiet, spotsBandOn, abOn, liveStation.name, liveStation.text, liveStation.progText, dualTunedName]);
   // ★ The server ended THIS one (its refusal is on screen): the background server keeps playing.
   useEffect(() => { if (refusal && dualMyId) foregroundEnded(dualMyId); }, [refusal, dualMyId]);
   // ★ Gone while still in front without saying so (a crash reset, an alert's "Back to Servers"): it LEFT.
@@ -18662,6 +18678,85 @@ export default function SDRScreen({ route, navigation }: Props) {
         </PanelBoundary>
       ) : null;
 
+  /* ★★★ 12-22 WIDGET CARDS (Stuart): slim rails on the waterfall's edges, NEVER on the control deck. railTop = below the
+   *  spectrum (and the health / time tabs); railBottom = above the deck's own measured top (and the DLS strip over it).
+   *  No widgets = no rails: the screen is exactly as before. */
+  if (hwNrLevel > 0) widgetNrLevel.current = hwNrLevel;
+  const railSpecBottom = wfInsetTop + 42 + (specShow
+    ? Math.round(((screenH - wfInsetTop) - 42) * Math.min(0.65, Math.max(0.05, specFrac))) : 0);
+  const railTop = Math.max(railSpecBottom + 8, rightStackTop + healthStackShift + EDGE_TAB_H + 16);
+  const railBottom = (pillY == null || controlsHidden ? screenH - 16 : pillY - 8) - (vtsBarH ? vtsBarH + 6 : 0);
+  const sqlHere = (isLocal && !icom) || isKiwi || (!isOwrx && !isLocal);
+  /* ★★ 12-22 (Stuart: "Now Playing should show bookmark names too as its only really useful for FM") — the SAME name the
+   *  waterfall's label at the VFO uses (utils/tunedStation: yours → the server's → EiBi on air now, inside the passband),
+   *  worked out only while a NOW PLAYING or BOOKMARKS card is on a rail. */
+  const widgetNeedsTuned = widgetPicks.some((p) => p.id === 'now' || p.id === 'bm');
+  const widgetTuned = useMemo(() => (widgetNeedsTuned && status.frequency
+    ? tunedStation(vtsBookmarks.current, status.frequency, utcMinutes(), tunedPassband(status.mode, status.bandwidthLow, status.bandwidthHigh))
+    : null),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [widgetNeedsTuned, status.frequency, status.mode, status.bandwidthLow, status.bandwidthHigh, searchBookmarks]);
+  // ★★ 12-22 the BOOKMARKS card: yours (this server + all), then the server's own (Stuart's screenshot: "No bookmarks" on the Air)
+  const widgetBmList = useMemo(() => [
+    ...visibleBookmarks.map((b) => ({ name: b.name, frequency: b.frequency, mode: b.mode, bandwidth_low: b.bandwidth_low, bandwidth_high: b.bandwidth_high, mine: true })),
+    ...serverBookmarks.filter((b) => b.frequency > 0 && !!b.name).map((b) => ({ name: b.name, frequency: b.frequency, mode: (b.mode || status.mode).toLowerCase(),
+      bandwidth_low: b.bandwidth_low, bandwidth_high: b.bandwidth_high, mine: false })),
+  ], [visibleBookmarks, serverBookmarks, status.mode]);
+  const widgetHooks: WidgetHooks = {
+    avail: {
+      rec: !!VibePowerModule?.startRecording,
+      snr: !isOwrx && !isKiwi,
+      sql: sqlHere,
+      noise: true,
+      spec: !!(VibePowerModule as any)?.setAudioAnalyser,
+      vol: isMacHost(),
+      gallery: !!(client.current as any)?.isVibe,
+      clock: true,
+      wf: !!(VibePowerModule as any)?.setAudioAnalyser,
+      now: true,
+      bm: true,
+      peak: !isOwrx && !isKiwi,
+    },
+    rec: { on: isRecording, startedAt: recStartedAt, toggle: toggleRecording },
+    meterBus: meterBus.current,
+    sql: { onDrag: onSquelchDrag, onDragEnd: onSquelchDragEnd, auto: sqlAuto, onAuto: sqlHere ? setSquelchAuto : undefined, autoOk: sqlAutoOk,
+           margin: sqlAutoMargin, onMargin: onSqlAutoMargin },
+    noise: {
+      nr: isLocal ? { on: hwNrLevel > 0, set: (on: boolean) => askWrap(onLocalNR)(on ? widgetNrLevel.current : 0) }
+                  : { on: nrMode !== 'off', set: (on: boolean) => onNrMode(on ? 'nr' : 'off') },
+      nb: isLocal ? (vibeFmDsp && !icom && (nbxOffered || fmReach) && status.mode !== 'wfm' ? { on: fmNbx, set: (on: boolean) => askWrap(onFmNbx)(on) } : undefined)
+                  : { on: nb, set: onNb },
+      nrLevel: isLocal ? { level: hwNrLevel, set: (lv: number) => askWrap(onLocalNR)(lv),
+                           auto: isRemoteShim && nrAutoOffered ? { on: hwNrAuto, set: onNrAuto } : undefined } : undefined,
+      notch: isLocal && status.mode === 'wfm' && hwStereo ? undefined
+        : { on: hetNotchMode ? hetNotch : (isLocal ? hwNotch : netNotch),
+            set: (on: boolean) => (hetNotchMode ? onHetNotch : (isLocal ? askWrap(onLocalNotch) : onNetNotch))(on) },
+    },
+    srvTz: { offsetMin: srvTz.offsetMin, abbr: srvTz.abbr, id: srvTz.id },
+    // ★ 12-22 the fine audio waterfall spans 0 … the filter's top (WFM: the 15 kHz audio; CW: its 1200 Hz band)
+    // ★ DAB (Stuart 12-22: the card read 0–5 kHz on Virgin MP2 — the idle demodulator's filter): the full 20 kHz the
+    //   codec can carry — what a station's encoder cuts off above (its bitrate's low-pass) then shows as the dark top.
+    //   FM stays 15 kHz: its audio stops there by the standard (the pilot is at 19).
+    wf: { topHz: dualDab ? 20000 : status.mode === 'wfm' ? 15000 : /^cw/.test(status.mode) ? 1200
+            // ★ 12-22 FIXED spans by mode (Stuart: "SSB gets 3KHz AM gets 10KHz"; NFM 5 kHz — voice to ~3 kHz on 12.5 kHz
+            //   channels, ~5 on 25 kHz, CTCSS at the bottom). AUTO bandwidth widens AM as it goes and a span that chased
+            //   the filter cleared the picture every time; these never move with it.
+            : /^(usb|lsb)/.test(status.mode) ? 3000
+            : /^(am|sam|sa[lu]|sync)/.test(status.mode) ? 10000
+            : /^nfm|^fm$/.test(status.mode) ? 5000
+            : Math.max(1000, Math.min(16000, Math.round(Math.max(Math.abs(status.bandwidthLow ?? 0), Math.abs(status.bandwidthHigh ?? 0)) / 100) * 100 || 3000)),
+          palette: colormap },
+    // ★ 12-22 NOW PLAYING / BOOKMARKS (Stuart: "add some more widget cards … some of the ones we talked about")
+    now: { name: liveStation?.name, text: liveStation?.text, prog: liveStation?.progText, freqHz: status.frequency, mode: status.mode,
+           bmName: widgetTuned?.name, bmSrc: widgetTuned?.source, dualId: dualMyId },
+    bm: { list: widgetBmList,
+          tune: (i: number) => { const b = widgetBmList[i]; if (b) { markInteract(); onSearchTune(b.frequency, b.mode, false, false, bookmarkPassband(b)); } },
+          save: (name: string) => { markInteract(); onAddBookmark(name, false); },
+          suggest: (liveStation?.name ?? '').trim() || widgetTuned?.name || '' },
+    gallery: { base: connectBase, readAuth: radioAuthSuffix || route.params.authSuffix || '',
+               onOpen: () => { markInteract(); setGalleryOpen(true); } },
+  };
+
   return (
     <DecoderAvoidContext.Provider value={decoderAvoid}>
     <BoxRectsContext.Provider value={onBoxRects}>
@@ -19980,6 +20075,9 @@ export default function SDRScreen({ route, navigation }: Props) {
              is its requirement, and legible is the point of being compact.
           ★ pointerEvents none: it is a readout, and it sits over the frequency scale — a touch that
             lands on it must reach the scale, like every other pill anchored here. */}
+      {/* ★★★ 12-22 WIDGET CARDS — the top layer, never on the deck (WidgetRails) */}
+      <WidgetRails picks={widgetPicks} railTop={railTop} railBottom={railBottom} screenW={screenW}
+                   anyBoxOpen={anyBoxOpen} hooks={widgetHooks} />
       {!!health && (
         <EdgeChip top={rightStackTop} tucked={!healthOut} label="Server health"
           onTuck={() => setChipPref((p) => ({ ...p, health: 'tucked' }))}
@@ -20603,6 +20701,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         drumMode={drumMode}             onDrumMode={onDrumMode}
         mediaSkip={mediaSkip}           onMediaSkip={onMediaSkip}
         hapticsEnabled={hapticsEnabled} onHaptics={onHaptics}
+        widgetPicks={widgetPicks} onWidgetPicks={onWidgetPicks} widgetVolume={isMacHost()}
           vfoKeys={vfoKeys}
           zoomKeys={zoomKeys}
           onVfoKeys={onVfoKeys}

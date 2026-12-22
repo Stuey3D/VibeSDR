@@ -6,6 +6,7 @@ import { useNativeMeterValues } from '../hooks/useNativeMeterValues';
 import { RECORD_BUFFER_CHOICES, type RecordBufferSeconds } from '../services/recordBuffer';
 import {
   Modal, PanResponder, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions, Animated,
+  NativeModules,
 } from 'react-native';
 import { RotateSheet, SheetRise, useRisingPressRetention } from './RotateFade';
 import Slider from '@react-native-community/slider';
@@ -116,7 +117,7 @@ function NavSlider(props: React.ComponentProps<typeof Slider>) {
   );
 }
 
-function SquelchBar({ level, raw, pos, gate, auto = false, onDrag, onDragEnd }: {
+export function SquelchBar({ level, raw, pos, gate, auto = false, onDrag, onDragEnd }: {
   level: number; pos: number; gate?: boolean;
   /** The meter's RAW level (MeterValues.raw, before smoothing) — the silver / black fader draws the
    *  live signal from it. Absent on a backend without one → `level`. */
@@ -914,6 +915,13 @@ export default function AudioSheet({
   // the squelch bar all register themselves; the game controller drives this unchanged.
   const { navCtx, scrollProps } = usePanelNav(visible, { onTimeout: onClose });
   const mac = useMacAudio();   // ★ the Mac-only VOLUME / MUTE — onMac false everywhere else
+  // ★★ 12-22 the Mac's AirPods spatial switch (test) — read from native once; null until known / not offered
+  const [spatial, setSpatial] = useState<boolean | null>(null);
+  useEffect(() => {
+    const g = (NativeModules as { VibePowerModule?: { getSpatialOutput?: () => Promise<{ on: boolean; mac: boolean }> } }).VibePowerModule?.getSpatialOutput;
+    if (!mac.onMac || !g) return;
+    g().then((r) => { if (r?.mac) setSpatial(!!r.on); }).catch(() => {});
+  }, [mac.onMac]);
 
   return (
     <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}
@@ -984,6 +992,17 @@ export default function AudioSheet({
                 : <Toggle label="MUTE" on={mac.state.muted} onPress={toggleMacAudioMute} padH={10}
                     a11y={mac.state.muted ? 'Unmute' : 'Mute'} />}
             </View>
+          )}
+
+          {/* ★★ 12-22 SPATIALISE STEREO (Mac, opt-in; Stuart 12-22: FM, DAB+, MP2 all clean on 7070): plays through the output macOS lets AirPods spatialise
+              (VibePowerModule.setSpatialOutput). Off = the usual output, exactly as before. */}
+          {mac.onMac && spatial != null && (
+            <BtnRow end>
+              <Text style={[st.bwLabel, { flex: 1 }]}>AIRPODS SPATIAL</Text>
+              <Toggle label={spatial ? 'ON' : 'OFF'} on={spatial} padH={10}
+                onPress={() => { const v = !spatial; setSpatial(v); NativeModules.VibePowerModule?.setSpatialOutput?.(v); }}
+                a11y={spatial ? 'Turn off the spatial audio output' : 'Play through the output AirPods can spatialise (Spatialise Stereo)'} />
+            </BtnRow>
           )}
 
           {/* ★★ V12 two servers: THIS server's MUTE, at the TOP of the sheet (Stuart, 2026-10-30, iPhone: "when in dual server
