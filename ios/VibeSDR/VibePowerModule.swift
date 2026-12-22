@@ -5753,11 +5753,13 @@ final class VibeAudioCardView: UIView {
     if kind == "wf" { draw() }
   }
 
-  /* ★★ 12-22 v2 (Stuart, 7083 on Radio X DAB+: the line sat at 1.7 kHz with music plainly to ~14 kHz). v1 judged each column
-   *  against ITS OWN quietest recent level — steady treble barely moves in a second, so it read as noise and only the
-   *  pumping bass passed. Now: the 2-s average spectrum; the noise reference is the QUIETEST part of it (the empty band above
-   *  the filter / encoder, or the hiss); a column is audible ≥ 10 dB over that and within 70 dB of the loudest column; the
-   *  highest such column that its lower neighbour agrees with (a lone whistle does not count). */
+  /* ★★ 12-22 v3 — LIKE THE ANALYSER'S PEAK HOLD (Stuart: "it doesnt have to be too fancy just listen for the highest
+   *  frequencies and if they are loud enough move the line there, the average should work like the Peak decay on the
+   *  spectrum analyser"). Each row: the highest column loud enough NOW (two neighbours agreeing) — loud enough = ≥ 10 dB
+   *  over the quietest part of the 2-s average spectrum (the empty band above the filter / encoder, or the hiss) and
+   *  within 70 dB of its loudest column. The line JUMPS UP to it at once, holds 1.5 s, then falls 1/20 of the span a
+   *  second — never below what is loud enough now. (v1, own-floor per column, sat at 1.7 kHz on DAB+: Stuart 7083.) */
+  private var maxHold = 0
   private func updateMax(_ f: [Double], loud: Double) {
     let cols = VibeAudioCardView.wfCols
     for c in 0..<cols {
@@ -5768,12 +5770,15 @@ final class VibeAudioCardView: UIView {
     guard maxRows >= 15, topHz > 100 else { placeMax(); return }
     let srt = colAvg.sorted()
     let ref = srt[max(0, Int(Double(cols) * 0.05))], peak = srt[cols - 1]
-    let thr = max(ref + 10, peak - 70)   // ★ 70 dB (Stuart: on DAB+ "I kind of expect … 15KHz+" — the faint top end is still heard)
+    guard peak > -150 else { placeMax(); return }   // silence: the line holds where it is
+    let thr = max(ref + 10, peak - 70)
     var hi = -1
-    for c in stride(from: cols - 1, to: 0, by: -1) where colAvg[c] >= thr && colAvg[c - 1] >= thr { hi = c; break }
-    guard hi >= 0, peak > -150 else { placeMax(); return }   // silence: the line holds
-    let hz = Double(hi + 1) / Double(cols) * topHz
-    maxHz = maxHz.isNaN ? hz : maxHz + 0.05 * (hz - maxHz)
+    for c in stride(from: cols - 1, to: 0, by: -1) where f[c] >= thr && f[c - 1] >= thr { hi = c; break }
+    let now = hi >= 0 ? Double(hi + 1) / Double(cols) * topHz : 0
+    if maxHz.isNaN || now >= maxHz { maxHz = now; maxHold = 15 }        // up at once, held ~1.5 s
+    else if maxHold > 0 { maxHold -= 1 }
+    else { maxHz = max(now, maxHz - topHz / 200) }                      // then down 1/20 of the span a second
+    if maxHz <= 0 { maxHz = .nan; maxLine.isHidden = true; maxLabel.isHidden = true; return }
     placeMax()
   }
 
