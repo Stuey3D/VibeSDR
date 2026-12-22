@@ -5523,7 +5523,33 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
    *  too late: a burst still met a stale count and one 20 ms buffer was dropped — a click. The engine path's completions
    *  come continuously off the realtime thread; this timer does the same, on q (userInteractive), with no leeway. */
   private var settleTimer: DispatchSourceTimer?
+  /* ★★★ 12-22 DIAGNOSTICS (Stuart: still stuttering mid-song, recording clean, nothing in the log). Every 10 ms tick:
+   *  the renderer's clock against the wall — a STALL (output stopped inside macOS/Bluetooth) or a JUMP; how close the queue
+   *  came to dry; enqueues the renderer said it was not ready for; output configuration changes. Summaries to crumbs. */
+  private var lastWall = 0.0, lastClock = 0.0
+  private var minAhead = 9.9, stalls = 0, jumps = 0, notReady = 0, nearDry = 0, statWall = 0.0
+  private func diagTick() {   // on q
+    let wall = CACurrentMediaTime(), clock = CMTimeGetSeconds(sync.currentTime())
+    if lastWall > 0, sync.rate > 0 {
+      let dw = wall - lastWall, dc = clock - lastClock
+      if dc < dw - 0.008 { stalls += 1; if stalls <= 20 || stalls % 50 == 0 { VibeCrumbs.log(String(format: "spatial DIAG clock STALL #%d: clock +%.1f ms in %.1f ms wall, ahead %.0f ms", stalls, dc * 1000, dw * 1000, aheadNow() * 1000)) } }
+      else if dc > dw + 0.008 { jumps += 1; if jumps <= 20 || jumps % 50 == 0 { VibeCrumbs.log(String(format: "spatial DIAG clock JUMP #%d: clock +%.1f ms in %.1f ms wall", jumps, dc * 1000, dw * 1000)) } }
+    }
+    lastWall = wall; lastClock = clock
+    if nextPts.isValid {
+      let a = aheadNow(); minAhead = min(minAhead, a)
+      if a < 0.025 { nearDry += 1; if nearDry <= 20 || nearDry % 100 == 0 { VibeCrumbs.log(String(format: "spatial DIAG NEAR DRY #%d: %.0f ms left", nearDry, a * 1000)) } }
+    }
+    if wall - statWall > 30 {
+      if statWall > 0 { VibeCrumbs.log(String(format: "spatial DIAG 30 s: min ahead %.0f ms, stalls %d, jumps %d, notReady %d, nearDry %d, status %d", minAhead * 1000, stalls, jumps, notReady, nearDry, renderer.status.rawValue)) }
+      statWall = wall; minAhead = 9.9
+    }
+  }
+  private func aheadNow() -> Double { nextPts.isValid ? max(0, CMTimeGetSeconds(CMTimeSubtract(nextPts, sync.currentTime()))) : 0 }
+  private var cfgObs: NSObjectProtocol?
+  private var lastVol: Float = -1
   private func settleDue() {   // on q
+    diagTick()
     guard !pendingEnd.isEmpty else { return }
     let now = sync.currentTime()
     var f: [() -> Void] = []
@@ -5535,7 +5561,7 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
   }
   private var flushObs: NSObjectProtocol?
   private var autoFlushes = 0
-  deinit { settleTimer?.cancel(); if let o = flushObs { NotificationCenter.default.removeObserver(o) } }
+  deinit { settleTimer?.cancel(); if let o = flushObs { NotificationCenter.default.removeObserver(o) }; if let o = cfgObs { NotificationCenter.default.removeObserver(o) } }
   /** ★★★ 12-22 HOW MUCH IS LEFT TO PLAY, BY THE CLOCK (s; 0 = dry). The owner's live-edge cap and its "ran dry → gather
    *  the cushion again" test read THIS, not their completion-kept count: 7075's log had the output run dry (RE-ANCHOR)
    *  while the module's count still said a few ms were queued — no re-arm, a 30 ms restart, and a stutter on every hiccup
@@ -5558,6 +5584,10 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
     sync.addRenderer(renderer)
     /* ★★ 12-22 macOS may FLUSH the renderer itself (an output change, or data it could not take in time) — everything we
      *  queued is gone while our timeline still counts it. Logged, and the next buffer re-anchors at once. */
+    if #available(macOS 12.0, iOS 15.0, *) {
+      cfgObs = NotificationCenter.default.addObserver(forName: .AVSampleBufferAudioRendererOutputConfigurationDidChange,
+                                                      object: renderer, queue: nil) { _ in VibeCrumbs.log("spatial DIAG OUTPUT CONFIGURATION CHANGED (macOS / AirPods)") }
+    }
     flushObs = NotificationCenter.default.addObserver(forName: .AVSampleBufferAudioRendererWasFlushedAutomatically,
                                                       object: renderer, queue: nil) { [weak self] _ in
       guard let self else { return }
@@ -5613,7 +5643,7 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
     // ★★★ 5.1 when on and the audio is 48 kHz stereo (the upmix's filters are laid out for 48 kHz)
     let mode = (inCh == 2 && sr == 48000) ? VibeSpatialPlayerNode.upmixMode : 0
     if upmixWas != mode {
-      if upmixWas != nil { dropQueued(); VibeCrumbs.log("spatial out: SURROUND \(["off", "5.1", "7.1.4"][min(2, max(0, mode))])") }
+      if upmixWas != nil { VibeCrumbs.log("spatial out: SURROUND \(["off", "5.1", "7.1.4"][min(2, max(0, mode))])") }
       upmix = mode == 0 ? nil : VibeUpmix51(height: mode == 2)
       upmixWas = mode
     }
@@ -5682,7 +5712,9 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
             sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &frameBytes,
             sampleBufferOut: &sample) == noErr, let sb = sample else { completionHandler?(); return }
     // ★ the node's volume × the Mac fader (the main mixer's gain — the node itself is silent, so it would not apply)
-    renderer.volume = max(0, min(1, volume * (mixer?.outputVolume ?? 1)))
+    let vol = max(0, min(1, volume * (mixer?.outputVolume ?? 1)))
+    if vol != lastVol { renderer.volume = vol; lastVol = vol }   // ★ only on a change (was every 20 ms)
+    if !renderer.isReadyForMoreMediaData { q.sync { notReady += 1 }; if notReady <= 20 || notReady % 50 == 0 { VibeCrumbs.log(String(format: "spatial DIAG enqueue while NOT READY #%d, ahead %.0f ms", notReady, aheadSeconds() * 1000)) } }
     renderer.enqueue(sb)
     if first || six != lastLoggedSix { first = false; lastLoggedSix = six; VibeCrumbs.log("spatial out: buffer \(frames) fr \(ch) ch \(Int(sr)) Hz, status \(renderer.status.rawValue)") }
     if renderer.status == .failed { VibeCrumbs.log("spatial out FAILED: \(renderer.error?.localizedDescription ?? "?")") }
