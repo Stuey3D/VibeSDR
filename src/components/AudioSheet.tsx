@@ -994,18 +994,21 @@ export default function AudioSheet({
             </View>
           )}
 
-          {/* ★★★ 12-22 SURROUND (Mac only — the output it feeds is the Mac's): OFF / 5.1 / 7.1.4. The stereo is upmixed and macOS
-              renders it with its own multichannel spatial audio (AirPods: virtual speakers, centre, sub; 7.1.4 adds height).
-              OFF = plain stereo (AirPods' Spatialise Stereo). */}
+          {/* ★★★ 12-22 SPATIAL SOUND (Mac only — the output it feeds is the Mac's). Stuart: "the spatial sound button will remain
+              in the app and will upscale to 7.1.4 then its up to the OS to handle it, if it handles it poorly the user can disable
+              it". ON = the stereo upmixed to 7.1.4 for macOS's own spatial renderer (AirPods / Beats with Spatial Audio on, the
+              Mac's speakers); OFF = plain stereo. Without a spatial renderer macOS folds it down and the width sounds choppy —
+              hence the note. */}
           {mac.onMac && surround != null && (
-            <BtnRow end>
-              <Text style={[st.bwLabel, { flex: 1 }]}>SURROUND</Text>
-              {([[0, 'OFF'], [1, '5.1'], [2, '7.1.4']] as const).map(([m, lab]) => (
-                <Toggle key={m} label={lab} on={surround === m} padH={10}
-                  onPress={() => { setSurround(m); NativeModules.VibePowerModule?.setUpmixMode?.(m); }}
-                  a11y={m === 0 ? 'Plain stereo' : `Upmix to ${lab} surround for spatial audio`} />
-              ))}
-            </BtnRow>
+            <View>
+              <BtnRow end>
+                <Text style={[st.bwLabel, { flex: 1 }]}>SPATIAL SOUND</Text>
+                <Toggle label={surround ? 'ON' : 'OFF'} on={surround !== 0} padH={10}
+                  onPress={() => { const m = surround ? 0 : 2; setSurround(m); NativeModules.VibePowerModule?.setUpmixMode?.(m); }}
+                  a11y={surround ? 'Turn spatial sound off: plain stereo' : 'Turn spatial sound on: 7.1.4 surround for spatial audio'} />
+              </BtnRow>
+              <Text style={[st.bwLabel, { opacity: 0.6, marginTop: 2 }]}>For spatial audio: AirPods or Beats, or the Mac's speakers</Text>
+            </View>
           )}
 
           {/* ★★ V12 two servers: THIS server's MUTE, at the TOP of the sheet (Stuart, 2026-10-30, iPhone: "when in dual server

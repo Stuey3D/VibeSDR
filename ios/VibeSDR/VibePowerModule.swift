@@ -5686,7 +5686,7 @@ final class VibeSpatialPlayerNode: AVAudioPlayerNode {
   }
   /* ★★★ 12-22 SURROUND (VibeUpmix51): stereo goes out as 5.1 or 7.1.4 for macOS's own multichannel spatial renderer.
    *  0 = off (plain stereo — Spatialise Stereo's input), 1 = 5.1, 2 = 7.1.4 (default: Stuart, E2 "sounds higher"). */
-  static var upmixMode: Int = UserDefaults.standard.object(forKey: "vibe.upmixMode") as? Int ?? 2
+  static var upmixMode: Int = (UserDefaults.standard.object(forKey: "vibe.upmixMode") as? Int ?? 2) == 0 ? 0 : 2   // ★ 12-22 the switch is ON (7.1.4) / OFF; a 5.1 left from testing reads as ON
   private var upmix: VibeUpmix51?
   private var upmixWas: Int?
   private var up6 = [Float]()
