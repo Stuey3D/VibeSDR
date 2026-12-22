@@ -1394,8 +1394,26 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   @objc func setUpmixMode(_ m: NSNumber) {
     let v = min(2, max(0, m.intValue)) == 0 ? 0 : 2
     UserDefaults.standard.set(v, forKey: "vibe.upmixMode")
-    // ★★ 12-22 on the engine path the player's format is fixed 7.1.4 — the switch only changes what fills it (toPlayer)
-    audioQ.async { VibeSpatialPlayerNode.upmixMode = v }
+    VibeSpatialPlayerNode.upmixMode = v
+    guard VibePowerModule.macUpmix else { return }
+    /* ★★★ 12-22 THE ONE PLACE THE OUTPUT FORMAT CHANGES: the player reconnected at 7.1.4 (ON) or stereo (OFF). Handled like a
+     *  tune — the queue dropped once, the cushion gathered again — and buffers are held off while the link changes. */
+    onMain {
+      guard let engine = self.audioEngine, let player = self.playerNode, let st = self.audioFormat else { return }
+      let want714 = v != 0 && self.fmt714 != nil
+      let now714: Bool = self.audioQ.sync { self.playerIs714 }
+      if want714 == now714 { return }
+      self.audioQ.sync {
+        self.upmixSwitching = true
+        self.queuedSeconds = 0; self.bumpHealGen(); self.preRoll = 0; self.preRollBufs.removeAll(keepingCapacity: true)
+      }
+      player.stop()
+      engine.disconnectNodeOutput(player)
+      engine.connect(player, to: engine.mainMixerNode, format: want714 ? self.fmt714! : st)
+      self.audioQ.sync { self.playerIs714 = want714; self.upmixer = nil; self.upmixSwitching = false }
+      if !self.isMuted, engine.isRunning { player.play() }
+      VibeCrumbs.log("audio out: SPATIAL SOUND \(want714 ? "ON — 7.1.4" : "OFF — stereo")")
+    }
   }
   @objc func getUpmixMode(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     resolve(["mode": VibeSpatialPlayerNode.upmixMode, "mac": VibePowerModule.macUpmix])
@@ -2580,12 +2598,17 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
    *  (macUpmix below). VibeSpatialPlayerNode is kept, unused, until this has run a few days. */
   static let spatialOn: Bool = false
   /* ★★★ 12-22 SPATIAL SOUND ON THE ENGINE (Stuart, AVAudioEngine playing our 7.1.4: "this sounds sexy as hell, the bass is
-   *  incredible I can hear a banjo or something rear left, Christine McVie is above and behind"). On the Mac the player
-   *  runs at a FIXED 7.1.4 format, always — the engine's mixer folds it to the output. ON = VibeUpmix51 fills all twelve;
-   *  OFF = left and right in the front pair, the rest silent = the stereo it always was. The format never changes, so
-   *  the switch costs no restart and no gap (Stuart's rule: a fixed output that never tears down). */
+   *  incredible I can hear a banjo or something rear left, Christine McVie is above and behind"). ON = the player runs at
+   *  7.1.4 and VibeUpmix51 fills it (the engine's mixer maps it to the output: folded for AirPods, spread on a multichannel
+   *  device). OFF = the player is plain STEREO. ★★★ THE SWITCH IS THE ONLY THING THAT CHANGES THE OUTPUT FORMAT (Stuart:
+   *  "if I hook my mac up to my atmos system it will see 7.1.4 and not engage its upmixer" — OFF must arrive as stereo so
+   *  a receiver runs its own). A tune, a station change, a route change: never. */
   static let macUpmix: Bool = runsOnMac
   private var upmixer: VibeUpmix51?
+  /** What the player is CONNECTED at right now (audioQ). toPlayer follows this, never the switch directly — a 12-channel
+   *  buffer into a stereo-connected player would throw. `upmixSwitching` drops buffers during the reconnect. */
+  private var playerIs714 = false
+  private var upmixSwitching = false
   private var upmixScratch = [Float]()
   private lazy var fmt714: AVAudioFormat? = {
     guard let lay = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_Atmos_7_1_4) else { return nil }
@@ -2593,11 +2616,11 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   }()
   /** On the Mac: the stereo buffer as the player's fixed 7.1.4 (upmixed when SPATIAL SOUND is on). Elsewhere: unchanged. audioQ. */
   private func toPlayer(_ b: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
-    guard VibePowerModule.macUpmix, let f = fmt714, let src = b.floatChannelData,
+    guard VibePowerModule.macUpmix, playerIs714, let f = fmt714, let src = b.floatChannelData,
           let o = AVAudioPCMBuffer(pcmFormat: f, frameCapacity: b.frameLength), let dst = o.floatChannelData else { return b }
     let n = Int(b.frameLength); o.frameLength = b.frameLength
     let inCh = Int(b.format.channelCount)
-    let on = VibeSpatialPlayerNode.upmixMode != 0 && inCh == 2 && b.format.sampleRate == 48000
+    let on = inCh == 2 && b.format.sampleRate == 48000
     if on {
       if upmixer == nil { upmixer = VibeUpmix51(height: true) }
       if upmixScratch.count < n * 12 { upmixScratch = [Float](repeating: 0, count: n * 12) }
@@ -4054,7 +4077,9 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
                                   interleaved: false) else {
       NSLog("[VibePowerModule] AVAudioFormat init failed"); return
     }
-    engine.connect(player, to: engine.mainMixerNode, format: VibePowerModule.macUpmix ? (fmt714 ?? fmt) : fmt)
+    let want714 = VibePowerModule.macUpmix && VibeSpatialPlayerNode.upmixMode != 0 && fmt714 != nil
+    engine.connect(player, to: engine.mainMixerNode, format: want714 ? fmt714! : fmt)
+    audioQ.sync { playerIs714 = want714; upmixer = nil }
     // ★ The Mac VOLUME / MUTE (setMacOutputGain) — every new engine starts at it, or a route change
     //   or a self-heal would put a muted Mac back at full volume. Unity everywhere but a Mac.
     engine.mainMixerNode.outputVolume = pageDucked ? 0 : macOutputGain   // ★ a rebuild mid-clip stays quiet
@@ -4232,6 +4257,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
 
   private func scheduleOut(_ buf: AVAudioPCMBuffer) {
     guard let player = playerNode, let fmt = audioFormat else { return }
+    if upmixSwitching { return }   // ★ 12-22 the player is being reconnected (SPATIAL SOUND) — this buffer would not fit
     ensureRendering()
     // ★ Squelch and binaural used to be applied here; since V12's record buffer they are in deliver(), BEFORE the
     //   recorder, so a recording is what the listener heard. This now only queues the buffer for the speaker.
