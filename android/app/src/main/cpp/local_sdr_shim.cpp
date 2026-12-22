@@ -15237,10 +15237,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             std::lock_guard<std::mutex> lk(clientMtx);
             auto acc = [&](const std::shared_ptr<net::Socket>& s) {
                 if (!specPaused.count(s.get())) watching++;
-                auto it = clientFps.find(s.get());
-                // A listener that has never asked wants the server default, not zero — otherwise
-                // a single silent client would hold the max at 0 and fall through to the floor.
-                want = std::max(want, it == clientFps.end() || it->second <= 0 ? baseFftRate : it->second);
+                /* ★★★ 12-22 THE ENGINE RUNS AT THE SERVER'S OWN RATE WHILE ANYBODY IS WATCHING (Stuart: "so the server
+                 *  is set to 10FPS it stays at 10FPS, if an app wants to idle at 2FPS it has to use a 5x divisor"). It
+                 *  used to follow the FASTEST listener's ask: the app asking 10 on screen and 2 hidden re-rated the
+                 *  B210's engine every time, and his DAB audio broke up in the same seconds (18:10:23 → :27, 18:23:07 →
+                 *  :09, 18:23:18 — "waterfall yielding to audio … 210 ms queued"). A listener's ask now only THINS ITS
+                 *  OWN frames (dueForFrame). The idle floor, the map modes, DAB on a weak box and the CPU governor —
+                 *  the SERVER's own reasons — still apply below. */
+                want = std::max(want, baseFftRate);
             };
             if (specClient && specClient->isOpen()) acc(specClient);
             for (auto& s : specExtra) if (s && s->isOpen()) acc(s);
@@ -29208,7 +29212,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (jsonNum(msg,"divisor",v) && std::isfinite(v)) {
                 const int d = (int)std::min(16.0, std::max(1.0, std::round(v)));
                 LOGI("client asked for divisor %d", d);
-                rateDivisor.store(d);
+                /* ★★★ 12-22 PER LISTENER, never the shared `rateDivisor` (one listener's idle divisor slowed EVERY
+                 *  listener's waterfall). The server's rate ÷ d, thinned for this socket only (dueForFrame). */
+                { std::lock_guard<std::mutex> lk(clientMtx);
+                  clientFps[sock.get()] = baseFftRate / (double)d;
+                  clientFpsAcc[sock.get()] = 0.0; }
             }
             return;
         }
@@ -32360,12 +32368,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 { std::lock_guard<std::mutex> lk(clientMtx);
                   clientFps[sock.get()] = wantFps;
                   clientFpsAcc[sock.get()] = 0.0; }
-                // The engine follows the FASTEST listener — this may raise it (a client asking
-                // for more than anyone else) as well as lower it (the last slow one leaving).
-                recomputeEngineRate();
-                // A listener drawing its own zoomed view is fed by its own pipeline, whose rate
-                // is set when that view is built — so rebuild it against the new rate.
-                if (auto c = dspFor(sock)) if (c->ownView) clientRetuneView(c.get());
+                /* ★★★ 12-22 AND NOTHING ELSE: no engine re-rate, no pipeline rebuild. The engine keeps the server's
+                 *  rate (recomputeEngineRate); this listener's frames are thinned to wantFps (dueForFrame) — a divisor,
+                 *  for this listener only. The rebuild that used to follow (clientRetuneView) reset the stereo decoder
+                 *  and RDS and dipped the audio ~40 ms on every app foreground/background. */
             }
             return;
         }
