@@ -28,7 +28,17 @@ static UIColor *vpColour(NSString *rgb, CGFloat a) {
 @property (nonatomic) double repeats;              // rings per arrival
 @property (nonatomic) double halfMs;               // glow: one way of the breath
 @property (nonatomic) BOOL animate;
+@property (nonatomic) double fps;                  // ★★★ 12-21 the FRAME RATE limiter (useMapFps); 0 = the panel's
 @end
+
+/* ★★★ 12-21 THE FRAME RATE SETTING IS THE LIMIT (Stuart: "the FPS cap in the controls section needs to be a frame rate
+ *  limiter for the map"; "all devices shouldn't be kneecapped because of low end android"). The map's own rate (useMapFps:
+ *  30 → 30, 60 → 60, AUTO → never under 60, MAX → the panel's) — VibePulse.kt's PulseClock the same, CHANGE ONE CHANGE BOTH.
+ *  iOS 15+; older systems keep the panel rate. */
+static void vpRate(CAAnimation *a, double fps) {
+  if (fps <= 0) return;
+  if (@available(iOS 15.0, *)) { const float f = (float)fps; a.preferredFrameRateRange = CAFrameRateRangeMake(MIN(f, 30.0f), f, f); }
+}
 
 @implementation VibePulseView {
   CAGradientLayer *_glow;
@@ -74,6 +84,7 @@ static UIColor *vpColour(NSString *rgb, CGFloat a) {
       g.duration = _ringMs / 1000.0; g.repeatCount = (float)MAX(1.0, _repeats);
       g.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.215f :0.61f :0.355f :1.0f];   // cubic ease-out (adsblayer's)
       _ring.path = b.CGPath; _ring.opacity = 0;   // where it rests when done: clear
+      vpRate(g, _fps);
       [_ring addAnimation:g forKey:@"ring"];
     }
     return;
@@ -96,6 +107,7 @@ static UIColor *vpColour(NSString *rgb, CGFloat a) {
     b.fromValue = @0.85; b.toValue = @0.35; b.duration = _halfMs / 1000.0; b.autoreverses = YES; b.repeatCount = HUGE_VALF;
     b.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
     _glow.opacity = 0.85f;
+    vpRate(b, _fps);
     [_glow addAnimation:b forKey:@"breath"];
   }
 }
@@ -114,5 +126,6 @@ RCT_EXPORT_VIEW_PROPERTY(ringMs, double)
 RCT_EXPORT_VIEW_PROPERTY(repeats, double)
 RCT_EXPORT_VIEW_PROPERTY(halfMs, double)
 RCT_EXPORT_VIEW_PROPERTY(animate, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(fps, double)
 @end
 

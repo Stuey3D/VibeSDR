@@ -17,7 +17,7 @@ import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, use
 import { PixelRatio, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Camera, Images, Map as MLMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
-import { Src, Lyr, geoJsonOf } from './mlSource';
+import { Src, Lyr, geoJsonOf, useMapFps } from './mlSource';
 import { probeRender } from '../../mapkit/mapProbe';
 import { useMapAway } from './useMapAway';
 import { SnapHome } from '../../mapkit/mapSnap';
@@ -62,6 +62,7 @@ const MONO = Platform.select({ ios: 'Menlo', android: 'monospace', default: 'mon
 const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function NativeHfdlMap(p, ref) {
   probeRender('NativeHfdlMap');   // ★ dev only (mapProbe)
   const { style, firstSymbol } = useBasemapStyle('aero', p.onFail);
+  const mapFps = useMapFps();   // ★★★ 12-21 ≤30, FRAME RATE obeyed (mlSource.ts)
   const camRef = useRef<CameraRef>(null), mapRef = useRef<MapRef>(null);
   const pr = useRef(p); pr.current = p;
   const scale = Math.min(3, Math.max(1, PixelRatio.get()));
@@ -361,7 +362,7 @@ const NativeHfdlMap = forwardRef<NativeHfdlHandle, NativeHfdlProps>(function Nat
   const ringT = rings?.ph === 1 ? { duration: 1400 - 34, delay: 0 } : { duration: 0, delay: 0 };
   return (
     <View style={StyleSheet.absoluteFill} onLayout={(e) => { size.current = { w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height }; if (view.current) { view.current.w = size.current.w; view.current.h = size.current.h; } }}>
-      <MLMap ref={mapRef} style={StyleSheet.absoluteFill} mapStyle={geoJsonOf(style)} attribution={false} logo={false} compass={false} touchRotate={false} touchPitch={false}
+      <MLMap ref={mapRef} style={StyleSheet.absoluteFill} mapStyle={geoJsonOf(style)} preferredFramesPerSecond={mapFps} attribution={false} logo={false} compass={false} touchRotate={false} touchPitch={false}
         onDidFailLoadingMap={() => p.onFail('map failed to load')}
         onDidFinishLoadingMap={() => { startCheck(); setTimeout(() => pr.current.onReady?.(), 0); mapRef.current?.getViewState().then((vs) => onRegion({ center: vs.center, zoom: vs.zoom }, true), () => {}); }}
         onRegionIsChanging={(e) => onRegion(e, false)}

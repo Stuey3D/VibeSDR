@@ -111,6 +111,12 @@ android {
         // ★ The memory diagnostics build (VibeDiag.kt): `./gradlew -PvibeDiag=true :app:assembleCurrentRelease`.
         buildConfigField "boolean", "VIBE_DIAG", "${findProperty('vibeDiag') == 'true'}"
         if (findProperty('vibeDiag') == 'true') versionNameSuffix "-diag"
+        // ★ 12-21 the JS PROFILER build (vibesdr://dev/jsprofile on Android): `./gradlew -PvibeJsProfile=true …` links
+        //   Hermes's root API into vibespectrum. Never in a normal build.
+        if (findProperty('vibeJsProfile') == 'true') {
+            versionNameSuffix "-jsprof"
+            externalNativeBuild { cmake { arguments "-DVIBE_JS_PROFILE_ANDROID=ON" } }
+        }
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
     /* ★★★ TWO APPLICATION IDs FROM ONE CODEBASE (BRIEF-android-package-migration, 2026-10-04). The Play listing moves

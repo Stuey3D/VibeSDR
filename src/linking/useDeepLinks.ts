@@ -100,8 +100,12 @@ async function goToTarget(target: ResolvedTarget) {
  *  spectrum_jsi.cpp offers it as __vibeJsProfile (looked up when the timer fires: the spectrum module installs it with
  *  the first waterfall). Started by lsv_dev_jsprofile at launch, or by vibesdr://dev/jsprofile?s=N on a running app
  *  (macOS keeps this app's storage closed to other processes, so a link is the only door from outside). */
+/** ★ 12-21 Android: the app's EXTERNAL files folder (MainApplication makes it) — a release build's documentDirectory is
+ *  closed to adb, this one is not: adb pull /sdcard/Android/data/net.vibesdr.app/files/jsprofile.cpuprofile */
+const ANDROID_DEV_DIR = 'file:///storage/emulated/0/Android/data/net.vibesdr.app/files/';
+function devDir(): string { return Platform.OS === 'android' ? ANDROID_DEV_DIR : (FileSystem.documentDirectory ?? ''); }
 function runJsProfile(delaySec: number, seconds: number): void {
-  const dir = (FileSystem.documentDirectory ?? '').replace(/^file:\/\//, '');
+  const dir = devDir().replace(/^file:\/\//, '');
   if (!dir) return;
   const secs = Math.max(1, Math.min(60, seconds || 20));
   setTimeout(() => {
@@ -118,7 +122,7 @@ function runJsProfile(delaySec: number, seconds: number): void {
  *  plus the heap's figures to heap-<n>.txt. Two of them minutes apart show what the Air & Sea + SNAP creep is keeping. */
 let heapSnapN = 0;
 function runHeapSnap(): void {
-  const dir = decodeURIComponent((FileSystem.documentDirectory ?? '').replace(/^file:\/\//, ''));
+  const dir = decodeURIComponent(devDir().replace(/^file:\/\//, ''));
   const P = (globalThis as unknown as { __vibeJsProfile?: (cmd: string, path?: string) => unknown }).__vibeJsProfile;
   if (!dir || !P) return;
   const n = ++heapSnapN;

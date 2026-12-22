@@ -349,6 +349,12 @@ set_source_files_properties(spectrum/auto_squelch.cpp spectrum/binaural_tracker.
 target_include_directories(vibespectrum PRIVATE vibedsp spectrum)
 set_target_properties(vibespectrum PROPERTIES CXX_STANDARD 20)
 target_link_libraries(vibespectrum PRIVATE vibedsp ReactAndroid::jsi shopify_react-native-skia::rnskia z log EGL GLESv3 android)
+# ★ 12-21 the JS profiler build only (build.gradle -PvibeJsProfile=true): Hermes's root API (enableSamplingProfiler)
+if(VIBE_JS_PROFILE_ANDROID)
+    find_package(hermes-engine REQUIRED CONFIG)
+    target_link_libraries(vibespectrum PRIVATE hermes-engine::hermesvm)
+    target_compile_definitions(vibespectrum PRIVATE VIBE_JS_PROFILE_ANDROID=1)
+endif()
 # ★★ 103-2 (APK 638, 12-07): Gradle can hand this build skia's HEADER-ONLY prefab package (an INTERFACE target, no
 #    library), and the link then fails on every vibe_rnskia:: symbol though librnskia.so exports them. When that
 #    happens, link skia's own built library (the same file the full prefab package points at) directly.

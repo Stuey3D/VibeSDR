@@ -195,6 +195,7 @@ struct LineIn { simd_float2 p; float d; float pad; };
 - (void)attach:(VGView *)v;
 - (void)detach:(VGView *)v;
 - (void)setNeedsDraw;
+- (void)refreshPause;
 @property (nonatomic, readonly) id<MTLDevice> device;
 @end
 
@@ -208,6 +209,8 @@ struct LineIn { simd_float2 p; float d; float pad; };
 @property (nonatomic, copy) NSArray<NSNumber *> *stops;  // 9 × RGBA 0..1, top → bottom
 @property (nonatomic, copy) NSArray<NSNumber *> *peakColor;  // RGBA 0..1
 @property (nonatomic) BOOL specShow, peakHold;
+/** ★★★ 12-21 covered by an opaque overlay (useScreenCovered): the link stops until it lifts — the rows wait in the engine. */
+@property (nonatomic) BOOL paused;
 @property (nonatomic) double capHz;          // ★ 12-17 the FRAME RATE cap for OUR drawing (0 = none) — the wf view carries it
 @property (nonatomic) BOOL lutDirty;
 // ★★ 12-18 THE SCALE STAMPS, drawn here (wf view) — see placeStamps
@@ -239,6 +242,7 @@ struct LineIn { simd_float2 p; float d; float pad; };
 @end
 
 @implementation VGView
+- (void)setPaused:(BOOL)p { if (_paused == p) return; _paused = p; [[VGRenderer shared] refreshPause]; }
 + (Class)layerClass { return [CAMetalLayer class]; }
 - (instancetype)initWithFrame:(CGRect)f {
   if ((self = [super initWithFrame:f])) {
@@ -455,9 +459,21 @@ struct VGPoolBuf { id<MTLBuffer> buf; std::atomic<bool> busy{false}; };
     [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     [self paceLink:true];
   }
+  [self refreshPause];
+}
+/** ★★★ 12-21 ANY attached view paused (the wf and spec parts are one picture) → the link stops; the last to lift it → a whole
+ *  draw at once. Moto G35 + Air & Sea map: the hidden waterfall drew on under the map (useScreenCovered never reached here). */
+- (void)refreshPause {
+  if (!_link) return;
+  BOOL p = NO;
+  for (VGView *v in _views) if (v.paused) { p = YES; break; }
+  if (p == _link.paused) return;
+  _link.paused = p;
+  if (!p) { _needsDraw = _specDirty = true; _idleFrames = 0; _lastTs = 0; [self paceLink:true]; }
 }
 - (void)detach:(VGView *)v {
   [_views removeObject:v];
+  [self refreshPause];
   if (_views.count == 0 && _link) {
     [_link invalidate]; _link = nil;
     _pace = vibegpu::Pacer(); _glide.clear(); _peak.clear(); _avail = 0; _lastTs = 0; _engine.reset();
@@ -754,6 +770,7 @@ RCT_EXPORT_VIEW_PROPERTY(peakColor, NSArray)
 RCT_EXPORT_VIEW_PROPERTY(specShow, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(peakHold, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(capHz, double)
+RCT_EXPORT_VIEW_PROPERTY(paused, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(stamps, NSArray)
 RCT_EXPORT_VIEW_PROPERTY(stampRowPt, double)
 RCT_EXPORT_VIEW_PROPERTY(stampBand, double)

@@ -53,6 +53,7 @@ import { scrollLane, scrollLaneOutset } from '../constants/popupTokens';
 import React, {
   useCallback, useEffect, useMemo, useRef, useState,
 } from 'react';
+import { useScreenCovered } from '../hooks/useScreenCovered';   // ★★★ 12-21 FreezeWhileCovered
 import { renderTraceBegin, useTrackedState } from '../utils/renderTrace';
 import { useGatedState } from '../utils/gatedState';
 import { makeLive, useLive } from '../utils/liveValue';
@@ -862,6 +863,17 @@ const __P = (() => {
 })();
 /** ★ 12-20 one empty list for ever, so "none" is never a change. */
 const NO_SAT_LABELS: SatLabelEntry[] = [];
+
+/* ★★★ 12-21 THE RADIO SCREEN SLEEPS UNDER A FULL-SCREEN MAP (Stuart: "the radio screen should be completely idle and act
+ *  like it's minimised when the map is open"). Every HFDL / ADS-B / AIS update is state on this screen, so each one re-ran
+ *  React over the WHOLE hidden radio screen to rebuild the map's data: on the Moto G35 with the Air & Sea map up, React's
+ *  render work was 28 % of all JavaScript samples (Hermes profile, 20 s). While `frozen`, this skips its subtree — the
+ *  children keep their state, effects, sockets and refs (the waterfall's rows still go into its ring, the meters pause on
+ *  their own useScreenCovered) — and the first render after it ends brings everything up to date at once.
+ *  ★ NOT React's <Activity>: a hidden Activity runs its children's effect clean-ups, which would stop what lives in them. */
+const FreezeWhileCovered = React.memo(function FreezeWhileCovered({ children }: { frozen: boolean; children: React.ReactNode }) {
+  return <>{children}</>;
+}, (prev, next) => prev.frozen && next.frozen);
 
 export default function SDRScreen({ route, navigation }: Props) {
   renderTraceBegin();   // ★ 12-17 renderTrace: which state re-renders this screen
@@ -5755,6 +5767,9 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  the spectrum draws waits (the voice marks: onVoices keeps the list in its ref); the map's close brings it up to date. */
   const mapCovers = shownMap !== null || localMapOpen;
   const mapCoversRef = useRef(mapCovers); mapCoversRef.current = mapCovers;
+  /** ★★★ 12-21 an opaque full-screen overlay is up AND has finished sliding in (useScreenCovered: late on, at once off) —
+   *  the radio screen's picture is frozen under it (FreezeWhileCovered) */
+  const screenCovered = useScreenCovered();
   const [cityPickerOpen, setCityPickerOpen] = useTrackedState(false);
 
   // Admin pages (skin menu Admin section) — in-app browser overlay
@@ -19111,6 +19126,10 @@ export default function SDRScreen({ route, navigation }: Props) {
         </View>
       )}
 
+      {/* ★★★ 12-21 FROZEN WHILE A FULL-SCREEN MAP COVERS IT (FreezeWhileCovered, useScreenCovered) — from here to the centre
+          button: the radio screen's own picture. The sheets and overlays after it stay live (About, the gallery, recordings
+          and the refusal can open over a map). */}
+      <FreezeWhileCovered frozen={screenCovered}>
       {/* Waterfall — fills screen below the status bar / Dynamic Island so the
           band plan strip is never hidden under the notch */}
       <View style={{ marginTop: wfInsetTop }}>
@@ -20527,6 +20546,7 @@ export default function SDRScreen({ route, navigation }: Props) {
                        bottom={Math.max(pillBottom + 56, noticeStackH ? pillBottom + 8 + (vtsBarH ? vtsBarH + 6 : 0) + noticeStackH + 4 : 0)}
                        onPress={onCentreVfo} />
       </PanelBoundary>
+      </FreezeWhileCovered>
 
       {/* Menu sheet */}
       <PanelBoundary name="Menu" onClose={() => setMenuOpen(false)} resetKey={menuOpen}>

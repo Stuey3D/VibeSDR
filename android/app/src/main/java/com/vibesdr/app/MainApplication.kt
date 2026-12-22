@@ -31,6 +31,9 @@ class MainApplication : Application(), ReactApplication {
     // ★ 2026-10-15: a Java crash leaves Android's exit record saying only "crash" (NickB's 1 GB crash).
     //   First, so a crash anywhere in start-up is caught too. See VibeJavaCrash.
     VibeJavaCrash.install(this)
+    // ★ 12-21 the app's own external files folder exists (Android makes it on first ask): vibesdr://dev/jsprofile and
+    //   dev/heap write there on Android, the one place adb can read from a release build. Costs a directory.
+    try { getExternalFilesDir(null) } catch (_: Throwable) {}
     super.onCreate()
     // ★ 2026-10-05: names the build on this process's exit record, so Diagnostics can say which version
     //   crashed (Nick's overnight VibeServer crash had no version, no log, nothing). See VibeExitInfo.

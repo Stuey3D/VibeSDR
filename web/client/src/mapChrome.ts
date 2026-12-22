@@ -1217,6 +1217,7 @@ export class TrackView {
            + o.ranges.map((x) => `<button class="btn" type="button" data-rng="${esc(x.id)}" aria-pressed="${x.id === o.range}" aria-label="${esc(x.words)}">${esc(x.label)}</button>`).join('') + '</span>' : '')
         + `</div>`
         + `<div class="sect fitSect"><div class="sh">MAP</div><div class="row"><button class="btn fit" type="button" title="Fit every ${esc(o.listTitle.toLowerCase())} on the map">AUTO</button>`
+        + `<button class="btn fit snapKey" type="button" hidden>AUTO</button>`   // ★★★ 12-21 AUTO · latest HFDL (mapSnapWeb), where there is any
         + `<button class="btn fitOnce" type="button">FIT</button></div><div class="sh fitToH" style="margin-top:8px" hidden>FIT TO</div><div class="fitSel" role="radiogroup" aria-label="Fit to" hidden></div><div class="note fitNote"></div>`
         + `<div class="ctlSect" hidden><div class="trkSlot slot-ctl" style="margin-top:8px"></div><div class="note farNote"></div></div></div>`
         + `<div class="sect srcSect" hidden><div class="sh">SOURCES — TAP TO SHOW OR HIDE</div><div class="srcBody" role="group" aria-label="Sources"></div></div>`
@@ -1291,7 +1292,8 @@ export class TrackView {
     (r.querySelector('.fitOnce') as HTMLButtonElement).onclick = () => this.fitOnce();
     // ★★★ 12-15 SNAP (the UberSDR HFDL map's): the Air & Sea map follows each new HFDL / DSC position — AUTO is its key
     if (o.snap) this.snap = new WebSnap({
-      host: this.mapHost, btn: this.fitBtn,
+      host: this.mapHost, btn: this.fitBtn, snapBtn: r.querySelector('.snapKey') as HTMLButtonElement,
+      fitWhat: () => { const g = this.fitGroups.find((x) => x.id === this.fitChoice()); return g ? g.label : ''; },
       map: () => this.rtMap, L: () => this.rtL, af: () => this.af, acLayer: () => this.acLayer, layer: () => this.layer,
       hexOf: (k) => this.acKeys.get(k), chrome: () => this.chromeRects(), insetB: () => this.insetPx().b,
       listRect: () => {
@@ -2616,6 +2618,7 @@ export class TrackView {
     const note = this.root.querySelector('.fitNote') as HTMLElement;
     const t = this.fitGroups.length ? `AUTO and FIT frame ${what}, leaving out far outliers.` : '';
     if (note.textContent !== t) note.textContent = t;
+    this.snap?.afChanged();   // ★★★ 12-21 the fit key says FIT TO's layer by name
   }
   /** The chosen layer's points, the furthest few per cent dropped (from the receiver, else from the middle of them). */
   private fitPoints(all: Array<{ lat: number; lon: number; g: string }>): [number, number][] {
@@ -3106,7 +3109,7 @@ export class TrackView {
     const track = this.o.mixed ? true : this.camOwner === 'track';
     this.fitBtn.hidden = !track;
     try {
-      if (track) { if (this.acAuto == null) this.acAuto = !!this.acLayer.prefs?.().autoZoom; this.acLayer.setPrefs?.({ autoZoom: false }); if (!this.snap?.mode) { this.af?.resume?.(); this.af?.fitNow?.(); } }
+      if (track) { if (this.acAuto == null) this.acAuto = !!this.acLayer.prefs?.().autoZoom; this.acLayer.setPrefs?.({ autoZoom: false }); if (!this.snapOwns()) { this.af?.resume?.(); this.af?.fitNow?.(); } }
       else { if (this.acAuto != null) { this.acLayer.setPrefs?.({ autoZoom: this.acAuto }); this.acAuto = null; } this.af?.pause?.(); }
     } catch (e) { console.error('[tracks] camera', e); }
   }
@@ -3256,7 +3259,7 @@ export class TrackView {
     if (!this.selPaused) return;
     this.selPaused = false;
     if (this.acLayer && this.camOwner !== 'track' && !this.o.mixed) return;
-    if (!this.cardPausedFit && !this.movedWhilePaused && !this.snap?.mode) try { const st = this.af?.state?.(); if (st?.on && st.paused) { this.af.resume(); this.af.fitNow?.(); } } catch { /* none */ }
+    if (!this.cardPausedFit && !this.movedWhilePaused && !this.snapOwns()) try { const st = this.af?.state?.(); if (st?.on && st.paused) { this.af.resume(); this.af.fitNow?.(); } } catch { /* none */ }
     this.zoomStateSync();
   }
   /** A pan or zoom by hand while AUTO waited for a card: it stays off when the card folds (the person took the map). */
@@ -3352,6 +3355,8 @@ export class TrackView {
    *  map's aircraft view — the ADS-B layer frames its aircraft with its own AUTO / FIT keys. */
   private af: any = null;
   private snap: WebSnap | null = null;
+  /** ★★★ 12-21 SNAP owns the camera: there is something to follow and AUTO · latest is the chosen one (not the fit) */
+  private snapOwns(): boolean { return !!this.snap?.mode && this.snap.choice !== 'fit'; }
   private fitBtn: HTMLButtonElement;
   /** The items changed: the auto fit considers a move (its hysteresis decides; a 1 s tick does the rest). */
   /** ★ beta96 stage 8 a host layer's points changed (morePoints): the auto fit considers a move. */
@@ -3687,7 +3692,8 @@ export class TrackView {
     /* ★★ b100 (Stuart 11-29: "the auto zoom icon should appear but with a red circle and line through it like a stop sign to
      *  indicate its not enabled"): never an EMPTY slot — no auto fit running here reads as OFF (the lens + the red no-entry).
      *  Only the aviation-only map, whose ADS-B layer owns its own AUTO key, leaves the slot to that layer. */
-    const z: 'on' | 'off' | 'paused' | '' = this.snap?.mode ? (this.snap.on ? 'on' : 'off') : !st ? (this.acLayer && !this.o.mixed ? '' : 'off') : this.movedWhilePaused && (this.cardPausedFit || this.selPaused) ? 'off'
+    // ★★★ 12-21 where there is HFDL / DSC: the chip follows whichever AUTO owns the camera (snap: on; fit: the fit's own state)
+    const z: 'on' | 'off' | 'paused' | '' = this.snap?.mode && this.snap.choice !== 'fit' ? (this.snap.on ? 'on' : 'off') : !st ? (this.acLayer && !this.o.mixed ? '' : 'off') : this.movedWhilePaused && (this.cardPausedFit || this.selPaused) ? 'off'
       : this.cardPausedFit || this.selPaused ? 'paused' : st.on && !st.paused ? 'on' : 'off';
     if (z === this.zoomStateNow) return;
     this.zoomStateNow = z;
@@ -3699,7 +3705,8 @@ export class TrackView {
       if (zs) zs.innerHTML = z === 'on' ? modeIconSvg('zoomAuto', 'zIco') : z === 'paused' ? modeIconSvg('zoomPause', 'zIco') : z === 'off' ? `${modeIconSvg('zoomLens', 'zIco')}${modeIconSvg('noEntry', 'zNo')}` : '';
       this.zoomWords = words; this.chipWords();
     }
-    this.fitBtn.dataset.zoom = z;
+    // ★★★ 12-21 the fit key's OFF / ‖ marks only while it is the owner (the follow key beside it says the rest)
+    if (this.snap?.mode && this.snap.choice !== 'fit') delete this.fitBtn.dataset.zoom; else this.fitBtn.dataset.zoom = z;
     if (words) this.fitBtn.title = words;
   }
   /** A transient card opened / every transient folded: AUTO waits while one is open (only when it was running). */
@@ -3711,7 +3718,7 @@ export class TrackView {
       else if (open && !this.cardPausedFit && this.selPaused) { this.cardPausedFit = true; }
       // ★ Stuart 12:31 ("sluggish"): a chip card folding only RESUMES AUTO — the map did not change under it, so no forced
       //   glide (a glide moves every marker each frame); AUTO's own hysteresis moves it if something did change
-      else if (!open && this.cardPausedFit) { this.cardPausedFit = false; const s2 = this.af?.state?.(); if (!this.selPaused && !this.movedWhilePaused && !this.snap?.mode && s2?.on && s2.paused) this.af.resume(); }
+      else if (!open && this.cardPausedFit) { this.cardPausedFit = false; const s2 = this.af?.state?.(); if (!this.selPaused && !this.movedWhilePaused && !this.snapOwns() && s2?.on && s2.paused) this.af.resume(); }
     } catch (e) { console.error('[tracks] fit pause', e); }
     this.zoomStateSync();
   }
@@ -3858,7 +3865,7 @@ export class TrackView {
     if (this.layer) {
       try { this.feed(items); } catch (e) { console.error('[tracks] layer.update', e); }
       // ★ a new time range: fit what it shows (the ADS-B layer fits its own aircraft — AUTO / FIT)
-      if (this.refit && items.length && !this.acLayer && !this.snap?.mode) {
+      if (this.refit && items.length && !this.acLayer && !this.snapOwns()) {
         this.refit = false;
         try { if (this.af) this.af.fitNow(); else this.layer.fit(); } catch (e) { console.error('[tracks] fit', e); }
       }
