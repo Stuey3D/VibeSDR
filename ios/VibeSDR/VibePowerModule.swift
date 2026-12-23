@@ -2631,8 +2631,11 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   @discardableResult static func requestChannels() -> Bool {
     guard runsOnMac else { return false }
     let s = AVAudioSession.sharedInstance(), mx = s.maximumOutputNumberOfChannels
-    guard mx >= 8 else { return false }
-    let want = VibeSpatialPlayerNode.upmixMode != 0 ? 8 : 2
+    /* ★★★ 12-23 SIX, NOT EIGHT (Stuart: "macOS cannot deliver 5.1.2 … on HDMI we output 5.1 with the heights matrixed in, we
+     *  only need to request 5 channels"). macOS's HDMI carries the classic layouts only — a 5.1.2 device goes out as 7.1 (the
+     *  receiver's Signal Info: 3/4/0.1) and the heights land in rears a 5.1.2 room does not have. Assume iOS/iPadOS the same. */
+    guard mx >= 6 else { return false }
+    let want = VibeSpatialPlayerNode.upmixMode != 0 ? 6 : 2
     guard s.preferredOutputNumberOfChannels != want else { return false }
     do { try s.setPreferredOutputNumberOfChannels(want) } catch {
       VibeCrumbs.log("audio out: asking the output (max \(mx) ch) for \(want) ch FAILED: \(error.localizedDescription)"); return false }
@@ -2663,12 +2666,12 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
         && o.portName.localizedCaseInsensitiveContains("macbook") }
     let geo = laptop ? VibeLaptopXtc.geometry(model: macModel) : nil
     let phones = outs.contains(where: isPhones)
-    let p = outCh >= 8 ? 3 : (phones ? 1 : (geo != nil ? 2 : 1))
+    let p = outCh >= 6 ? 3 : (phones ? 1 : (geo != nil ? 2 : 1))   // ★ 12-23 a 5.1 (or wider) output: our 5.1
     if let g = geo { VibeLaptopXtc.use = g }
     VibeCrumbs.log("audio route: " + outs.map { "\($0.portType.rawValue) '\($0.portName)'" }.joined(separator: ", ")
                    + ", \(outCh) ch, model \(macModel) → SPATIAL SOUND "
                    + ["off", phones ? "headphones" : "this output (\(laptop ? "a MacBook not in the table" : "not headphones")): the same sound",
-                      "MacBook speakers (\(geo ?? 0)\" class)", "5.1.2 channels"][p])
+                      "MacBook speakers (\(geo ?? 0)\" class)", "5.1 channels (heights folded into the surrounds)"][p])
     return p
   }
   private var h6: VibeLaptopXtc?   // ★★★★ 12-23 headphones: THE ONE SPATIAL SOUND (VibeLaptopXtc geometry 14), replacing 7111's VibeSadie
@@ -2713,7 +2716,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
    *  L 5, R 6, C 2, Sub 1, Ls 3, Rs 4 (= L R LFE C Ls Rs rotated by 2); in 8 ch 5/6 are the rears, which his 5.1.2 receiver plays
    *  on the side surrounds, so "Ls 5 Rs 4" by ear was the rears. Ours [L R C LFE Ls Rs Ltm Rtm] → device 7 8 2 1 3 4 5 6. */
   static let stuartMap = [6, 7, 1, 0, 2, 3, 4, 5]
-  /** ★★ 12-23 HEIGHTS INTO THE SURROUNDS (Stuart: "the heights are being treated as 6/7 in a 7.1 system even though I chose
+  /** ★★ 12-23 HEIGHTS MATRIXED INTO FRONT + SURROUND (was: the surrounds only) (Stuart: "the heights are being treated as 6/7 in a 7.1 system even though I chose
    *  5.1.2 atmos" — the receiver's Signal Info reads 3/4/0.1: macOS sends 7.1, no height labels on HDMI). On = our heights
    *  added into Ls/Rs at −3 dB and the two rear channels left silent, so the receiver gets a clean 5.1 and its own upmixer
    *  (Dolby Surround / Neural:X) can make the heights. Saved; test builds only. */
@@ -2824,31 +2827,41 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     let inCh = Int(b.format.channelCount)
     let on = inCh == 2 && b.format.sampleRate == 48000
     let nc = Int(f.channelCount)
-    let mm = nc == 8 ? (VibePowerModule.hdmiOverride ?? mcMap) : Array(0..<8)   // ★★ 12-23 the measured map wins (test builds)
+    /* ★★★ 12-23 OUR UPMIX IS ALWAYS THE TUNED 5.1.2 (8), whatever the device takes; the device gets its 5.1 out of it (uc = ours,
+     *  nc = the device's). mm[c] = the device channel for ours c, −1 = the device has none (a 6-ch output: the heights). */
+    let uc = nc >= 6 ? 8 : nc
+    let mm = nc == 8 ? (VibePowerModule.hdmiOverride ?? mcMap) : (nc >= 6 ? mcMap : Array(0..<8))   // ★★ the measured map wins (test builds)
     if on {
-      if upmixer == nil || upmixer!.channels != nc { upmixer = VibeUpmix51(height: nc == 12, top2: nc == 8, tuned: nc == 8) }
-      if upmixScratch.count < n * nc { upmixScratch = [Float](repeating: 0, count: n * nc) }
+      if upmixer == nil || upmixer!.channels != uc { upmixer = VibeUpmix51(height: uc == 12, top2: uc == 8, tuned: uc == 8) }
+      if upmixScratch.count < n * uc { upmixScratch = [Float](repeating: 0, count: n * uc) }
       upmixScratch.withUnsafeMutableBufferPointer { sc in
         upmixer!.process(l: src[0], r: src[1], frames: n, dst: sc.baseAddress!)
         /* ★★ 12-22 −2 dB TRIM (Stuart: "the loudness is what gives it the punch, maybe a 2dB trim to give some headroom") — the
          *  engine's fold sums every channel: Fleetwood Mac came out +7.4 LU over the stereo, peaking −0.3 dBFS. Keep the
          *  loudness, buy 2 dB for hot stations. */
-        let g: Float = nc == 8 ? 1 : 0.794328   // 10^(−2/20) — the tuned 5.1.2 carries its own
-        for c in 0..<nc { let d = dst[nc == 8 ? mm[c] : c]; var k = c; for i in 0..<n { d[i] = sc[k] * g; k += nc } }
-        if nc == 8, VibePowerModule.hdmiFoldHeights {   // ★★ 12-23 heights → surrounds (−3 dB), rears silent
-          for (h, sr) in [(6, 4), (7, 5)] {
-            let d = dst[mm[sr]], z = dst[mm[h]]
-            for i in 0..<n { d[i] += z[i] * 0.707107 }
-            memset(z, 0, n * 4)
+        let g: Float = uc == 8 ? 1 : 0.794328   // 10^(−2/20) — the tuned 5.1.2 carries its own
+        for c in 0..<nc { memset(dst[c], 0, n * 4) }
+        let fold = uc == 8 && (nc < 8 || VibePowerModule.hdmiFoldHeights || mm[6] < 0 || mm[7] < 0)
+        /* ★★★ 12-23 THE HEIGHTS MATRIXED IN AS DOLBY'S OWN DOWNMIX DOES (Stuart: "to matrix the heights properly they need to be
+         *  in all the channels not just the rears"): a top-middle height splits between its side's FRONT and SURROUND, each −3 dB
+         *  (power kept) — Ltm → L + Ls, Rtm → R + Rs — so it sits between front and back, overhead's floor image, and a
+         *  receiver's Dolby Surround / Neural:X sees a correlated front–back pair it can lift back up. */
+        for c in 0..<uc {
+          let height = uc == 8 && c >= 6 && fold
+          let targets = height ? [mm[c - 6], mm[c - 2]] : [uc == 8 ? mm[c] : c]   // Ltm(6) → L(0) + Ls(4); Rtm(7) → R(1) + Rs(5)
+          let gg = height ? g * 0.707107 : g
+          for j in targets where j >= 0 && j < nc {
+            let d = dst[j]; var k = c
+            for i in 0..<n { d[i] += sc[k] * gg; k += uc }
           }
         }
       }
     } else {
       for c in 0..<nc { memset(dst[c], 0, n * 4) }
-      memcpy(dst[nc == 8 ? mm[0] : 0], src[0], n * 4); memcpy(dst[nc == 8 ? mm[1] : 1], src[inCh > 1 ? 1 : 0], n * 4)
+      memcpy(dst[nc >= 6 ? mm[0] : 0], src[0], n * 4); memcpy(dst[nc >= 6 ? mm[1] : 1], src[inCh > 1 ? 1 : 0], n * 4)
     }
     let solo = VibePowerModule.hdmiSolo, raw = VibePowerModule.hdmiRaw   // ★★ 12-23 HDMI TESTER (test builds only): one speaker alone
-    if (solo >= 0 && solo < 8 || raw >= 0 && raw < nc), nc == 8 {
+    if (solo >= 0 && solo < 8 && (raw >= 0 || mm[solo] >= 0) || raw >= 0 && raw < nc), nc >= 6 {
       for c in 0..<nc { memset(dst[c], 0, n * 4) }
       let d = dst[raw >= 0 ? raw : mm[solo]]   // raw = the device's channel itself, no map
       if VibePowerModule.hdmiTone {
@@ -4331,9 +4344,9 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
      *  has them, else the two it has spare (7.1's rear pair). */
     var map = Array(0..<8)
     let outF = engine.outputNode.outputFormat(forBus: 0)
-    if mc != nil, outF.channelCount == 8, let dl = outF.channelLayout {
+    if mc != nil, outF.channelCount >= 6, let dl = outF.channelLayout {
       let lab = Self.channelLabels(dl)
-      if lab.count == 8 { let devF = AVAudioFormat(standardFormatWithSampleRate: ENGINE_RATE, channelLayout: dl)
+      if lab.count == Int(outF.channelCount) { let devF = AVAudioFormat(standardFormatWithSampleRate: ENGINE_RATE, channelLayout: dl)
         let want: [[AudioChannelLabel]] = [[kAudioChannelLabel_Left], [kAudioChannelLabel_Right], [kAudioChannelLabel_Center],
           [kAudioChannelLabel_LFEScreen, kAudioChannelLabel_LFE2],
           [kAudioChannelLabel_LeftSurround, kAudioChannelLabel_LeftSurroundDirect, kAudioChannelLabel_RearSurroundLeft],
@@ -4342,7 +4355,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
           [kAudioChannelLabel_RightTopMiddle, kAudioChannelLabel_VerticalHeightRight, kAudioChannelLabel_RightTopFront, kAudioChannelLabel_TopBackRight]]
         var used = Set<Int>(), got = [Int](repeating: -1, count: 8)
         for c in 0..<8 { for w in want[c] { if let j = lab.firstIndex(of: w), !used.contains(j) { got[c] = j; used.insert(j); break } } }
-        for c in 0..<8 where got[c] < 0 { if let j = (0..<8).first(where: { !used.contains($0) }) { got[c] = j; used.insert(j) } }
+        for c in 0..<8 where got[c] < 0 { if let j = (0..<lab.count).first(where: { !used.contains($0) }) { got[c] = j; used.insert(j) } }
         map = got; mc = devF
         VibePowerModule.hdmiLabels = lab.map(Self.labelName); VibePowerModule.hdmiMap = got
         VibeCrumbs.log("audio out: HDMI device labels \(lab) → ours L R C LFE Ls Rs Ltm Rtm to device ch \(map)")
@@ -4352,7 +4365,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     /* ★★ 12-23 HDMI: the mixer → output link in the DEVICE's own format too (Stuart 7125: the tester's "Front left" landed
      *  in the subwoofer, "Front right" in the centre, the rest bass only — with our map right). Left to itself the link may
      *  take another layout and the mixer remaps by label on the way. */
-    if mc != nil, outF.channelCount >= 8 { engine.connect(engine.mainMixerNode, to: engine.outputNode, format: outF) }
+    if mc != nil, outF.channelCount >= 6 { engine.connect(engine.mainMixerNode, to: engine.outputNode, format: outF) }
     do {   // ★★ HDMI TESTER diagnostics (test builds only): every stage's channels + labels, and what macOS names the port's channels
       func d(_ f: AVAudioFormat?) -> String { guard let f else { return "—" }
         return "\(f.channelCount)ch \(f.channelLayout.map { Self.channelLabels($0).map(Self.labelName).joined(separator: " ") } ?? "no layout")" }
@@ -7529,7 +7542,7 @@ struct VibeHdmiTester: View {
           Toggle("Use the measured map (shifted by 2: fronts 7 8 · sub 1 · centre 2 · surrounds 3 4 · heights 5 6)", isOn: $measured)
             .font(.footnote)
             .onChange(of: measured) { v in VibePowerModule.hdmiOverride = v ? VibePowerModule.stuartMap : nil }
-          Toggle("Heights into the surrounds (receiver makes its own heights)", isOn: $fold)
+          Toggle("Heights matrixed into front + surround (receiver makes its own heights)", isOn: $fold)
             .font(.footnote)
             .onChange(of: fold) { v in VibePowerModule.hdmiFoldHeights = v }
           Picker("Test with", selection: $tone) { Text("Tone").tag(true); Text("Music").tag(false) }
@@ -7553,7 +7566,7 @@ struct VibeHdmiTester: View {
                 Text(names[c])
                 Spacer()
                 let j = (measured ? VibePowerModule.stuartMap : VibePowerModule.hdmiMap)[c]
-                Text(onHdmi ? "ch \(j + 1) \(j < VibePowerModule.hdmiLabels.count ? VibePowerModule.hdmiLabels[j] : "")" : "").foregroundColor(.secondary)
+                Text(!onHdmi ? "" : j < 0 ? "matrixed into front + surround" : "ch \(j + 1) \(j < VibePowerModule.hdmiLabels.count ? VibePowerModule.hdmiLabels[j] : "")").foregroundColor(.secondary)
               }
             }
           }

@@ -1010,7 +1010,7 @@ export default function AudioSheet({
                   onPress={() => { const m = surround ? 0 : 2; setSurround(m); NativeModules.VibePowerModule?.setUpmixMode?.(m); }}
                   a11y={surround ? 'Turn spatial sound off: plain stereo' : 'Turn spatial sound on: 7.1.4 surround for spatial audio'} />
               </BtnRow>
-              <Text style={[st.bwLabel, { opacity: 0.6, marginTop: 2, width: '100%', flexShrink: 0 }]}>Headphones: virtual speakers in a room, from measured ears. The Mac's own speakers: wider than the laptop. Any other output (AirPlay, a receiver's surround upmixer) gets the same sound: turn it off if a speaker doesn't suit it. HDMI multichannel: 5.1.2</Text>
+              <Text style={[st.bwLabel, { opacity: 0.6, marginTop: 2, width: '100%', flexShrink: 0 }]}>Headphones: virtual speakers in a room, from measured ears. The Mac's own speakers: wider than the laptop. Any other output (AirPlay, a receiver's surround upmixer) gets the same sound: turn it off if a speaker doesn't suit it. HDMI to a receiver: 5.1 (its own upmixer can add the heights)</Text>
               {HDMI_TESTER && (
                 <BtnRow end>
                   <Text style={[st.bwLabel, { flex: 1 }]}>HDMI TESTER (test build)</Text>
