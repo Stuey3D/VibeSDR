@@ -7555,6 +7555,54 @@ final class VibeLaptopXtc {
     return (v < 0 ? -1 : 1) * (scK + scR * tanhf((a - scK) / scR))
   }
 
+  // ★★★ ADAPTIVE BASS (Stuart 12-23, Len's "Steal My Sunshine" on Absolute 90s: "like when somebody has cranked up a subwoofer far
+  // higher than their mains can keep up with"). Spatial Sound lifts 40–60 Hz ~+3 dB and leaves 170–500 Hz ~−5 dB: right for most
+  // mixes (the Chili Peppers after it), too much for one that is ALREADY a quarter sub. How much of the music is sub — 15–60 Hz over
+  // everything, loud passages only (within 12 dB of the loud level, which falls 1/e in 20 s), smoothed 3 s — pulls a 50 Hz peak
+  // (Q 0.9) down: none at −10 dB and under, −6 dB at −5 dB and over. Bench (dab-ps-bench): the Apostle 0.03 dB mean, Black Sabbath
+  // 0.2 (its opening rain only — under Ozzy untouched), the Chili Peppers 0, Len up to 6, Great Big White World 3.4 → Stuart: "lost
+  // its distortion", "the rumble is still present just dialled back. And the width holy hell" (soft clip 5.7 → 3.3 % of samples).
+  // Zero cut = bit-identical to 7120.
+  static let bLo: Float = -10, bHi: Float = -5, bMax: Float = 6
+  private static let bsHp: [Float] = VibeLaptopXtc.rbj(hp: true, f: 15, q: 0.7071)
+  private static let bsLp1: [Float] = VibeLaptopXtc.rbj(hp: false, f: 60, q: 0.5412), bsLp2: [Float] = VibeLaptopXtc.rbj(hp: false, f: 60, q: 1.3066)
+  private var bz0: Float = 0, bz1: Float = 0, bz2: Float = 0, bz3: Float = 0, bz4: Float = 0, bz5: Float = 0, bSub: Float = 0, bTot: Float = 0, bN = 0
+  private var bEs: Float = -1, bEt: Float = 0, bRef: Float = 0, bCut: Float = 0, bSet: Float = -1
+  private var bq: [Float] = [1, 0, 0, 0, 0], bxL: (Float, Float) = (0, 0), bxR: (Float, Float) = (0, 0)
+  static func rbj(hp: Bool, f: Float, q: Float) -> [Float] {
+    let w = 2 * Float.pi * f / 48000, al = sinf(w) / (2 * q), c = cosf(w), a0 = 1 + al
+    let b0 = (hp ? (1 + c) : (1 - c)) / 2, b1: Float = hp ? -(1 + c) : (1 - c)
+    return [b0 / a0, b1 / a0, b0 / a0, -2 * c / a0, (1 - al) / a0]
+  }
+  /** RBJ peaking EQ, gain g dB at f Hz */
+  static func peak(f: Float, q: Float, g: Float) -> [Float] {
+    let A = powf(10, g / 40), w = 2 * Float.pi * f / 48000, c = cosf(w), al = sinf(w) / (2 * q), a0 = 1 + al / A
+    return [(1 + al * A) / a0, -2 * c / a0, (1 - al * A) / a0, -2 * c / a0, (1 - al / A) / a0]
+  }
+  @inline(__always) private static func bi(_ q: [Float], _ x: Float, _ z: inout Float, _ z1: inout Float) -> Float {
+    let y = q[0] * x + z; z = q[1] * x - q[3] * y + z1; z1 = q[2] * x - q[4] * y; return y
+  }
+  @inline(__always) private func shelfRun(_ x: Float, _ z: inout (Float, Float)) -> Float {
+    let y = bq[0] * x + z.0; z.0 = bq[1] * x - bq[3] * y + z.1; z.1 = bq[2] * x - bq[4] * y; return y
+  }
+  /** one mono input sample into the sub measure; every 50 ms the cut moves */
+  @inline(__always) private func bassMeasure(_ x: Float) {
+    var v = Self.bi(Self.bsHp, x, &bz0, &bz1); v = Self.bi(Self.bsLp1, v, &bz2, &bz3); v = Self.bi(Self.bsLp2, v, &bz4, &bz5)
+    bSub += v * v; bTot += x * x; bN += 1
+    guard bN == 2400 else { return }
+    bRef = max(bTot, bRef * 0.951229)                 // the loud level falls 1/e in 20 s
+    if bTot > bRef * 0.0630957 {                      // only passages within 12 dB of it count
+      if bEs < 0 { bEs = bTot * 0.0630957; bEt = bTot }   // start neutral: sub 12 dB under
+      bEs += 0.016529 * (bSub - bEs); bEt += 0.016529 * (bTot - bEt)   // 1 − e^(−0.05/3): a new song is read in ~3 s
+    }
+    if bEs >= 0 {
+      let sh = 10 * log10f((bEs + 1e-12) / (bEt + 1e-12))
+      bCut = Self.bMax * min(1, max(0, (sh - Self.bLo) / (Self.bHi - Self.bLo)))
+    }
+    if abs(bCut - bSet) > 0.02 { bSet = bCut; bq = Self.peak(f: 50, q: 0.9, g: -bCut) }
+    bSub = 0; bTot = 0; bN = 0
+  }
+
   init?(geo: Int) {
     guard let sp = VibeSadie(),
           let ds = Data(base64Encoded: geo == 16 ? Self.side16B64 : Self.side14B64), ds.count == 2048 * 4,
@@ -7587,6 +7635,8 @@ final class VibeLaptopXtc {
     sadie.reset(); slot = 0; fill = 0; outPos = 0; tzL = (0, 0); tzR = (0, 0)
     cS.clear(); cM.clear(); cM0.clear()
     for i in 0..<sHist.count { sHist[i] = 0 }; for i in 0..<6 { wzL[i] = 0; wzR[i] = 0 }; wEm = 0; wEs = 0; wA = 1; wAPrev = 1
+    bz0 = 0; bz1 = 0; bz2 = 0; bz3 = 0; bz4 = 0; bz5 = 0; bSub = 0; bTot = 0; bN = 0; bEs = -1; bEt = 0; bRef = 0; bCut = 0; bSet = -1
+    bq = [1, 0, 0, 0, 0]; bxL = (0, 0); bxR = (0, 0)
     for i in 0..<outQ.count { outQ[i] = 0 }
   }
 
@@ -7653,6 +7703,7 @@ final class VibeLaptopXtc {
       }
       let m = (xl + xr) * 0.5, sd = (xl - xr) * 0.5
       wEm = c * wEm + (1 - c) * m * m; wEs = c * wEs + (1 - c) * sd * sd
+      bassMeasure((l[i] + r[i]) * 0.5)
     }
     let cw = 10 * log10f((wEm + 1e-12) / (wEs + 1e-12))
     // near MONO (+12 dB and narrower: the Apostle's acoustic intro, +17) → no lift either: nothing to widen, and the centre lift
@@ -7662,7 +7713,7 @@ final class VibeLaptopXtc {
     for i in 0..<frames {
       if outPos == B { block(); outPos = 0; fill = 0 }
       mBlk[fill] = (hl[i] + hrt[i]) * 0.5; sBlk[fill] = (hl[i] - hrt[i]) * 0.5; fill += 1
-      outL[i] = Self.soft(top(outQ[outPos * 2], &tzL)); outR[i] = Self.soft(top(outQ[outPos * 2 + 1], &tzR))
+      outL[i] = Self.soft(top(shelfRun(outQ[outPos * 2], &bxL), &tzL)); outR[i] = Self.soft(top(shelfRun(outQ[outPos * 2 + 1], &bxR), &tzR))
       outPos += 1
     }
   }
