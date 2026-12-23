@@ -7128,7 +7128,7 @@ final class VibeSadie {
  *     centre, the tone — passes untouched, delayed to match: a wrong guess changes the width, never the sound.
  *  ★★ PER MODEL (geometry): 14 = speakers ~26 cm apart (MacBook Pro 14", the 13" Air and Pro), 16 = ~30 cm (MacBook Pro
  *     16", the 15" Air); the ears ~55 cm away and ~30 cm above. Only Mac17,9 (Stuart's 14" M5 Pro) has been heard.
- *  The mid +6 dB (the vocals back to the stereo's prominence), the level −9.5 dB, then a look-ahead limiter at −1 dBFS.
+ *  The mid +6 dB (the vocals back to the stereo's prominence), the level −5.9 dB (as loud as the headphones), then a look-ahead limiter at −1 dBFS.
  *  2048-tap FIR, partitioned FFT (512 × 4); latency VibeSadie 2624 + 1024 (the filter's centre) + 512 + 64. */
 final class VibeLaptopXtc {
   /** The geometry the route chose (decidePath), read when the renderer is made. */
@@ -7149,7 +7149,10 @@ final class VibeLaptopXtc {
   /* ★★ 12-23 THE VOCALS +6 dB (Stuart: "the vocals in the original stereo are more prominent" — the side's lift had put the
    *  1–4 kHz mid 7 dB further back than the stereo's; "+6 sounds decent"): the mid doubled before the side joins it. */
   private static let midLift: Float = 2
-  private static let gain: Float = 0.334965   // −9.5 dB (with the vocals +6: −8.2 … −10.5 to the original over four songs)
+  /* ★★ 12-23 AS LOUD AS THE HEADPHONES (Stuart: "give the speaker ones the boost to match the headphones") — −9.5 dB had matched the
+   *  ORIGINAL; the headphone sound plays ~2.5 dB over it, and the speakers sat 3.2–4.0 dB (mean 3.6) under the headphones over
+   *  six songs. The limiter (−1 dBFS) catches the odd side-heavy peak. */
+  private static let gain: Float = 0.506991   // −5.9 dB
   private let sadie: VibeSadie
   private let setup: FFTSetup
   private var hr: [Float], hi: [Float]                 // the side filter's P partitions, packed split complex, pre-scaled
