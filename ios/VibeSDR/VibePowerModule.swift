@@ -7214,6 +7214,16 @@ final class VibeLaptopXtc {
   // loudness-war master's overs are rounded, not chopped by the DAC or the Bluetooth encoder. Never pumps; normal masters
   // never reach it (Planet Caravan 0 %, the Apostle 0.26 %).
   private static let scK: Float = 0.891251, scR: Float = 1 - 0.891251
+  // ★★ THE TOP BACK: a +2.5 dB high shelf from 6 kHz (RBJ, Q 0.707), both channels alike so the width is untouched, before the clip.
+  // The lifts all end ~7 kHz and the level comes down −2.26 dB over everything, so the top sat 2–3 dB under 7111 (Harman: 12.5 kHz
+  // −3.2 → −0.8). Stuart 12-23: Stay "sounds a lot better" (its cymbals were where Apple's renderer won), "reduces the feeling that
+  // its turning to mud" → "change it up please".
+  private static let tb0: Float = 1.2358013486891426, tb1: Float = -1.2424816903628424, tb2: Float = 0.44031374482255337
+  private static let ta1: Float = -0.87750271222749587, ta2: Float = 0.31113611537634939
+  private var tzL: (Float, Float) = (0, 0), tzR: (Float, Float) = (0, 0)
+  @inline(__always) private func top(_ x: Float, _ z: inout (Float, Float)) -> Float {
+    let y = Self.tb0 * x + z.0; z.0 = Self.tb1 * x - Self.ta1 * y + z.1; z.1 = Self.tb2 * x - Self.ta2 * y; return y
+  }
   @inline(__always) private static func soft(_ v: Float) -> Float {
     let a = abs(v); if a <= scK { return v }
     return (v < 0 ? -1 : 1) * (scK + scR * tanhf((a - scK) / scR))
@@ -7248,7 +7258,7 @@ final class VibeLaptopXtc {
   }
 
   func reset() {
-    sadie.reset(); slot = 0; fill = 0; outPos = 0
+    sadie.reset(); slot = 0; fill = 0; outPos = 0; tzL = (0, 0); tzR = (0, 0)
     cS.clear(); cM.clear(); cM0.clear()
     for i in 0..<sHist.count { sHist[i] = 0 }; for i in 0..<6 { wzL[i] = 0; wzR[i] = 0 }; wEm = 0; wEs = 0; wA = 1; wAPrev = 1
     for i in 0..<outQ.count { outQ[i] = 0 }
@@ -7326,7 +7336,7 @@ final class VibeLaptopXtc {
     for i in 0..<frames {
       if outPos == B { block(); outPos = 0; fill = 0 }
       mBlk[fill] = (hl[i] + hrt[i]) * 0.5; sBlk[fill] = (hl[i] - hrt[i]) * 0.5; fill += 1
-      outL[i] = Self.soft(outQ[outPos * 2]); outR[i] = Self.soft(outQ[outPos * 2 + 1])
+      outL[i] = Self.soft(top(outQ[outPos * 2], &tzL)); outR[i] = Self.soft(top(outQ[outPos * 2 + 1], &tzR))
       outPos += 1
     }
   }
