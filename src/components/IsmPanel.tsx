@@ -27,7 +27,7 @@ import { DecoderShell, DecoderHeader, DecoderTitle, DecoderKey, DecoderBody, DEC
          useDecoderTokens, useDecoderStyles, engraveStyle, type DecoderTokens } from './DecoderShell';
 import { scrollLane } from '../constants/popupTokens';
 import { captureRegion, capturedRegion, useKeyboardMode, useListNav, useNavFocus } from './PanelNav';
-import { screenNavRef } from './ScreenNav';
+import { screenNavRef, screenNavFocus } from './ScreenNav';
 import { ISM_KINDS, ismAged, ismAgo, ismBandLabel, ismBandText, ismEmptyText, ismLine, ismMeterDetail, ismRows, ismStatus, nextPressure, parseIsmPrefs,
          ismNavKeys, ismLoraDetail, ismMsgLines, ismOnMap, ismPosSplit, ismMapLabel, ismUnkRows, LORA_KINDS, type IsmDevice, type IsmNavKey, type IsmReport,
          type IsmUnits, type IsmBand, ISM_PREF_KEY, ismMilesSet, ismPage } from '../services/ism';
@@ -177,7 +177,7 @@ export default function IsmPanel(p: IsmPanelProps) {
       if (y != null) listRef.current?.scrollTo({ y: Math.max(0, y - 40), animated: false });
     },
     undefined,
-    () => { setGrab(false); return true; },
+    () => { setGrab(false); screenNavFocus('ismBox'); return true; },   // ★ 12-23 the highlight back on the box
     { rowOf: (i) => nav.current.keys[i]?.row ?? 0, startAt: Math.max(0, keys.findIndex((k) => k.key === 'exit')) },
   );
   const hl = (k: IsmNavKey) => (grab && keys[focus]?.key === k ? { borderColor: ring, borderWidth: 2 } : null);

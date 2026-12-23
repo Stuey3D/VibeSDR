@@ -72,6 +72,12 @@ export async function screenNavMove(cur: string | null, dir: Dir): Promise<{ id:
   return here ?? null;                        // nothing further that way: stay put
 }
 
+/** ★★ 12-23 PUT THE HIGHLIGHT ON `id` (Stuart, controller: after leaving the DAB box "when I move up it tries to select the
+ *  labels on the waterfall not the DAB box"). A box that hands the keys back calls this with its own id, so the highlight
+ *  sits on it — Enter goes straight back in, and the next move starts from it instead of the top-left label. */
+const focusers = new Set<(id: string) => void>();
+export function screenNavFocus(id: string) { focusers.forEach((f) => f(id)); }
+
 /** The highlighted control's box now (it may have moved — a rotation, a re-layout). */
 export async function screenNavBox(id: string): Promise<Box | null> {
   return measure(nodes.get(id));
@@ -137,6 +143,10 @@ export function useScreenHighlight(show: boolean, color: string, relayout: unkno
     void move('down');
   }, [move]);
   const clear = useCallback(() => set(null), [set]);
+  useEffect(() => {
+    const f = (id: string) => { if (!presses.has(id)) return; void screenNavBox(id).then((b) => { if (b) set(id, b); }); };
+    focusers.add(f); return () => { focusers.delete(f); };
+  }, [set]);
   // ★ A rotation, a window resize or the controls coming back moves the control — the ring follows it.
   useEffect(() => {
     if (!hl) return;

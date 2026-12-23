@@ -20,7 +20,7 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { captureRegion, capturedRegion, useKeyboardMode, useListNav, useNavFocus, NavRing } from './PanelNav';
-import { screenNavRef } from './ScreenNav';
+import { screenNavRef, screenNavFocus } from './ScreenNav';
 import { Animated, Easing, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { LOGO_DECODE } from '../constants/logoDecode';
 import { marqueeAt, marqueeHold, marqueeShape } from '../utils/marqueeHold';
@@ -967,7 +967,7 @@ export default function DabPanel(p: DabPanelProps) {
       if (y != null) listRef.current?.scrollTo({ y: Math.max(0, y - 60), animated: true });
     },
     undefined,
-    () => { setGrab(false); return true; },
+    () => { setGrab(false); screenNavFocus('dabBox'); return true; },   // ★ 12-23 the highlight back on the box
     {
       rowOf: (i) => (i < dabNav.current.hdrKeys.length ? 0 : i - dabNav.current.hdrKeys.length + 1),
       startAt: navSvcs.length ? hdrKeys.length + Math.max(0, activeAt) : hdrKeys.length - 1,

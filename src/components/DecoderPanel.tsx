@@ -35,7 +35,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { screenNavRef } from './ScreenNav';
+import { screenNavRef, screenNavFocus } from './ScreenNav';
 import { captureRegion, useAnnounce, useKeyboardMode, noteTouchInteraction, useRepeatingKeys, NAV_REPEAT_KEYS, PANEL_IDLE_MS, useNavFocus, NAV_ADJUST } from './PanelNav';
 import DecoderImageCanvas, { type DecoderImageHandle } from './DecoderImageCanvas';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -1061,7 +1061,7 @@ export default function DecoderPanel({
   // way, which is what a real control does when it lights up. (Stuart's idea.)
   const { value: flash, flash: announce, flashThen } = useAnnounce();
 
-  const leave = useCallback(() => { setKbZone(null); setKbAdj(null); captureRegion(null); }, []);
+  const leave = useCallback(() => { setKbZone(null); setKbAdj(null); captureRegion(null); screenNavFocus('decoderBox'); }, []);   // ★ 12-23 the highlight back on the box
   // ★ On a TIMEOUT, flash once more and let it be seen before closing — an announcement of
   // departure, so the box handing the keyboard back is deliberate rather than mysterious.
   const leaveAnnounced = useCallback(() => { flashThen(leave); }, [flashThen, leave]);

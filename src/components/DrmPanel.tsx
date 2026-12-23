@@ -34,7 +34,7 @@ import { DecoderShell, DecoderHeader, DecoderTitle, DecoderKey, DecoderBody, DEC
          useDecoderTokens, useDecoderStyles, type DecoderTokens } from './DecoderShell';
 import { scrollLane } from '../constants/popupTokens';
 import { captureRegion, capturedRegion, useListNav, useNavFocus } from './PanelNav';
-import { screenNavRef } from './ScreenNav';
+import { screenNavRef, screenNavFocus } from './ScreenNav';
 import { drmView, drmViewText, drmSignalRows, DRM_LIGHT_ON, DRM_LIGHT_OFF, DRM_SNR_COLOURS,
          DRM_IQ_COLOURS, DRM_IQ_ORDER, DRM_IQ_TIP, DRM_IQ_STALE_MS, drmIqLegend, drmQamGrid,
          type DrmIq, type DrmState, type DrmTone } from '../services/drm';
@@ -144,7 +144,7 @@ export default function DrmPanel({ state, bottomOffset, topLimit, topSafe, tall:
       if (y != null) listRef.current?.scrollTo({ y: Math.max(0, y - 40), animated: false });
     },
     undefined,
-    () => { setGrab(false); return true; },
+    () => { setGrab(false); screenNavFocus('drmBox'); return true; },   // ★ 12-23 the highlight back on the box
     { rowOf: (i) => nav.current[i]?.row ?? 0, startAt: 0 },
   );
   const hl = (k: string) => (grab && keys[focus]?.key === k ? { borderColor: ring, borderWidth: 2 } : null);

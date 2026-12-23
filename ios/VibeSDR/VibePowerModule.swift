@@ -1026,6 +1026,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
 
   private func clientNrConnectionOpen() {
     cnrValuesAt = -1e18
+    VibePowerModule.tefFrames = false
     audioQ.async { [weak self] in
       guard let self else { return }
       if let h = self.cnrH { vibe_voicenr_reset(h) }
@@ -1054,6 +1055,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
 
   /** audioQ only. Interleaved int16 in place; mono content is L = R. */
   private func clientNrProcess(_ pcm: UnsafeMutablePointer<Int16>, frames n: Int, ch: Int, sr: Int32, side: ClientNrSide?) {
+    if let side { VibePowerModule.tefFrames = side.flags & ClientNrSide.clientFx != 0 }   // ★★ 12-23 a TEF's frames (the Spatial Sound trim)
     guard let side, n > 0 else { cnrHiss.reset(); return }   // ★ never blind: no values, nothing runs
     // ★★ b101 AGC New: the server's shelf, before the notch / NR (where the server's own pipeline puts it) — mono or stereo
     let doHiss = cnrHissOn && side.hissDb < 0 && side.hissHz > 0 && side.flags & ClientNrSide.serverHiss == 0
@@ -2803,7 +2805,20 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     if xfWarm == 0 && xfPos >= Self.xfLen { finishCrossfade() }
     return o
   }
-  private func renderPath(_ p: Int, _ b: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
+  /* ★★★ 12-23 SPATIAL SOUND TRIMS A TEF −4 dB (Stuart: "on the TEF which is louder it is distorting", "we need to trim it for
+   *  TEF"). A TEF's line-in runs hotter than an SDR's demodulated audio; the upmix's sums and the safety clip then bite. Only
+   *  with Spatial Sound on (p ≠ 0), only on a TEF (a VibeServer TEF's kClientFx frames, or an FM-DX server). */
+  static var tefFrames = false
+  static let tefTrimGain: Float = 0.630957   // 10^(−4/20)
+  private func spatialIn(_ p: Int, _ b: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
+    guard p != 0, VibePowerModule.tefFrames || fmdxAudio, let s = b.floatChannelData,
+          let c = AVAudioPCMBuffer(pcmFormat: b.format, frameCapacity: b.frameLength), let d = c.floatChannelData else { return b }
+    c.frameLength = b.frameLength; var g = Self.tefTrimGain
+    for k in 0..<Int(b.format.channelCount) { vDSP_vsmul(s[k], 1, &g, d[k], 1, vDSP_Length(b.frameLength)) }
+    return c
+  }
+  private func renderPath(_ p: Int, _ bIn: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
+    let b = spatialIn(p, bIn)
     if p == 2, b.format.channelCount == 2, b.format.sampleRate == 48000,
        let src = b.floatChannelData, let o = AVAudioPCMBuffer(pcmFormat: b.format, frameCapacity: b.frameLength), let dst = o.floatChannelData {
       // ★★★ 12-23 the MacBook's speakers: the headphone sound, the speakers' crosstalk cancelled (VibeLaptopXtc)
@@ -2859,6 +2874,9 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     } else {
       for c in 0..<nc { memset(dst[c], 0, n * 4) }
       memcpy(dst[nc >= 6 ? mm[0] : 0], src[0], n * 4); memcpy(dst[nc >= 6 ? mm[1] : 1], src[inCh > 1 ? 1 : 0], n * 4)
+    }
+    if on, nc >= 6 {   // ★★ 12-23 the same soft safety clip as headphones / the laptop (last 1 dB) — the 5.1 had none (TEF distorting)
+      for c in 0..<nc { let d = dst[c]; for i in 0..<n { d[i] = VibeLaptopXtc.soft(d[i]) } }
     }
     let solo = VibePowerModule.hdmiSolo, raw = VibePowerModule.hdmiRaw   // ★★ 12-23 HDMI TESTER (test builds only): one speaker alone
     if (solo >= 0 && solo < 8 && (raw >= 0 || mm[solo] >= 0) || raw >= 0 && raw < nc), nc >= 6 {
@@ -7380,7 +7398,7 @@ final class VibeLaptopXtc {
   @inline(__always) private func top(_ x: Float, _ z: inout (Float, Float)) -> Float {
     let y = Self.tb0 * x + z.0; z.0 = Self.tb1 * x - Self.ta1 * y + z.1; z.1 = Self.tb2 * x - Self.ta2 * y; return y
   }
-  @inline(__always) private static func soft(_ v: Float) -> Float {
+  @inline(__always) static func soft(_ v: Float) -> Float {
     let a = abs(v); if a <= scK { return v }
     return (v < 0 ? -1 : 1) * (scK + scR * tanhf((a - scK) / scR))
   }
