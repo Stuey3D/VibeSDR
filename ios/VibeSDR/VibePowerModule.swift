@@ -2638,16 +2638,20 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
      *  summed back to two channels came out NARROWER than the stereo, −1…−2 dB of width, its bass drowning what was left).
      *  A MacBook's built-in speakers now get the headphone sound with the crosstalk between the two speakers cancelled
      *  (VibeLaptopXtc) — tuned per model, because the speakers' spacing is the whole of it ("if we get this wrong it will
-     *  effect all laptops"). Any other speaker, or a MacBook this table does not know: plain stereo. */
+     *  effect all laptops"). ★★★ 12-23 EVERY OTHER OUTPUT GETS THE SAME SPATIAL SOUND, NOT PLAIN STEREO (Stuart: "it also means
+     *  we dont have to gatekeep the binaural stereo mix", "the option to disable it if it sucks on a particular speaker is there").
+     *  Proven over AirPlay → Apple TV → a receiver's Dolby upmixer: "the dolby decoder on top of ours is truly the secret source".
+     *  A MacBook this table does not know gets it too. OFF is still plain stereo everywhere. */
     let laptop = outs.contains { o in
       (o.portType == .builtInSpeaker || o.portType.rawValue.localizedCaseInsensitiveContains("speaker"))
         && o.portName.localizedCaseInsensitiveContains("macbook") }
     let geo = laptop ? VibeLaptopXtc.geometry(model: macModel) : nil
-    let p = outCh >= 8 ? 3 : (outs.contains(where: isPhones) ? 1 : (geo != nil ? 2 : 0))
+    let phones = outs.contains(where: isPhones)
+    let p = outCh >= 8 ? 3 : (phones ? 1 : (geo != nil ? 2 : 1))
     if let g = geo { VibeLaptopXtc.use = g }
     VibeCrumbs.log("audio route: " + outs.map { "\($0.portType.rawValue) '\($0.portName)'" }.joined(separator: ", ")
                    + ", \(outCh) ch, model \(macModel) → SPATIAL SOUND "
-                   + ["off (plain stereo\(laptop ? ": this MacBook's speakers are not in the table" : "")", "headphones",
+                   + ["off", phones ? "headphones" : "this output (\(laptop ? "a MacBook not in the table" : "not headphones")): the same sound",
                       "MacBook speakers (\(geo ?? 0)\" class)", "5.1.2 channels"][p])
     return p
   }

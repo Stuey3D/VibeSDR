@@ -1530,7 +1530,7 @@ const CREDITS: { name: string; detail: string; url?: string }[] = [
   /* ★★★ 12-22 SPATIAL SOUND's measured ears (Stuart: "yes add the credit"). Apache-2.0: the full text is under LICENCE →
    *  Open-source licences (scripts/gen-licences.mjs, id 'sadie'); the filters are derived from it (tools/sadie_bake.py). */
   { name: 'SADIE II — AudioLab, University of York (Gavin Kearney and colleagues)',
-    detail: 'SPATIAL SOUND on headphones (the Mac app) is built on the SADIE II database’s measurements of a Neumann KU100 dummy head: how sound from each direction reaches each ear. VibeSDR combines them, offline, into virtual speakers in a small room; the result is in the app, not the measurements themselves. Copyright 2018, University of York, used under the Apache License 2.0.',
+    detail: 'SPATIAL SOUND (the Mac app) is built on the SADIE II database’s measurements of a Neumann KU100 dummy head: how sound from each direction reaches each ear. VibeSDR combines them, offline, into virtual speakers in a small room; the result is in the app, not the measurements themselves. Copyright 2018, University of York, used under the Apache License 2.0.',
     url: 'https://www.york.ac.uk/sadie-project/' },
   { name: 'RadioDNS',
     detail: 'Station logos for FM and DAB, looked up by the station’s own identity (PI code or service ID) so you get the broadcaster’s artwork rather than a guess.' },
