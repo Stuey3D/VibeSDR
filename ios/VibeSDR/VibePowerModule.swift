@@ -6383,7 +6383,10 @@ final class VibeUpmix51 {
       lpm[k] = 1 / sqrtf(1 + powf(f / 120, 8))
       shelf[k] = flat ? 1 : 1 + (powf(10, 4.0 / 20) - 1) / (1 + powf(f / 90, 2))
       let x = (f / 1000) * (f / 1000); hp1k[k] = x / (1 + x)
-      lowC[k] = f <= 150 ? 1 : f >= 500 ? 0 : 0.5 * (1 + cosf(Float.pi * (f - 150) / 350))
+      // ★★ 12-23 headphones (flat): the anchor only in the sub's range, 1 below 80 Hz → 0 at 150 Hz — to 500 Hz it pulled
+      //   the bass's body and the low-mids into the one centre speaker ("the bass being mono is narrowing it", Stuart)
+      let (a0, a1): (Float, Float) = flat ? (80, 150) : (150, 500)
+      lowC[k] = f <= a0 ? 1 : f >= a1 ? 0 : 0.5 * (1 + cosf(Float.pi * (f - a0) / (a1 - a0)))
     }
     let ms = { (m: Double) in Int((m * 48).rounded(.down)) }   // as numpy's int(ms·sr/1000)
     let c: Float = sqrtf(2), lfe: Float = powf(10, -16.0 / 20)
@@ -6922,7 +6925,15 @@ final class VibeSadie {
   private var rHP = [BQ](repeating: .butter2(150, hp: true), count: 4)   // [L0 L1 R0 R1]
   private var pkL = BQ.peak(160, 2, 0.9), pkR = BQ.peak(160, 2, 0.9)
   private var dLP = [BQ](repeating: .butter2(80, hp: false), count: 2), dSh = BQ.shelf(60, 6), dHP = BQ.butter2(30, hp: true)
-  private var dRing = [Float](repeating: 0, count: VibeSadie.dryDelay), dPos = 0
+  /* ★★★ 12-23 THE BASS KEEPS ITS WIDTH (Stuart: "the bass being mono is narrowing it"). Bass bends round the head, so a
+   *  virtual speaker 30° left reaches both ears alike below a few hundred Hz — the speakers made the bass mono (Enter
+   *  Sandman 150–300 Hz: L/R correlation 0.56 → 0.91). Headphones can do what a room cannot: the recording's own SIDE
+   *  (L − R)/2 below sideHz straight to the ears, +S left / −S right; the MID keeps the speakers and the sub. The side
+   *  gets the mid's bass lift (+6 dB shelf at 150 Hz, +3 dB) or the boosted mid swamps it: Sandman 0.85/0.74/0.71 at
+   *  40–80/80–150/150–300 Hz against the original's 0.89/0.77/0.56 (7106: 1.00/0.98/0.88). */
+  private static let sideHz = 300.0
+  private var sLP = [BQ](repeating: .butter2(VibeSadie.sideHz, hp: false), count: 2), sSh = BQ.shelf(150, 6)
+  private var dRing = [Float](repeating: 0, count: VibeSadie.dryDelay * 2), dPos = 0
 
   init?() {
     guard let d = Data(base64Encoded: VibeSadie.filtersB64), d.count == VibeSadie.C * 2 * 4096 * 4,
@@ -6967,9 +6978,9 @@ final class VibeSadie {
     for i in 0..<hist.count { hist[i] = 0 }
     for i in 0..<fdlR.count { fdlR[i] = 0; fdlI[i] = 0 }
     for i in 0..<outQ.count { outQ[i] = 0 }
-    for k in 0..<2 { dHPm[k].clear(); dShm[k].clear(); dLP[k].clear() }
+    for k in 0..<2 { dHPm[k].clear(); dShm[k].clear(); dLP[k].clear(); sLP[k].clear() }
     for k in 0..<4 { rHP[k].clear() }
-    pkL.clear(); pkR.clear(); dSh.clear(); dHP.clear(); dPos = 0
+    pkL.clear(); pkR.clear(); dSh.clear(); dHP.clear(); sSh.clear(); dPos = 0
     for i in 0..<dRing.count { dRing[i] = 0 }
   }
 
@@ -7030,9 +7041,11 @@ final class VibeSadie {
         for k in 0..<(B * C) { blk8[k] = in8[k] }
         block(); outPos = 0; inFill = 0
       }
-      let d = Double(dRing[dPos]); dRing[dPos] = (l[i] + r[i]) * 0.5; dPos += 1; if dPos == Self.dryDelay { dPos = 0 }
-      let sub = Float(dHP.run(dSh.run(dLP[1].run(dLP[0].run(d)))) * (Self.dryGain * Self.outGain))
-      outL[i] = outQ[outPos * 2] - sub; outR[i] = outQ[outPos * 2 + 1] - sub   // the sub's polarity inverted (LR4 at 80 Hz under the mains' 2nd-order roll-off)
+      let dl = Double(dRing[dPos * 2]), dr = Double(dRing[dPos * 2 + 1]); dRing[dPos * 2] = l[i]; dRing[dPos * 2 + 1] = r[i]
+      dPos += 1; if dPos == Self.dryDelay { dPos = 0 }
+      let sub = Float(dHP.run(dSh.run(dLP[1].run(dLP[0].run((dl + dr) * 0.5)))) * (Self.dryGain * Self.outGain))
+      let side = Float(sSh.run(sLP[1].run(sLP[0].run((dl - dr) * 0.5))) * (Self.outGain * 1.4125))
+      outL[i] = outQ[outPos * 2] - sub + side; outR[i] = outQ[outPos * 2 + 1] - sub - side   // the sub's polarity inverted (LR4 at 80 Hz under the mains' 2nd-order roll-off)
       for c in 0..<C { in8[inFill * C + c] = up8[i * 8 + c] }
       inFill += 1; outPos += 1
     }
