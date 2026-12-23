@@ -6353,7 +6353,7 @@ final class VibeUpmix51 {
    *  23 Hz bin — on thin, parametric-stereo DAB+ neighbouring bins disagree and the image swirls. The time-smoothed
    *  powers and cross-spectrum are averaged over bandERB × ERB(f) around each bin before coherence, similarity and the
    *  Pro Logic sign are read from them; the audio itself is still steered bin by bin. 0 = off. */
-  static var bandERB: Float = 0   // ★ off until Stuart has heard it (the Verve files)
+  static var bandERB: Float = 2   // ★ 12-23 Stuart, the Verve: "preserving a little more high end" (+0.8 dB at 3–10 kHz)
   private var sbLo = [Int](), sbHi = [Int](), sPL = [Float](), sPR = [Float](), sXR = [Float](), sXI = [Float](), psum = [Double]()
   private func bandAvg(_ x: [Float], _ y: inout [Float]) {
     let B = VibeUpmix51.B
@@ -6949,9 +6949,9 @@ final class VibeSadie {
    *  +2 dB at 160 Hz over the speakers and room. One fixed gain: the mids at the input's level + 2 dB ("on the AirPods
    *  it's very quiet"). No limiter. Harman rms ~0.7 dB over 4 songs. SMALL room (7 first reflections, ≤ 19 ms). */
   private static let dryDelay = 2048 + 512 + 86, dryGain = 0.9226, outGain = 1.1980
-  private var dHPm = [BQ](repeating: .butter2(40, hp: true), count: 2), dShm = [BQ](repeating: .shelf(150, 2), count: 2)
+  private var dHPm = [BQ](repeating: .butter2(40, hp: true), count: 2), dShm = [BQ](repeating: .shelf(150, 0), count: 2)   // ★ 12-23 0 (was +2): the bass was "slightly overcooked" — Sledgehammer +2.4 dB over Harman at 125–160 Hz
   private var rHP = [BQ](repeating: .butter2(150, hp: true), count: 4)   // [L0 L1 R0 R1]
-  private var pkL = BQ.peak(160, 2, 0.9), pkR = BQ.peak(160, 2, 0.9)
+  private var pkL = BQ.peak(160, 1, 0.9), pkR = BQ.peak(160, 1, 0.9)   // ★ 12-23 +1 (was +2)
   private var dLP = [BQ](repeating: .butter2(80, hp: false), count: 2), dSh = BQ.shelf(60, 6), dHP = BQ.butter2(30, hp: true)
   /* ★★★ 12-23 THE BASS KEEPS ITS WIDTH (Stuart: "the bass being mono is narrowing it"). Bass bends round the head, so a
    *  virtual speaker 30° left reaches both ears alike below a few hundred Hz — the speakers made the bass mono (Enter
