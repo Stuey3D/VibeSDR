@@ -2709,7 +2709,17 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   /** ★★ 12-23 MEASURED MAP (Stuart's receiver, by ear with Audio MIDI Setup and the tester: macOS + this receiver disagree on the
    *  8-ch order — sub 1, centre 2, heights 3/6, surrounds L5 R4, fronts L7 R8). Ours [L R C LFE Ls Rs Ltm Rtm] → device channel
    *  (0-based). Saved; nil = the label map. Test builds only — a per-receiver calibration later. */
-  static let stuartMap = [6, 7, 1, 0, 4, 3, 2, 5]
+  /*  ★★ 12-23 17:00 CORRECTED: it is the standard HDMI order SHIFTED BY TWO CHANNELS — Stuart's 6-ch Audio MIDI Setup fix reads
+   *  L 5, R 6, C 2, Sub 1, Ls 3, Rs 4 (= L R LFE C Ls Rs rotated by 2); in 8 ch 5/6 are the rears, which his 5.1.2 receiver plays
+   *  on the side surrounds, so "Ls 5 Rs 4" by ear was the rears. Ours [L R C LFE Ls Rs Ltm Rtm] → device 7 8 2 1 3 4 5 6. */
+  static let stuartMap = [6, 7, 1, 0, 2, 3, 4, 5]
+  /** ★★ 12-23 HEIGHTS INTO THE SURROUNDS (Stuart: "the heights are being treated as 6/7 in a 7.1 system even though I chose
+   *  5.1.2 atmos" — the receiver's Signal Info reads 3/4/0.1: macOS sends 7.1, no height labels on HDMI). On = our heights
+   *  added into Ls/Rs at −3 dB and the two rear channels left silent, so the receiver gets a clean 5.1 and its own upmixer
+   *  (Dolby Surround / Neural:X) can make the heights. Saved; test builds only. */
+  static var hdmiFoldHeights: Bool = UserDefaults.standard.object(forKey: "vibe.hdmiFoldHeights") as? Bool ?? true {
+    didSet { UserDefaults.standard.set(hdmiFoldHeights, forKey: "vibe.hdmiFoldHeights") }
+  }
   static var hdmiOverride: [Int]? = {
     guard let a = UserDefaults.standard.array(forKey: "vibe.hdmiMapOverride") as? [Int], a.count == 8 else { return nil }; return a }() {
     didSet { if let m = hdmiOverride { UserDefaults.standard.set(m, forKey: "vibe.hdmiMapOverride") } else { UserDefaults.standard.removeObject(forKey: "vibe.hdmiMapOverride") } }
@@ -2825,6 +2835,13 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
          *  loudness, buy 2 dB for hot stations. */
         let g: Float = nc == 8 ? 1 : 0.794328   // 10^(−2/20) — the tuned 5.1.2 carries its own
         for c in 0..<nc { let d = dst[nc == 8 ? mm[c] : c]; var k = c; for i in 0..<n { d[i] = sc[k] * g; k += nc } }
+        if nc == 8, VibePowerModule.hdmiFoldHeights {   // ★★ 12-23 heights → surrounds (−3 dB), rears silent
+          for (h, sr) in [(6, 4), (7, 5)] {
+            let d = dst[mm[sr]], z = dst[mm[h]]
+            for i in 0..<n { d[i] += z[i] * 0.707107 }
+            memset(z, 0, n * 4)
+          }
+        }
       }
     } else {
       for c in 0..<nc { memset(dst[c], 0, n * 4) }
@@ -7497,6 +7514,7 @@ struct VibeHdmiTester: View {
   @State private var solo = -1
   @State private var raw = -1
   @State private var measured = VibePowerModule.hdmiOverride != nil
+  @State private var fold = VibePowerModule.hdmiFoldHeights
   @State private var tone = true
   @Environment(\.dismiss) private var dismiss
   private let names = ["Front left", "Front right", "Centre", "Subwoofer (LFE)", "Surround left", "Surround right", "Height left", "Height right"]
@@ -7508,9 +7526,12 @@ struct VibeHdmiTester: View {
           Text(onHdmi ? "Output: \(VibePowerModule.hdmiLabels.count) channels — \(VibePowerModule.hdmiLabels.joined(separator: " "))"
                       : "Not on a multichannel output. Connect HDMI to the receiver, choose it as the output and turn Spatial Sound on.")
             .font(.footnote)
-          Toggle("Use the measured map (fronts 7 8 · centre 2 · sub 1 · surrounds 5 4 · heights 3 6)", isOn: $measured)
+          Toggle("Use the measured map (shifted by 2: fronts 7 8 · sub 1 · centre 2 · surrounds 3 4 · heights 5 6)", isOn: $measured)
             .font(.footnote)
             .onChange(of: measured) { v in VibePowerModule.hdmiOverride = v ? VibePowerModule.stuartMap : nil }
+          Toggle("Heights into the surrounds (receiver makes its own heights)", isOn: $fold)
+            .font(.footnote)
+            .onChange(of: fold) { v in VibePowerModule.hdmiFoldHeights = v }
           Picker("Test with", selection: $tone) { Text("Tone").tag(true); Text("Music").tag(false) }
             .pickerStyle(.segmented)
             .onChange(of: tone) { v in VibePowerModule.hdmiTone = v }
