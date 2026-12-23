@@ -7128,7 +7128,7 @@ final class VibeSadie {
  *     centre, the tone — passes untouched, delayed to match: a wrong guess changes the width, never the sound.
  *  ★★ PER MODEL (geometry): 14 = speakers ~26 cm apart (MacBook Pro 14", the 13" Air and Pro), 16 = ~30 cm (MacBook Pro
  *     16", the 15" Air); the ears ~55 cm away and ~30 cm above. Only Mac17,9 (Stuart's 14" M5 Pro) has been heard.
- *  Level: −7 dB (Planet Caravan −5.8, Riders −8.3 to the original's loudness), then a look-ahead limiter at −1 dBFS.
+ *  The mid +6 dB (the vocals back to the stereo's prominence), the level −9.5 dB, then a look-ahead limiter at −1 dBFS.
  *  2048-tap FIR, partitioned FFT (512 × 4); latency VibeSadie 2624 + 1024 (the filter's centre) + 512 + 64. */
 final class VibeLaptopXtc {
   /** The geometry the route chose (decidePath), read when the renderer is made. */
@@ -7146,7 +7146,10 @@ final class VibeLaptopXtc {
   }
   let geo: Int
   private static let B = 512, N = 1024, P = 4, log2n: vDSP_Length = 10, midDelay = 1024
-  private static let gain: Float = 0.446684   // −7 dB
+  /* ★★ 12-23 THE VOCALS +6 dB (Stuart: "the vocals in the original stereo are more prominent" — the side's lift had put the
+   *  1–4 kHz mid 7 dB further back than the stereo's; "+6 sounds decent"): the mid doubled before the side joins it. */
+  private static let midLift: Float = 2
+  private static let gain: Float = 0.334965   // −9.5 dB (with the vocals +6: −8.2 … −10.5 to the original over four songs)
   private let sadie: VibeSadie
   private let setup: FFTSetup
   private var hr: [Float], hi: [Float]                 // the side filter's P partitions, packed split complex, pre-scaled
@@ -7230,7 +7233,8 @@ final class VibeLaptopXtc {
     } }
     for i in 0..<B {
       let sd = tmp[B + i]                                        // the valid half
-      outQ[i * 2] = (mBlk[i] + sd) * Self.gain; outQ[i * 2 + 1] = (mBlk[i] - sd) * Self.gain
+      let m = mBlk[i] * Self.midLift
+      outQ[i * 2] = (m + sd) * Self.gain; outQ[i * 2 + 1] = (m - sd) * Self.gain
     }
   }
 
