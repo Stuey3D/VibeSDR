@@ -183,6 +183,7 @@ static std::string ahfFirmwareJson(const vibe::AirspyHfSource& a) {
 #include "vibe_wide_row.h"      // ★ V12 the full-capture row (SPWB v2)
 #include "opus_audio_encoder.h" // VibeServer compressed audio (Opus; VIBE_HAVE_OPUS-gated)
 #include "vibe_dab_service.h"   // DAB (experimental) — see briefs/BRIEF-dab.md
+#include "vibe_dab_limiter.h"   // ★★★ 12-23 DAB+ peaks over full scale → a lookahead limiter before int16/Opus
 #include "vibe_dab_own.h"       // ★★ V12 DAB own station — docs/v12/DAB-OWN-STATION.md
 #include "vibe_dab_wide.h"      // ★★★ V12 DAB Phase 2: a listener's own multiplex in a locked wide range (§11)
 #include "vibe_dab_bank.h"      // ★★★ V12 §11.1: one filter-bank pass cuts every block in use
@@ -23368,6 +23369,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** ★ Frames of silence emitted to keep the cadence unbroken — published, so a lost super
      *  frame stays VISIBLE rather than being hidden by the very fix that conceals it. */
     uint32_t dabFilled_ = 0;
+    vibedab::PeakLimiter dabLim_;   // ★★★ 12-23 the shared dial's DAB+ peaks (vibe_dab_limiter.h) — the pump thread only
     std::chrono::steady_clock::time_point dabPumpLast_{};
     int      dabPumpMaxMs_ = 0, dabPumpSumMs_ = 0, dabPumpN_ = 0;
     uint32_t dabPumpLateN_ = 0;
@@ -23387,6 +23389,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::shared_ptr<vibedab::DabService> svc;
         bool primed = false;           // ★ clock thread only — the primary's 250 ms pre-buffer rule, per station
         uint32_t filled = 0;           // frames of silence sent to keep its cadence (as dabFilled_)
+        vibedab::PeakLimiter lim;      // ★★★ 12-23 its own peaks (vibe_dab_limiter.h) — clock thread only
         std::mutex encM;               // guards opus
 #ifdef VIBE_HAVE_OPUS
         vibe::OpusAudioEncoder opus;   // ★ ONE encode per station, shared by everyone on it
@@ -23640,10 +23643,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const size_t got = silent ? want : st.svc->takePcm(f.data(), std::min(avail, want));
         if (got < want) st.filled += uint32_t(want - got);
         const float g = audioGain.load();
+        if (g != 1.0f) for (auto& v : f) v *= g;
+        /* ★★★ 12-23 FAAD2 goes OVER FULL SCALE on loud stations (+3.7 dBFS on 11A, +5.3 on 7D's Flex FM): the limiter
+         *  keeps every peak under −1 dBFS with a 3 ms lookahead, so the clamp below never bites. Below the ceiling: untouched. */
+        st.lim.process(f.data(), want);
         DabOwnSt::EncJob job;
         job.pcm.resize(want * 2);
         for (size_t i = 0; i < want * 2; ++i) {
-            const float v = std::max(-1.0f, std::min(1.0f, f[i] * g));
+            const float v = std::max(-1.0f, std::min(1.0f, f[i]));
             job.pcm[i] = int16_t(std::lround(v * 32767.0f));
         }
         job.count = int(want); job.socks = socks;
@@ -24838,6 +24845,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (got0 < want) dabFilled_ += uint32_t(want - got0);
             const size_t got = want;                        // ★ always emit the full cadence
             if (got) {
+                dabLim_.process(f.data(), got);   // ★★★ 12-23 DAB+ over full scale → under −1 dBFS (vibe_dab_limiter.h)
                 std::vector<int16_t> pcm(got * 2);
                 for (size_t i = 0; i < got * 2; ++i) {
                     const float v = f[i] > 1.0f ? 1.0f : (f[i] < -1.0f ? -1.0f : f[i]);

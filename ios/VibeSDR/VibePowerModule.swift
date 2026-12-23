@@ -2832,6 +2832,11 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
    *  width lift spread that wash further (watery cymbals). VibePsTamer keeps the side's REAL panning (the part that follows the
    *  mid) and lowers only the invented rest — never mono. Only with Spatial Sound on, only on a PS station (JS: the codec line). */
   static var dabParametric = false
+  /* ★★★ 12-23 DAB+ GETS THE TEF'S −4 dB INTO SPATIAL SOUND (Stuart's IQ captures: the stations are mastered to the ceiling —
+   *  FAAD2 peaks +3…+5 dBFS, now held under −1 dBFS by the server's limiter, vibe_dab_limiter.h — and Spatial Sound's sums need
+   *  the headroom, as the TEF did). Only with Spatial Sound on, only while DAB is the mode (JS: dabOn). */
+  static var dabAudio = false
+  @objc func setDabAudio(_ on: Bool) { VibePowerModule.dabAudio = on }
   private var psTamer: VibePsTamer?
   private func psIn(_ p: Int, _ b: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
     guard p != 0, VibePowerModule.dabParametric, b.format.channelCount == 2, let s = b.floatChannelData,
@@ -2850,7 +2855,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   }
   private func spatialIn(_ p: Int, _ bRaw: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
     let b = psIn(p, bRaw)
-    guard p != 0, VibePowerModule.tefFrames || fmdxAudio, let s = b.floatChannelData,
+    guard p != 0, VibePowerModule.tefFrames || fmdxAudio || VibePowerModule.dabAudio, let s = b.floatChannelData,
           let c = AVAudioPCMBuffer(pcmFormat: b.format, frameCapacity: b.frameLength), let d = c.floatChannelData else { return b }
     c.frameLength = b.frameLength; var g = Self.tefTrimGain
     for k in 0..<Int(b.format.channelCount) { vDSP_vsmul(s[k], 1, &g, d[k], 1, vDSP_Length(b.frameLength)) }

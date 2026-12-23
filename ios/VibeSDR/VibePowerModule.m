@@ -68,6 +68,8 @@ RCT_EXTERN_METHOD(setVolume:(double)volume)
 RCT_EXTERN_METHOD(setMacOutputGain:(nonnull NSNumber *)gain)
 // ★★★ 12-23 Spatial Sound: the playing DAB+ service is HE-AAC v2 parametric stereo (VibePsTamer) — SDRScreen.tsx
 RCT_EXTERN_METHOD(setDabParametric:(BOOL)on)
+// ★★★ 12-23 DAB is the mode: Spatial Sound trims it −4 dB (as the TEF) — SDRScreen.tsx
+RCT_EXTERN_METHOD(setDabAudio:(BOOL)on)
 RCT_EXTERN_METHOD(setPageOpen:(BOOL)open)
 RCT_EXTERN_METHOD(startRecording:(nonnull NSNumber *)frequency mode:(NSString *)mode resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(stopRecording:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)

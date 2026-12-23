@@ -78,6 +78,9 @@ int main(int argc, char** argv) {
         std::fwrite("data", 1, 4, w); u32(data);
         for (float x : heard) { const float c = x > 1.f ? 1.f : (x < -1.f ? -1.f : x); u16(uint16_t(int16_t(std::lrint(c * 32767.f)))); }
         std::fclose(w);
+        // ★ 12-23 the decoder's own float too, UNCLAMPED (VIBE_UNITLOG_F32=<file>): FAAD2 goes over full scale on hot stations,
+        //   and the 16-bit WAV above clips those peaks — the raw file shows by how much.
+        if (const char* fp = std::getenv("VIBE_UNITLOG_F32")) if (FILE* g = std::fopen(fp, "wb")) { std::fwrite(heard.data(), 4, heard.size(), g); std::fclose(g); }
         std::printf("%04X: %.1f s fed, %.1f s of audio delivered\n", sid, fed, double(heard.size() / 2) / 48000.0);
         return 0;
     }

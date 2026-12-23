@@ -3628,7 +3628,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   /* ★★★ 12-23 Spatial Sound on a PARAMETRIC-STEREO DAB+ station lowers the decoder's invented spread, keeps the panning
    *  (VibePsTamer, VibePowerModule.swift). Told once per change, never per frame. */
   const dabPs = dabOn && (dabState?.ps === true || /parametric/i.test(dabState?.codecDetail ?? ''));
-  useEffect(() => { (NativeModules as any).VibePowerModule?.setDabParametric?.(dabPs); }, [dabPs]);   // ★ V12: the kept list (MULTIPLEXES) on entering DAB
+  useEffect(() => { (NativeModules as any).VibePowerModule?.setDabParametric?.(dabPs); }, [dabPs]);
+  useEffect(() => { (NativeModules as any).VibePowerModule?.setDabAudio?.(dabOn); }, [dabOn]);   // ★★★ 12-23 Spatial Sound's −4 dB DAB trim   // ★ V12: the kept list (MULTIPLEXES) on entering DAB
   useEffect(() => { dabBoxOpenRef.current = dabBoxOpen; }, [dabBoxOpen]);
   useEffect(() => { dabBlockRef.current = dabBlock; }, [dabBlock]);
   const [activeDabId, setActiveDabId] = useTrackedState<number>(0);
