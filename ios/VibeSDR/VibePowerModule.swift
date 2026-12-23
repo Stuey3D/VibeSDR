@@ -2631,7 +2631,10 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
    *  receiver): 8 with Spatial Sound on (our 5.1.2), 2 with it off (plain stereo, so the receiver's own upmixer runs). Anything
    *  else offers 2 and is left alone. Returns true when the request changed (the engine must be rebuilt to see it). */
   @discardableResult static func requestChannels() -> Bool {
-    guard runsOnMac else { return false }
+    /* ★★★★ 12-23 ~18:00 HDMI MULTICHANNEL ABANDONED (Stuart: "lets abandon the HDMI route" — macOS re-shuffles the HDMI channel
+     *  order on every replug/wake, a known M5 bug). The app never asks an output for more than its default again: every output
+     *  that is not the Mac's speakers or headphones gets a plain stereo mix (decidePath). Kept for the record, unreachable. */
+    guard runsOnMac, false else { return false }
     let s = AVAudioSession.sharedInstance(), mx = s.maximumOutputNumberOfChannels
     /* ★★★ 12-23 SIX, NOT EIGHT (Stuart: "macOS cannot deliver 5.1.2 … on HDMI we output 5.1 with the heights matrixed in, we
      *  only need to request 5 channels"). macOS's HDMI carries the classic layouts only — a 5.1.2 device goes out as 7.1 (the
@@ -2667,12 +2670,25 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       (o.portType == .builtInSpeaker || o.portType.rawValue.localizedCaseInsensitiveContains("speaker"))
         && o.portName.localizedCaseInsensitiveContains("macbook") }
     let geo = laptop ? VibeLaptopXtc.geometry(model: macModel) : nil
-    let phones = outs.contains(where: isPhones)
-    let p = outCh >= 6 ? 3 : (phones ? 1 : (geo != nil ? 2 : 1))   // ★ 12-23 a 5.1 (or wider) output: our 5.1
+    /* ★★★★ 12-23 ~18:00 SPATIAL SOUND ONLY WHERE IT IS MADE FOR (Stuart: "if not Mac/iPhone/iPad Speakers AirPods/Beats/External
+     *  wired headphones we send a simple stereo mix out"). Headphones = a wired headphone port, or Bluetooth named AirPods or
+     *  Beats (the route cannot tell other Bluetooth headphones from a Bluetooth speaker, so those get stereo). The Mac's own
+     *  speakers: the tuned crosstalk-cancelled sound (path 2) on a MacBook in the table, the headphone sound on any other built-in
+     *  speaker. EVERYTHING ELSE — HDMI, AirPlay, USB/DisplayPort audio, other Bluetooth — plain stereo (0). Reverses 12-23 d4753b69a. */
+    let wired = { (o: AVAudioSessionPortDescription) -> Bool in
+      o.portType == .headphones || o.portType.rawValue.localizedCaseInsensitiveContains("headphone") }
+    let apple = { (o: AVAudioSessionPortDescription) -> Bool in
+      (phoneTypes.contains(o.portType) || o.portType.rawValue.localizedCaseInsensitiveContains("bluetooth"))
+        && (o.portName.localizedCaseInsensitiveContains("airpods") || o.portName.localizedCaseInsensitiveContains("beats")) }
+    let builtIn = outs.contains { o in o.portType == .builtInSpeaker
+      || (o.portType.rawValue.localizedCaseInsensitiveContains("built") && o.portType.rawValue.localizedCaseInsensitiveContains("speaker")) }
+    let phones = outs.contains { wired($0) || apple($0) }
+    _ = isPhones
+    let p = phones ? 1 : (geo != nil ? 2 : (builtIn || laptop ? 1 : 0))
     if let g = geo { VibeLaptopXtc.use = g }
     VibeCrumbs.log("audio route: " + outs.map { "\($0.portType.rawValue) '\($0.portName)'" }.joined(separator: ", ")
                    + ", \(outCh) ch, model \(macModel) → SPATIAL SOUND "
-                   + ["off", phones ? "headphones" : "this output (\(laptop ? "a MacBook not in the table" : "not headphones")): the same sound",
+                   + ["off for this output (not the Mac's speakers or headphones): plain stereo", phones ? "headphones" : "the Mac's own speakers (\(laptop ? "a MacBook not in the table" : "not a MacBook")): the headphone sound",
                       "MacBook speakers (\(geo ?? 0)\" class)", "5.1 channels (heights folded into the surrounds)"][p])
     return p
   }

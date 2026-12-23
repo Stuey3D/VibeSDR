@@ -27,7 +27,7 @@ import { sMeterText, sqlClosedOf } from '../constants/meters';
 import { setMacAudioVolume, toggleMacAudioMute, useMacAudio } from '../services/macAudio';
 /** ★★ 12-23 HDMI TESTER — STUART'S TEST BUILDS ONLY, NEVER A RELEASE (Stuart: "only for me to test it wont go in the release").
  *  Set false (or remove the tester) before any beta. The box itself is native (VibeHdmiTester). */
-const HDMI_TESTER = true;
+const HDMI_TESTER = false;   // ★★★ 12-23 ~18:00 HDMI multichannel abandoned (Stuart) — the tester goes with it
 import { macVolumeLabel } from '../constants/macAudio';
 import { PAGING_REC_SILENT, PAGING_REC_NOTE } from '../services/paging';
 import { useReduceMotion } from '../hooks/useReduceMotion';   // ★ V12 PAGE: REC is silent while it runs
@@ -1010,7 +1010,7 @@ export default function AudioSheet({
                   onPress={() => { const m = surround ? 0 : 2; setSurround(m); NativeModules.VibePowerModule?.setUpmixMode?.(m); }}
                   a11y={surround ? 'Turn spatial sound off: plain stereo' : 'Turn spatial sound on: 7.1.4 surround for spatial audio'} />
               </BtnRow>
-              <Text style={[st.bwLabel, { opacity: 0.6, marginTop: 2, width: '100%', flexShrink: 0 }]}>Headphones: virtual speakers in a room, from measured ears. The Mac's own speakers: wider than the laptop. Any other output (AirPlay, a receiver's surround upmixer) gets the same sound: turn it off if a speaker doesn't suit it. HDMI to a receiver: 5.1 (its own upmixer can add the heights)</Text>
+              <Text style={[st.bwLabel, { opacity: 0.6, marginTop: 2, width: '100%', flexShrink: 0 }]}>Headphones (wired, AirPods, Beats): virtual speakers in a room, from measured ears. The Mac's own speakers: wider than the laptop. Any other output (HDMI, AirPlay, other speakers) gets plain stereo.</Text>
               {HDMI_TESTER && (
                 <BtnRow end>
                   <Text style={[st.bwLabel, { flex: 1 }]}>HDMI TESTER (test build)</Text>
