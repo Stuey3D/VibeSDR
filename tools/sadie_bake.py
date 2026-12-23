@@ -76,4 +76,14 @@ tot=(FE**2).sum(axis=(0,1)); cum=np.cumsum(tot)/tot.sum(); L=int(np.searchsorted
 print('taps to keep −80 dB of the energy: %d'%L)
 LKEEP=6144; FE=FE[:,:,:LKEEP]
 FE=FE[:,:,:4096]; np.save(f'bake/sadie_{TAG}.npy',FE.astype(np.float32))
+# ★ 12-23 (the app's directB64) the DIRECT sound alone (no reflections), same EQ and level — the reflections are FE − FD
+FD=np.zeros((8,2,LEN+2048))
+for c,az,el,g in LAYX:
+    l,r=hrir(az,el); FD[c,0,:256]=l*g; FD[c,1,:256]=r*g
+FDE=np.zeros((8,2,LEN+2048+len(hmin)-1))
+for c in range(8):
+    for k in (0,1): FDE[c,k]=np.convolve(FD[c,k],hmin)
+FDE*=10**(K/20); np.save(f'bake/sadie_{TAG}_D.npy',FDE[:,:,:4096].astype(np.float32)); print('saved direct-only')
+print('baked',TAG)
+
 print('baked',TAG)
