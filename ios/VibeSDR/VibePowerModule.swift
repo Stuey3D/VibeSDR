@@ -2707,6 +2707,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   private var playerMC: AVAudioFormat?
   /** ★ 12-23 our 5.1.2 channel c → the output's channel mcMap[c] (audioQ). */
   private var mcMap = Array(0..<8)
+  private var hdmiSoloBuf = [Float](), hdmiSoloLen = 0   // ★★ 12-23 HDMI TESTER: the soloed channel's own upmix (audioQ)
   /* ★★ 12-23 HDMI TESTER — STUART'S OWN TEST TOOL, NEVER IN A RELEASE (Stuart: "only for me to test it wont go in the release";
    *  the button is behind HDMI_TESTER in AudioSheet.tsx). One of our 5.1.2 channels alone on its speaker: a tone, or the
    *  now-playing audio summed to mono. */
@@ -2851,6 +2852,14 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       if upmixScratch.count < n * uc { upmixScratch = [Float](repeating: 0, count: n * uc) }
       upmixScratch.withUnsafeMutableBufferPointer { sc in
         upmixer!.process(l: src[0], r: src[1], frames: n, dst: sc.baseAddress!)
+        /* ★★ 12-23 HDMI TESTER (test builds only): keep the soloed channel's OWN upmix content, so "Music" plays what is really
+         *  in that speaker (Stuart: the height buttons "just keep the audio in all 5 speakers"). */
+        let sv = VibePowerModule.hdmiSolo
+        if sv >= 0 && sv < uc {
+          if hdmiSoloBuf.count < n { hdmiSoloBuf = [Float](repeating: 0, count: n) }
+          var k = sv; for i in 0..<n { hdmiSoloBuf[i] = sc[k]; k += uc }
+          hdmiSoloLen = n
+        }
         /* ★★ 12-22 −2 dB TRIM (Stuart: "the loudness is what gives it the punch, maybe a 2dB trim to give some headroom") — the
          *  engine's fold sums every channel: Fleetwood Mac came out +7.4 LU over the stereo, peaking −0.3 dBFS. Keep the
          *  loudness, buy 2 dB for hot stations. */
@@ -2879,18 +2888,32 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       for c in 0..<nc { let d = dst[c]; for i in 0..<n { d[i] = VibeLaptopXtc.soft(d[i]) } }
     }
     let solo = VibePowerModule.hdmiSolo, raw = VibePowerModule.hdmiRaw   // ★★ 12-23 HDMI TESTER (test builds only): one speaker alone
-    if (solo >= 0 && solo < 8 && (raw >= 0 || mm[solo] >= 0) || raw >= 0 && raw < nc), nc >= 6 {
+    /* ★★ 12-23 a HEIGHT with no channel of its own (a 5.1 output, or the fold switch on) plays where the matrix puts it — its
+     *  side's FRONT + SURROUND, −3 dB each, as the real output does (Stuart: the height buttons "dont do anything they just keep
+     *  the audio in all 5 speakers" — they had no device channel, so the solo was skipped). */
+    var targets: [Int] = []
+    if raw >= 0 && raw < nc { targets = [raw] }   // raw = the device's channel itself, no map
+    else if solo >= 0 && solo < 8 {
+      let folded = solo >= 6 && (nc < 8 || VibePowerModule.hdmiFoldHeights || mm[solo] < 0)
+      targets = (folded ? [mm[solo - 6], mm[solo - 2]] : [mm[solo]]).filter { $0 >= 0 && $0 < nc }
+    }
+    if !targets.isEmpty, nc >= 6 {
       for c in 0..<nc { memset(dst[c], 0, n * 4) }
-      let d = dst[raw >= 0 ? raw : mm[solo]]   // raw = the device's channel itself, no map
+      let gg: Float = targets.count > 1 ? 0.707107 : 1
+      let d = dst[targets[0]]
       if VibePowerModule.hdmiTone {
         let w = 2 * Double.pi * (solo == 3 ? 50 : 440) / 48000
-        for i in 0..<n { d[i] = Float(sin(hdmiPh) * 0.25); hdmiPh += w }   // −12 dBFS
+        for i in 0..<n { d[i] = Float(sin(hdmiPh) * 0.25) * gg; hdmiPh += w }   // −12 dBFS
         hdmiPh = hdmiPh.truncatingRemainder(dividingBy: 2 * Double.pi)
+      } else if raw < 0 && on && hdmiSoloLen == n {
+        for i in 0..<n { d[i] = VibeLaptopXtc.soft(hdmiSoloBuf[i] * gg) }   // the channel's own upmix content
       } else {
         let r = src[inCh > 1 ? 1 : 0]
-        for i in 0..<n { d[i] = (src[0][i] + r[i]) * 0.5 }
+        for i in 0..<n { d[i] = (src[0][i] + r[i]) * 0.5 * gg }
       }
+      for j in targets.dropFirst() { memcpy(dst[j], d, n * 4) }
     }
+    hdmiSoloLen = 0
     return o
   }
   @objc func setMacOutputGain(_ gain: NSNumber) {
@@ -7584,7 +7607,7 @@ struct VibeHdmiTester: View {
                 Text(names[c])
                 Spacer()
                 let j = (measured ? VibePowerModule.stuartMap : VibePowerModule.hdmiMap)[c]
-                Text(!onHdmi ? "" : j < 0 ? "matrixed into front + surround" : "ch \(j + 1) \(j < VibePowerModule.hdmiLabels.count ? VibePowerModule.hdmiLabels[j] : "")").foregroundColor(.secondary)
+                Text(!onHdmi ? "" : c >= 6 && (j < 0 || fold || VibePowerModule.hdmiLabels.count < 8) ? "matrixed into \(c == 6 ? "front L + surround L" : "front R + surround R")" : "ch \(j + 1) \(j < VibePowerModule.hdmiLabels.count ? VibePowerModule.hdmiLabels[j] : "")").foregroundColor(.secondary)
               }
             }
           }
