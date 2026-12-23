@@ -2827,7 +2827,29 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
    *  with Spatial Sound on (p ≠ 0), only on a TEF (a VibeServer TEF's kClientFx frames, or an FM-DX server). */
   static var tefFrames = false
   static let tefTrimGain: Float = 0.630957   // 10^(−4/20)
-  private func spatialIn(_ p: Int, _ b: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
+  /* ★★★ 12-23 PARAMETRIC-STEREO DAB+ INTO SPATIAL SOUND (Stuart: "we can try a build with the option 2 but I'd like to avoid
+   *  collapsing everything into mono"). HE-AAC v2's stereo is a mono core + a decorrelator's invented spread; Spatial Sound's
+   *  width lift spread that wash further (watery cymbals). VibePsTamer keeps the side's REAL panning (the part that follows the
+   *  mid) and lowers only the invented rest — never mono. Only with Spatial Sound on, only on a PS station (JS: the codec line). */
+  static var dabParametric = false
+  private var psTamer: VibePsTamer?
+  private func psIn(_ p: Int, _ b: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
+    guard p != 0, VibePowerModule.dabParametric, b.format.channelCount == 2, let s = b.floatChannelData,
+          let c = AVAudioPCMBuffer(pcmFormat: b.format, frameCapacity: b.frameLength), let d = c.floatChannelData else {
+      if psTamer != nil && !VibePowerModule.dabParametric { psTamer = nil }
+      return b
+    }
+    if psTamer == nil { psTamer = VibePsTamer() }
+    c.frameLength = b.frameLength
+    psTamer!.process(l: s[0], r: s[1], frames: Int(b.frameLength), outL: d[0], outR: d[1])
+    return c
+  }
+  @objc func setDabParametric(_ on: Bool) {
+    if VibePowerModule.dabParametric != on { VibeCrumbs.log("spatial: DAB+ parametric stereo \(on ? "on — the invented spread lowered" : "off")") }
+    VibePowerModule.dabParametric = on
+  }
+  private func spatialIn(_ p: Int, _ bRaw: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
+    let b = psIn(p, bRaw)
     guard p != 0, VibePowerModule.tefFrames || fmdxAudio, let s = b.floatChannelData,
           let c = AVAudioPCMBuffer(pcmFormat: b.format, frameCapacity: b.frameLength), let d = c.floatChannelData else { return b }
     c.frameLength = b.frameLength; var g = Self.tefTrimGain
@@ -6551,6 +6573,92 @@ final class VibeHistoryCardManager: RCTViewManager {
 //   which Spatialise Stereo only approximates. No codec anywhere: the stream stays stereo Opus; PCM 7.1.4 is free too.
 //   Proven offline 12-22 on Stuart's AirPods: 5.1 = D3 "is what I hear with apple's renderer"; 7.1.4 = E2 "sounds higher"
 //   (the ambience — snare reverb — lifted overhead). tools/upmix51_reference.py streaming, bin for bin. ~43 ms (one frame).
+/** ★★★ 12-23 PARAMETRIC-STEREO TAMER (Spatial Sound's input on HE-AAC v2 PS DAB+). Mid M = (L+R)/2, side S = (L−R)/2 in an
+ *  STFT (1024, hop 512, √Hann both ends = perfect reconstruction). Per bin, band-averaged (≈ k/12 bins either side) and
+ *  time-smoothed (~40 ms): c = E[S·M*] / E[|M|²] — the share of the side that FOLLOWS the mid (PS's real panning, IID). The side
+ *  becomes c·M + g·(S − c·M): the panning kept whole, the decorrelator's incoherent rest × g (−6 dB). Not mono: g ≠ 0 and the
+ *  panning stays. Latency 1024 samples (21 ms) while it runs. */
+final class VibePsTamer {
+  static let N = 1024, H = 512
+  static var residualGain: Float = 0.5   // −6 dB on the invented spread (Stuart's ear decides)
+  private let log2n = vDSP_Length(10)
+  private let fft: FFTSetup
+  private var win = [Float](repeating: 0, count: N)
+  private var inL = [Float](repeating: 0, count: N), inR = [Float](repeating: 0, count: N)
+  private var accM = [Float](repeating: 0, count: N), accS = [Float](repeating: 0, count: N)
+  private var outM = [Float](repeating: 0, count: H), outS = [Float](repeating: 0, count: H)
+  private var pos = 0
+  private var mr = [Float](repeating: 0, count: N / 2), mi = [Float](repeating: 0, count: N / 2)
+  private var sr = [Float](repeating: 0, count: N / 2), si = [Float](repeating: 0, count: N / 2)
+  private var rawP = [Float](repeating: 0, count: N / 2), rawXr = [Float](repeating: 0, count: N / 2), rawXi = [Float](repeating: 0, count: N / 2)
+  private var pre = [Double](repeating: 0, count: N / 2 + 1)
+  private var sP = [Float](repeating: 0, count: N / 2), sXr = [Float](repeating: 0, count: N / 2), sXi = [Float](repeating: 0, count: N / 2)
+  private var tm = [Float](repeating: 0, count: N), ts = [Float](repeating: 0, count: N)
+  private let alpha: Float = 1 - exp(-Float(H) / 48000 / 0.040)
+  private var started = false
+  init() {
+    fft = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2))!
+    for n in 0..<Self.N { win[n] = sqrtf(0.5 - 0.5 * cosf(2 * .pi * Float(n) / Float(Self.N))) }
+  }
+  deinit { vDSP_destroy_fftsetup(fft) }
+  func process(l: UnsafePointer<Float>, r: UnsafePointer<Float>, frames: Int, outL: UnsafeMutablePointer<Float>, outR: UnsafeMutablePointer<Float>) {
+    let N = Self.N, H = Self.H
+    for i in 0..<frames {
+      inL[N - H + pos] = l[i]; inR[N - H + pos] = r[i]
+      let m = outM[pos], sd = outS[pos]
+      outL[i] = m + sd; outR[i] = m - sd
+      pos += 1
+      if pos == H { hop(); pos = 0 }
+    }
+  }
+  private func band(_ x: [Float], _ y: inout [Float]) {
+    let K = Self.N / 2
+    for k in 0..<K { pre[k + 1] = pre[k] + Double(x[k]) }
+    for k in 0..<K {
+      let w = max(1, k / 12), lo = max(1, k - w), hi = min(K - 1, k + w)
+      y[k] = lo > hi ? x[k] : Float((pre[hi + 1] - pre[lo]) / Double(hi - lo + 1))
+    }
+  }
+  private func hop() {
+    let N = Self.N, H = Self.H, K = N / 2
+    for n in 0..<N { let w = win[n]; tm[n] = (inL[n] + inR[n]) * 0.5 * w; ts[n] = (inL[n] - inR[n]) * 0.5 * w }
+    forward(tm, &mr, &mi); forward(ts, &sr, &si)
+    for k in 0..<K { rawP[k] = mr[k] * mr[k] + mi[k] * mi[k]; rawXr[k] = sr[k] * mr[k] + si[k] * mi[k]; rawXi[k] = si[k] * mr[k] - sr[k] * mi[k] }
+    var bP = [Float](repeating: 0, count: K), bXr = bP, bXi = bP
+    band(rawP, &bP); band(rawXr, &bXr); band(rawXi, &bXi)
+    let a = started ? alpha : 1; started = true
+    let g = Self.residualGain
+    for k in 1..<K {   // DC and Nyquist (packed in mr[0] / mi[0]) pass untouched
+      sP[k] += a * (bP[k] - sP[k]); sXr[k] += a * (bXr[k] - sXr[k]); sXi[k] += a * (bXi[k] - sXi[k])
+      var cr = sXr[k] / (sP[k] + 1e-12), ci = sXi[k] / (sP[k] + 1e-12)
+      let mag = sqrtf(cr * cr + ci * ci); if mag > 1 { cr /= mag; ci /= mag }   // a side never louder than the mid's own pan
+      let pr = cr * mr[k] - ci * mi[k], pi = cr * mi[k] + ci * mr[k]   // c·M: the panning
+      sr[k] = pr + g * (sr[k] - pr); si[k] = pi + g * (si[k] - pi)
+    }
+    inverse(&mr, &mi, &tm); inverse(&sr, &si, &ts)
+    let sc = 1 / Float(2 * N)
+    for n in 0..<N { accM[n] += tm[n] * win[n] * sc; accS[n] += ts[n] * win[n] * sc }
+    for n in 0..<H { outM[n] = accM[n]; outS[n] = accS[n] }
+    accM.withUnsafeMutableBufferPointer { p in memmove(p.baseAddress!, p.baseAddress! + H, (N - H) * 4); memset(p.baseAddress! + (N - H), 0, H * 4) }
+    accS.withUnsafeMutableBufferPointer { p in memmove(p.baseAddress!, p.baseAddress! + H, (N - H) * 4); memset(p.baseAddress! + (N - H), 0, H * 4) }
+    inL.withUnsafeMutableBufferPointer { p in memmove(p.baseAddress!, p.baseAddress! + H, (N - H) * 4) }
+    inR.withUnsafeMutableBufferPointer { p in memmove(p.baseAddress!, p.baseAddress! + H, (N - H) * 4) }
+  }
+  private func forward(_ x: [Float], _ re: inout [Float], _ im: inout [Float]) {
+    re.withUnsafeMutableBufferPointer { rp in im.withUnsafeMutableBufferPointer { ip in
+      var z = DSPSplitComplex(realp: rp.baseAddress!, imagp: ip.baseAddress!)
+      x.withUnsafeBufferPointer { xp in xp.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: Self.N / 2) { vDSP_ctoz($0, 2, &z, 1, vDSP_Length(Self.N / 2)) } }
+      vDSP_fft_zrip(fft, &z, 1, log2n, FFTDirection(FFT_FORWARD))
+    } }
+  }
+  private func inverse(_ re: inout [Float], _ im: inout [Float], _ x: inout [Float]) {
+    re.withUnsafeMutableBufferPointer { rp in im.withUnsafeMutableBufferPointer { ip in
+      var z = DSPSplitComplex(realp: rp.baseAddress!, imagp: ip.baseAddress!)
+      vDSP_fft_zrip(fft, &z, 1, log2n, FFTDirection(FFT_INVERSE))
+      x.withUnsafeMutableBufferPointer { xp in xp.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: Self.N / 2) { vDSP_ztoc(&z, 1, $0, 2, vDSP_Length(Self.N / 2)) } }
+    } }
+  }
+}
 final class VibeUpmix51 {
   static let N = 2048, H = 512, B = N / 2 + 1
   let height: Bool

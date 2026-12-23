@@ -3624,7 +3624,11 @@ export default function SDRScreen({ route, navigation }: Props) {
   const serverDabBlockRef = useRef(-1);
   const dabBlockKeyRef = useRef('lsv_dab_block');
   const dabBlockSavedRef = useRef('');   // what the report's writer stored last
-  useEffect(() => { dabOnRef.current = dabOn; if (dabOn) client.current?.dabScanGet?.(); }, [dabOn]);   // ★ V12: the kept list (MULTIPLEXES) on entering DAB
+  useEffect(() => { dabOnRef.current = dabOn; if (dabOn) client.current?.dabScanGet?.(); }, [dabOn]);
+  /* ★★★ 12-23 Spatial Sound on a PARAMETRIC-STEREO DAB+ station lowers the decoder's invented spread, keeps the panning
+   *  (VibePsTamer, VibePowerModule.swift). Told once per change, never per frame. */
+  const dabPs = dabOn && (dabState?.ps === true || /parametric/i.test(dabState?.codecDetail ?? ''));
+  useEffect(() => { (NativeModules as any).VibePowerModule?.setDabParametric?.(dabPs); }, [dabPs]);   // ★ V12: the kept list (MULTIPLEXES) on entering DAB
   useEffect(() => { dabBoxOpenRef.current = dabBoxOpen; }, [dabBoxOpen]);
   useEffect(() => { dabBlockRef.current = dabBlock; }, [dabBlock]);
   const [activeDabId, setActiveDabId] = useTrackedState<number>(0);
