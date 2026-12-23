@@ -2684,6 +2684,24 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   private func spatialFormat(for engine: AVAudioEngine) -> AVAudioFormat? { fmt512 }
   /** The player's multichannel format right now, nil = stereo (audioQ). */
   private var playerMC: AVAudioFormat?
+  /** ★ 12-23 our 5.1.2 channel c → the output's channel mcMap[c] (audioQ). */
+  private var mcMap = Array(0..<8)
+  /** A layout's speaker labels in channel order (tag-based layouts expanded). */
+  static func channelLabels(_ l: AVAudioChannelLayout) -> [AudioChannelLabel] {
+    let p = l.layout
+    func read(_ q: UnsafePointer<AudioChannelLayout>) -> [AudioChannelLabel] {
+      let n = Int(q.pointee.mNumberChannelDescriptions)
+      let off = MemoryLayout<AudioChannelLayout>.offset(of: \AudioChannelLayout.mChannelDescriptions)!
+      let d = (UnsafeRawPointer(q) + off).assumingMemoryBound(to: AudioChannelDescription.self)
+      return (0..<n).map { d[$0].mChannelLabel }
+    }
+    if p.pointee.mChannelLayoutTag == kAudioChannelLayoutTag_UseChannelDescriptions { return read(p) }
+    var tag = p.pointee.mChannelLayoutTag, size: UInt32 = 0
+    guard AudioFormatGetPropertyInfo(kAudioFormatProperty_ChannelLayoutForTag, UInt32(MemoryLayout<AudioChannelLayoutTag>.size), &tag, &size) == noErr, size > 0 else { return [] }
+    let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: 8); defer { raw.deallocate() }
+    guard AudioFormatGetProperty(kAudioFormatProperty_ChannelLayoutForTag, UInt32(MemoryLayout<AudioChannelLayoutTag>.size), &tag, &size, raw) == noErr else { return [] }
+    return read(raw.assumingMemoryBound(to: AudioChannelLayout.self))
+  }
   /** On the Mac: the stereo buffer as the player's fixed 7.1.4 (upmixed when SPATIAL SOUND is on). Elsewhere: unchanged. audioQ. */
   /* ★★★ 12-23 THE SWITCH CROSSFADES (Stuart's 00-50-54 recording: every SPATIAL SOUND toggle went silent for ~0.3 s — the
    *  engine was rebuilt each time). Headphones and the Mac's speakers keep a STEREO player either way, so the switch now
@@ -2754,11 +2772,11 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
          *  engine's fold sums every channel: Fleetwood Mac came out +7.4 LU over the stereo, peaking −0.3 dBFS. Keep the
          *  loudness, buy 2 dB for hot stations. */
         let g: Float = nc == 8 ? 1 : 0.794328   // 10^(−2/20) — the tuned 5.1.2 carries its own
-        for c in 0..<nc { let d = dst[c]; var k = c; for i in 0..<n { d[i] = sc[k] * g; k += nc } }
+        for c in 0..<nc { let d = dst[nc == 8 ? mcMap[c] : c]; var k = c; for i in 0..<n { d[i] = sc[k] * g; k += nc } }
       }
     } else {
-      memcpy(dst[0], src[0], n * 4); memcpy(dst[1], src[inCh > 1 ? 1 : 0], n * 4)
-      for c in 2..<nc { memset(dst[c], 0, n * 4) }
+      for c in 0..<nc { memset(dst[c], 0, n * 4) }
+      memcpy(dst[nc == 8 ? mcMap[0] : 0], src[0], n * 4); memcpy(dst[nc == 8 ? mcMap[1] : 1], src[inCh > 1 ? 1 : 0], n * 4)
     }
     return o
   }
@@ -4220,9 +4238,32 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
                                   interleaved: false) else {
       NSLog("[VibePowerModule] AVAudioFormat init failed"); return
     }
-    let mc = VibePowerModule.spatialPath == 3 ? fmt512 : nil
+    var mc = VibePowerModule.spatialPath == 3 ? fmt512 : nil
+    /* ★★★ 12-23 HDMI: OUR 8 CHANNELS STRAIGHT TO THE RECEIVER (Stuart: "build me a local build with 5.1.2 output"). A receiver
+     *  shows up as plain 7.1 — no height labels — and a 5.1.2-labelled player into the mixer would have its heights folded into
+     *  the other speakers. So the player takes the DEVICE's own layout (the mixer then passes channel for channel) and each of
+     *  ours is written to the device channel with the same speaker label; the heights to the device's height channels if it
+     *  has them, else the two it has spare (7.1's rear pair). */
+    var map = Array(0..<8)
+    let outF = engine.outputNode.outputFormat(forBus: 0)
+    if mc != nil, outF.channelCount == 8, let dl = outF.channelLayout {
+      let lab = Self.channelLabels(dl)
+      if lab.count == 8 { let devF = AVAudioFormat(standardFormatWithSampleRate: ENGINE_RATE, channelLayout: dl)
+        let want: [[AudioChannelLabel]] = [[kAudioChannelLabel_Left], [kAudioChannelLabel_Right], [kAudioChannelLabel_Center],
+          [kAudioChannelLabel_LFEScreen, kAudioChannelLabel_LFE2],
+          [kAudioChannelLabel_LeftSurround, kAudioChannelLabel_LeftSurroundDirect, kAudioChannelLabel_RearSurroundLeft],
+          [kAudioChannelLabel_RightSurround, kAudioChannelLabel_RightSurroundDirect, kAudioChannelLabel_RearSurroundRight],
+          [kAudioChannelLabel_LeftTopMiddle, kAudioChannelLabel_VerticalHeightLeft, kAudioChannelLabel_LeftTopFront, kAudioChannelLabel_TopBackLeft],
+          [kAudioChannelLabel_RightTopMiddle, kAudioChannelLabel_VerticalHeightRight, kAudioChannelLabel_RightTopFront, kAudioChannelLabel_TopBackRight]]
+        var used = Set<Int>(), got = [Int](repeating: -1, count: 8)
+        for c in 0..<8 { for w in want[c] { if let j = lab.firstIndex(of: w), !used.contains(j) { got[c] = j; used.insert(j); break } } }
+        for c in 0..<8 where got[c] < 0 { if let j = (0..<8).first(where: { !used.contains($0) }) { got[c] = j; used.insert(j) } }
+        map = got; mc = devF
+        VibeCrumbs.log("audio out: HDMI device labels \(lab) → ours L R C LFE Ls Rs Ltm Rtm to device ch \(map)")
+      }
+    }
     engine.connect(player, to: engine.mainMixerNode, format: mc ?? fmt)
-    audioQ.sync { playerIs714 = mc != nil; playerMC = mc; upmixer = nil }
+    audioQ.sync { playerIs714 = mc != nil; playerMC = mc; mcMap = map; upmixer = nil }
     if let mc { VibeCrumbs.log("audio out: SPATIAL SOUND \(mc.channelCount == 8 ? "5.1.2" : "7.1.4") — output has \(engine.outputNode.outputFormat(forBus: 0).channelCount) ch") }
     // ★ The Mac VOLUME / MUTE (setMacOutputGain) — every new engine starts at it, or a route change
     //   or a self-heal would put a muted Mac back at full volume. Unity everywhere but a Mac.
