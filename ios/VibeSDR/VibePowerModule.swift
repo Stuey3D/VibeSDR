@@ -2240,7 +2240,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
         self.preRoll = 0
         self.preRollBufs.removeAll(keepingCapacity: true)
         self.upmixer?.reset()   // ★ 12-22 the old station's tail out of SPATIAL SOUND too
-        self.h6?.reset(); self.folder?.reset(); self.foldLim.reset()
+        self.h6?.reset(); self.laptop?.reset()
         let player = self.playerNode
         DispatchQueue.main.async {
           player?.stop()  // discards scheduled buffers
@@ -2617,6 +2617,12 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
    *   3 = an output with 8+ channels (HDMI to a receiver): the tuned 5.1.2 as real channels;
    *   0 = OFF: plain stereo. */
   static var spatialPath = 0
+  /** hw.model ("Mac17,9") — the speakers' spacing comes from it. */
+  static let macModel: String = {
+    var n = 0; guard sysctlbyname("hw.model", nil, &n, nil, 0) == 0, n > 0 else { return "?" }
+    var b = [CChar](repeating: 0, count: n); guard sysctlbyname("hw.model", &b, &n, nil, 0) == 0 else { return "?" }
+    return String(cString: b)
+  }()
   static func decidePath(outCh: Int) -> Int {
     guard runsOnMac, VibeSpatialPlayerNode.upmixMode != 0 else { return 0 }
     let outs = AVAudioSession.sharedInstance().currentRoute.outputs
@@ -2628,15 +2634,25 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     let isPhones = { (o: AVAudioSessionPortDescription) -> Bool in
       phoneTypes.contains(o.portType) || o.portType.rawValue.localizedCaseInsensitiveContains("bluetooth")
         || o.portType.rawValue.localizedCaseInsensitiveContains("headphone") }
-    let p = outCh >= 8 ? 3 : (outs.contains(where: isPhones) ? 1 : 2)
+    /* ★★★ 12-23 SPEAKERS: THE LAPTOP'S OWN, OR NOTHING (Stuart: the old fold had "the opposite effect" — the tuned 5.1.2
+     *  summed back to two channels came out NARROWER than the stereo, −1…−2 dB of width, its bass drowning what was left).
+     *  A MacBook's built-in speakers now get the headphone sound with the crosstalk between the two speakers cancelled
+     *  (VibeLaptopXtc) — tuned per model, because the speakers' spacing is the whole of it ("if we get this wrong it will
+     *  effect all laptops"). Any other speaker, or a MacBook this table does not know: plain stereo. */
+    let laptop = outs.contains { o in
+      (o.portType == .builtInSpeaker || o.portType.rawValue.localizedCaseInsensitiveContains("speaker"))
+        && o.portName.localizedCaseInsensitiveContains("macbook") }
+    let geo = laptop ? VibeLaptopXtc.geometry(model: macModel) : nil
+    let p = outCh >= 8 ? 3 : (outs.contains(where: isPhones) ? 1 : (geo != nil ? 2 : 0))
+    if let g = geo { VibeLaptopXtc.use = g }
     VibeCrumbs.log("audio route: " + outs.map { "\($0.portType.rawValue) '\($0.portName)'" }.joined(separator: ", ")
-                   + ", \(outCh) ch → SPATIAL SOUND " + ["off", "H6 (headphones)", "tuned 5.1.2 folded (speakers)", "tuned 5.1.2 channels"][p])
+                   + ", \(outCh) ch, model \(macModel) → SPATIAL SOUND "
+                   + ["off (plain stereo\(laptop ? ": this MacBook's speakers are not in the table" : "")", "headphones",
+                      "MacBook speakers (\(geo ?? 0)\" class)", "5.1.2 channels"][p])
     return p
   }
   private var h6: VibeSadie?   // ★★★ 12-22 headphones: measured ears in a room (VibeSadie), replacing H6
-  private var folder: VibeUpmix51?
-  private var foldScratch = [Float]()
-  private var foldLim = VibeSpatialLimiter()
+  private var laptop: VibeLaptopXtc?   // ★★★ 12-23 the MacBook's speakers (path 2), replacing the 5.1.2 fold
   /* ★★★ 12-22 SPATIAL SOUND ON THE ENGINE (Stuart, AVAudioEngine playing our 7.1.4: "this sounds sexy as hell, the bass is
    *  incredible I can hear a banjo or something rear left, Christine McVie is above and behind"). ON = the player runs at
    *  7.1.4 and VibeUpmix51 fills it (the engine's mixer maps it to the output: folded for AirPods, spread on a multichannel
@@ -2677,9 +2693,9 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     let old = VibePowerModule.spatialPath
     guard new != old else { return }
     if new == 1 { if h6 == nil { h6 = VibeSadie() }; h6?.reset() }
-    if new == 2 { folder?.reset(); foldLim.reset() }
+    if new == 2 { if laptop == nil || laptop!.geo != VibeLaptopXtc.use { laptop = VibeLaptopXtc(geo: VibeLaptopXtc.use) }; laptop?.reset() }
     xfFrom = old; xfTo = new; xfPos = 0; xfActive = true
-    xfWarm = new == 1 ? 2624 : new == 2 ? 2048 : 0   // VibeSadie 2560 + the limiter's 64
+    xfWarm = new == 1 ? 2624 : new == 2 ? VibeLaptopXtc.latency : 0   // VibeSadie 2560 + the limiter's 64
   }
   private func finishCrossfade() {
     xfActive = false; VibePowerModule.spatialPath = xfTo
@@ -2704,19 +2720,11 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   private func renderPath(_ p: Int, _ b: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
     if p == 2, b.format.channelCount == 2, b.format.sampleRate == 48000,
        let src = b.floatChannelData, let o = AVAudioPCMBuffer(pcmFormat: b.format, frameCapacity: b.frameLength), let dst = o.floatChannelData {
-      // ★★ our own fold of the tuned 5.1.2 (the engine's, measured, plus the LFE it drops)
-      if folder == nil { folder = VibeUpmix51(height: false, top2: true, tuned: true) }
-      let n = Int(b.frameLength); o.frameLength = b.frameLength
-      if foldScratch.count < n * 8 { foldScratch = [Float](repeating: 0, count: n * 8) }
-      foldScratch.withUnsafeMutableBufferPointer { sc in
-        folder!.process(l: src[0], r: src[1], frames: n, dst: sc.baseAddress!)
-        let k: Float = 0.70710678
-        for i in 0..<n {
-          let x = sc.baseAddress! + i * 8
-          let l = x[0] + k * x[2] + k * x[4] + k * x[6] + x[3], r = x[1] + k * x[2] + k * x[5] + k * x[7] + x[3]
-          foldLim.run(l, r, &dst[0][i], &dst[1][i])
-        }
-      }
+      // ★★★ 12-23 the MacBook's speakers: the headphone sound, the speakers' crosstalk cancelled (VibeLaptopXtc)
+      if laptop == nil || laptop!.geo != VibeLaptopXtc.use { laptop = VibeLaptopXtc(geo: VibeLaptopXtc.use) }
+      guard let lx = laptop else { return b }   // (the filters failed to load: plain stereo)
+      o.frameLength = b.frameLength
+      lx.process(l: src[0], r: src[1], frames: Int(b.frameLength), outL: dst[0], outR: dst[1])
       return o
     }
     if p == 1, b.format.channelCount == 2, b.format.sampleRate == 48000,
@@ -4199,7 +4207,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     }
     VibePowerModule.spatialPath = VibePowerModule.decidePath(outCh: Int(engine.outputNode.outputFormat(forBus: 0).channelCount))
     audioQ.async { self.xfActive = false }   // ★ 12-23 a rebuild decides the path afresh: no crossfade carries over
-    audioQ.async { self.h6?.reset(); self.folder = nil }   // ★ kept across engine starts: its filters are built once
+    audioQ.async { self.h6?.reset(); self.laptop?.reset() }   // ★ kept across engine starts: its filters are built once
     if VibePowerModule.spatialOn { audioQ.async { if self.jitterTarget < self.kJitterBase { self.jitterTarget = self.kJitterBase } } }
     engine.attach(player)
     guard let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32,
@@ -6897,26 +6905,6 @@ final class VibeHifiManager: RCTViewManager {
   override func view() -> UIView! { VibeHifiView() }
 }
 
-/* ★★★ 12-22 THE SPATIAL OUTPUT'S LEVEL (Stuart's 7098 OBS recording: SPATIAL SOUND ON pinned the output red at 0 dB on DAB).
- *  The speaker fold (and H6, now retired) were +7.4 LU over their input — tuned on a quiet master (Fleetwood Mac, −17.6 LUFS), where it
- *  fitted; a broadcast station near full scale lived in the old per-sample tanh knee, squashed. Stuart: "make it ONE
- *  level — this is where the planned EQ preamp and compressor/limiter will help". So a fixed −7.4 dB: ON is as loud as
- *  OFF on every source (a fair A/B; loudness is the listener's, from the preamp/compressor to come). A stereo-linked
- *  limiter at −1 dBFS (instant, ~120 ms back) is only a SAFETY for the odd summed bass peak — never a level control. */
-struct VibeSpatialLimiter {
-  private var g: Float = 1
-  private static let trim: Float = 0.426580, ceil: Float = 0.891251
-  private static let rel: Float = 1 - expf(-1 / (0.12 * 48000))
-  mutating func reset() { g = 1 }
-  @inline(__always) mutating func run(_ l: Float, _ r: Float, _ ol: inout Float, _ or: inout Float) {
-    let a = l * Self.trim, b = r * Self.trim
-    let pk = max(abs(a), abs(b))
-    let need: Float = pk > Self.ceil ? Self.ceil / pk : 1
-    if need < g { g = need } else { g += (1 - g) * Self.rel }
-    ol = a * g; or = b * g
-  }
-}
-
 /* ★★★ 12-22 SPATIAL SOUND FOR HEADPHONES — measured ears in a room (Stuart, the matched-loudness tests: H6 was "the volume
  *  boost"; SADIE B "HOLY FUCK THE BASS SOLO"; "the room is the secret sauce to the width"; Stinkfist "the snare and the
  *  6dB sub boost fuck yes"). The stereo is upmixed to 5.1.2 (VibeUpmix51) and each channel is played through a pair of
@@ -7126,6 +7114,158 @@ final class VibeSadie {
       inFill += 1; outPos += 1
     }
   }
+}
+
+/* ★★★ 12-23 SPATIAL SOUND ON A MACBOOK'S OWN SPEAKERS — crosstalk cancellation (Stuart, the speaker-tests files: "oh the wider
+ *  sounds awesome, almost like apples secret sauce"; Riders On The Storm "the width is amazing"; "there is a sweet spot but you
+ *  can move about in it"). Two speakers either side of a keyboard each reach BOTH ears; the headphone sound (VibeSadie, the
+ *  locked 7111 voicing, its bass kept — "the bass wasnt the issue it was the width", taking it out was "tinny") is played so
+ *  that each speaker's sound at the far ear is cancelled by the other's: the ears get the headphone sound, and the virtual
+ *  speakers sit beyond the laptop's edges.
+ *  ★★ SAFE WHEN THE GEOMETRY IS A LITTLE WRONG: only the SIDE (L − R)/2 is filtered, by (Hi + Hc)/(Hi − Hc) — the speaker
+ *     pair's own sum over difference, from the SADIE II KU100 HRIRs at the speakers' angle — regularised (β 0.02), capped
+ *     at +10 dB, and only between ~200 Hz and ~7 kHz (faded to 1 at 150–250 Hz and 6–8 kHz). The MID — voices, the
+ *     centre, the tone — passes untouched, delayed to match: a wrong guess changes the width, never the sound.
+ *  ★★ PER MODEL (geometry): 14 = speakers ~26 cm apart (MacBook Pro 14", the 13" Air and Pro), 16 = ~30 cm (MacBook Pro
+ *     16", the 15" Air); the ears ~55 cm away and ~30 cm above. Only Mac17,9 (Stuart's 14" M5 Pro) has been heard.
+ *  Level: −7 dB (Planet Caravan −5.8, Riders −8.3 to the original's loudness), then a look-ahead limiter at −1 dBFS.
+ *  2048-tap FIR, partitioned FFT (512 × 4); latency VibeSadie 2624 + 1024 (the filter's centre) + 512 + 64. */
+final class VibeLaptopXtc {
+  /** The geometry the route chose (decidePath), read when the renderer is made. */
+  static var use = 14
+  static let latency = 2624 + 1024 + 512 + 64
+  static func geometry(model m: String) -> Int? {
+    let g14: Set<String> = ["MacBookPro18,3", "MacBookPro18,4", "Mac14,5", "Mac14,9", "Mac15,3", "Mac15,6", "Mac15,8", "Mac15,10",
+                            "Mac16,1", "Mac16,6", "Mac16,8", "Mac17,9",                       // MacBook Pro 14"
+                            "MacBookAir10,1", "Mac14,2", "Mac15,12", "Mac16,12",               // MacBook Air 13"
+                            "MacBookPro17,1", "Mac14,7"]                                      // MacBook Pro 13"
+    let g16: Set<String> = ["MacBookPro18,1", "MacBookPro18,2", "Mac14,6", "Mac14,10", "Mac15,7", "Mac15,9", "Mac15,11",
+                            "Mac16,5", "Mac16,7",                                             // MacBook Pro 16"
+                            "Mac14,15", "Mac15,13", "Mac16,13"]                               // MacBook Air 15"
+    return g14.contains(m) ? 14 : g16.contains(m) ? 16 : nil
+  }
+  let geo: Int
+  private static let B = 512, N = 1024, P = 4, log2n: vDSP_Length = 10, midDelay = 1024
+  private static let gain: Float = 0.446684   // −7 dB
+  private let sadie: VibeSadie
+  private let setup: FFTSetup
+  private var hr: [Float], hi: [Float]                 // the side filter's P partitions, packed split complex, pre-scaled
+  private var hist: [Float], fdlR: [Float], fdlI: [Float], slot = 0
+  private var sBlk: [Float], mBlk: [Float], fill = 0
+  private var outQ: [Float], outPos: Int
+  private var tmp: [Float], tr: [Float], ti: [Float], accR: [Float], accI: [Float]
+  private var mRing = [Float](repeating: 0, count: VibeLaptopXtc.midDelay), mPos = 0
+  private var hl = [Float](), hrt = [Float]()
+  // the look-ahead safety limiter (as VibeSadie's): −1 dBFS, 64 samples early, back over 120 ms
+  private static let laN = 64, laCeil: Float = 0.891251
+  private static let laAtk: Float = 1 - expf(-1 / 15), laRel: Float = 1 - expf(-1 / (0.12 * 48000))
+  private var laBuf = [Float](repeating: 0, count: VibeLaptopXtc.laN * 2), laNeed = [Float](repeating: 1, count: VibeLaptopXtc.laN)
+  private var laPos = 0, laG: Float = 1
+
+  init?(geo: Int) {
+    guard let sp = VibeSadie(), let d = Data(base64Encoded: geo == 16 ? Self.fir16B64 : Self.fir14B64), d.count == 2048 * 4,
+          let s = vDSP_create_fftsetup(Self.log2n, FFTRadix(kFFTRadix2)) else { return nil }
+    self.geo = geo; sadie = sp; setup = s
+    let B = Self.B, N = Self.N, P = Self.P
+    let k: [Float] = d.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+    hr = [Float](repeating: 0, count: P * B); hi = hr
+    var buf = [Float](repeating: 0, count: N), re = [Float](repeating: 0, count: B), im = re
+    let scale = 1 / Float(4 * N)
+    for p in 0..<P {
+      for i in 0..<N { buf[i] = i < B ? k[p * B + i] * scale : 0 }
+      Self.fwd(s, &buf, &re, &im)
+      for i in 0..<B { hr[p * B + i] = re[i]; hi[p * B + i] = im[i] }
+    }
+    hist = [Float](repeating: 0, count: N); fdlR = [Float](repeating: 0, count: P * B); fdlI = fdlR
+    sBlk = [Float](repeating: 0, count: B); mBlk = sBlk
+    outQ = [Float](repeating: 0, count: B * 2); outPos = 0     // primed with one block of silence: the 512-sample latency
+    tmp = [Float](repeating: 0, count: N); tr = [Float](repeating: 0, count: B); ti = tr
+    accR = [Float](repeating: 0, count: B); accI = accR
+  }
+  deinit { vDSP_destroy_fftsetup(setup) }
+
+  private static func fwd(_ s: FFTSetup, _ x: inout [Float], _ re: inout [Float], _ im: inout [Float]) {
+    re.withUnsafeMutableBufferPointer { r in im.withUnsafeMutableBufferPointer { i in
+      var z = DSPSplitComplex(realp: r.baseAddress!, imagp: i.baseAddress!)
+      x.withUnsafeBytes { xb in vDSP_ctoz(xb.bindMemory(to: DSPComplex.self).baseAddress!, 2, &z, 1, vDSP_Length(B)) }
+      vDSP_fft_zrip(s, &z, 1, log2n, FFTDirection(kFFTDirection_Forward))
+    } }
+  }
+
+  func reset() {
+    sadie.reset(); slot = 0; fill = 0; outPos = 0; mPos = 0
+    for i in 0..<hist.count { hist[i] = 0 }
+    for i in 0..<fdlR.count { fdlR[i] = 0; fdlI[i] = 0 }
+    for i in 0..<outQ.count { outQ[i] = 0 }
+    for i in 0..<mRing.count { mRing[i] = 0 }
+    for i in 0..<laBuf.count { laBuf[i] = 0 }; for i in 0..<laNeed.count { laNeed[i] = 1 }; laPos = 0; laG = 1
+  }
+
+  /** the gathered side block through the filter → outQ, with the delayed mid. */
+  private func block() {
+    let B = Self.B, N = Self.N, P = Self.P
+    slot = (slot + P - 1) % P
+    hist.withUnsafeMutableBufferPointer { h in _ = memmove(h.baseAddress!, h.baseAddress! + B, B * 4) }
+    for i in 0..<B { hist[B + i] = sBlk[i] }
+    for i in 0..<N { tmp[i] = hist[i] }
+    Self.fwd(setup, &tmp, &tr, &ti)
+    for i in 0..<B { fdlR[slot * B + i] = tr[i]; fdlI[slot * B + i] = ti[i] }
+    var dc: Float = 0, ny: Float = 0
+    accR.withUnsafeMutableBufferPointer { ar in accI.withUnsafeMutableBufferPointer { ai in
+      var acc = DSPSplitComplex(realp: ar.baseAddress!, imagp: ai.baseAddress!)
+      vDSP_vclr(acc.realp, 1, vDSP_Length(B)); vDSP_vclr(acc.imagp, 1, vDSP_Length(B))
+      fdlR.withUnsafeMutableBufferPointer { xr in fdlI.withUnsafeMutableBufferPointer { xi in
+      hr.withUnsafeMutableBufferPointer { fr in hi.withUnsafeMutableBufferPointer { fi in
+        for p in 0..<P {
+          let xo = ((slot + p) % P) * B, fo = p * B
+          dc += xr[xo] * fr[fo]; ny += xi[xo] * fi[fo]           // packed bin 0: DC and Nyquist are real
+          var X = DSPSplitComplex(realp: xr.baseAddress! + xo, imagp: xi.baseAddress! + xo)
+          var H = DSPSplitComplex(realp: fr.baseAddress! + fo, imagp: fi.baseAddress! + fo)
+          vDSP_zvma(&X, 1, &H, 1, &acc, 1, &acc, 1, vDSP_Length(B))
+        }
+      } } } }
+      acc.realp[0] = dc; acc.imagp[0] = ny
+      vDSP_fft_zrip(setup, &acc, 1, Self.log2n, FFTDirection(kFFTDirection_Inverse))
+      tmp.withUnsafeMutableBytes { tb in vDSP_ztoc(&acc, 1, tb.bindMemory(to: DSPComplex.self).baseAddress!, 2, vDSP_Length(B)) }
+    } }
+    for i in 0..<B {
+      let sd = tmp[B + i]                                        // the valid half
+      outQ[i * 2] = (mBlk[i] + sd) * Self.gain; outQ[i * 2 + 1] = (mBlk[i] - sd) * Self.gain
+    }
+  }
+
+  /** frames of stereo in → the same number of frames out (latency VibeLaptopXtc.latency). */
+  func process(l: UnsafePointer<Float>, r: UnsafePointer<Float>, frames: Int, outL: UnsafeMutablePointer<Float>, outR: UnsafeMutablePointer<Float>) {
+    if hl.count < frames { hl = [Float](repeating: 0, count: frames); hrt = hl }
+    hl.withUnsafeMutableBufferPointer { a in hrt.withUnsafeMutableBufferPointer { b in
+      sadie.process(l: l, r: r, frames: frames, outL: a.baseAddress!, outR: b.baseAddress!)
+    } }
+    let B = Self.B
+    for i in 0..<frames {
+      if outPos == B { block(); outPos = 0; fill = 0 }
+      let m = (hl[i] + hrt[i]) * 0.5, sd = (hl[i] - hrt[i]) * 0.5
+      let md = mRing[mPos]; mRing[mPos] = m; mPos += 1; if mPos == Self.midDelay { mPos = 0 }
+      mBlk[fill] = md; sBlk[fill] = sd; fill += 1
+      // the look-ahead limiter on the queued block's sample
+      let ol = outQ[outPos * 2], orr = outQ[outPos * 2 + 1]
+      let pk = max(abs(ol), abs(orr))
+      laNeed[laPos] = pk > Self.laCeil ? Self.laCeil / pk : 1
+      var t: Float = 1; for k in 0..<Self.laN { t = min(t, laNeed[k]) }
+      laG += (t - laG) * (t < laG ? Self.laAtk : Self.laRel)
+      outL[i] = laBuf[laPos * 2] * laG; outR[i] = laBuf[laPos * 2 + 1] * laG
+      laBuf[laPos * 2] = ol; laBuf[laPos * 2 + 1] = orr
+      laPos += 1; if laPos == Self.laN { laPos = 0 }
+      outPos += 1
+    }
+  }
+}
+
+// ★★★ 12-23 the MacBook speakers' side filters (VibeLaptopXtc), from the SADIE II KU100 HRIRs (Copyright 2018, University of
+// York, Apache License 2.0 — derived: the speaker pair's (Hi + Hc)/(Hi − Hc), regularised, capped, band-limited). 2048 taps,
+// centred at 1024, Float32 little-endian. 14 = SADIE az 13.3° el −30°; 16 = az 15° el −30°.
+extension VibeLaptopXtc {
+  static let fir14B64 = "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"
+  static let fir16B64 = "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"
 }
 
 // ★★★ 12-22 the SPATIAL SOUND headphone filters (VibeSadie), baked by tools/sadie_bake.py from the SADIE II KU100 HRIRs
