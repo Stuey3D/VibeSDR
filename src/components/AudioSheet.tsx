@@ -25,6 +25,9 @@ import {
 } from './PopupShell';
 import { sMeterText, sqlClosedOf } from '../constants/meters';
 import { setMacAudioVolume, toggleMacAudioMute, useMacAudio } from '../services/macAudio';
+/** ★★ 12-23 HDMI TESTER — STUART'S TEST BUILDS ONLY, NEVER A RELEASE (Stuart: "only for me to test it wont go in the release").
+ *  Set false (or remove the tester) before any beta. The box itself is native (VibeHdmiTester). */
+const HDMI_TESTER = true;
 import { macVolumeLabel } from '../constants/macAudio';
 import { PAGING_REC_SILENT, PAGING_REC_NOTE } from '../services/paging';
 import { useReduceMotion } from '../hooks/useReduceMotion';   // ★ V12 PAGE: REC is silent while it runs
@@ -1008,6 +1011,13 @@ export default function AudioSheet({
                   a11y={surround ? 'Turn spatial sound off: plain stereo' : 'Turn spatial sound on: 7.1.4 surround for spatial audio'} />
               </BtnRow>
               <Text style={[st.bwLabel, { opacity: 0.6, marginTop: 2, width: '100%', flexShrink: 0 }]}>Headphones: virtual speakers in a room, from measured ears. The Mac's own speakers: wider than the laptop. Any other output (AirPlay, a receiver's surround upmixer) gets the same sound: turn it off if a speaker doesn't suit it. HDMI multichannel: 5.1.2</Text>
+              {HDMI_TESTER && (
+                <BtnRow end>
+                  <Text style={[st.bwLabel, { flex: 1 }]}>HDMI TESTER (test build)</Text>
+                  <Toggle label="OPEN" on={false} padH={10} onPress={() => NativeModules.VibePowerModule?.showHdmiTester?.()}
+                    a11y="Open the HDMI speaker tester" />
+                </BtnRow>
+              )}
             </View>
           )}
 

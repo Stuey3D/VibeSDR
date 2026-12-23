@@ -13,6 +13,7 @@ RCT_EXTERN_METHOD(stopAudioEngine)
 RCT_EXTERN_METHOD(setLevelHistory:(BOOL)on)   // ★★ 12-22 the native SNR / MER history card
 RCT_EXTERN_METHOD(setLevelHistoryMer:(nonnull NSNumber *)v)
 RCT_EXTERN_METHOD(setUpmixMode:(nonnull NSNumber *)m)
+RCT_EXTERN_METHOD(showHdmiTester)   // ★★ 12-23 HDMI TESTER, test builds only (HDMI_TESTER in AudioSheet.tsx)
 RCT_EXTERN_METHOD(getUpmixMode:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 // ★ A game controller's back while a field has the cursor: leave the field (VibeGamepad / hardwareKeys).
 RCT_EXTERN_METHOD(leaveTextField)
