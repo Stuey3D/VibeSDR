@@ -2705,7 +2705,15 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   /* ★★ 12-23 HDMI TESTER — STUART'S OWN TEST TOOL, NEVER IN A RELEASE (Stuart: "only for me to test it wont go in the release";
    *  the button is behind HDMI_TESTER in AudioSheet.tsx). One of our 5.1.2 channels alone on its speaker: a tone, or the
    *  now-playing audio summed to mono. */
-  static var hdmiSolo = -1, hdmiTone = true
+  static var hdmiSolo = -1, hdmiTone = true, hdmiRaw = -1, hdmiDiag = ""
+  /** ★★ 12-23 MEASURED MAP (Stuart's receiver, by ear with Audio MIDI Setup and the tester: macOS + this receiver disagree on the
+   *  8-ch order — sub 1, centre 2, heights 3/6, surrounds L5 R4, fronts L7 R8). Ours [L R C LFE Ls Rs Ltm Rtm] → device channel
+   *  (0-based). Saved; nil = the label map. Test builds only — a per-receiver calibration later. */
+  static let stuartMap = [6, 7, 1, 0, 4, 3, 2, 5]
+  static var hdmiOverride: [Int]? = {
+    guard let a = UserDefaults.standard.array(forKey: "vibe.hdmiMapOverride") as? [Int], a.count == 8 else { return nil }; return a }() {
+    didSet { if let m = hdmiOverride { UserDefaults.standard.set(m, forKey: "vibe.hdmiMapOverride") } else { UserDefaults.standard.removeObject(forKey: "vibe.hdmiMapOverride") } }
+  }
   static var hdmiLabels: [String] = [], hdmiMap = Array(0..<8)
   private var hdmiPh = 0.0
   static func labelName(_ l: AudioChannelLabel) -> String {
@@ -2806,6 +2814,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     let inCh = Int(b.format.channelCount)
     let on = inCh == 2 && b.format.sampleRate == 48000
     let nc = Int(f.channelCount)
+    let mm = nc == 8 ? (VibePowerModule.hdmiOverride ?? mcMap) : Array(0..<8)   // ★★ 12-23 the measured map wins (test builds)
     if on {
       if upmixer == nil || upmixer!.channels != nc { upmixer = VibeUpmix51(height: nc == 12, top2: nc == 8, tuned: nc == 8) }
       if upmixScratch.count < n * nc { upmixScratch = [Float](repeating: 0, count: n * nc) }
@@ -2815,16 +2824,16 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
          *  engine's fold sums every channel: Fleetwood Mac came out +7.4 LU over the stereo, peaking −0.3 dBFS. Keep the
          *  loudness, buy 2 dB for hot stations. */
         let g: Float = nc == 8 ? 1 : 0.794328   // 10^(−2/20) — the tuned 5.1.2 carries its own
-        for c in 0..<nc { let d = dst[nc == 8 ? mcMap[c] : c]; var k = c; for i in 0..<n { d[i] = sc[k] * g; k += nc } }
+        for c in 0..<nc { let d = dst[nc == 8 ? mm[c] : c]; var k = c; for i in 0..<n { d[i] = sc[k] * g; k += nc } }
       }
     } else {
       for c in 0..<nc { memset(dst[c], 0, n * 4) }
-      memcpy(dst[nc == 8 ? mcMap[0] : 0], src[0], n * 4); memcpy(dst[nc == 8 ? mcMap[1] : 1], src[inCh > 1 ? 1 : 0], n * 4)
+      memcpy(dst[nc == 8 ? mm[0] : 0], src[0], n * 4); memcpy(dst[nc == 8 ? mm[1] : 1], src[inCh > 1 ? 1 : 0], n * 4)
     }
-    let solo = VibePowerModule.hdmiSolo   // ★★ 12-23 HDMI TESTER (test builds only): one speaker alone
-    if solo >= 0, solo < 8, nc == 8 {
+    let solo = VibePowerModule.hdmiSolo, raw = VibePowerModule.hdmiRaw   // ★★ 12-23 HDMI TESTER (test builds only): one speaker alone
+    if (solo >= 0 && solo < 8 || raw >= 0 && raw < nc), nc == 8 {
       for c in 0..<nc { memset(dst[c], 0, n * 4) }
-      let d = dst[mcMap[solo]]
+      let d = dst[raw >= 0 ? raw : mm[solo]]   // raw = the device's channel itself, no map
       if VibePowerModule.hdmiTone {
         let w = 2 * Double.pi * (solo == 3 ? 50 : 440) / 48000
         for i in 0..<n { d[i] = Float(sin(hdmiPh) * 0.25); hdmiPh += w }   // −12 dBFS
@@ -4323,6 +4332,18 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       }
     }
     engine.connect(player, to: engine.mainMixerNode, format: mc ?? fmt)
+    /* ★★ 12-23 HDMI: the mixer → output link in the DEVICE's own format too (Stuart 7125: the tester's "Front left" landed
+     *  in the subwoofer, "Front right" in the centre, the rest bass only — with our map right). Left to itself the link may
+     *  take another layout and the mixer remaps by label on the way. */
+    if mc != nil, outF.channelCount >= 8 { engine.connect(engine.mainMixerNode, to: engine.outputNode, format: outF) }
+    do {   // ★★ HDMI TESTER diagnostics (test builds only): every stage's channels + labels, and what macOS names the port's channels
+      func d(_ f: AVAudioFormat?) -> String { guard let f else { return "—" }
+        return "\(f.channelCount)ch \(f.channelLayout.map { Self.channelLabels($0).map(Self.labelName).joined(separator: " ") } ?? "no layout")" }
+      let port = AVAudioSession.sharedInstance().currentRoute.outputs.map { o in
+        "\(o.portName) [\(o.portType.rawValue)]: " + (o.channels ?? []).map { "\($0.channelNumber):\($0.channelName)" }.joined(separator: " ") }.joined(separator: " | ")
+      VibePowerModule.hdmiDiag = "player \(d(mc ?? fmt))\nmixer out \(d(engine.mainMixerNode.outputFormat(forBus: 0)))\noutput in \(d(engine.outputNode.inputFormat(forBus: 0)))\ndevice \(d(outF))\nport \(port)"
+      VibeCrumbs.log("audio out: HDMI diag " + VibePowerModule.hdmiDiag.replacingOccurrences(of: "\n", with: " · "))
+    }
     audioQ.sync { playerIs714 = mc != nil; playerMC = mc; mcMap = map; upmixer = nil }
     if let mc { VibeCrumbs.log("audio out: SPATIAL SOUND \(mc.channelCount == 8 ? "5.1.2" : "7.1.4") — output has \(engine.outputNode.outputFormat(forBus: 0).channelCount) ch") }
     // ★ The Mac VOLUME / MUTE (setMacOutputGain) — every new engine starts at it, or a route change
@@ -7474,6 +7495,8 @@ import SwiftUI
 /** ★★ 12-23 HDMI TESTER — Stuart's own test tool, NEVER IN A RELEASE (the button is behind HDMI_TESTER in AudioSheet.tsx). */
 struct VibeHdmiTester: View {
   @State private var solo = -1
+  @State private var raw = -1
+  @State private var measured = VibePowerModule.hdmiOverride != nil
   @State private var tone = true
   @Environment(\.dismiss) private var dismiss
   private let names = ["Front left", "Front right", "Centre", "Subwoofer (LFE)", "Surround left", "Surround right", "Height left", "Height right"]
@@ -7485,29 +7508,41 @@ struct VibeHdmiTester: View {
           Text(onHdmi ? "Output: \(VibePowerModule.hdmiLabels.count) channels — \(VibePowerModule.hdmiLabels.joined(separator: " "))"
                       : "Not on a multichannel output. Connect HDMI to the receiver, choose it as the output and turn Spatial Sound on.")
             .font(.footnote)
+          Toggle("Use the measured map (fronts 7 8 · centre 2 · sub 1 · surrounds 5 4 · heights 3 6)", isOn: $measured)
+            .font(.footnote)
+            .onChange(of: measured) { v in VibePowerModule.hdmiOverride = v ? VibePowerModule.stuartMap : nil }
           Picker("Test with", selection: $tone) { Text("Tone").tag(true); Text("Music").tag(false) }
             .pickerStyle(.segmented)
             .onChange(of: tone) { v in VibePowerModule.hdmiTone = v }
         }
+        Section("Raw device channel (no mapping)") {
+          HStack {
+            ForEach(0..<8, id: \.self) { k in
+              Button("\(k + 1)") { raw = raw == k ? -1 : k; solo = -1; VibePowerModule.hdmiSolo = -1; VibePowerModule.hdmiRaw = raw }
+                .buttonStyle(.bordered).tint(raw == k ? .accentColor : .gray)
+            }
+          }
+          Text(VibePowerModule.hdmiDiag).font(.caption2.monospaced()).textSelection(.enabled)
+        }
         Section("Tap a speaker to play only on it") {
           ForEach(0..<8, id: \.self) { c in
-            Button { solo = solo == c ? -1 : c; VibePowerModule.hdmiSolo = solo } label: {
+            Button { solo = solo == c ? -1 : c; raw = -1; VibePowerModule.hdmiRaw = -1; VibePowerModule.hdmiSolo = solo } label: {
               HStack {
                 Image(systemName: solo == c ? "speaker.wave.3.fill" : "speaker")
                 Text(names[c])
                 Spacer()
-                let j = VibePowerModule.hdmiMap[c]
+                let j = (measured ? VibePowerModule.stuartMap : VibePowerModule.hdmiMap)[c]
                 Text(onHdmi ? "ch \(j + 1) \(j < VibePowerModule.hdmiLabels.count ? VibePowerModule.hdmiLabels[j] : "")" : "").foregroundColor(.secondary)
               }
             }
           }
-          Button { solo = -1; VibePowerModule.hdmiSolo = -1 } label: { Label("All speakers (normal)", systemImage: "hifispeaker.2") }
+          Button { solo = -1; raw = -1; VibePowerModule.hdmiSolo = -1; VibePowerModule.hdmiRaw = -1 } label: { Label("All speakers (normal)", systemImage: "hifispeaker.2") }
         }
       }
       .navigationTitle("HDMI tester")
       .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
     }
     .onAppear { VibePowerModule.hdmiTone = tone }
-    .onDisappear { VibePowerModule.hdmiSolo = -1 }
+    .onDisappear { VibePowerModule.hdmiSolo = -1; VibePowerModule.hdmiRaw = -1 }
   }
 }
