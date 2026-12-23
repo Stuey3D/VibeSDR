@@ -2671,15 +2671,15 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
         && o.portName.localizedCaseInsensitiveContains("macbook") }
     let geo = laptop ? VibeLaptopXtc.geometry(model: macModel) : nil
     /* ★★★★ 12-23 ~18:00 SPATIAL SOUND ONLY WHERE IT IS MADE FOR (Stuart: "if not Mac/iPhone/iPad Speakers AirPods/Beats/External
-     *  wired headphones we send a simple stereo mix out"). Headphones = a wired headphone port, or Bluetooth named AirPods or
-     *  Beats (the route cannot tell other Bluetooth headphones from a Bluetooth speaker, so those get stereo). The Mac's own
+     *  wired headphones we send a simple stereo mix out"). Headphones = a wired headphone port or ANY Bluetooth output (18:10). The Mac's own
      *  speakers: the tuned crosstalk-cancelled sound (path 2) on a MacBook in the table, the headphone sound on any other built-in
-     *  speaker. EVERYTHING ELSE — HDMI, AirPlay, USB/DisplayPort audio, other Bluetooth — plain stereo (0). Reverses 12-23 d4753b69a. */
+     *  speaker. EVERYTHING ELSE — HDMI, AirPlay, USB/DisplayPort audio — plain stereo (0). Reverses 12-23 d4753b69a. */
     let wired = { (o: AVAudioSessionPortDescription) -> Bool in
       o.portType == .headphones || o.portType.rawValue.localizedCaseInsensitiveContains("headphone") }
+    /* ★★★ 12-23 ~18:10 ANY BLUETOOTH = HEADPHONES (Stuart: "Default bluetooth to the headphone mix") — Sony, Bose, AirPods, Beats
+     *  alike; a Bluetooth speaker gets the headphone mix too (the route cannot tell them apart), and Spatial Sound off is the cure. */
     let apple = { (o: AVAudioSessionPortDescription) -> Bool in
-      (phoneTypes.contains(o.portType) || o.portType.rawValue.localizedCaseInsensitiveContains("bluetooth"))
-        && (o.portName.localizedCaseInsensitiveContains("airpods") || o.portName.localizedCaseInsensitiveContains("beats")) }
+      phoneTypes.contains(o.portType) || o.portType.rawValue.localizedCaseInsensitiveContains("bluetooth") }
     let builtIn = outs.contains { o in o.portType == .builtInSpeaker
       || (o.portType.rawValue.localizedCaseInsensitiveContains("built") && o.portType.rawValue.localizedCaseInsensitiveContains("speaker")) }
     let phones = outs.contains { wired($0) || apple($0) }
