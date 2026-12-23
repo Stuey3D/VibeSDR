@@ -2621,7 +2621,14 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     guard runsOnMac, VibeSpatialPlayerNode.upmixMode != 0 else { return 0 }
     let outs = AVAudioSession.sharedInstance().currentRoute.outputs
     let phoneTypes: [AVAudioSession.Port] = [.headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP]
-    let p = outCh >= 8 ? 3 : (outs.contains { phoneTypes.contains($0.portType) } ? 1 : 2)
+    /* ★★★ 12-23 the Mac names the AirPods Max's port plain "Bluetooth" — none of iOS's types — so headphones fell
+     *  through to the SPEAKER fold for every build since 7104 (Stuart's 01-21-20 recording: mids −4 dB, no width;
+     *  "unprocessed stereo sounds wider"). Any Bluetooth or headphone port is headphones (a Bluetooth SPEAKER gets the
+     *  headphone sound too: the route cannot tell them apart). */
+    let isPhones = { (o: AVAudioSessionPortDescription) -> Bool in
+      phoneTypes.contains(o.portType) || o.portType.rawValue.localizedCaseInsensitiveContains("bluetooth")
+        || o.portType.rawValue.localizedCaseInsensitiveContains("headphone") }
+    let p = outCh >= 8 ? 3 : (outs.contains(where: isPhones) ? 1 : 2)
     VibeCrumbs.log("audio route: " + outs.map { "\($0.portType.rawValue) '\($0.portName)'" }.joined(separator: ", ")
                    + ", \(outCh) ch → SPATIAL SOUND " + ["off", "H6 (headphones)", "tuned 5.1.2 folded (speakers)", "tuned 5.1.2 channels"][p])
     return p
