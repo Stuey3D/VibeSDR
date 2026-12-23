@@ -2709,14 +2709,16 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   static var hdmiLabels: [String] = [], hdmiMap = Array(0..<8)
   private var hdmiPh = 0.0
   static func labelName(_ l: AudioChannelLabel) -> String {
-    let n: [AudioChannelLabel: String] = [kAudioChannelLabel_Left: "L", kAudioChannelLabel_Right: "R", kAudioChannelLabel_Center: "C",
-      kAudioChannelLabel_LFEScreen: "LFE", kAudioChannelLabel_LFE2: "LFE2", kAudioChannelLabel_LeftSurround: "Ls",
-      kAudioChannelLabel_RightSurround: "Rs", kAudioChannelLabel_LeftSurroundDirect: "Lsd", kAudioChannelLabel_RightSurroundDirect: "Rsd",
-      kAudioChannelLabel_RearSurroundLeft: "Rls", kAudioChannelLabel_RearSurroundRight: "Rrs", kAudioChannelLabel_LeftTopMiddle: "Ltm",
-      kAudioChannelLabel_RightTopMiddle: "Rtm", kAudioChannelLabel_VerticalHeightLeft: "Vhl", kAudioChannelLabel_VerticalHeightRight: "Vhr",
-      kAudioChannelLabel_LeftTopFront: "Ltf", kAudioChannelLabel_RightTopFront: "Rtf", kAudioChannelLabel_TopBackLeft: "Tbl",
-      kAudioChannelLabel_TopBackRight: "Tbr", kAudioChannelLabel_LeftCenter: "Lc", kAudioChannelLabel_RightCenter: "Rc"]
-    if let s = n[l] { return s }
+    // ★ 12-23 a LIST, not a dictionary literal: some labels are one value under two names (LeftTopFront == VerticalHeightLeft)
+    //   and a duplicate key in a dictionary literal traps at run time (7124 crashed on the receiver here). First match wins.
+    let n: [(AudioChannelLabel, String)] = [(kAudioChannelLabel_Left, "L"), (kAudioChannelLabel_Right, "R"), (kAudioChannelLabel_Center, "C"),
+      (kAudioChannelLabel_LFEScreen, "LFE"), (kAudioChannelLabel_LFE2, "LFE2"), (kAudioChannelLabel_LeftSurround, "Ls"),
+      (kAudioChannelLabel_RightSurround, "Rs"), (kAudioChannelLabel_LeftSurroundDirect, "Lsd"), (kAudioChannelLabel_RightSurroundDirect, "Rsd"),
+      (kAudioChannelLabel_RearSurroundLeft, "Rls"), (kAudioChannelLabel_RearSurroundRight, "Rrs"), (kAudioChannelLabel_LeftTopMiddle, "Ltm"),
+      (kAudioChannelLabel_RightTopMiddle, "Rtm"), (kAudioChannelLabel_VerticalHeightLeft, "Vhl"), (kAudioChannelLabel_VerticalHeightRight, "Vhr"),
+      (kAudioChannelLabel_LeftTopFront, "Ltf"), (kAudioChannelLabel_RightTopFront, "Rtf"), (kAudioChannelLabel_TopBackLeft, "Tbl"),
+      (kAudioChannelLabel_TopBackRight, "Tbr"), (kAudioChannelLabel_LeftCenter, "Lc"), (kAudioChannelLabel_RightCenter, "Rc")]
+    if let s = n.first(where: { $0.0 == l })?.1 { return s }
     return l >= kAudioChannelLabel_Discrete_0 ? "D\(l - kAudioChannelLabel_Discrete_0)" : "#\(l)"
   }
   @objc func showHdmiTester() {
