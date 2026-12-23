@@ -6355,6 +6355,14 @@ final class VibeUpmix51 {
    *  Pro Logic sign are read from them; the audio itself is still steered bin by bin. 0 = off. */
   static var bandERB: Float = 2   // ★ 12-23 Stuart, the Verve: "preserving a little more high end" (+0.8 dB at 3–10 kHz)
   private var sbLo = [Int](), sbHi = [Int](), sPL = [Float](), sPR = [Float](), sXR = [Float](), sXI = [Float](), psum = [Double]()
+  /* ★★★ 12-23 THE SERVO (Stuart: "that will be the biggest change to the virtual surround") — Pro Logic II's "greatly
+   *  enhanced steering … an exceptionally stable sound field" came from servo (negative-feedback) control: fast when the
+   *  direction really changes, slow otherwise. Here (headphones / flat): two sets of estimates per bin, FAST (~21 ms) and
+   *  SLOW (~210 ms). Each frame the band-averaged coherence and left/right balance of the two are compared; while they
+   *  agree the steering reads the slow set (steady), as they part (d 0.1 → 0.3) it moves to the fast set and drags the
+   *  slow one with it (a real change is followed at once). */
+  static var servo = true
+  private var qPL = [Float](), qPR = [Float](), qXR = [Float](), qXI = [Float](), bPL = [Float](), bPR = [Float](), bXR = [Float](), bXI = [Float]()
   private func bandAvg(_ x: [Float], _ y: inout [Float]) {
     let B = VibeUpmix51.B
     for k in 0..<B { psum[k + 1] = psum[k] + Double(x[k]) }
@@ -6414,6 +6422,7 @@ final class VibeUpmix51 {
         sbLo[k] = max(0, k - half); sbHi[k] = min(B - 1, k + half)
       }
       sPL = [Float](repeating: 0, count: B); sPR = sPL; sXR = sPL; sXI = sPL; psum = [Double](repeating: 0, count: B + 1)
+      qPL = sPL; qPR = sPL; qXR = sPL; qXI = sPL; bPL = sPL; bPR = sPL; bXR = sPL; bXI = sPL
     }
     let ms = { (m: Double) in Int((m * 48).rounded(.down)) }   // as numpy's int(ms·sr/1000)
     let c: Float = sqrtf(2), lfe: Float = powf(10, -16.0 / 20)
@@ -6525,14 +6534,34 @@ final class VibeUpmix51 {
     vDSP_vmma(rr, 1, rr, 1, ri, 1, ri, 1, &w.pr, 1, n)
     vDSP_vmma(lr, 1, rr, 1, li, 1, ri, 1, &w.xr, 1, n)
     vDSP_vmmsb(li, 1, rr, 1, lr, 1, ri, 1, &w.xi, 1, n)
+    let useServo = flat && VibeUpmix51.servo
     if smoothStarted {
-      var a: Float = 0.8, b: Float = 0.2
+      var a: Float = useServo ? 0.95 : 0.8, b: Float = 1 - a     // the slow set (servo) or the one set (~48 ms)
       vDSP_vsmsma(pll, 1, &a, w.pl, 1, &b, &pll, 1, n); vDSP_vsmsma(prr, 1, &a, w.pr, 1, &b, &prr, 1, n)
       vDSP_vsmsma(plrR, 1, &a, w.xr, 1, &b, &plrR, 1, n); vDSP_vsmsma(plrI, 1, &a, w.xi, 1, &b, &plrI, 1, n)
-    } else { pll = w.pl; prr = w.pr; plrR = w.xr; plrI = w.xi }
+      if useServo {
+        var fa: Float = 0.6, fb: Float = 0.4                       // the fast set
+        vDSP_vsmsma(qPL, 1, &fa, w.pl, 1, &fb, &qPL, 1, n); vDSP_vsmsma(qPR, 1, &fa, w.pr, 1, &fb, &qPR, 1, n)
+        vDSP_vsmsma(qXR, 1, &fa, w.xr, 1, &fb, &qXR, 1, n); vDSP_vsmsma(qXI, 1, &fa, w.xi, 1, &fb, &qXI, 1, n)
+      }
+    } else { pll = w.pl; prr = w.pr; plrR = w.xr; plrI = w.xi; qPL = w.pl; qPR = w.pr; qXR = w.xr; qXI = w.xi }
     smoothStarted = true
     var eps: Float = 1e-20, two: Float = 2, zero: Float = 0, one: Float = 1
     bandAvg(pll, &sPL); bandAvg(prr, &sPR); bandAvg(plrR, &sXR); bandAvg(plrI, &sXI)   // (width 0: a plain copy)
+    if useServo {
+      bandAvg(qPL, &bPL); bandAvg(qPR, &bPR); bandAvg(qXR, &bXR); bandAvg(qXI, &bXI)
+      for k in 0..<B {
+        let pS = sPL[k] + sPR[k] + 1e-20, pF = bPL[k] + bPR[k] + 1e-20
+        let cS = sqrtf(sXR[k] * sXR[k] + sXI[k] * sXI[k]) / sqrtf(sPL[k] * sPR[k] + 1e-20)
+        let cF = sqrtf(bXR[k] * bXR[k] + bXI[k] * bXI[k]) / sqrtf(bPL[k] * bPR[k] + 1e-20)
+        let d = abs(cF - cS) + abs((bPL[k] - bPR[k]) / pF - (sPL[k] - sPR[k]) / pS)
+        let g = min(1, max(0, (d - 0.1) / 0.2))
+        if g > 0 {
+          sPL[k] += g * (bPL[k] - sPL[k]); sPR[k] += g * (bPR[k] - sPR[k]); sXR[k] += g * (bXR[k] - sXR[k]); sXI[k] += g * (bXI[k] - sXI[k])
+          pll[k] += g * (qPL[k] - pll[k]); prr[k] += g * (qPR[k] - prr[k]); plrR[k] += g * (qXR[k] - plrR[k]); plrI[k] += g * (qXI[k] - plrI[k])
+        }
+      }
+    }
     vDSP_vdist(sXR, 1, sXI, 1, &w.m, 1, n)                                   // |PLR|
     vDSP_vmul(sPL, 1, sPR, 1, &w.t1, 1, n); vDSP_vsadd(w.t1, 1, &eps, &w.t1, 1, n); vvsqrtf(&w.t1, w.t1, &cnt)
     vDSP_vdiv(w.t1, 1, w.m, 1, &w.coh, 1, n)                                  // coh = |PLR| / √(PLL·PRR)
