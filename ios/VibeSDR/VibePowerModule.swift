@@ -2679,7 +2679,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     if new == 1 { if h6 == nil { h6 = VibeSadie() }; h6?.reset() }
     if new == 2 { folder?.reset(); foldLim.reset() }
     xfFrom = old; xfTo = new; xfPos = 0; xfActive = true
-    xfWarm = new == 1 ? 2560 : new == 2 ? 2048 : 0
+    xfWarm = new == 1 ? 2624 : new == 2 ? 2048 : 0   // VibeSadie 2560 + the limiter's 64
   }
   private func finishCrossfade() {
     xfActive = false; VibePowerModule.spatialPath = xfTo
@@ -6349,6 +6349,17 @@ final class VibeUpmix51 {
   private var pll = [Float](repeating: 0, count: B), prr = [Float](repeating: 0, count: B)
   private var plrR = [Float](repeating: 0, count: B), plrI = [Float](repeating: 0, count: B)
   private var smoothStarted = false
+  /* ★★ 12-23 BAND-AVERAGED ESTIMATES (headphones / flat): as Dolby's modern upmixer, which judges ~20 bands, not each
+   *  23 Hz bin — on thin, parametric-stereo DAB+ neighbouring bins disagree and the image swirls. The time-smoothed
+   *  powers and cross-spectrum are averaged over bandERB × ERB(f) around each bin before coherence, similarity and the
+   *  Pro Logic sign are read from them; the audio itself is still steered bin by bin. 0 = off. */
+  static var bandERB: Float = 0   // ★ off until Stuart has heard it (the Verve files)
+  private var sbLo = [Int](), sbHi = [Int](), sPL = [Float](), sPR = [Float](), sXR = [Float](), sXI = [Float](), psum = [Double]()
+  private func bandAvg(_ x: [Float], _ y: inout [Float]) {
+    let B = VibeUpmix51.B
+    for k in 0..<B { psum[k + 1] = psum[k] + Double(x[k]) }
+    for k in 0..<B { let lo = sbLo[k], hi = sbHi[k]; y[k] = Float((psum[hi + 1] - psum[lo]) / Double(hi - lo + 1)) }
+  }
   private var lp7 = [Float](repeating: 0, count: B), lpm = [Float](repeating: 0, count: B), shelf = [Float](repeating: 0, count: B)
   private var hp1k = [Float](repeating: 0, count: B)
   private var lowC = [Float](repeating: 0, count: B)   // ★ 12-22 the bass anchor (Dolby's centre): 1 below 150 Hz → 0 at 500 Hz
@@ -6394,6 +6405,15 @@ final class VibeUpmix51 {
       //   the bass's body and the low-mids into the one centre speaker ("the bass being mono is narrowing it", Stuart)
       let (a0, a1): (Float, Float) = flat ? (80, 150) : (150, 500)
       lowC[k] = f <= a0 ? 1 : f >= a1 ? 0 : 0.5 * (1 + cosf(Float.pi * (f - a0) / (a1 - a0)))
+    }
+    do {
+      let B = VibeUpmix51.B, binHz = 48000 / Float(n), bw: Float = flat ? VibeUpmix51.bandERB : 0
+      sbLo = [Int](repeating: 0, count: B); sbHi = sbLo
+      for k in 0..<B {
+        let f = Float(k) * binHz, half = Int((0.5 * bw * 24.7 * (4.37 * f / 1000 + 1) / binHz).rounded())
+        sbLo[k] = max(0, k - half); sbHi[k] = min(B - 1, k + half)
+      }
+      sPL = [Float](repeating: 0, count: B); sPR = sPL; sXR = sPL; sXI = sPL; psum = [Double](repeating: 0, count: B + 1)
     }
     let ms = { (m: Double) in Int((m * 48).rounded(.down)) }   // as numpy's int(ms·sr/1000)
     let c: Float = sqrtf(2), lfe: Float = powf(10, -16.0 / 20)
@@ -6512,10 +6532,11 @@ final class VibeUpmix51 {
     } else { pll = w.pl; prr = w.pr; plrR = w.xr; plrI = w.xi }
     smoothStarted = true
     var eps: Float = 1e-20, two: Float = 2, zero: Float = 0, one: Float = 1
-    vDSP_vdist(plrR, 1, plrI, 1, &w.m, 1, n)                                   // |PLR|
-    vDSP_vmul(pll, 1, prr, 1, &w.t1, 1, n); vDSP_vsadd(w.t1, 1, &eps, &w.t1, 1, n); vvsqrtf(&w.t1, w.t1, &cnt)
+    bandAvg(pll, &sPL); bandAvg(prr, &sPR); bandAvg(plrR, &sXR); bandAvg(plrI, &sXI)   // (width 0: a plain copy)
+    vDSP_vdist(sXR, 1, sXI, 1, &w.m, 1, n)                                   // |PLR|
+    vDSP_vmul(sPL, 1, sPR, 1, &w.t1, 1, n); vDSP_vsadd(w.t1, 1, &eps, &w.t1, 1, n); vvsqrtf(&w.t1, w.t1, &cnt)
     vDSP_vdiv(w.t1, 1, w.m, 1, &w.coh, 1, n)                                  // coh = |PLR| / √(PLL·PRR)
-    vDSP_vadd(pll, 1, prr, 1, &w.t1, 1, n); vDSP_vsadd(w.t1, 1, &eps, &w.t1, 1, n)
+    vDSP_vadd(sPL, 1, sPR, 1, &w.t1, 1, n); vDSP_vsadd(w.t1, 1, &eps, &w.t1, 1, n)
     vDSP_vsmul(w.m, 1, &two, &w.t2, 1, n); vDSP_vdiv(w.t1, 1, w.t2, 1, &w.sim, 1, n)   // sim = 2|PLR| / (PLL+PRR)
     var sA: Float = 1 / 0.7, sB: Float = -0.3 / 0.7
     vDSP_vsmsa(w.sim, 1, &sA, &sB, &w.t1, 1, n); vDSP_vclip(w.t1, 1, &zero, &one, &w.t1, 1, n)
@@ -6554,8 +6575,8 @@ final class VibeUpmix51 {
      *  negatively correlated share, ng = clip(−Re PLR / √(PLL·PRR), 0, 1), of S = (L−R)/2 leaves L and R and goes to BOTH
      *  surrounds with the same sign (S to each: the same energy, 2|S|², as it had in the fronts). In-phase music: ng = 0,
      *  nothing changes. */
-    vDSP_vmul(pll, 1, prr, 1, &w.t1, 1, n); vDSP_vsadd(w.t1, 1, &eps, &w.t1, 1, n); vvsqrtf(&w.t1, w.t1, &cnt)
-    vDSP_vdiv(w.t1, 1, plrR, 1, &w.ng, 1, n); vDSP_vneg(w.ng, 1, &w.ng, 1, n)
+    vDSP_vmul(sPL, 1, sPR, 1, &w.t1, 1, n); vDSP_vsadd(w.t1, 1, &eps, &w.t1, 1, n); vvsqrtf(&w.t1, w.t1, &cnt)
+    vDSP_vdiv(w.t1, 1, sXR, 1, &w.ng, 1, n); vDSP_vneg(w.ng, 1, &w.ng, 1, n)
     vDSP_vclip(w.ng, 1, &zero, &one, &w.ng, 1, n)
     vDSP_vsub(rr, 1, lr, 1, &w.sr2, 1, n); vDSP_vsmul(w.sr2, 1, &hf, &w.sr2, 1, n)   // S = (L−R)/2
     vDSP_vsub(ri, 1, li, 1, &w.si2, 1, n); vDSP_vsmul(w.si2, 1, &hf, &w.si2, 1, n)
@@ -6940,6 +6961,24 @@ final class VibeSadie {
    *  40–80/80–150/150–300 Hz against the original's 0.89/0.77/0.56 (7106: 1.00/0.98/0.88). */
   private static let sideHz = 300.0
   private var sLP = [BQ](repeating: .butter2(VibeSadie.sideHz, hp: false), count: 2), sSh = BQ.shelf(150, 6)
+
+  /* ★★★ 12-23 A SAFETY LIMITER, look-ahead (Stuart: Kisstory "really pounding my ears … it is just peaking OBS"). A hot
+   *  station + the +6 dB bass ran past full scale. Stereo-linked, ceiling −1 dBFS: the gain each sample needs is seen
+   *  64 samples (1.3 ms) early and eased into (~0.3 ms), back over 120 ms. Below the ceiling it does nothing — a safety,
+   *  never a level control (the old instant limiter "was screwing with it"). 64 samples of latency. */
+  private static let laN = 64, laCeil: Float = 0.891251
+  private static let laAtk: Float = 1 - expf(-1 / 15), laRel: Float = 1 - expf(-1 / (0.12 * 48000))
+  private var laBuf = [Float](repeating: 0, count: VibeSadie.laN * 2), laNeed = [Float](repeating: 1, count: VibeSadie.laN)
+  private var laPos = 0, laG: Float = 1
+  @inline(__always) private func limit(_ l: Float, _ r: Float, _ ol: inout Float, _ or: inout Float) {
+    let pk = max(abs(l), abs(r))
+    laNeed[laPos] = pk > Self.laCeil ? Self.laCeil / pk : 1
+    var t: Float = 1; for k in 0..<Self.laN { t = min(t, laNeed[k]) }   // the least gain any sample in the window needs
+    laG += (t - laG) * (t < laG ? Self.laAtk : Self.laRel)
+    ol = laBuf[laPos * 2] * laG; or = laBuf[laPos * 2 + 1] * laG
+    laBuf[laPos * 2] = l; laBuf[laPos * 2 + 1] = r
+    laPos += 1; if laPos == Self.laN { laPos = 0 }
+  }
   private var dRing = [Float](repeating: 0, count: VibeSadie.dryDelay * 2), dPos = 0
 
   init?() {
@@ -6988,6 +7027,7 @@ final class VibeSadie {
     for k in 0..<2 { dHPm[k].clear(); dShm[k].clear(); dLP[k].clear(); sLP[k].clear() }
     for k in 0..<4 { rHP[k].clear() }
     pkL.clear(); pkR.clear(); dSh.clear(); dHP.clear(); sSh.clear(); dPos = 0
+    for i in 0..<laBuf.count { laBuf[i] = 0 }; for i in 0..<laNeed.count { laNeed[i] = 1 }; laPos = 0; laG = 1
     for i in 0..<dRing.count { dRing[i] = 0 }
   }
 
@@ -7052,7 +7092,7 @@ final class VibeSadie {
       dPos += 1; if dPos == Self.dryDelay { dPos = 0 }
       let sub = Float(dHP.run(dSh.run(dLP[1].run(dLP[0].run((dl + dr) * 0.5)))) * (Self.dryGain * Self.outGain))
       let side = Float(sSh.run(sLP[1].run(sLP[0].run((dl - dr) * 0.5))) * (Self.outGain * 1.4125))
-      outL[i] = outQ[outPos * 2] - sub + side; outR[i] = outQ[outPos * 2 + 1] - sub - side   // the sub's polarity inverted (LR4 at 80 Hz under the mains' 2nd-order roll-off)
+      limit(outQ[outPos * 2] - sub + side, outQ[outPos * 2 + 1] - sub - side, &outL[i], &outR[i])   // the sub's polarity inverted (LR4 at 80 Hz under the mains' 2nd-order roll-off)
       for c in 0..<C { in8[inFill * C + c] = up8[i * 8 + c] }
       inFill += 1; outPos += 1
     }
