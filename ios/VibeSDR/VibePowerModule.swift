@@ -1401,9 +1401,10 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     // ★★★ 12-23 a STEREO output either way (headphones, the Mac's speakers): crossfade on audioQ, no rebuild (toPlayer).
     //   Only when HDMI's 8 channels come or go does the player's format change → rebuild, like a tune.
     onMain {
+      let asked = VibePowerModule.requestChannels()   // ★ 12-23 HDMI: 8 ch on, 2 off — a format change, so a rebuild
       let outCh = Int(self.audioEngine?.outputNode.outputFormat(forBus: 0).channelCount ?? 2)
       let new = VibePowerModule.decidePath(outCh: outCh), old = VibePowerModule.spatialPath
-      if self.isRunning, self.audioEngine != nil, new != 3, old != 3 {
+      if !asked, self.isRunning, self.audioEngine != nil, new != 3, old != 3 {
         self.audioQ.async { self.startCrossfade(to: new) }
       } else {
         self.rebuildForSpatial(why: "SPATIAL SOUND \(v != 0 ? "ON" : "OFF")")
@@ -2623,6 +2624,21 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     var b = [CChar](repeating: 0, count: n); guard sysctlbyname("hw.model", &b, &n, nil, 0) == 0 else { return "?" }
     return String(cString: b)
   }()
+  /** ★★★ 12-23 THE APP ASKS FOR THE CHANNELS ITSELF — nobody touches Audio MIDI Setup (Stuart: "if we are passing through we
+   *  shouldnt touch the midi especially as the iPad and iPhone wont have the option"). An output that takes 8 or more (HDMI to a
+   *  receiver): 8 with Spatial Sound on (our 5.1.2), 2 with it off (plain stereo, so the receiver's own upmixer runs). Anything
+   *  else offers 2 and is left alone. Returns true when the request changed (the engine must be rebuilt to see it). */
+  @discardableResult static func requestChannels() -> Bool {
+    guard runsOnMac else { return false }
+    let s = AVAudioSession.sharedInstance(), mx = s.maximumOutputNumberOfChannels
+    guard mx >= 8 else { return false }
+    let want = VibeSpatialPlayerNode.upmixMode != 0 ? 8 : 2
+    guard s.preferredOutputNumberOfChannels != want else { return false }
+    do { try s.setPreferredOutputNumberOfChannels(want) } catch {
+      VibeCrumbs.log("audio out: asking the output (max \(mx) ch) for \(want) ch FAILED: \(error.localizedDescription)"); return false }
+    VibeCrumbs.log("audio out: asked the output (max \(mx) ch) for \(want) ch → now \(s.outputNumberOfChannels)")
+    return true
+  }
   static func decidePath(outCh: Int) -> Int {
     guard runsOnMac, VibeSpatialPlayerNode.upmixMode != 0 else { return 0 }
     let outs = AVAudioSession.sharedInstance().currentRoute.outputs
@@ -4184,9 +4200,11 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
    *  engine's own configuration-change rebuild normally re-decides; this is the belt to it — on any route change, if
    *  the choice (Apple's renderer ↔ H6) would differ, rebuild the engine the same way. */
   private func recheckSpatialRoute() {
-    guard VibePowerModule.runsOnMac, VibeSpatialPlayerNode.upmixMode != 0 else { return }
+    guard VibePowerModule.runsOnMac else { return }
     onMain {
       guard let e = self.audioEngine else { return }
+      if VibePowerModule.requestChannels() { self.rebuildForSpatial(why: "output changed (channels asked)"); return }
+      guard VibeSpatialPlayerNode.upmixMode != 0 else { return }
       let want = VibePowerModule.decidePath(outCh: Int(e.outputNode.outputFormat(forBus: 0).channelCount))
       if want != VibePowerModule.spatialPath { self.rebuildForSpatial(why: "output changed") }
     }
@@ -4215,6 +4233,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
      *   VibeSilentAudio — which is exactly the sort of contention that produces stutter and
      *   dropouts, and it never stopped while Buddy was on the wrist. */
     vibeSetRealAudioPlaying(true)
+    VibePowerModule.requestChannels()   // ★ 12-23 before the engine reads the output's format
     let engine = AVAudioEngine()
     // ★★ 12-22 SPATIALISE STEREO (the Mac's output since 12-22 — spatialOn): the same player node, whose buffers go to the renderer
     //    macOS spatialises instead (VibeSpatialPlayerNode at the foot of this file). OFF = exactly the engine path as before.
