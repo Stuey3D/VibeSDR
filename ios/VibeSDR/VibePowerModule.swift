@@ -6987,6 +6987,8 @@ final class VibeSadie {
   private static let laAtk: Float = 1 - expf(-1 / 15), laRel: Float = 1 - expf(-1 / (0.12 * 48000))
   private var laBuf = [Float](repeating: 0, count: VibeSadie.laN * 2), laNeed = [Float](repeating: 1, count: VibeSadie.laN)
   private var laPos = 0, laG: Float = 1
+  /** ★ 12-23 inside VibeLaptopXtc: NO limiter here (Stuart: "go for 7") — latency 2560, the soft safety clip comes at the very end */
+  var bare = false
   @inline(__always) private func limit(_ l: Float, _ r: Float, _ ol: inout Float, _ or: inout Float) {
     let pk = max(abs(l), abs(r))
     laNeed[laPos] = pk > Self.laCeil ? Self.laCeil / pk : 1
@@ -7109,7 +7111,8 @@ final class VibeSadie {
       dPos += 1; if dPos == Self.dryDelay { dPos = 0 }
       let sub = Float(dHP.run(dSh.run(dLP[1].run(dLP[0].run((dl + dr) * 0.5)))) * (Self.dryGain * Self.outGain))
       let side = Float(sSh.run(sLP[1].run(sLP[0].run((dl - dr) * 0.5))) * (Self.outGain * 1.4125))
-      limit(outQ[outPos * 2] - sub + side, outQ[outPos * 2 + 1] - sub - side, &outL[i], &outR[i])   // the sub's polarity inverted (LR4 at 80 Hz under the mains' 2nd-order roll-off)
+      let vl = outQ[outPos * 2] - sub + side, vr = outQ[outPos * 2 + 1] - sub - side   // the sub's polarity inverted (LR4 at 80 Hz under the mains' 2nd-order roll-off)
+      if bare { outL[i] = vl; outR[i] = vr } else { limit(vl, vr, &outL[i], &outR[i]) }
       for c in 0..<C { in8[inFill * C + c] = up8[i * 8 + c] }
       inFill += 1; outPos += 1
     }
@@ -7148,12 +7151,12 @@ final class VibeSadie {
  *     it there first ("surprisingly … really good on the airpods too"; Stinkfist "the snare … is even better"). Geometry 14.
  *  ★★ PER MODEL (geometry): 14 = speakers ~26 cm apart (MacBook Pro 14", the 13" Air and Pro), 16 = ~30 cm (MacBook Pro
  *     16", the 15" Air); the ears ~55 cm away and ~30 cm above. Only Mac17,9 (Stuart's 14" M5 Pro) has been heard.
- *  Level −2.26 dB (7111's loudness), then a look-ahead limiter at −1 dBFS.
- *  Partitioned FFT (512 × 4) for each filter; latency VibeSadie 2624 + 1024 (the filters' centre) + 512 + 64. */
+ *  Level −2.26 dB (7111's loudness), NO limiter: a soft safety clip in the last 1 dB (below).
+ *  Partitioned FFT (512 × 4) for each filter; latency VibeSadie 2560 (bare) + 1024 (the filters' centre) + 512. */
 final class VibeLaptopXtc {
   /** The geometry the route chose (decidePath), read when the renderer is made. */
   static var use = 14
-  static let latency = 2624 + 1024 + 512 + 64
+  static let latency = 2560 + 1024 + 512
   static func geometry(model m: String) -> Int? {
     let g14: Set<String> = ["MacBookPro18,3", "MacBookPro18,4", "Mac14,5", "Mac14,9", "Mac15,3", "Mac15,6", "Mac15,8", "Mac15,10",
                             "Mac16,1", "Mac16,6", "Mac16,8", "Mac17,9",                       // MacBook Pro 14"
@@ -7205,11 +7208,16 @@ final class VibeLaptopXtc {
   private var outQ: [Float], outPos: Int
   private var tmp: [Float], tr: [Float], ti: [Float], accR: [Float], accI: [Float]
   private var hl = [Float](), hrt = [Float]()
-  // the look-ahead safety limiter (as VibeSadie's): −1 dBFS, 64 samples early, back over 120 ms
-  private static let laN = 64, laCeil: Float = 0.891251
-  private static let laAtk: Float = 1 - expf(-1 / 15), laRel: Float = 1 - expf(-1 / (0.12 * 48000))
-  private var laBuf = [Float](repeating: 0, count: VibeLaptopXtc.laN * 2), laNeed = [Float](repeating: 1, count: VibeLaptopXtc.laN)
-  private var laPos = 0, laG: Float = 1
+  // ★★★ NO LIMITER — a SOFT SAFETY CLIP in the last 1 dB only (Stuart 12-23, Great Big White World: the limiters took 4+ dB
+  // for half the song and pumped; unlimited "the airpods are rumbling off my head this is the effect I've been after"; test 7
+  // "very close to the Unlimited" → "go for 7"). Below −1 dBFS nothing is touched; above it a tanh curve to 0 dBFS, so a
+  // loudness-war master's overs are rounded, not chopped by the DAC or the Bluetooth encoder. Never pumps; normal masters
+  // never reach it (Planet Caravan 0 %, the Apostle 0.26 %).
+  private static let scK: Float = 0.891251, scR: Float = 1 - 0.891251
+  @inline(__always) private static func soft(_ v: Float) -> Float {
+    let a = abs(v); if a <= scK { return v }
+    return (v < 0 ? -1 : 1) * (scK + scR * tanhf((a - scK) / scR))
+  }
 
   init?(geo: Int) {
     guard let sp = VibeSadie(),
@@ -7217,7 +7225,7 @@ final class VibeLaptopXtc {
           let dm = Data(base64Encoded: geo == 16 ? Self.mid16B64 : Self.mid14B64), dm.count == 2048 * 4,
           let d0 = Data(base64Encoded: Self.mid0B64), d0.count == 2048 * 4,
           let s = vDSP_create_fftsetup(Self.log2n, FFTRadix(kFFTRadix2)) else { return nil }
-    self.geo = geo; sadie = sp; setup = s
+    self.geo = geo; sadie = sp; setup = s; sp.bare = true
     let B = Self.B, N = Self.N
     cS = Conv(s, ds.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) })
     cM = Conv(s, dm.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) })
@@ -7244,7 +7252,6 @@ final class VibeLaptopXtc {
     cS.clear(); cM.clear(); cM0.clear()
     for i in 0..<sHist.count { sHist[i] = 0 }; for i in 0..<6 { wzL[i] = 0; wzR[i] = 0 }; wEm = 0; wEs = 0; wA = 1; wAPrev = 1
     for i in 0..<outQ.count { outQ[i] = 0 }
-    for i in 0..<laBuf.count { laBuf[i] = 0 }; for i in 0..<laNeed.count { laNeed[i] = 1 }; laPos = 0; laG = 1
   }
 
   /** one block of x through a filter (the slot already stepped) → out */
@@ -7319,15 +7326,7 @@ final class VibeLaptopXtc {
     for i in 0..<frames {
       if outPos == B { block(); outPos = 0; fill = 0 }
       mBlk[fill] = (hl[i] + hrt[i]) * 0.5; sBlk[fill] = (hl[i] - hrt[i]) * 0.5; fill += 1
-      // the look-ahead limiter on the queued block's sample
-      let ol = outQ[outPos * 2], orr = outQ[outPos * 2 + 1]
-      let pk = max(abs(ol), abs(orr))
-      laNeed[laPos] = pk > Self.laCeil ? Self.laCeil / pk : 1
-      var t: Float = 1; for k in 0..<Self.laN { t = min(t, laNeed[k]) }
-      laG += (t - laG) * (t < laG ? Self.laAtk : Self.laRel)
-      outL[i] = laBuf[laPos * 2] * laG; outR[i] = laBuf[laPos * 2 + 1] * laG
-      laBuf[laPos * 2] = ol; laBuf[laPos * 2 + 1] = orr
-      laPos += 1; if laPos == Self.laN { laPos = 0 }
+      outL[i] = Self.soft(outQ[outPos * 2]); outR[i] = Self.soft(outQ[outPos * 2 + 1])
       outPos += 1
     }
   }
