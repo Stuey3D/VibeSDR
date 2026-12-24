@@ -1005,12 +1005,12 @@ export default function AudioSheet({
           {mac.onMac && surround != null && (
             <View style={{ alignSelf: 'stretch', width: '100%' }}>
               <BtnRow end>
-                <Text style={[st.bwLabel, { flex: 1 }]}>SPATIAL SOUND</Text>
+                <Text style={[st.bwLabel, { flex: 1 }]}>SPATIAL ENHANCER</Text>
                 <Toggle label={surround ? 'ON' : 'OFF'} on={surround !== 0} padH={10}
                   onPress={() => { const m = surround ? 0 : 2; setSurround(m); NativeModules.VibePowerModule?.setUpmixMode?.(m); }}
-                  a11y={surround ? 'Turn spatial sound off: plain stereo' : 'Turn spatial sound on: 7.1.4 surround for spatial audio'} />
+                  a11y={surround ? 'Turn the spatial enhancer off: plain stereo' : 'Turn the spatial enhancer on: a simulated 5.1.2 surround system'} />
               </BtnRow>
-              <Text style={[st.bwLabel, { opacity: 0.6, marginTop: 2, width: '100%', flexShrink: 0 }]}>Headphones (wired or Bluetooth): virtual speakers in a room, from measured ears. The Mac's own speakers: wider than the laptop. HDMI, AirPlay and other wired outputs get plain stereo.</Text>
+              <Text style={[st.bwLabel, { opacity: 0.6, marginTop: 2, width: '100%', flexShrink: 0 }]}>Upmixes audio via a simulated 5.1.2 surround sound system to give a wider, fuller sound.</Text>
               {HDMI_TESTER && (
                 <BtnRow end>
                   <Text style={[st.bwLabel, { flex: 1 }]}>HDMI TESTER (test build)</Text>

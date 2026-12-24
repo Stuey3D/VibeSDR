@@ -1,0 +1,14 @@
+Steer settings — generic room
+L  x -1.50  y +0.00  z +2.60   az -30° el +0° 3.00 m   level +1.2 dB   delay 0.0 ms
+R  x +1.50  y +0.00  z +2.60   az +30° el +0° 3.00 m   level +1.2 dB   delay 0.0 ms
+C  x +0.00  y +0.00  z +3.00   az +0° el +0° 3.00 m   level +0.0 dB   delay 0.0 ms
+Ls  x -1.80  y +0.58  z -0.65   az -110° el +17° 2.00 m   level -0.2 dB   delay 0.0 ms
+Rs  x +1.80  y +0.58  z -0.65   az +110° el +17° 2.00 m   level -0.3 dB   delay 0.0 ms
+Lh  x -1.05  y +1.34  z +1.05   az -45° el +42° 2.00 m   level +2.0 dB   delay 0.0 ms
+Rh  x +1.05  y +1.34  z +1.05   az +45° el +42° 2.00 m   level +2.0 dB   delay 0.0 ms
+L aim at me · R aim at me · C aim at me · Ls aim at me · Rs aim at me · Lh aim 45° down · Rh aim 45° down · dispersion BMR wide
+room tail on -15.0 dB, RT60 0.35 s
+crossover 80 Hz · levels calibrated · speaker EQ off · tone calibration on
+surfaces -3.0 -1.0 -10.0 -6.0 -1.0 decay from surfaces
+seat 1.50 m from back wall, 3.00 m from left wall, ear 1.10 m
+sub on +4.7 dB · reflections on -25.0 dB · room 6.0 × 5.0 × 2.5 m · level ours +0.0 dB · Apple +0.0 dB blend 0.00 preset 1
