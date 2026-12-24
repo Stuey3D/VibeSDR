@@ -2684,11 +2684,16 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       || (o.portType.rawValue.localizedCaseInsensitiveContains("built") && o.portType.rawValue.localizedCaseInsensitiveContains("speaker")) }
     let phones = outs.contains { wired($0) || apple($0) }
     _ = isPhones
-    let p = phones ? 1 : (geo != nil ? 2 : (builtIn || laptop ? 1 : 0))
-    if let g = geo { VibeLaptopXtc.use = g }
+    /* ★★★★ 12-24 ~12:00 ONE SOUND ON EVERY OUTPUT (Stuart: "the spatial upmixer should just output on any device its only a stereo
+     *  output anyway … rather than screw around with multiple versions just put the headphone one out of all audio outputs so
+     *  Airplay etc"; the MacBook speakers' crosstalk cancelling "dont really seem to be doing the throwing anymore"). Path 1 — the
+     *  virtual room — for headphones, the Mac's speakers, AirPlay, HDMI, USB alike; path 2 (VibeLaptopXtc) is no longer chosen.
+     *  OFF is still plain stereo everywhere. */
+    _ = (phones, geo, builtIn, laptop)
+    let p = 1
     VibeCrumbs.log("audio route: " + outs.map { "\($0.portType.rawValue) '\($0.portName)'" }.joined(separator: ", ")
                    + ", \(outCh) ch, model \(macModel) → SPATIAL SOUND "
-                   + ["off for this output (not the Mac's speakers or headphones): plain stereo", phones ? "headphones" : "the Mac's own speakers (\(laptop ? "a MacBook not in the table" : "not a MacBook")): the headphone sound",
+                   + ["off: plain stereo", "the virtual room (every output: \(phones ? "headphones" : builtIn || laptop ? "the Mac's speakers" : "AirPlay / HDMI / USB / other"))",
                       "MacBook speakers (\(geo ?? 0)\" class)", "5.1 channels (heights folded into the surrounds)"][p])
     return p
   }
