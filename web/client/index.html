@@ -5808,6 +5808,14 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
   <!-- ★★ b101 BINAURAL TUNING (the app's, binauralTuning.ts): the mono audio leans toward the side the signal is on and
        comes back to the centre as you tune onto it. Worked out on this page from the spectrum — the server does nothing for
        it — so it is offered wherever this page plays the audio itself (main.ts syncBinTuneRow). Remembered on this device. -->
+  <!-- ★★★★ 12-24 SPATIAL ENHANCER (the Mac app's, as WebAssembly in the playout worklet — audio.ts VibeSink): the stereo upmixed
+       to a simulated 5.1.2 system in a room and heard through a dummy head. For headphones. Run by this page on what it plays
+       (any radio, any mode — no server work), so offered wherever there is a worklet (main.ts syncSpatialRow). Remembered on
+       this device. Parametric-stereo DAB+ gets no centre speaker (Stuart 12-24). -->
+  <div class="mrow" id="spatialRow" hidden>
+    <label>SPATIAL ENHANCER<span class="sub">Headphones</span></label>
+    <div class="seg"><button class="btn" id="spatialBtn" title="Upmixes audio via a simulated 5.1.2 surround sound system to give a wider, fuller sound. For headphones. Worked out by this browser, so it costs the server nothing. Built on the SADIE II KU100 head measurements (University of York, Apache 2.0).">OFF</button></div>
+  </div>
   <div class="mrow" id="binTuneRow" hidden>
     <label>BINAURAL TUNING<span class="sub">Headphones</span></label>
     <div class="seg"><button class="btn" id="binTuneBtn" title="Off tune, the audio leans toward the ear on the side the signal is — above the dial, the right ear: tune up — and comes back to the centre as you tune onto it; on tune it never leans. AM and CW from the carrier or the note, FM from the signal's centre, SSB from where the voice starts on the waterfall. With Binaural AM or Binaural I/Q on as well, this places the signal while you tune and hands over to them once you are on it. A second VFO on screen takes over (VFO A/B STEREO).">OFF</button></div>

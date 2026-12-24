@@ -3495,6 +3495,8 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
     onStatus: (s) => { if (s === 'error') setStatus('error', 'audio'); },
   });
   wireClientNr(audio);
+  void audio.setSpatial(spatialIs());   // ★★★★ 12-24 the Spatial Enhancer, as the listener left it
+  syncSpatialRow();
   if (audio.speakerMode) audio.onSpeaker = sendSpeaker;   // ★ V12 R36S — the engine plays it (see audioUrl)
   applyRecBuf();
   if (adsbOn || ismOn || aisOn || ndbOn) audio.setQuiet(true);   // ★ a reconnect inside ADS-B / ISM / AIS / NDB stays quiet (syncAudioQuiet)
@@ -3520,6 +3522,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
         onStatus: (st) => { if (st === 'error') setStatus('error', 'audio'); },
       });
       wireClientNr(audio);
+      void audio.setSpatial(spatialIs());
       applyRecBuf();
       if (adsbOn || ismOn || aisOn || ndbOn) audio.setQuiet(true);
       audio.start().catch((e) => console.error('audio restart failed', e));
@@ -7250,6 +7253,10 @@ function binTuneSet(on: boolean) {
   else { audio?.setPanStage(false); binTuneEng?.reset(); binTuneLean = NaN; binTuneBlend = ''; ssbProbe?.stop(); ssbProbe = null; }
   paintOnOff('binTuneBtn', on);
 }
+/* ★★★★ 12-24 SPATIAL ENHANCER — the listener's, remembered on this device; AudioPlayer runs it in the playout worklet. */
+function spatialIs(): boolean { return prefs()['spatial'] === true; }
+function spatialSet(on: boolean) { savePref('spatial', on); paintOnOff('spatialBtn', on); void audio?.setSpatial(on); }
+function syncSpatialRow() { setHidden(document.getElementById('spatialRow'), !AudioPlayer.spatialSupported() || !!audio?.speakerMode); }
 function syncBinTuneRow() { setHidden(document.getElementById('binTuneRow'), !spec || dabOn || !(audio?.canPan ?? true)); }
 function binTuneFrame(bins: Float32Array, centerHz: number, bwHz: number) {
   if (!spec || !audio) return;
@@ -22361,6 +22368,9 @@ function buildMenu() {
   // ★★ b101 BINAURAL AM / I/Q — the listener's, remembered on this device (binSet; the report restates it)
   $('binAmBtn').onclick = () => binSet('am', !$('binAmBtn').classList.contains('on'));
   $('binIqBtn').onclick = () => binSet('iq', !$('binIqBtn').classList.contains('on'));
+  $('spatialBtn').onclick = () => spatialSet(!spatialIs());   // ★★★★ 12-24
+  paintOnOff('spatialBtn', spatialIs());
+  syncSpatialRow();
   $('binTuneBtn').onclick = () => binSet('tune', !binTuneIs());
   paintOnOff('binTuneBtn', binTuneIs());
   if (binTuneIs()) binTuneMod.load().catch(() => {});
