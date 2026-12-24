@@ -2429,6 +2429,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
     onSatLabels: (msg: unknown) => { satLabelsReceived(msg); },   // ★★ beta91 satellites in range, named on the waterfall
     onVoices: (d: unknown) => { voicesReceived(d); },   // ★★★ b101 the HF voice skimmer's list
     onDab: (d: DabState) => {
+      audio?.setSpatialPsHint(!!d && (d.ps === true || /parametric/i.test(d.codecDetail ?? '')));   // ★★★★ 12-24 as the app's dabPs
       if (!d) {
         /* ★★★ THE SERVER LEFT DAB WITHOUT US — the last listener went, or the owner took the
          *  receiver back. Everything DAB locked has to be given back here too, or the zoom stays
@@ -10956,6 +10957,7 @@ function dabSetMode(on: boolean) {
   dabRender();
 }
 function dabUiOff() {
+  audio?.setSpatialPsHint(false);   // ★★★★ 12-24 the Spatial Enhancer's centre speaker back off DAB
   // ★★ the DRM box may come back once DAB has let go (a listener still on DRM underneath) — after the caller has
   //    cleared dabOn, which some paths do just after this call
   setTimeout(drmBoxSync, 0);

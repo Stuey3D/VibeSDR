@@ -242,6 +242,15 @@ class VibeSink extends AudioWorkletProcessor {
   }
   process(inputs, outputs) {
     const keep = this.processDry(inputs, outputs);
+    // ★★★★ 12-24 DAB+ played by the page's MediaSource element (parametric stereo the WebCodecs decoder returns as
+    //   mono) arrives on the INPUT — added to the ring's output (silent while the element plays) so the volume, the
+    //   mute and the Spatial Enhancer reach it. Stuart: "radio X classic rock … failed to activate in the browser".
+    const inp = inputs[0], o = outputs[0];
+    if (inp && inp.length && o && o.length) {
+      const a = inp[0], b = inp.length > 1 ? inp[1] : inp[0];
+      for (let i = 0; i < o[0].length; i++) o[0][i] += a[i];
+      if (o.length > 1) for (let i = 0; i < o[1].length; i++) o[1][i] += b[i];
+    }
     if (this.sp && (this.spWant || this.spMix > 0)) {
       try { this.spApply(outputs[0]); } catch (err) { this.sp = null; this.spMix = 0; this.port.postMessage({ spatialFault: String(err && err.message || err) }); }
     }
@@ -1383,13 +1392,50 @@ export class AudioPlayer {
       node.port.postMessage({ spatial: this.spatialOn });
       node.port.postMessage({ spatialCentre: this.spatialCentre });
     } catch (e) { noteFault('web-audio', 'spatial-post', e); }
+    this._mseRoute();   // ★★★★ a rebuilt node takes the MediaSource element's audio too
+  }
+  /** ★★★★ 12-24 THE MediaSource ELEMENT INTO THE PLAYOUT NODE. A parametric-stereo DAB+ service whose WebCodecs decoder
+   *  returns mono is played by an <audio> element (_startMse), which went straight to the speakers — past the volume, the
+   *  mute and the Spatial Enhancer (Stuart 12-24, Radio X Classic Rock: "failed to activate in the browser"). Routed into
+   *  the worklet's input, which adds it to the ring's output. A browser that refuses keeps the element playing direct. */
+  private mseNodeSrc: MediaElementAudioSourceNode | null = null;
+  private mseNodeEl: HTMLAudioElement | null = null;
+  private mseNodeTo: AudioNode | null = null;
+  private _mseRoute() {
+    const el = this.mseEl, ctx = this.ctx, node = this.node;
+    if (!el || !ctx || !node) return;
+    try {
+      if (this.mseNodeEl !== el) {
+        try { this.mseNodeSrc?.disconnect(); } catch { /* gone */ }
+        this.mseNodeSrc = ctx.createMediaElementSource(el); this.mseNodeEl = el; this.mseNodeTo = null;
+      }
+      if (this.mseNodeTo !== node) {
+        try { this.mseNodeSrc!.disconnect(); } catch { /* not connected */ }
+        this.mseNodeSrc!.connect(node); this.mseNodeTo = node;
+      }
+    } catch (e) { noteFault('web-audio', 'mse-route', e); }
   }
   /** ★★★ 12-24 no centre speaker on a parametric-stereo DAB+ service (Stuart: "No tamer no centre seems to be it"). Each
    *  such frame re-arms a 1.5 s timer; off DAB+ (no format-4 frames) the centre comes back. */
   private _spatialPs(ps: boolean) {
     if (this.spatialPsTimer) clearTimeout(this.spatialPsTimer);
     this.spatialPsTimer = ps ? setTimeout(() => this._spatialPs(false), 1500) : null;
-    const c = ps ? 1 : 0;
+    this.spatialPsFrames = ps;
+    this._spatialCentrePost();
+  }
+  /** ★★★★ 12-24 THE DAB STATUS SAYS SO, AS IT DOES IN THE APP (SDRScreen dabPs: `ps`, or a codecDetail naming parametric
+   *  stereo). A server that decodes DAB+ itself sends the page OPUS, so no format-4 frame ever carries the flag — Radio X
+   *  Classic Rock kept its centre speaker in the browser (Stuart 12-24: "failed to activate in the browser"). main.ts
+   *  calls this on every DAB status, and with false when DAB ends. */
+  setSpatialPsHint(on: boolean) {
+    if (on === this.spatialPsHint) return;
+    this.spatialPsHint = on;
+    this._spatialCentrePost();
+  }
+  private spatialPsFrames = false;
+  private spatialPsHint = false;
+  private _spatialCentrePost() {
+    const c = this.spatialPsFrames || this.spatialPsHint ? 1 : 0;
     if (c !== this.spatialCentre) { this.spatialCentre = c; try { this.node?.port.postMessage({ spatialCentre: c }); } catch { /* going */ } }
   }
   /** ★ b101 the main-thread path's engine, mode and the values of the packets in WebCodecs' queue (by order). */
@@ -2291,6 +2337,8 @@ export class AudioPlayer {
    *  service with a different rate or channel count. Called when the format changes. */
   private _mseTeardown() {
     try { this.mseEl?.pause(); } catch { /* already gone */ }
+    try { this.mseNodeSrc?.disconnect(); } catch { /* not connected */ }
+    this.mseNodeSrc = null; this.mseNodeEl = null; this.mseNodeTo = null;
     try { this.mseEl?.remove(); } catch { /* not in the document */ }
     this.mseEl = null; this.mseSrc = null; this.mseBuf = null;
     this.mseQueue = []; this.mseSeq = 1; this.mseTime = 0;
@@ -2806,6 +2854,7 @@ export class AudioPlayer {
             }
           }, 1500);
           this.mseEl = el; this.mseSrc = ms; this.mseBuf = sb;
+          this._mseRoute();   // ★★★★ 12-24 through the volume, the mute and the Spatial Enhancer
           this.mseCore = coreRateHz; this.mseCh = channels;
           this.mseSeq = 1; this.mseTime = 0; this.mseDur = this._msePerAu(coreRateHz);
           this.mseQueue = [initSegment(tsRate, channels, asc)];
@@ -2955,7 +3004,8 @@ export class AudioPlayer {
      *     declared is a fact, where isConfigSupported was only ever a prediction.
      *  ★ One switch per service. If MediaSource cannot take it either, _startMse returns false
      *    and nothing is worse than it was. */
-    if (this.aacPs && ch === 1 && !this.aacTriedMse) {
+    // ★ #aacmse forces this path on any DAB+ service (a diagnostic, as #legacyaudio)
+    if (((this.aacPs && ch === 1) || location.hash.includes('aacmse')) && !this.aacTriedMse) {
       if (++this.aacMonoFrames >= 8) {
         this.aacTriedMse = true;
         this._aacNote('parametric stereo declared but the decoder returns mono — '
@@ -3626,6 +3676,7 @@ export class AudioPlayer {
     this.ws = null;
     if (this.mediaEl) { this.mediaEl.pause(); this.mediaEl.srcObject = null; this.mediaEl = null; }
     this._mediaTeardown();
+    this._mseTeardown();   // ★★★★ 12-24 the DAB+ MediaSource element goes with its player (it is routed into this context)
     this._stopAnchor();
     this.streamDest = null;
     if (this.sp) { this.sp.onaudioprocess = null; this.sp.disconnect(); this.sp = null; }
