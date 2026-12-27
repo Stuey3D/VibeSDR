@@ -55,6 +55,10 @@ export default function WidgetIcon({ id, colour, size = 18 }: { id: WidgetId; co
         <Path d="M7 3.5h10v17l-5-4-5 4z" {...s} />
         <Path d="M10 8.5h4" {...s} opacity={0.6} />
       </>)}
+      {id === 'eq' && (<>
+        <Path d="M6 4v16M12 4v16M18 4v16" {...s} opacity={0.45} />
+        <Path d="M4 14h4M10 8h4M16 12h4" {...s} />
+      </>)}
       {id === 'peak' && (<>
         <Path d="M5 20v-6M9.5 20v-10M14 20v-7M18.5 20v-4" {...s} />
         <Path d="M7.5 5h4" {...s} />

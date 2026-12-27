@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// ★★ 12-10 a TEF's line-in level (tef_level.h): the AUTO SETUP's sum — the middle (median) station at the −6 dBFS target, the
+// ★★ 12-10 a TEF's line-in level (tef_level.h): the AUTO SETUP's sum — the middle (median) station at the −9 dBFS target (−6 until 12-24), the
 //    loudest under the ceiling, the ceiling winning a conflict, the card's steps and limits, Stuart's FLEX FM band (one very
 //    loud flat station + quieter dynamic ones: the level must RISE from where the loudest put it), the words of the result —
 //    and the AUDIO CLIPPING PROTECTION's state machine on simulated peak sequences: down one step at once, hold while loud
@@ -26,18 +26,18 @@ static std::vector<double> song(double top, double range, int blocks, unsigned s
 int main() {
     // ══ THE SUM ══
     std::printf("\nthe auto setup's sum\n");
-    {   // ★ the median at the target when the loudest has room: −12, −10, −8 at 0 dB → median −10 → +4 dB; loudest −4 (under −1)
+    {   // ★ the median at the target when the loudest has room: −12, −10, −8 at 0 dB → median −10 → +1 dB; loudest −7 (under −1)
         std::vector<StationPeak> st{S(88100, "A", -12), S(90200, "B", -10), S(97000, "C", -8)};
         Plan p = solve(st, 0, -20, 20, 0.5);
         CHECK(p.ok && p.used == 3, "three stations used");
         CHECK(near(p.midSrc, -10), "the median of the station peaks (dB)");
-        CHECK(near(p.gainDb, 4.0) && near(p.midAfter, -6.0), "the MIDDLE station lands on the -6 dBFS target");
+        CHECK(near(p.gainDb, 1.0) && near(p.midAfter, -9.0), "the MIDDLE station lands on the -9 dBFS target");
         CHECK(!p.ceilingWon && p.loudestAfter <= kCeilingDbfs + 1e-9, "loudest above the target, at or under the ceiling");
     }
     {   // ★ CEILING WINS: one station far louder — the median would put it over the ceiling
         std::vector<StationPeak> st{S(88100, "A", -20), S(90200, "B", -20), S(96100, "LOUD", -3)};
         Plan p = solve(st, 0, -20, 20, 0.5);
-        const double avgWant = kTargetDbfs - p.midSrc;   // +14
+        const double avgWant = kTargetDbfs - p.midSrc;   // +11
         CHECK(p.ok && p.ceilingWon, "the ceiling wins the conflict");
         CHECK(p.gainDb < avgWant && p.loudestAfter <= kCeilingDbfs + 1e-9, "the loudest station is held at/under the ceiling, the median below target");
         CHECK(near(p.gainDb, 2.0), "-3 dBFS loudest, ceiling -1 → +2 dB");
@@ -93,8 +93,9 @@ int main() {
         struct Stn { int khz; const char* ps; double top, range; };
         // the hand-set level put Flex's peaks at −6 dBFS (in his green zone); the rest 4–9 dB under it
         // ★ his VU meters on the hand-set level (12-10): Flex −7…−6, the others about −8
-        const Stn band[] = {{96100, "FLEX FM", -6.0, 1.0}, {96600, "HEART", -8.0, 8}, {97700, "BBC R2", -8.5, 12}, {99700, "BBC R1", -8.0, 10},
-                            {100400, "CLASSIC", -9.5, 14}, {102300, "HFM", -8.5, 9}, {103300, "HEART", -8.0, 8}};
+        // ★ 12-24 the target went −6 → −9: the whole band 3 dB lower, so the hand-set level is the same story against it
+        const Stn band[] = {{96100, "FLEX FM", -9.0, 1.0}, {96600, "HEART", -11.0, 8}, {97700, "BBC R2", -11.5, 12}, {99700, "BBC R1", -11.0, 10},
+                            {100400, "CLASSIC", -12.5, 14}, {102300, "HFM", -11.5, 9}, {103300, "HEART", -11.0, 8}};
         std::vector<StationPeak> st;
         unsigned seed = 7;
         for (const Stn& s : band) {
@@ -107,7 +108,7 @@ int main() {
         CHECK(p.loudest == 0, "FLEX FM is the loudest AUDIO");
         CHECK(p.deltaDb() > 1.0, "the level RISES from where the loudest put it");
         CHECK(p.loudestAfter <= kCeilingDbfs + 1e-9 && p.loudestAfter > kTargetDbfs, "Flex sits ABOVE the target and under the -1 dBFS ceiling");
-        CHECK(!p.ceilingWon && std::fabs(p.midAfter - kTargetDbfs) <= 0.375 + 1e-9, "★★★ the MIDDLE station reaches the -6 dBFS target (to the card's step) — Flex does not hold it down");
+        CHECK(!p.ceilingWon && std::fabs(p.midAfter - kTargetDbfs) <= 0.375 + 1e-9, "★★★ the MIDDLE station reaches the -9 dBFS target (to the card's step) — Flex does not hold it down");
         CHECK(p.loudestAfter < kGuardTriggerDbfs, "…and Flex at its loudest stays under the protection's trigger");
         std::printf("     middle %.2f dBFS, Flex %.2f dBFS, level %+.2f dB\n", p.midAfter, p.loudestAfter, p.deltaDb());
         const std::string s = summary(p, st);

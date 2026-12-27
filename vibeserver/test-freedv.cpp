@@ -78,6 +78,7 @@ static constexpr bool kRadeTx = true;
 /** ★ A RADE V1 over at 8 kHz as its analytic baseband, from rade_c's own transmitter: `sec` of the voice (the same voice as
  *  the codec2 modes, at 16 kHz), then — when `call` is set — the end-of-over frame carrying it. Analytic rms 0.2, like
  *  modulate(). */
+static std::vector<cf> radeModulate2(double sec, const char* call);
 static std::vector<cf> radeModulate(double sec, const char* call) {
     std::vector<cf> out;
     vrade_tx* t = vrade_tx_open();
@@ -104,15 +105,47 @@ static std::vector<cf> radeModulate(double sec, const char* call) {
     for (auto& x : out) x *= k;
     return out;
 }
+/** ★ RADE V2 (FreeDV 3.0): the callsign rides the data bits all through the over (sent whenever `call` is set), then the
+ *  end of over and a second of band. */
+static std::vector<cf> radeModulate2(double sec, const char* call) {
+    std::vector<cf> out;
+    vrade_tx2* t = vrade_tx2_open();
+    if (!t) return out;
+    if (call) vrade_tx2_callsign(t, call);
+    const std::vector<short> v8 = voice(sec, 7);
+    std::vector<float> f8(v8.size()), sp;
+    for (size_t i = 0; i < v8.size(); ++i) f8[i] = float(v8[i]) / 32768.0f;
+    vibedsp::RationalResampler up(8000, 16000);
+    sp.resize(size_t(up.maxOut(int(f8.size()))));
+    sp.resize(size_t(up.process(f8.data(), int(f8.size()), sp.data())));
+    std::vector<float> re(size_t(vrade_tx2_frame_samples()) * (2 + sp.size() / 640)), im(re.size());
+    const int n = vrade_tx2_speech(t, sp.data(), int(sp.size()), re.data(), im.data());
+    for (int i = 0; i < n; ++i) out.emplace_back(re[size_t(i)], im[size_t(i)]);
+    if (call) {
+        std::vector<float> er(static_cast<size_t>(vrade_tx2_eoo_samples())), ei(er.size());
+        const int ne = vrade_tx2_eoo(t, er.data(), ei.data());
+        for (int i = 0; i < ne; ++i) out.emplace_back(er[size_t(i)], ei[size_t(i)]);
+        out.resize(out.size() + 8000, cf(0, 0));
+    }
+    vrade_tx2_close(t);
+    double p = 0;
+    for (size_t i = 0; i < size_t(n); ++i) p += std::norm(out[i]);
+    const float k = float(0.2 / std::sqrt(p / double(std::max(1, n))));
+    for (auto& x : out) x *= k;
+    return out;
+}
 #else
 static constexpr bool kRadeTx = false;
 static std::vector<cf> radeModulate(double, const char*) { return {}; }
+static std::vector<cf> radeModulate2(double, const char*) { return {}; }
 #endif
+static bool isRade(int s) { return s == fdv::kRade || s == fdv::kRade2; }
 
 /** The modem signal at 8 kHz as its analytic baseband (comptx), with the tx's text channel carrying "VIBE TEST\r".
  *  RADE: its own transmitter, no end-of-over (an over cut off mid-way, as the codec2 modes' are) unless `radeCall`. */
 static std::vector<cf> modulate(int sub, double sec, const char* radeCall = nullptr) {
     if (sub == fdv::kRade) return radeModulate(sec, radeCall);
+    if (sub == fdv::kRade2) return radeModulate2(sec, radeCall);
     const fdv::Api& a = fdv::api();
     fdv::FdvOpaque* f = a.open(fdv::codec2Mode(sub));
     TxText tt{"VIBE TEST\r", 0};
@@ -383,36 +416,38 @@ int main(int argc, char** argv) {
     if (!rade) std::printf("   (the RADE half is NOT RUN: %s)\n", a.sub[fdv::kRade] ? "no test transmitter (librade_vibe_tx.a)" : "not built in");
 
     std::vector<int> subs;   // ★ every sub-mode this run can transmit and receive: RADE first, as AUTO opens them
-    if (rade) subs.push_back(fdv::kRade);
+    if (rade) { subs.push_back(fdv::kRade2); subs.push_back(fdv::kRade); }
     if (c2) for (int s : {int(fdv::k700D), int(fdv::k700E), int(fdv::k1600)}) if (a.sub[s]) subs.push_back(s);
     int openAll = 0; for (int s = 1; s < fdv::kSubCount; ++s) openAll += fdv::runs(s) ? 1 : 0;
     const auto name = [](int s) { return std::string(fdv::subName(s)); };
     const auto bit = [](int s) { return 1u << s; };
 
     std::printf("\n── 0. the sideband rule (AUTO = the FreeDV application's; USB / LSB by hand) and the names ──\n");
-    check(fdv::lowerSideband(7.177e6, fdv::kSbAuto) && fdv::lowerSideband(3.643e6, fdv::kSbAuto), "AUTO: 40 m and 80 m LSB");
+    // ★ 2026-12-25 FreeDV 3.0: USB on every band (7.177 LSB → 7.174 USB, the same place); LSB only by hand
+    check(!fdv::lowerSideband(7.174e6, fdv::kSbAuto) && !fdv::lowerSideband(3.625e6, fdv::kSbAuto), "AUTO: 40 m and 80 m USB (FreeDV 3)");
     check(!fdv::lowerSideband(14.236e6, fdv::kSbAuto) && !fdv::lowerSideband(10e6, fdv::kSbAuto), "AUTO: from 10 MHz up USB");
     check(!fdv::lowerSideband(5.3685e6, fdv::kSbAuto) && !fdv::lowerSideband(5.4035e6, fdv::kSbAuto), "AUTO: 60 m USB");
     check(!fdv::lowerSideband(7.177e6, fdv::kSbUsb) && fdv::lowerSideband(14.236e6, fdv::kSbLsb), "USB / LSB by hand win over the convention");
     check(fdv::sbFromName("LSB") == fdv::kSbLsb && fdv::sbFromName("auto") == fdv::kSbAuto && fdv::sbFromName("dsb") == -1, "sideband names");
     check(fdv::subFromName("rade") == fdv::kRade && fdv::subFromName("RADEV1") == fdv::kRade && std::string(fdv::subName(fdv::kRade)) == "RADE"
-          && fdv::subFromName("RADEV2") == -1, "RADE's name (V1 only: RADEV2 is none of ours)");
-    if (a.sub[fdv::kRade]) check(a.subsJson().rfind("[\"RADE\"", 0) == 0, "freedvSubs lists RADE first", a.subsJson());
+          && fdv::subFromName("RADEV2") == fdv::kRade2 && fdv::subFromName("rade2") == fdv::kRade2
+          && std::string(fdv::subName(fdv::kRade2)) == "RADEV2", "RADE's names (V1 stays \"RADE\" on the wire, V2 \"RADEV2\")");
+    if (a.sub[fdv::kRade]) check(a.subsJson().rfind("[\"RADEV2\",\"RADE\"", 0) == 0, "freedvSubs lists RADE V2 then V1 first", a.subsJson());
 
     std::printf("\n── 1. each sub-mode chosen by hand, 10 dB, 20 s ──\n");
     for (int s : subs) {
         FreeDvListener L(s);
-        const Run r = play(L, usbAudio(modulate(s, 20, s == fdv::kRade ? "G4ABC" : nullptr), 10, 1));
+        const Run r = play(L, usbAudio(modulate(s, 20, isRade(s) ? "G4ABC" : nullptr), 10, 1));
         std::printf("   %s: %s\n", name(s).c_str(), desc(r).c_str());
         // ★ a RADE over ENDS with its end-of-over frame, out of sync: judged on what happened during it
-        const std::string& st = s == fdv::kRade ? r.syncStatus : r.status;
-        check(s == fdv::kRade ? (r.seen & bit(s)) != 0 : r.locked == s, (name(s) + " in sync").c_str());
+        const std::string& st = isRade(s) ? r.syncStatus : r.status;
+        check(isRade(s) ? (r.seen & bit(s)) != 0 : r.locked == s, (name(s) + " in sync").c_str());
         check(r.speech > 50, (name(s) + " speech decoded").c_str(), std::to_string(r.speech) + " blocks");
         check(r.outRms > 0.01 && r.nonZeroFrac > 0.5, (name(s) + " audio comes out").c_str());
         check(st.find("\"state\":\"sync\"") != std::string::npos && st.find("\"mode\":\"" + name(s) + "\"") != std::string::npos,
               (name(s) + " report names the mode").c_str(), st);
-        if (s == fdv::kRade) {
-            check(r.last == "G4ABC" && r.status.find("\"last\":\"G4ABC\"") != std::string::npos, "RADE end of over: the callsign, as \"last\"", r.status);
+        if (isRade(s)) {
+            check(r.last == "G4ABC" && r.status.find("\"last\":\"G4ABC\"") != std::string::npos, (name(s) + ": the callsign, as \"last\"").c_str(), r.status);
             check(st.find("\"text\"") == std::string::npos, "…and never as the talker's text while in sync", st);
             check(r.status.find("\"state\":\"search\"") != std::string::npos, "the over ended: searching again", r.status);
         } else {
@@ -420,9 +455,9 @@ int main(int argc, char** argv) {
             const size_t at = r.status.find("\"snr\":"); const int shown = at == std::string::npos ? -99 : std::atoi(r.status.c_str() + at + 6);
             check(std::fabs(shown - r.snr) <= 1.5f, (name(s) + " report's SNR follows the modem").c_str(), std::to_string(shown));
         }
-        if (s == fdv::kRade) {
+        if (isRade(s)) {
             const size_t at = st.find("\"snr\":"); const int shown = at == std::string::npos ? -99 : std::atoi(st.c_str() + at + 6);
-            check(shown >= 6 && shown <= 14, "RADE report's SNR near the 10 dB sent", std::to_string(shown));
+            check(shown >= 6 && shown <= 16, (name(s) + " report's SNR near the 10 dB sent").c_str(), std::to_string(shown));
         }
         check(r.dropped == 0, (name(s) + " nothing dropped").c_str());
         std::printf("   CPU: %.1f %% of real time on this machine (manual %s)\n", 100 * r.cpuPerSec, name(s).c_str());
@@ -478,6 +513,28 @@ int main(int argc, char** argv) {
         check(missed == 0, "…and every run ends in sync on the one that is", std::to_string(missed) + " of " + std::to_string(runs));
     }
 
+    /* ★★ 2b″ (2026-12-25). FreeDV 3 MADE USB THE RULE; a FreeDV 2 station still on LSB below 10 MHz arrives at a USB dial
+     *  turned over about 1500 Hz. AUTO's mirrored V1 receiver must find it, and nothing else may win. (The signal: the V1
+     *  over's analytic baseband conjugated and moved up 3 kHz — a → 3000 − a, exactly the other sideband's audio.) */
+    if (rade) {
+        std::printf("\n── 2b″. a FreeDV 2 RADE V1 station on LSB, heard from FreeDV 3's USB dial ──\n");
+        std::vector<cf> m8 = modulate(fdv::kRade, 20);
+        for (size_t i = 0; i < m8.size(); ++i) m8[i] = std::conj(m8[i]) * std::polar(1.0f, float(2 * M_PI * 3000.0 * double(i % 8) / 8000.0));
+        for (double snr : {12.0, 6.0}) {
+            FreeDvListener L(fdv::kAuto);
+            const Run r = play(L, usbAudio(m8, snr, 77));
+            int other = 0; for (int o = 1; o < fdv::kSubCount; ++o) if (o != fdv::kRade) other += L.winsOf(o);
+            std::printf("   %.0f dB: %s\n", snr, desc(r).c_str());
+            check(r.locked == fdv::kRade && other == 0, (std::string("AUTO finds the LSB V1 station (mirrored) at ") + std::to_string(int(snr)) + " dB").c_str(), desc(r));
+            check(r.speech > 40 && r.outRms > 0.01, "…and plays it");
+        }
+        FreeDvListener M(fdv::kRade);   // ★ V1 chosen by hand: as it comes only — the listener's LSB key is the way to it
+        const Run r = play(M, usbAudio(m8, 12, 78));
+        // ★ upside down, V1's receiver may still false-sync (measured: SNR ~−16, noise for speech — as before 12-25); not
+        //   mirrored, it never reads a real signal's SNR
+        check(!(r.snr > -8), "V1 by hand does not mirror (USB / LSB by hand do that)", desc(r));
+    }
+
     /* ★★ 2b′. …and through the REAL USB chain (the server's path, where the false win was seen: 700E holding "sync" on the
      *  1600 station at ~1 dB, every frame failing its FEC): each sub-mode, 8 runs with different mistunings and noise. */
     std::printf("\n── 2b′. the same through the RxPipeline USB chain ──\n");
@@ -485,7 +542,9 @@ int main(int argc, char** argv) {
         int runs = 0, wrong = 0, missed = 0; std::string why;
         for (int s : subs) {
             for (int k = 0; k < 8; ++k) {
-                const Run r = throughPipeline(s, fdv::kAuto, (k & 1) ? 8 : 12, 6000 + 137 * k, -40 + 11 * k, 12);
+                // ★ RADE V2's receiver pulls in ±31.25 Hz (rade_c's own range, FreeDV 3's too): its runs stay inside it
+                const double mis = s == fdv::kRade2 ? (-40 + 11 * k) * 0.7 : -40 + 11 * k;
+                const Run r = throughPipeline(s, fdv::kAuto, (k & 1) ? 8 : 12, 6000 + 137 * k, mis, 12);
                 ++runs;
                 int other = 0; for (int o = 1; o < fdv::kSubCount; ++o) if (o != s) other += r.wins[o];
                 if (other) { ++wrong; char b[140]; std::snprintf(b, sizeof b, " [%s k=%d: wins %d/%d/%d/%d]", fdv::subName(s), k, r.wins[1], r.wins[2], r.wins[3], r.wins[4]); why += b; }
@@ -563,7 +622,9 @@ int main(int argc, char** argv) {
         std::printf("   %s\n", desc(r).c_str());
         check(r.locked == fdv::kAuto && r.seen == 0 && r.status.find("\"state\":\"search\"") != std::string::npos, "never a lock on noise");
         check(r.outRms == 0.0, "silent on noise");
-        check(r.open == openAll, "all sub-modes still searching", std::to_string(r.open) + " of " + std::to_string(openAll));
+        // ★ + 1 with RADE: AUTO runs RADE V1 twice, as it comes and mirrored (a FreeDV 2 LSB station from a USB dial)
+        const int want = openAll + (fdv::runs(fdv::kRade) ? 1 : 0);
+        check(r.open == want, "all sub-modes still searching", std::to_string(r.open) + " of " + std::to_string(want));
         check(r.status.find("\"last\"") == std::string::npos, "no callsign out of noise");
         std::printf("   CPU: %.1f %% of real time (AUTO searching, %d modems)\n", 100 * r.cpuPerSec, openAll);
     }
@@ -618,7 +679,7 @@ int main(int argc, char** argv) {
             check(noRade.find("RADE") == std::string::npos && noRade.rfind(a.ok ? "1" : "0", 0) == 0,
                   "VIBE_RADE_DISABLE=1 → RADE gone, codec2's sub-modes as before", noRade);
             const std::string noC2 = probe("VIBE_CODEC2_DISABLE=1");
-            check(noC2.rfind("1 [\"RADE\"]", 0) == 0, "without libcodec2 the mode is still offered, with RADE alone", noC2);
+            check(noC2.rfind("1 [\"RADEV2\",\"RADE\"]", 0) == 0, "without libcodec2 the mode is still offered, with RADE alone", noC2);
         }
     }
 

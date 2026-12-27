@@ -14,6 +14,7 @@
  *   └── AudioPlayer           (renderless; plays Opus stream)
  */
 
+import { noteMode as noteShapingMode } from '../services/shapingStore';
 import { ttr } from '../services/tuneTrace';   // ★ 12-18 TEST HOOK
 import { jsActive } from '../services/jsPriority';
 import { setAmSyncShown } from '../services/amSyncStore';
@@ -3625,11 +3626,6 @@ export default function SDRScreen({ route, navigation }: Props) {
   const dabBlockKeyRef = useRef('lsv_dab_block');
   const dabBlockSavedRef = useRef('');   // what the report's writer stored last
   useEffect(() => { dabOnRef.current = dabOn; if (dabOn) client.current?.dabScanGet?.(); }, [dabOn]);
-  /* ★★★ 12-23 Spatial Sound on a PARAMETRIC-STEREO DAB+ station lowers the decoder's invented spread, keeps the panning
-   *  (VibePsTamer, VibePowerModule.swift). Told once per change, never per frame. */
-  const dabPs = dabOn && (dabState?.ps === true || /parametric/i.test(dabState?.codecDetail ?? ''));
-  useEffect(() => { (NativeModules as any).VibePowerModule?.setDabParametric?.(dabPs); }, [dabPs]);
-  useEffect(() => { (NativeModules as any).VibePowerModule?.setDabAudio?.(dabOn); }, [dabOn]);   // ★★★ 12-23 Spatial Sound's −4 dB DAB trim   // ★ V12: the kept list (MULTIPLEXES) on entering DAB
   useEffect(() => { dabBoxOpenRef.current = dabBoxOpen; }, [dabBoxOpen]);
   useEffect(() => { dabBlockRef.current = dabBlock; }, [dabBlock]);
   const [activeDabId, setActiveDabId] = useTrackedState<number>(0);
@@ -4544,6 +4540,8 @@ export default function SDRScreen({ route, navigation }: Props) {
     bandwidthLow: -3000, bandwidthHigh: 3000,
     binCount: 1024, binBandwidth: 0, centerHz: 0, bwHz: 0,
   });
+  // ★★★ 12-24 AUTO SWITCH EQ (shapingStore): told on every change of mode family; with the switch on, the family's assigned EQ comes back
+  useEffect(() => { void noteShapingMode(status.mode, dabOn); }, [status.mode, dabOn]);
   const statusSeenRef = useRef<SDRStatus | null>(null);   // ★ 12-17 the status as last rendered (onSpectrum asks it first)
   statusSeenRef.current = status;
   /* ★★★ 12-12 AN SDR's BROADCAST FM → G on the phone, as the web (main.ts bcastFm = mode WFM && !DAB && !TEF →

@@ -154,11 +154,6 @@ const COMPONENTS = [
     deb: { files: 'UHD 4.9.0.1 (B2xx only) and Boost 1.83, linked statically; FPGA images and FX3 firmware in /usr/share/vibeserver/uhd-images',
            installed: 'LICENSE.uhd LICENSE.uhd-fpga LICENSE_1_0.txt.boost', lic: 'GPL-3+ and LGPL-3 and BSL-1.0' } },
 
-  // ── audio data ──
-  { id: 'sadie', n: 'SADIE II head-related impulse responses (KU100), as derived filters', l: 'Apache-2.0', on: ['apple'],
-    c: 'Copyright 2018, University of York (AudioLab, Department of Electronic Engineering)', t: ['texts:Apache-2.0.txt'],
-    note: 'Modified: combined offline into the virtual-speaker room filters of SPATIAL SOUND (tools/sadie_bake.py); the measurements themselves are not shipped.' },
-
   // ── audio decoders ──
   { id: 'faad2', n: 'FAAD2', v: '2.11.3', l: 'GPL-2.0-or-later', on: ['android', 'server'],
     c: 'Copyright (C) 2003-2005 M. Bakker, Nero AG, http://www.nero.com', t: [`file:${CPP}/sdr-kit/COPYING.faad2`],
@@ -170,7 +165,7 @@ const COMPONENTS = [
   { id: 'codec2', n: 'Codec 2', v: '1.2.0', l: 'LGPL-2.1', on: ['android'],
     c: 'David Rowe and the Codec 2 contributors', t: [`file:${CPP}/sdr-kit/COPYING.codec2`],
     note: 'Shipped unmodified as a separate library, libcodec2.so, loaded at run time; it can be replaced with another build.' },
-  { id: 'rade', n: 'FreeDV RADE V1: rade_c and freedv-backend', l: 'BSD-2-Clause', on: ['android', 'server'],
+  { id: 'rade', n: 'FreeDV RADE V1 and V2: rade_c and freedv-backend', l: 'BSD-2-Clause', on: ['android', 'server'],
     c: 'Copyright (c) 2026 Peter B Marks (rade_c). Copyright (c) 2026 Mooneer Salem (freedv-backend).',
     t: [`file:${CPP}/sdr-kit/LICENSE.rade_c`, `file:${CPP}/sdr-kit/LICENSE.freedv-backend`],
     note: 'With the neural-network code and FARGAN vocoder from Opus 1.6.1 (BSD-3-Clause, listed above).',

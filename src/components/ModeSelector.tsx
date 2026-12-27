@@ -57,7 +57,7 @@ import { TEXT_FAMILY_HINT, TEXT_FAMILY_KEY, type TextFamily, type TextMode } fro
 import { firstOfGroup, groupOfMode, modeGroups, modesInGroup, showSecondRow, type GroupedMode } from '../services/autoModes';   // ★★★ AUTO's fallback rows
 import { aprsHintText, aprsTuneFor, type AprsBaud } from '../services/tracks';   // ★ V12 APRS
 import { packetChoices, packetFecShown, packetHint, packetTune, type PacketCaps, type PacketMode } from '../services/packet';   // ★ V12 9600 / FX.25 / IL2P
-import { FREEDV_HINT, FREEDV_SIDEBANDS, freedvSidebandLabel, type FreeDvChoice, type FreeDvSideband, type FreeDvSub } from '../services/freedv';   // ★ V12 FreeDV digital voice
+import { FREEDV_HINT, FREEDV_SIDEBANDS, freedvSidebandLabel, freedvSubLabel, type FreeDvChoice, type FreeDvSideband, type FreeDvSub } from '../services/freedv';   // ★ V12 FreeDV digital voice
 
 type DecId = 'rtty' | 'navtex' | 'wefax' | 'sstv' | 'morse' | 'whisper' | 'time' | 'transcribe' | 'cw' | 'psk' | 'jtty' | 'ncdxf' | 'balloon' | 'tones' | 'vor' | 'sarsat' | 'dsc' | 'sitora' | 'same' | 'selcal' | 'ale' | 'mfsk' | 'hell' | 'paging' | 'aprs' | 'hfdl';
 
@@ -2221,10 +2221,10 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
           <SubLabel label="FREEDV MODE" />
           <OptRow>
             {(['auto', ...freedv.subs] as FreeDvChoice[]).map((v) => (
-              <SegBtn key={v} label={v === 'auto' ? 'AUTO' : v} active={freedv.sub === v} onPress={() => freedv.onSub(v)} />
+              <SegBtn key={v} label={v === 'auto' ? 'AUTO' : freedvSubLabel(v)} active={freedv.sub === v} onPress={() => freedv.onSub(v)} />
             ))}
           </OptRow>
-          {/* ★ V12 the sideband (Stuart 2026-11-16): AUTO follows FreeDV's convention (LSB below 10 MHz, USB above);
+          {/* ★ V12 the sideband (Stuart 2026-11-16): AUTO follows FreeDV's convention (USB on every band since FreeDV 3.0);
               USB / LSB by hand for a station that does not. The server applies it; the lit key is its report's "sbSel". */}
           {!!freedv.onSb && (<>
             <SubLabel label="FREEDV SIDEBAND" />

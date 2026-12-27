@@ -16,7 +16,7 @@
 //    it is sending from a PCM buffer (silence until primed, silence on underrun, the oldest dropped past 1.5 s). The
 //    modem and the vocoder run on their own vibe-freedv thread at the audio-codec rung, below the chain that feeds it —
 //    as DAB+'s FAAD2 does. A slow modem can never stall the audio thread: at worst it is late and the listener hears a gap.
-// ★★ AUTO: the priority modes (RADE V1, 700D, 700E, 1600) are all demodulated while searching, and the first to hold sync
+// ★★ AUTO: the priority modes (RADE V2, RADE V1, 700D, 700E, 1600) are all demodulated while searching, and the first to hold sync
 //    for a second wins; the others are closed (memory and CPU back) and AUTO searches again only after 8 s without sync.
 //    A manual choice runs that one mode only — the fallback for when AUTO cannot settle (house rule: auto decoders keep
 //    manual controls underneath).
@@ -25,6 +25,10 @@
 //     vibeserver/linux/rade/vibe_rade.h, vibeserver/linux/build-rade.sh). So a server without libcodec2 still offers FreeDV, with RADE
 //     alone; a server with neither does not offer the mode at all. Its end-of-over callsign (CRC-checked) is reported as
 //     "last" once the over ends — it names the station just heard, never the one talking now.
+// ★★★ RADE V2 (V12, 2026-12-25 — FreeDV 3.0, released 2026-12-22, moved everyone to it; GitHub #95): the same archive
+//     (rade_c 2.0), the same switch, the same vocoder. Its callsign is streamed all through the over, LDPC- and
+//     CRC-checked (FreeDV's V2 reliable text, up to 32 characters), and reported as "last" when it passes. FreeDV 3 also
+//     made USB the rule on every band — see lowerSideband.
 #pragma once
 #include "vibedsp/vibedsp.h"
 #include "vibe_thread.h"
@@ -47,7 +51,7 @@
 #include <vector>
 
 #if defined(VIBE_HAVE_RADE)
-#include "vibe_rade.h"   // ★ the RADE V1 receiver (librade_vibe.a); its transmitter (librade_vibe_tx.a) only in tests
+#include "vibe_rade.h"   // ★ the RADE V1 and V2 receivers (librade_vibe.a); their transmitters (librade_vibe_tx.a) only in tests
 #endif
 
 #if defined(__APPLE__)
@@ -69,11 +73,16 @@ namespace freedv {
 
 /** ★ The sub-modes we offer. 0 = AUTO. The numbers are ours, not codec2's (RADE is not codec2's at all). The picker's
  *  order is subsJson's: RADE first — it is what is on air. */
-enum Sub : int { kAuto = 0, k700D = 1, k700E = 2, k1600 = 3, kRade = 4 };
-constexpr int kSubCount = 5;
+/*  ★★ V12 2026-12-25 RADE V2 (FreeDV 3.0, released 12-22, "most FreeDV users have upgraded and switched" — GitHub #95): kRade2,
+ *  "RADEV2" (FreeDV Reporter's name). ★★ V1 STAYS "RADE" ON THE WIRE: every client released so far knows the sub-modes by
+ *  name (src/services/freedv.ts FREEDV_SUBS) and drops one it does not know — renamed, RADE would vanish from their
+ *  pickers. The new clients LABEL them "RADE V1" / "RADE V2". */
+enum Sub : int { kAuto = 0, k700D = 1, k700E = 2, k1600 = 3, kRade = 4, kRade2 = 5 };
+constexpr int kSubCount = 6;
 inline const char* subName(int s) {
     switch (s) {
         case k700D: return "700D"; case k700E: return "700E"; case k1600: return "1600"; case kRade: return "RADE";
+        case kRade2: return "RADEV2";
         default: return "auto";
     }
 }
@@ -86,11 +95,16 @@ inline int subFromName(const std::string& n) {
     if (u == "700E") return k700E;
     if (u == "1600") return k1600;
     if (u == "RADE" || u == "RADEV1") return kRade;
+    if (u == "RADEV2" || u == "RADE2") return kRade2;
     return -1;
 }
-/** ★ The sideband choice (Stuart 2026-11-16): AUTO follows FreeDV's SSB convention — LSB below 10 MHz, USB from 10 MHz
- *  up — and USB / LSB override it, for a station (or a net, or a band plan) that does not. An inverted modem signal never
- *  syncs, so this is the fallback when AUTO finds nothing on a signal that is plainly there. */
+/** ★ The sideband choice (Stuart 2026-11-16): AUTO follows FreeDV's SSB convention, and USB / LSB override it, for a
+ *  station (or a net, or a band plan) that does not.
+ *  ★★ 2026-12-25 FreeDV 3.0 CHANGED THE CONVENTION: USB EVERYWHERE ("RADEV2: Standardize mode as USB"; its PR #1663: "Digital
+ *  modes use USB there now, so the same passband is 3 kHz lower" — every preset below 10 MHz moved down 3 kHz, 7.177 LSB →
+ *  7.174 USB, the SAME place on the band). So AUTO is USB on every band now. The stations still on FreeDV 2 (V1 on LSB below
+ *  10 MHz) are not lost: AUTO also runs a V1 receiver on the MIRRORED audio (Modem::mirror), which is exactly that LSB
+ *  signal heard from the new USB dial. */
 enum Sb : int { kSbAuto = 0, kSbUsb = 1, kSbLsb = 2 };
 inline const char* sbName(int s) { return s == kSbUsb ? "usb" : s == kSbLsb ? "lsb" : "auto"; }
 /** "usb" / "LSB" / "auto" → Sb; -1 when it is none of ours. */
@@ -104,11 +118,8 @@ inline int sbFromName(const std::string& n) {
 }
 /** ★ THE ONE SIDEBAND RULE: true = demodulate LSB. Every demodulator site (shared and per listener) asks this. */
 inline bool lowerSideband(double dialHz, int sb) {
-    if (sb == kSbLsb) return true;
-    if (sb == kSbUsb) return false;
-    // ★ 60 m is USB (the FreeDV application's own rule: USB from 10 MHz up, or anywhere in the 60 m band, 5.25–5.45 MHz)
-    if (dialHz >= 5.25e6 && dialHz <= 5.45e6) return false;
-    return dialHz > 0 && dialHz < 10e6;
+    (void)dialHz;
+    return sb == kSbLsb;   // ★ AUTO = USB on every band (FreeDV 3.0); LSB only by hand
 }
 
 /** codec2's own mode numbers (freedv_api.h, stable since 1.0: FREEDV_MODE_1600 0, _700D 7, _700E 13). */
@@ -121,7 +132,7 @@ struct Api {
     std::string why;            ///< why not, in words, when !ok ("libcodec2 is not installed")
     std::string path;           ///< the library that loaded
     int version = 0;            ///< freedv_get_version()
-    bool sub[kSubCount] = {false, false, false, false, false};   ///< which sub-modes run here: 700D/700E/1600 (libcodec2), RADE (compiled in)
+    bool sub[kSubCount] = {false, false, false, false, false, false};   ///< which sub-modes run here: 700D/700E/1600 (libcodec2), RADE (compiled in)
     FdvOpaque* (*open)(int) = nullptr;
     void (*close)(FdvOpaque*) = nullptr;
     int (*rx)(FdvOpaque*, short*, short*) = nullptr;
@@ -143,7 +154,7 @@ struct Api {
     /** True when at least one of our sub-modes can be opened — the whole question "is the mode offered?". `ok` is about
      *  libcodec2 only: RADE needs none of it. (The owner's RADE switch is applied by runs(), below.) */
     bool anySub() const;
-    /** ["RADE","700D","700E","1600"] — what this server runs, for hwinfo, in the picker's order. */
+    /** ["RADEV2","RADEV1","700D","700E","1600"] — what this server runs, for hwinfo, in the picker's order. */
     std::string subsJson() const;
 };
 
@@ -232,6 +243,9 @@ inline bool radeRuns() {
     vrade_rx* r = vrade_rx_open();
     if (!r) return false;
     vrade_rx_close(r);
+    vrade_rx2* r2 = vrade_rx2_open();   // ★ V2 is in the same archive: both open, or RADE is not offered
+    if (!r2) return false;
+    vrade_rx2_close(r2);
     return true;
 #else
     return false;
@@ -244,8 +258,8 @@ inline Api loadCodec2Api();
 inline Api loadApi() {
     if (const char* d = std::getenv("VIBE_FREEDV_DISABLE")) if (d[0] && d[0] != '0') { Api a; a.why = "FreeDV switched off (VIBE_FREEDV_DISABLE)"; return a; }
     Api a = loadCodec2Api();
-    a.sub[kRade] = radeRuns();
-    if (a.sub[kRade] && !a.ok) a.why += " (RADE V1 runs without it)";
+    a.sub[kRade] = a.sub[kRade2] = radeRuns();
+    if (a.sub[kRade] && !a.ok) a.why += " (RADE V1 and V2 run without it)";
     return a;
 }
 /** The libcodec2 half: 700D, 700E and 1600. */
@@ -303,8 +317,8 @@ inline bool radeBuilt() { return api().sub[kRade]; }
 /** Which sub-mode `s` runs on this server now: 700D… through libcodec2; RADE compiled in and not switched off. */
 inline bool runs(int s) {
     if (s <= kAuto || s >= kSubCount || !api().sub[s]) return false;
-    if (s != kRade) return api().ok;
-    return !(radeBlockedFn() && radeBlockedFn()());
+    if (s != kRade && s != kRade2) return api().ok;
+    return !(radeBlockedFn() && radeBlockedFn()());   // ★ the owner's one "rade" switch: V1 and V2 together
 }
 inline bool Api::anySub() const {
     if (ok && (sub[k700D] || sub[k700E] || sub[k1600])) return true;
@@ -313,8 +327,8 @@ inline bool Api::anySub() const {
 inline std::string Api::subsJson() const {
     std::string j = "[";
     bool first = true;
-    for (int s : {int(kRade), int(k700D), int(k700E), int(k1600)}) {
-        const bool on = sub[s] && (s == kRade ? !(radeBlockedFn() && radeBlockedFn()()) : ok);
+    for (int s : {int(kRade2), int(kRade), int(k700D), int(k700E), int(k1600)}) {
+        const bool on = sub[s] && (s == kRade || s == kRade2 ? !(radeBlockedFn() && radeBlockedFn()()) : ok);
         if (on) { j += std::string(first ? "\"" : ",\"") + subName(s) + "\""; first = false; }
     }
     return j + "]";
@@ -410,6 +424,21 @@ inline std::vector<float> radeOver8k(double sec, const char* callsign) {
     vrade_tx_close(t);
     return m8;
 }
+/** ★ …and a RADE V2 over (FreeDV 3.0's): the callsign streamed in the data bits all through it, then the end of over. */
+inline std::vector<float> radeOver8k2(double sec, const char* callsign) {
+    std::vector<float> m8, sp;
+    vrade_tx2* t = vrade_tx2_open();
+    if (!t) return m8;
+    vrade_tx2_callsign(t, callsign);
+    synthVoice(sp, VRADE_SPEECH_RATE, long(sec * VRADE_SPEECH_RATE), 0.25f);
+    m8.resize(size_t(vrade_tx2_frame_samples()) * (2 + sp.size() / 640));
+    m8.resize(size_t(vrade_tx2_speech(t, sp.data(), int(sp.size()), m8.data(), nullptr)));
+    std::vector<float> e(static_cast<size_t>(vrade_tx2_eoo_samples()));
+    e.resize(size_t(vrade_tx2_eoo(t, e.data(), nullptr)));
+    m8.insert(m8.end(), e.begin(), e.end());
+    vrade_tx2_close(t);
+    return m8;
+}
 #endif
 
 /** ★ A FreeDV signal as 48 kHz USB audio, made by the library's OWN transmitter (freedv_tx; RADE's, rade_c's) from a
@@ -417,9 +446,9 @@ inline std::vector<float> radeOver8k(double sec, const char* callsign) {
  *  transmitter is not here (RADE's only in the tests). */
 inline std::vector<float> testAudio48k(int sub, double sec, float rms = 0.1f) {
     std::vector<float> out, m8;
-    if (sub == kRade) {
+    if (sub == kRade || sub == kRade2) {
 #if defined(VIBE_HAVE_RADE) && defined(VIBE_HAVE_RADE_TX)
-        m8 = radeOver8k(sec, "G4ABC");
+        m8 = sub == kRade ? radeOver8k(sec, "G4ABC") : radeOver8k2(sec, "G4ABC");
 #endif
     } else {
         const Api& a = api();
@@ -560,8 +589,15 @@ private:
         FdvOpaque* f = nullptr;
 #if defined(VIBE_HAVE_RADE)
         vrade_rx* rade = nullptr;   // ★ kRade: FreeDV's RADE V1 receiver instead of a codec2 FreeDV object
+        vrade_rx2* rade2 = nullptr; // ★ kRade2: RADE V2
         std::vector<float> rin, rout;
 #endif
+        /* ★★ MIRRORED: this receiver hears the audio turned over about 1500 Hz (a → 3000 − a). An LSB signal on a USB
+         *  dial 3 kHz below it — a FreeDV 2 station on 7.177 LSB heard from FreeDV 3's 7.174 USB — comes out exactly as its
+         *  own LSB dial would give it. RADE's carriers sit symmetrically about 1500 Hz, so they land on themselves. V1 runs
+         *  one plain and one mirrored receiver in AUTO; V2 (always USB) is mirrored only when the radio is on LSB. */
+        bool mirror = false;
+        uint32_t mph = 0;           // the mirror's 3 kHz phase, in samples (it runs on across calls)
         std::vector<short> in;      // modem-rate samples waiting
         size_t head = 0;
         std::vector<short> out;     // one freedv_rx call's speech
@@ -595,7 +631,7 @@ private:
         if (c >= 32 && c < 127 && m->line.size() < 40) m->line += c;
     }
 
-    void openModem(int sub) {
+    void openModem(int sub, bool mirror = false) {
         const Api& a = api();
         if (!runs(sub)) return;
         auto m = std::make_unique<Modem>();
@@ -604,9 +640,19 @@ private:
         if (sub == kRade) {
             m->rade = vrade_rx_open();
             if (!m->rade) return;
+            m->mirror = mirror;
             m->rin.resize(size_t(vrade_rx_nin_max()));
             m->rout.resize(size_t(vrade_rx_pcm_max()));
             m->in.reserve(size_t(vrade_rx_nin_max()) * 4);
+            modems_.push_back(std::move(m));
+            return;
+        }
+        if (sub == kRade2) {
+            m->rade2 = vrade_rx2_open();
+            if (!m->rade2) return;
+            m->rin.resize(size_t(vrade_rx2_nin_max()));
+            m->rout.resize(size_t(vrade_rx2_pcm_max()));
+            m->in.reserve(size_t(vrade_rx2_nin_max()) * 32);
             modems_.push_back(std::move(m));
             return;
         }
@@ -624,6 +670,7 @@ private:
         if (m.f) { api().close(m.f); m.f = nullptr; }
 #if defined(VIBE_HAVE_RADE)
         if (m.rade) { vrade_rx_close(m.rade); m.rade = nullptr; }
+        if (m.rade2) { vrade_rx2_close(m.rade2); m.rade2 = nullptr; }
 #endif
     }
     void closeAll() {
@@ -635,8 +682,10 @@ private:
     void rebuild(int sub) {
         closeAll();
         cur_ = sub;
-        if (sub == kAuto) { for (int s : {int(kRade), int(k700D), int(k700E), int(k1600)}) if (s != kRade || withRade_) openModem(s); }
-        else openModem(sub);
+        if (sub == kAuto) {
+            if (withRade_) { openModem(kRade2); openModem(kRade); openModem(kRade, true); }   // ★ V1 plain + mirrored (above)
+            for (int s : {int(k700D), int(k700E), int(k1600)}) openModem(s);
+        } else openModem(sub);
         if (sub != kAuto && !modems_.empty()) active_ = modems_.front().get();
         locked_.store(kAuto);
         open_.store(int(modems_.size()));
@@ -647,7 +696,7 @@ private:
     }
     void makeUp(Modem& m) {
 #if defined(VIBE_HAVE_RADE)
-        if (m.rade) { m.up.reset(new vibedsp::RationalResampler(VRADE_SPEECH_RATE, kOutRate)); return; }   // ★ FARGAN: 16 kHz
+        if (m.rade || m.rade2) { m.up.reset(new vibedsp::RationalResampler(VRADE_SPEECH_RATE, kOutRate)); return; }   // ★ FARGAN: 16 kHz
 #endif
         const int sr = api().speechRate(m.f);
         m.up.reset(new vibedsp::RationalResampler(sr > 0 ? sr : 8000, kOutRate));
@@ -703,23 +752,39 @@ private:
      *  decoded frame whose unique word (the auxiliary bits the decoder hands back) came through without errors — RADE has
      *  no FEC to report, and the UW is what its own receiver uses to drop a false sync. The end-of-over frame carries the
      *  callsign, LDPC-coded and CRC-checked (FreeDV's reliable text): kept as "last", never shown as the station talking. */
+    /* ★★ RADE V2 (2026-12-25): one 20 ms OFDM symbol per call, sync by the cyclic prefix and an ML frame-sync network, no
+     *  pilots, no unique word. ★ A V2 receiver SYNCS ON THE MIRRORED SIGNAL TOO (measured: its CP correlation cannot tell
+     *  which way up the carriers are) and plays noise — but its SNR then reads −12 dB, where a real signal at 3 dB SNR reads
+     *  +8. So "clean", for AUTO, is a decoded frame at an SNR a real V2 signal has (kRade2CleanSnr). (V1 on a mirrored V1:
+     *  −17 dB, and its unique word fails — already "dirty".) */
+    static constexpr float kRade2CleanSnr = -6.0f;
     void runRade(Modem& m) {
+        static const float kMir[8] = {2.f, -1.41421356f, 0.f, 1.41421356f, -2.f, 1.41421356f, 0.f, -1.41421356f};   // 2·cos(2π·3000 n / 8000)
+        const bool v2 = m.rade2 != nullptr;
+        const bool mir = v2 ? lsb_.load(std::memory_order_relaxed) : m.mirror;
         int zeroRuns = 0;
         for (;;) {
-            const int nin = vrade_rx_nin(m.rade);
+            const int nin = v2 ? vrade_rx2_nin(m.rade2) : vrade_rx_nin(m.rade);
             if (nin < 0 || m.in.size() - m.head < size_t(nin)) break;
             if (nin == 0 && ++zeroRuns > 4) break;
-            for (int i = 0; i < nin; ++i) m.rin[size_t(i)] = float(m.in[m.head + size_t(i)]) * (1.0f / 16000.0f);
+            for (int i = 0; i < nin; ++i) {
+                float v = float(m.in[m.head + size_t(i)]) * (1.0f / 16000.0f);
+                if (mir) v *= kMir[(m.mph + uint32_t(i)) & 7];
+                m.rin[size_t(i)] = v;
+            }
+            m.mph += uint32_t(nin);
             int info = 0;
-            const int nout = vrade_rx_process(m.rade, m.rin.data(), m.rout.data(), &info);
+            const int nout = v2 ? vrade_rx2_process(m.rade2, m.rin.data(), m.rout.data(), &info)
+                                : vrade_rx_process(m.rade, m.rin.data(), m.rout.data(), &info);
             m.head += size_t(nin);
             const double dt = double(nin) / kModemRate;
-            m.sync = vrade_rx_sync(m.rade) != 0;
+            m.sync = (v2 ? vrade_rx2_sync(m.rade2) : vrade_rx_sync(m.rade)) != 0;
             m.sinceGoodSec += dt;
             if (m.sync || (info & VRADE_INFO_FRAME)) {
-                m.syncSec += dt; m.lostSec = 0; m.snr = vrade_rx_snr_db(m.rade);
+                m.syncSec += dt; m.lostSec = 0; m.snr = v2 ? vrade_rx2_snr_db(m.rade2) : vrade_rx_snr_db(m.rade);
                 if (info & VRADE_INFO_FRAME) {
-                    if (info & VRADE_INFO_UWERR) ++m.dirty;
+                    const bool bad = v2 ? m.snr < kRade2CleanSnr : (info & VRADE_INFO_UWERR) != 0;
+                    if (bad) ++m.dirty;
                     else { ++m.clean; m.sinceGoodSec = 0; }
                 }
             } else {
@@ -727,7 +792,7 @@ private:
                 m.syncSec = 0; m.lostSec += dt; m.clean = m.dirty = 0;
             }
             if (info & VRADE_INFO_CALL) {
-                std::string c = vrade_rx_callsign(m.rade);
+                std::string c = v2 ? vrade_rx2_callsign(m.rade2) : vrade_rx_callsign(m.rade);
                 note("callsign", m);
                 if (!c.empty()) { std::lock_guard<std::mutex> lk(sm_); last_ = c; }
             }
@@ -743,7 +808,7 @@ private:
 
     void runModem(Modem& m) {
 #if defined(VIBE_HAVE_RADE)
-        if (m.rade) { runRade(m); return; }
+        if (m.rade || m.rade2) { runRade(m); return; }
 #endif
         const Api& a = api();
         /* ★★★ nin == 0 IS A REAL ANSWER (found 2026-11-16, the intermittent test-server-freedv failure). The OFDM modes' timing
@@ -842,8 +907,8 @@ private:
     void note(const char* what, const Modem& m) {
         static const bool on = [] { const char* e = std::getenv("VIBE_FREEDV_LOG"); return e && e[0] && e[0] != '0'; }();
         if (!on) return;
-        std::fprintf(stderr, "[freedv %p] %7.2f s %-12s %s sync %.2f s snr %.1f clean %d dirty %d\n", static_cast<void*>(this),
-                     streamSec_, what, subName(m.sub), m.syncSec, m.snr, m.clean, m.dirty);
+        std::fprintf(stderr, "[freedv %p] %7.2f s %-12s %s%s sync %.2f s snr %.1f clean %d dirty %d\n", static_cast<void*>(this),
+                     streamSec_, what, subName(m.sub), m.mirror ? " (mirrored)" : "", m.syncSec, m.snr, m.clean, m.dirty);
     }
 
     static void jsonText(std::string& j, const std::string& s) {
@@ -853,7 +918,7 @@ private:
      *  receiver says so (it has already seen four pilots in a row). */
     static bool heldSync(const Modem* m) {
         if (!m || !m->sync) return false;
-        return m->sub == kRade ? true : m->syncSec >= kHeldSec;
+        return m->sub == kRade || m->sub == kRade2 ? true : m->syncSec >= kHeldSec;
     }
     /** {"type":"freedv","sub":"auto"|"RADE"|"700D"…,"sb":"usb"|"lsb","sbSel":"auto"|"usb"|"lsb","state":"search"|"sync",
      *   "mode":"RADE"|"700D"|"","snr":5,"text":"…","last":"G4ABC"} — "last": RADE's end-of-over callsign, once an over ended */
@@ -894,7 +959,7 @@ private:
     std::atomic<int> locked_{kAuto}, open_{0};
     std::atomic<float> snr_{NAN};
     std::atomic<uint64_t> speechBlocks_{0};
-    std::atomic<int> wins_[kSubCount] = {{0}, {0}, {0}, {0}, {0}};
+    std::atomic<int> wins_[kSubCount] = {{0}, {0}, {0}, {0}, {0}, {0}};
     std::atomic<int> probationLosses_{0};
     double winAt_ = -1e9;
     double snrAt_ = -1e9, streamSec_ = 0; int snrShown_ = 0; bool wasIn_ = false;

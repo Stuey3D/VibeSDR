@@ -2120,7 +2120,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
              the input's level with live L/R meters, a green target zone and a clipping warning → the rest. -->
         <!-- ★★★ 12-10 STEP 3, A CHOICE (Stuart 12-08): AUTO SETUP TEF (the default) runs an FM scan, measures every station's
              AUDIO (not its signal: Flex's audio is 2 dB hotter than Heart, the strongest signal) and sets the card's capture so
-             the MIDDLE (median) station peaks at −6 dBFS with the loudest under the ceiling — the same scan fills the dial, the DX Log
+             the MIDDLE (median) station peaks at −9 dBFS (12-24, was −6) with the loudest under the ceiling — the same scan fills the dial, the DX Log
              and the band snapshot. MANUAL SETUP: tune a station, set the slider (owners with no FM use, e.g. MW only).
              Saved as tefLevelMode; the level itself is tefMixer, set again at every start. -->
         <h3 style="margin-top:14px">3 &middot; Set the line-in level</h3>

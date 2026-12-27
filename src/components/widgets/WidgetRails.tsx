@@ -29,6 +29,8 @@ import { useNativeMeterValues } from '../../hooks/useNativeMeterValues';
 import { meterRead } from '../../services/nativeMeter';
 import { setMacAudioVolume, toggleMacAudioMute, useMacAudio } from '../../services/macAudio';
 import { withReadAuth } from '../../services/vibeAuth';
+import { SHAPING_PRESETS } from '../../generated/shapingPresets';
+import { applyPreset, readShaping, subscribeShaping, type UserPreset } from '../../services/shapingStore';
 
 const TAB_W = 26, TAB_H = 44, TAB_GAP = 6;
 /** ★★ 12-22 Stuart: "cards dont have to be a thin fixed size they can size based on what they are displaying". */
@@ -210,6 +212,7 @@ function WidgetCard({ id, side, x, tabY, railTop, railBottom, width, onClose, ho
         {id === 'now' && <NowBody {...hooks.now} colour={c} />}
         {id === 'bm' && <BmBody {...hooks.bm} colour={c} />}
         {id === 'peak' && <PeakBody bus={hooks.meterBus} colour={c} />}
+        {id === 'eq' && <EqBody colour={c} />}
         {id === 'clock' && <ClockBody srvTz={hooks.srvTz} />}
         {id === 'gallery' && <GalleryBody {...hooks.gallery} colour={c} width={width - 20} />}
       </ScrollView>
@@ -310,6 +313,34 @@ function SqlBody({ bus, onDrag, onDragEnd, auto, onAuto, autoOk, margin, onMargi
         </View>
       )}
       <Text style={styles.note}>{auto ? 'The threshold follows the noise. Drag to set it by hand.' : 'Drag the bar to set the squelch; left of the signal is open.'}</Text>
+    </View>
+  );
+}
+
+/* ★★★ 12-24 EQ PRESETS (Stuart: "the EQ could be a slide out widget card but not the full EQ just the presets … so if a user
+ *  switches to SSB voice they can quickly switch"). The presets and the listener's own EQs — tap to switch; the full EQ stays
+ *  in AUDIO › AUDIO SHAPING. Read when the card opens and whenever the page or AUTO SWITCH EQ moves the shaping. */
+function EqBody({ colour }: { colour: string }) {
+  const [cur, setCur] = useState('');
+  const [user, setUser] = useState<UserPreset[]>([]);
+  useEffect(() => {
+    const read = () => { readShaping().then((d) => { setCur(d.cfg.preset); setUser(d.user); }).catch(() => {}); };
+    read(); return subscribeShaping(read);
+  }, []);
+  const keys = [...SHAPING_PRESETS.map((p) => ({ id: p.id, name: p.name })), ...user.map((p) => ({ id: p.id, name: p.name }))];
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingTop: 2 }}>
+      {keys.map((k) => {
+        const on = k.id === cur;
+        return (
+          <TouchableOpacity key={k.id} onPress={() => { setCur(k.id); void applyPreset(k.id); }}
+            style={[styles.key, { paddingHorizontal: 8, flexGrow: 1 }, on && { backgroundColor: colour, borderColor: colour }]}
+            accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityLabel={`EQ preset ${k.name}`}>
+            <Text style={[styles.keyTxt, on && { color: '#06201d' }]} numberOfLines={1}>{k.name.toUpperCase()}</Text>
+          </TouchableOpacity>
+        );
+      })}
+      {cur === 'custom' && <Text style={[styles.tiny, { width: '100%' }]}>Custom EQ on (AUDIO › AUDIO SHAPING)</Text>}
     </View>
   );
 }

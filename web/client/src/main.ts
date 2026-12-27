@@ -400,6 +400,7 @@ const tefDialMod = lazyModule(() => import('./lazy/tefDialLazy'), 'the TEF dial'
 import { cwHasWpmRange, cwWpmText, cwAgeText } from '../../../src/utils/cwFormat';
 import { RTTY_WAITING, rttyShort, rttyJoin } from './rttySkim';   // ★★ V12 the RTTY skimmer's rows and card
 import { callHtml, wireQrz } from './qrzLink';
+import { SHAPING_PRESETS } from '../../../src/generated/shapingPresets';   // ★★★ 12-24 AUDIO SHAPING — the app's table
 import { autoBwOffered, bwAutoFor, autoBwPassMode, autoBwRestate, autoBwSender, ceilingMoved, dragKeepsAuto, shownEdges, type BwAutoState } from '../../../src/services/bwAuto';
 /** ★★ b101 every AUTO message goes through here — one per burst, the last value (bwAuto.ts autoBwSender). Declared up
  *  here, before any connection code can run; `spec` is read when it fires. */
@@ -408,7 +409,7 @@ import { groupChanged, linkOnArrival, rememberLink, type LinkMemory } from '../.
 import { amSyncOffered, amSyncLines, isAmFamily, AM_SYNC_NAME, isAmSync, type AmSyncId, type AmSyncState } from '../../../src/services/amSync';
 import { sortModes } from '../../../src/utils/modeOrder';   // ★★ one order for the mode keys, web + app (11-20)
 // ★★ V12 FreeDV digital voice (src/services/freedv.ts — the rules the app and the R36S share)
-import { freedvOffered, freedvVts, freedvPassband, freedvSidebandAt, FREEDV_NAME, FREEDV_HINT,
+import { freedvOffered, freedvVts, freedvPassband, freedvSidebandAt, freedvSubLabel, FREEDV_NAME, FREEDV_HINT,
          FREEDV_SIDEBANDS, freedvSidebandLabel,
          type FreeDvSub, type FreeDvState, type FreeDvChoice } from '../../../src/services/freedv';
 // ★★ V12 M17 digital voice (src/services/m17.ts — the rules the app and the R36S share)
@@ -2429,7 +2430,6 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
     onSatLabels: (msg: unknown) => { satLabelsReceived(msg); },   // ★★ beta91 satellites in range, named on the waterfall
     onVoices: (d: unknown) => { voicesReceived(d); },   // ★★★ b101 the HF voice skimmer's list
     onDab: (d: DabState) => {
-      audio?.setSpatialPsHint(!!d && (d.ps === true || /parametric/i.test(d.codecDetail ?? '')));   // ★★★★ 12-24 as the app's dabPs
       if (!d) {
         /* ★★★ THE SERVER LEFT DAB WITHOUT US — the last listener went, or the owner took the
          *  receiver back. Everything DAB locked has to be given back here too, or the zoom stays
@@ -3496,8 +3496,8 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
     onStatus: (s) => { if (s === 'error') setStatus('error', 'audio'); },
   });
   wireClientNr(audio);
-  void audio.setSpatial(spatialIs());   // ★★★★ 12-24 the Spatial Enhancer, as the listener left it
-  syncSpatialRow();
+  void audio.setShaping(shapingCfg());  // ★★★ 12-24 AUDIO SHAPING, as the listener left it
+  syncShapingRow();
   if (audio.speakerMode) audio.onSpeaker = sendSpeaker;   // ★ V12 R36S — the engine plays it (see audioUrl)
   applyRecBuf();
   if (adsbOn || ismOn || aisOn || ndbOn) audio.setQuiet(true);   // ★ a reconnect inside ADS-B / ISM / AIS / NDB stays quiet (syncAudioQuiet)
@@ -3523,7 +3523,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
         onStatus: (st) => { if (st === 'error') setStatus('error', 'audio'); },
       });
       wireClientNr(audio);
-      void audio.setSpatial(spatialIs());
+      void audio.setShaping(shapingCfg());
       applyRecBuf();
       if (adsbOn || ismOn || aisOn || ndbOn) audio.setQuiet(true);
       audio.start().catch((e) => console.error('audio restart failed', e));
@@ -6557,13 +6557,13 @@ function freedvSubRow(): HTMLElement | null {
     b.className = 'mModeOpt';
     b.style.minWidth = '0'; b.style.paddingLeft = b.style.paddingRight = '0.3em';
     b.dataset.sub = c;
-    b.textContent = c === 'auto' ? 'AUTO' : c;
-    b.title = c === 'auto' ? `${FREEDV_NAME}: find the sub-mode on air` : `${FREEDV_NAME}: ${c} only`;
+    b.textContent = c === 'auto' ? 'AUTO' : freedvSubLabel(c);
+    b.title = c === 'auto' ? `${FREEDV_NAME}: find the sub-mode on air` : `${FREEDV_NAME}: ${freedvSubLabel(c)} only`;
     b.onclick = () => spec?.freedvSub(c);   // ★ lit by the server's next report (freedvSubRowSync), never by this tap
     g.appendChild(b);
   }
   wrap.appendChild(g);
-  /* ★ V12 the sideband (Stuart 2026-11-16): AUTO follows FreeDV's convention (LSB below 10 MHz, USB above); USB / LSB by
+  /* ★ V12 the sideband (Stuart 2026-11-16): AUTO follows FreeDV's convention (USB on every band since FreeDV 3.0); USB / LSB by
    *  hand for a station that does not. Lit by the report's "sbSel", as the sub-mode keys are by its "sub". */
   const sbSep = document.createElement('div');
   sbSep.className = 'mBwSep';
@@ -6579,7 +6579,7 @@ function freedvSubRow(): HTMLElement | null {
     b.style.minWidth = '0'; b.style.paddingLeft = b.style.paddingRight = '0.3em';
     b.dataset.sb = c;
     b.textContent = freedvSidebandLabel(c);
-    b.title = c === 'auto' ? `${FREEDV_NAME}: LSB below 10 MHz, USB above (the FreeDV convention)` : `${FREEDV_NAME}: ${c.toUpperCase()} whatever the band`;
+    b.title = c === 'auto' ? `${FREEDV_NAME}: USB on every band (the FreeDV 3 convention)` : `${FREEDV_NAME}: ${c.toUpperCase()} whatever the band`;
     b.onclick = () => spec?.freedvSub(null, c);   // ★ lit by the server's next report, never by this tap
     sg.appendChild(b);
   }
@@ -7254,10 +7254,316 @@ function binTuneSet(on: boolean) {
   else { audio?.setPanStage(false); binTuneEng?.reset(); binTuneLean = NaN; binTuneBlend = ''; ssbProbe?.stop(); ssbProbe = null; }
   paintOnOff('binTuneBtn', on);
 }
-/* ★★★★ 12-24 SPATIAL ENHANCER — the listener's, remembered on this device; AudioPlayer runs it in the playout worklet. */
-function spatialIs(): boolean { return prefs()['spatial'] === true; }
-function spatialSet(on: boolean) { savePref('spatial', on); paintOnOff('spatialBtn', on); void audio?.setSpatial(on); }
-function syncSpatialRow() { setHidden(document.getElementById('spatialRow'), !AudioPlayer.spatialSupported() || !!audio?.speakerMode); }
+/** AUDIO SHAPING runs in the playout worklet: offered only where there is one. */
+function syncShapingRow() {
+  setHidden(document.getElementById('shapingRow'), !AudioPlayer.shapingSupported() || !!audio?.speakerMode);
+}
+
+/* ★★★ 12-24 AUDIO SHAPING (Stuart: "add the user EQ/compressor limiter options … they open as a separate card so the audio menu
+ *  doesnt become huge … some EQ presets"). The app's: the presets from its table, the same
+ *  DSP (the worklet's wasm). Remembered on this device. The EQ is a canvas: the analyser's columns —
+ *  the RECEIVED sound (the analysers read after the shaping, so the curve the listener set is taken back off) — a boost as red
+ *  segments on top, a cut as faded ones, and each column's slider beneath it. */
+type ShapingCfg = { preset: string; bands: number[]; preamp: number; trim: number; comp: number };
+const SHAPING_FLAT: ShapingCfg = { preset: 'flat', bands: Array(15).fill(0), preamp: 0, trim: 0, comp: 0 };
+function shapingCfg(): ShapingCfg {
+  const d = prefs()['shaping'] as Partial<ShapingCfg> | undefined;
+  const n = (v: unknown, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : 0);
+  if (!d || typeof d !== 'object') return { ...SHAPING_FLAT, bands: SHAPING_FLAT.bands.slice() };
+  return { preset: typeof d.preset === 'string' ? d.preset : 'flat',
+           bands: Array.isArray(d.bands) && d.bands.length >= 15 ? d.bands.slice(0, 15).map((v) => n(v, -12, 12)) : SHAPING_FLAT.bands.slice(),
+           preamp: n(d.preamp, -6, 12), trim: n(d.trim, -12, 12), comp: Math.round(n(d.comp, 0, 2)) };
+}
+let shCfg: ShapingCfg = { ...SHAPING_FLAT };
+/* ★★★ 12-24 THE LISTENER'S OWN EQs (Stuart: "we need a way for users to save their own custom EQ") — as the app's (AudioSheet
+ *  UserPreset): a named curve + the level match it was made from; preamp and compressor are not part of it. Pref 'shapingUser'. */
+type ShUserPreset = { id: string; name: string; bands: number[]; trim: number };
+const SH_USER_MAX = 12;
+function shUserPresets(): ShUserPreset[] {
+  const v = prefs()['shapingUser'];
+  if (!Array.isArray(v)) return [];
+  const n = (x: unknown, lo: number, hi: number) => (typeof x === 'number' && Number.isFinite(x) ? Math.max(lo, Math.min(hi, x)) : 0);
+  return v.filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string' && Array.isArray(p.bands) && p.bands.length >= 15)
+    .slice(0, SH_USER_MAX)
+    .map((p) => ({ id: p.id, name: String(p.name).slice(0, 20), bands: p.bands.slice(0, 15).map((x: unknown) => n(x, -12, 12)), trim: n(p.trim, -12, 12) }));
+}
+let shUser: ShUserPreset[] = [];
+let shDelArm = 0;
+/* ★★ 12-24 ASSIGN EQ TO + AUTO SWITCH EQ — as the app's (src/services/shapingStore.ts; the same families, in Stuart's order):
+ *  ASSIGN gives a family the EQ on screen (preset + curve, a custom one too); with AUTO SWITCH on, a new family brings its own
+ *  back. Preamp and compressor are not per mode. Prefs 'shapingAuto', 'shapingByMode'. */
+const SH_GROUPS: { id: string; label: string }[] = [
+  { id: 'ssb', label: 'SSB' }, { id: 'am', label: 'AM/SAM/ECSS/DSB' }, { id: 'nfm', label: 'NFM' }, { id: 'wfm', label: 'WFM' }, { id: 'dab', label: 'DAB' },
+  { id: 'drm', label: 'DRM' }, { id: 'dv', label: 'FREEDV/DIGITAL VOICE' }, { id: 'cw', label: 'CW' },
+];
+const SH_AM = new Set(['am', 'amn', 'amw', 'sam', 'sau', 'sal', 'ecss', 'ecssu', 'ecssl', 'amst', 'dsb', 'cam']);
+function shGroupOf(mode: string | null | undefined, dab: boolean): string | null {
+  if (dab) return 'dab';
+  const m = (mode ?? '').toLowerCase();
+  if (m === 'usb' || m === 'lsb') return 'ssb';
+  if (SH_AM.has(m)) return 'am';
+  if (m === 'fm' || m === 'nfm') return 'nfm';
+  if (m === 'wfm' || m === 'wbfm') return 'wfm';
+  if (m === 'drm') return 'drm';
+  if (m === 'freedv' || m === 'dvsig') return 'dv';
+  if (m.startsWith('cw')) return 'cw';
+  return null;
+}
+type ShModeEq = { preset: string; bands: number[]; trim: number };
+function shByMode(): Record<string, ShModeEq> {
+  const v = prefs()['shapingByMode']; const out: Record<string, ShModeEq> = {};
+  if (!v || typeof v !== 'object') return out;
+  for (const [k, e] of Object.entries(v as Record<string, Partial<ShModeEq>>)) {
+    if (e && typeof e.preset === 'string' && Array.isArray(e.bands) && e.bands.length >= 15)
+      out[k] = { preset: e.preset, bands: e.bands.slice(0, 15).map((x) => Math.max(-12, Math.min(12, +x || 0))), trim: Math.max(-12, Math.min(12, +(e.trim ?? 0) || 0)) };
+  }
+  return out;
+}
+let shGroup: string | null | undefined;   // undefined = not looked yet
+let shAssignedAt = 0;
+function shModeTick() {
+  const g = shGroupOf(spec?.mode, dabOn);
+  if (g === shGroup) return;
+  const first = shGroup === undefined;
+  shGroup = g;
+  const e = prefs()['shapingAuto'] === true && g ? shByMode()[g] : undefined;
+  // ★ not on the page's first look: the listener's saved shaping is already what they left
+  if (e && !first) shapingSet({ preset: e.preset, bands: e.bands.slice(), trim: e.trim });
+  else if (isPanelOpen('shapingPanel')) shAssignPaint();
+}
+function shAssignPaint() {
+  const auto = prefs()['shapingAuto'] === true;
+  const ab = document.getElementById('shAuto'); if (ab) { ab.classList.toggle('on', auto); ab.setAttribute('aria-pressed', String(auto)); }   // ★ "AUTO EQ", lit when on
+  const list = document.getElementById('shAssignList'); if (!list || list.hidden) return;
+  const by = shByMode(); list.textContent = '';
+  for (const g of SH_GROUPS) {
+    const row = document.createElement('div'); row.className = 'btnRow';
+    const b = document.createElement('button'); b.className = 'btn'; b.textContent = g.label;
+    b.onclick = () => {
+      const m = shByMode(); m[g.id] = { preset: shCfg.preset, bands: shCfg.bands.slice(), trim: shCfg.trim };
+      savePref('shapingByMode', m);
+      list.hidden = true; $('shAssign').setAttribute('aria-expanded', 'false'); $('shAssign').innerHTML = 'ASSIGN EQ TO &#9662;';
+      const note = $('shAssignNote');
+      note.textContent = `✓ ${g.label}: ${shapingSummary({ ...shCfg, preamp: 0, comp: 0 }).replace('Off', 'Flat')}${prefs()['shapingAuto'] === true ? '' : ' — turn AUTO EQ on to use it'}`;
+      note.hidden = false; shAssignedAt = performance.now();
+      setTimeout(() => { if (performance.now() - shAssignedAt >= 2400) note.hidden = true; }, 2500);
+    };
+    const e = by[g.id];
+    const name = e ? (e.preset === 'custom' ? 'Custom' : SHAPING_PRESETS.find((p) => p.id === e.preset)?.name ?? shUser.find((p) => p.id === e.preset)?.name ?? 'Custom') : 'Nothing assigned';
+    const t = document.createElement('span'); t.className = 'lbl' + (e ? '' : ' none'); t.textContent = (g.id === shGroup ? '● ' : '') + name;
+    row.append(b, t); list.appendChild(row);
+  }
+  const hint = document.createElement('div'); hint.className = 'lbl wrap';
+  hint.textContent = 'Click a mode to give it the EQ that is on now.' + (shGroup ? ' ● is the mode you are on.' : '');
+  list.appendChild(hint);
+}
+function shPresetBands(id: string): readonly number[] | null {
+  return SHAPING_PRESETS.find((p) => p.id === id)?.db ?? shUser.find((p) => p.id === id)?.bands ?? null;
+}
+const SH_COMP_HELP = [
+  "No compression: the station's own dynamics.",
+  'Light: evens out fading and a loud station after a quiet one, without being heard working.',
+  'Heavy: holds speech up through deep fades and a noisy room. Music loses its dynamics.',
+];
+function shapingSummary(c: ShapingCfg): string {
+  const name = c.preset === 'custom' ? 'Custom'
+    : (SHAPING_PRESETS.find((p) => p.id === c.preset)?.name ?? shUser.find((p) => p.id === c.preset)?.name ?? 'Flat');
+  const parts = [name !== 'Flat' ? name : '', c.preamp ? `${c.preamp > 0 ? '+' : ''}${c.preamp} dB` : '', c.comp ? (c.comp === 1 ? 'Light' : 'Heavy') : ''].filter(Boolean);
+  return parts.length ? parts.join(' · ') : 'Off';
+}
+function shPresetRow() {
+  const row = document.getElementById('shapingPresets'); if (!row) return;
+  row.textContent = '';
+  const add = (id: string, name: string, go: () => void) => {
+    const b = document.createElement('button'); b.className = 'btn'; b.textContent = name.toUpperCase(); b.dataset.preset = id; b.onclick = go; row.appendChild(b);
+  };
+  for (const p of SHAPING_PRESETS) add(p.id, p.name, () => { shNaming(false); shapingSet({ preset: p.id, bands: [...p.db], trim: p.trim }); });
+  for (const p of shUser) add(p.id, p.name, () => { shNaming(false); shapingSet({ preset: p.id, bands: [...p.bands], trim: p.trim }); });
+  add('custom', 'Custom', () => {});
+}
+function shNaming(on: boolean) {
+  setHidden(document.getElementById('shNameRow'), !on);
+  const inp = document.getElementById('shName') as HTMLInputElement | null;
+  if (on && inp) { inp.value = `My EQ ${shUser.length + 1}`; inp.focus(); inp.select(); }
+  shDelArm = 0;
+  shapingPaint();
+}
+function shSaveUser() {
+  const inp = document.getElementById('shName') as HTMLInputElement | null;
+  const name = (inp?.value ?? '').trim().slice(0, 20); if (!name) return;
+  const same = shUser.find((p) => p.name.toLowerCase() === name.toLowerCase());   // ★ the same name = overwrite it
+  if (!same && shUser.length >= SH_USER_MAX) return;
+  const p: ShUserPreset = { id: same?.id ?? `u${Date.now().toString(36)}`, name, bands: shCfg.bands.slice(), trim: shCfg.trim };
+  shUser = same ? shUser.map((x) => (x.id === same.id ? p : x)) : [...shUser, p];
+  savePref('shapingUser', shUser);
+  shPresetRow();
+  setHidden(document.getElementById('shNameRow'), true);
+  shapingSet({ preset: p.id });
+}
+/** Apply + remember + repaint. `save` false while a slider is being dragged (saved when it is let go). */
+function shapingSet(patch: Partial<ShapingCfg>, save = true) {
+  shCfg = { ...shCfg, ...patch };
+  void audio?.setShaping(shCfg);
+  if (save) savePref('shaping', shCfg);
+  shapingPaint();
+}
+function shapingPaint() {
+  const sub = document.getElementById('shapingSub'); if (sub) sub.textContent = shapingSummary(shCfg);
+  const row = document.getElementById('shapingPresets');
+  if (row) row.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
+    b.classList.toggle('on', b.dataset.preset === shCfg.preset);
+    if (b.dataset.preset === 'custom') b.hidden = shCfg.preset !== 'custom';
+  });
+  const naming = !document.getElementById('shNameRow')?.hidden;
+  const isUser = shUser.some((p) => p.id === shCfg.preset);
+  setHidden(document.getElementById('shSaveRow'), naming || !(shCfg.preset === 'custom' || isUser));
+  setHidden(document.getElementById('shSaveAs'), shCfg.preset !== 'custom');
+  setHidden(document.getElementById('shDelete'), !isUser);
+  const del = document.getElementById('shDelete'); if (del) del.textContent = shDelArm > performance.now() ? 'CLICK AGAIN TO DELETE' : 'DELETE';
+  const inp = document.getElementById('shName') as HTMLInputElement | null;
+  setHidden(document.getElementById('shNameFull'), !naming || shUser.length < SH_USER_MAX
+    || shUser.some((p) => p.name.toLowerCase() === (inp?.value ?? '').trim().toLowerCase()));
+  for (let i = 0; i < 3; i++) document.getElementById('shComp' + i)?.classList.toggle('on', shCfg.comp === i);
+  const help = document.getElementById('shCompHelp'); if (help) help.textContent = `${SH_COMP_HELP[shCfg.comp] ?? ''} A limiter after it always keeps the output under −1 dBFS, so a boost never clips.`;
+  const pre = document.getElementById('shPre') as HTMLInputElement | null; if (pre && document.activeElement !== pre) pre.value = String(shCfg.preamp);
+  const pv = document.getElementById('shPreV'); if (pv) pv.textContent = shCfg.preamp === 0 ? '0 dB' : `${shCfg.preamp > 0 ? '+' : ''}${shCfg.preamp.toFixed(1)} dB`;
+}
+function shapingBand(i: number, db: number, save: boolean) {
+  db = Math.max(-12, Math.min(12, Math.round(db * 2) / 2)); if (Math.abs(db) < 0.75) db = 0;
+  const bands = shCfg.bands.slice(); bands[i] = db;
+  const base = shPresetBands(shCfg.preset);
+  const preset = shCfg.preset !== 'custom' && base && base.every((v, k) => v === bands[k]) ? shCfg.preset : 'custom';
+  shapingSet({ bands, preset }, save);   // ★ a listener's edit keeps the base preset's level match (trim)
+}
+const SH_LABELS = ['25', '40', '63', '100', '160', '250', '400', '630', '1k', '1.6k', '2.5k', '4k', '6.3k', '10k', '16k'];
+const SH_SEGS = 22, SH_TOP = -12, SH_FLOOR = -78;
+const shLvl = new Float32Array(15).fill(SH_FLOOR);
+let shBuf: Float32Array<ArrayBuffer> | null = null, shRaf = 0, shLast = 0, shSel = 0, shDrag = -1;
+function shGeo(c: HTMLCanvasElement) {
+  const w = c.clientWidth, h = c.clientHeight, headH = 4, labH = 16, gap = 8;
+  const colW = (w - 8) / 15, aTop = headH, aBottom = aTop + (h - headH - labH - gap) * 0.52;
+  const sTop = aBottom + gap + 6, sBottom = h - labH - 8;
+  return { w, h, colW, x0: 4, aTop, aBottom, sTop, sBottom, labH };
+}
+function shDraw(now: number) {
+  shRaf = 0;
+  const c = document.getElementById('shapingEq') as HTMLCanvasElement | null;
+  if (!c || !isPanelOpen('shapingPanel')) return;
+  const dpr = window.devicePixelRatio || 1;
+  if (c.width !== Math.round(c.clientWidth * dpr) || c.height !== Math.round(c.clientHeight * dpr)) { c.width = Math.round(c.clientWidth * dpr); c.height = Math.round(c.clientHeight * dpr); }
+  const g = c.getContext('2d'); if (!g) return;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const G = shGeo(c);
+  g.clearRect(0, 0, G.w, G.h);
+  // the received level per column = the analysers (after the shaping) less the curve the listener set
+  const an = audio?.getAnalysers();
+  const dt = shLast ? Math.min(0.2, (now - shLast) / 1000) : 0.033; shLast = now;
+  const fall = ((SH_TOP - SH_FLOOR) / 0.45) * dt;
+  const pre = shCfg.preamp + shCfg.trim;
+  if (an) {
+    const a = an.l, b = an.r;
+    if (!shBuf || shBuf.length !== a.frequencyBinCount) shBuf = new Float32Array(a.frequencyBinCount);
+    const hz = a.context.sampleRate / a.fftSize, k = Math.pow(2, 1 / 3);
+    const lvAt = (node: AnalyserNode, i: number) => {
+      const f0 = SHAPING_HZ_W[i] / k, f1 = SHAPING_HZ_W[i] * k;
+      let b0 = Math.max(1, Math.floor(f0 / hz)), b1 = Math.min(shBuf!.length - 1, Math.ceil(f1 / hz)); if (b1 < b0) b1 = b0;
+      let p = 0; for (let j = b0; j <= b1; j++) p += Math.pow(10, shBuf![j] / 10); return p;
+    };
+    const pw = new Float64Array(15);
+    a.getFloatFrequencyData(shBuf); for (let i = 0; i < 15; i++) pw[i] += lvAt(a, i);
+    b.getFloatFrequencyData(shBuf); for (let i = 0; i < 15; i++) pw[i] += lvAt(b, i);
+    for (let i = 0; i < 15; i++) {
+      const v = pw[i] > 0 ? 10 * Math.log10(pw[i] / 2) - (shCfg.bands[i] + pre) : -200;
+      const vv = Math.max(SH_FLOOR, Math.min(SH_TOP, v));
+      shLvl[i] = vv > shLvl[i] ? vv : Math.max(vv, shLvl[i] - fall);
+    }
+  } else for (let i = 0; i < 15; i++) shLvl[i] = Math.max(SH_FLOOR, shLvl[i] - fall);
+  const ink = getComputedStyle(c).getPropertyValue('--freq').trim() || '#e6b43c';
+  const segH = (G.aBottom - G.aTop) / SH_SEGS, per = (SH_TOP - SH_FLOOR) / SH_SEGS, barW = Math.max(4, G.colW * 0.62);
+  for (let i = 0; i < 15; i++) {
+    const cx = G.x0 + G.colW * (i + 0.5);
+    const raw = shLvl[i];
+    const nRaw = raw <= SH_FLOOR ? 0 : Math.max(0, Math.min(SH_SEGS, Math.round((raw - SH_FLOOR) / per)));
+    const nOut = raw <= SH_FLOOR ? 0 : Math.max(0, Math.min(SH_SEGS, Math.round((raw + shCfg.bands[i] - SH_FLOOR) / per)));
+    for (let s = 0; s < SH_SEGS; s++) {
+      const y = G.aBottom - (s + 1) * segH + 0.5;
+      const st = s < Math.min(nRaw, nOut) ? 1 : (s >= nRaw && s < nOut ? 2 : (s >= nOut && s < nRaw ? 3 : 0));
+      g.globalAlpha = st === 1 || st === 2 ? 1 : st === 3 ? 0.28 : 0.08;
+      g.fillStyle = st === 2 ? '#ff3b30' : ink;
+      g.fillRect(cx - barW / 2, y, barW, Math.max(1, segH - 1));
+    }
+    // the slider: track, thumb
+    g.globalAlpha = 0.25; g.fillStyle = ink; g.fillRect(cx - 1, G.sTop, 2, G.sBottom - G.sTop);
+    const ty = G.sTop + ((12 - shCfg.bands[i]) / 24) * (G.sBottom - G.sTop);
+    g.globalAlpha = shCfg.bands[i] === 0 ? 0.6 : 1; g.fillStyle = shCfg.bands[i] > 0 ? '#ff3b30' : ink;
+    const tw = Math.max(10, G.colW * 0.7); g.fillRect(cx - tw / 2, ty - 4, tw, 8);
+    if (i === shSel && document.activeElement === c) { g.globalAlpha = 1; g.strokeStyle = ink; g.strokeRect(cx - tw / 2 - 2, ty - 6, tw + 4, 12); }
+    g.globalAlpha = 0.75; g.fillStyle = ink; g.font = 'bold 10px Menlo, monospace'; g.textAlign = 'center';
+    g.fillText(SH_LABELS[i], cx, G.h - 4);
+    if (shDrag === i) { g.globalAlpha = 1; g.fillText(shCfg.bands[i] === 0 ? '0 dB' : `${shCfg.bands[i] > 0 ? '+' : ''}${shCfg.bands[i].toFixed(1)} dB`, cx, Math.max(10, ty - 10)); }
+  }
+  g.globalAlpha = 0.18; g.fillStyle = ink; g.fillRect(G.x0, (G.sTop + G.sBottom) / 2, G.w - 8, 1);
+  g.globalAlpha = 0.45; g.font = '10px Menlo, monospace'; g.textAlign = 'left';
+  g.fillText('+12', G.x0, G.sTop - 2); g.fillText('−12', G.x0, G.sBottom + 10);
+  g.globalAlpha = 1;
+  document.getElementById('shLim')?.classList.toggle('on', (audio?.shapingLimiterDb ?? 0) < -0.5);
+  shRaf = requestAnimationFrame(shDraw);
+}
+const SHAPING_HZ_W = [25, 40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 16000];
+function shapingOpen() {
+  closePanels(false);
+  $('shapingPanel').classList.add('open');
+  shapingPaint(); shAssignPaint();
+  if (!shRaf) shRaf = requestAnimationFrame(shDraw);
+}
+function shapingWire() {
+  shCfg = shapingCfg();
+  shUser = shUserPresets();
+  shPresetRow();
+  $('shSaveAs').onclick = () => shNaming(true);
+  $('shAssign').onclick = () => {
+    const l = $('shAssignList'); l.hidden = !l.hidden;
+    $('shAssign').setAttribute('aria-expanded', String(!l.hidden)); $('shAssign').innerHTML = l.hidden ? 'ASSIGN EQ TO &#9662;' : 'ASSIGN EQ TO &#9652;';
+    shAssignPaint();
+  };
+  $('shAuto').onclick = () => { savePref('shapingAuto', prefs()['shapingAuto'] !== true); shAssignPaint(); };
+  setInterval(shModeTick, 500);   // ★ a change of mode family (setMode, the server's status, DAB) — cheap, twice a second
+  $('shNameSave').onclick = shSaveUser;
+  $('shNameCancel').onclick = () => shNaming(false);
+  const nm = $('shName') as HTMLInputElement;
+  nm.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') shSaveUser(); else if (e.key === 'Escape') shNaming(false); };
+  nm.oninput = () => shapingPaint();
+  $('shDelete').onclick = () => {
+    if (shDelArm > performance.now()) {
+      shUser = shUser.filter((p) => p.id !== shCfg.preset); savePref('shapingUser', shUser); shDelArm = 0;
+      shPresetRow(); shapingSet({ preset: 'custom' });   // ★ the sound stays as it is; only the name goes
+    } else { shDelArm = performance.now() + 3000; shapingPaint(); setTimeout(shapingPaint, 3100); }
+  };
+  $('shapingOpen').onclick = shapingOpen;
+  $('shapingBack').onclick = () => { closePanels(false); $('audioPanel').classList.add('open'); };
+  for (let i = 0; i < 3; i++) $('shComp' + i).onclick = () => shapingSet({ comp: i });
+  const pre = $('shPre') as HTMLInputElement;
+  pre.oninput = () => shapingSet({ preamp: Math.round(+pre.value * 2) / 2 }, false);
+  pre.onchange = () => shapingSet({ preamp: Math.round(+pre.value * 2) / 2 });
+  $('shReset').onclick = () => { shNaming(false); shapingSet({ ...SHAPING_FLAT, bands: SHAPING_FLAT.bands.slice() }); };
+  const c = $('shapingEq') as HTMLCanvasElement;
+  const at = (e: PointerEvent) => { const r = c.getBoundingClientRect(), G = shGeo(c);
+    return { i: Math.max(0, Math.min(14, Math.floor((e.clientX - r.left - G.x0) / G.colW))), db: 12 - ((e.clientY - r.top - G.sTop) / (G.sBottom - G.sTop)) * 24 }; };
+  c.onpointerdown = (e) => { const p = at(e); shDrag = p.i; shSel = p.i; c.setPointerCapture(e.pointerId); shapingBand(p.i, p.db, false); };
+  c.onpointermove = (e) => { if (shDrag >= 0) shapingBand(shDrag, at(e).db, false); };
+  c.onpointerup = c.onpointercancel = () => { if (shDrag >= 0) { shDrag = -1; savePref('shaping', shCfg); } };
+  c.ondblclick = (e) => { const p = at(e as unknown as PointerEvent); shapingBand(p.i, 0, true); };
+  c.onkeydown = (e) => {
+    if (e.key === 'ArrowLeft') shSel = Math.max(0, shSel - 1);
+    else if (e.key === 'ArrowRight') shSel = Math.min(14, shSel + 1);
+    else if (e.key === 'ArrowUp') shapingBand(shSel, shCfg.bands[shSel] + 1, true);
+    else if (e.key === 'ArrowDown') shapingBand(shSel, shCfg.bands[shSel] - 1, true);
+    else if (e.key === '0') shapingBand(shSel, 0, true);
+    else return;
+    e.preventDefault(); e.stopPropagation();
+  };
+  shapingPaint();
+}
 function syncBinTuneRow() { setHidden(document.getElementById('binTuneRow'), !spec || dabOn || !(audio?.canPan ?? true)); }
 function binTuneFrame(bins: Float32Array, centerHz: number, bwHz: number) {
   if (!spec || !audio) return;
@@ -10957,7 +11263,6 @@ function dabSetMode(on: boolean) {
   dabRender();
 }
 function dabUiOff() {
-  audio?.setSpatialPsHint(false);   // ★★★★ 12-24 the Spatial Enhancer's centre speaker back off DAB
   // ★★ the DRM box may come back once DAB has let go (a listener still on DRM underneath) — after the caller has
   //    cleared dabOn, which some paths do just after this call
   setTimeout(drmBoxSync, 0);
@@ -14754,7 +15059,10 @@ function updateMediaSession() {
     album: 'VibeSDR',
     // ★ No `type`: a DAB slide is JPEG, a RadioDNS logo may be anything; the browser sniffs it.
     ...(artSrc ? { artwork: [{ src: artSrc, sizes: '512x512' }] } : {}),
-  });
+  });  /* ★★ 12-25 A LIVE STREAM, SAID SO (Stuart: Safari's card showed "--:-- … --:--" where the app's says LIVE, and macOS's
+   *  new Live Activity came up for YouTube's live stream but never for a VibeServer). Media Session's way to say "no end" is
+   *  a position state with an infinite duration; a browser that refuses it keeps the card as it was. */
+  try { navigator.mediaSession.setPositionState?.({ duration: Infinity, playbackRate: 1, position: 0 }); } catch { /* not supported here */ }
 }
 
 /* ── Power saving on a HIDDEN TAB ─────────────────────────────────────────────
@@ -16519,7 +16827,7 @@ async function attachBookmarkLogo(row: HTMLElement, name: string, itu?: string, 
 // you can only dismiss with its own CLOSE button is a modal that traps people.
 
 const PANELS = ['menu', 'audioPanel', 'decodersPanel', 'recordingsPanel',
-                'bookmarksPanel', 'freqPanel', 'chatPanel', 'padGuide', 'galleryPanel', 'dxLogPanel', 'ctlCard'];
+                'bookmarksPanel', 'freqPanel', 'chatPanel', 'padGuide', 'galleryPanel', 'dxLogPanel', 'ctlCard', 'shapingPanel'];
 
 /** `reopenChat` = a share pick abandoned this way brings the chat back (see endSharePick). Only togglePanel
  *  passes false: opening another panel is the user moving on, and the chat must not reappear beside it. */
@@ -22370,9 +22678,8 @@ function buildMenu() {
   // ★★ b101 BINAURAL AM / I/Q — the listener's, remembered on this device (binSet; the report restates it)
   $('binAmBtn').onclick = () => binSet('am', !$('binAmBtn').classList.contains('on'));
   $('binIqBtn').onclick = () => binSet('iq', !$('binIqBtn').classList.contains('on'));
-  $('spatialBtn').onclick = () => spatialSet(!spatialIs());   // ★★★★ 12-24
-  paintOnOff('spatialBtn', spatialIs());
-  syncSpatialRow();
+  shapingWire();   // ★★★ 12-24 AUDIO SHAPING
+  syncShapingRow();
   $('binTuneBtn').onclick = () => binSet('tune', !binTuneIs());
   paintOnOff('binTuneBtn', binTuneIs());
   if (binTuneIs()) binTuneMod.load().catch(() => {});

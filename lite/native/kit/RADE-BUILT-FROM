@@ -1,12 +1,13 @@
-rade_c 77980d6eb02f16e3f59a60243b4d7578b364b67e sha256 01f16e517b7961796d959de5921b4cfec40b9a2dc72b4625ece019a53bc3dfaf (github.com/freedv/rade_c archive), BSD-2-Clause
+rade_c 9d7a950dd6139d3a054a57a98aa19fae52471f6c sha256 1244fc791690d1b7a523a6afea588fa126e45d115ec034391a3c4ca3d775f728 (github.com/freedv/rade_c archive), BSD-2-Clause
 opus 1.6.1 sha256 6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1 (downloads.xiph.org), BSD-3-Clause — its DNN code and the FARGAN vocoder only
-freedv-backend 49006b029853061ca4e992f9632a51875aa3ecf1 sha256 d8d8e158f770c9dd26b870a40c6562affae9cd5cda7d87bb6ef21382470d7cc7 (github.com/freedv/freedv-backend archive), BSD-2-Clause — reliable text
-built by vibeserver/linux/build-rade.sh (sha256 83ecb7f2cd1e64c7e61a518af17202de45c90a4515383cd375b17101f5dccd10) — pins read from vibeserver/linux/build-deps.sh
+freedv-backend 49006b029853061ca4e992f9632a51875aa3ecf1 sha256 d8d8e158f770c9dd26b870a40c6562affae9cd5cda7d87bb6ef21382470d7cc7 (github.com/freedv/freedv-backend archive), BSD-2-Clause — reliable text (RADE V1)
+freedv-backend 43761e38920012c790c4941e39e1b0b2a2cefd59 sha256 f9f2c91e2fb7c23a5a515a1e7a5d675a717c22c985d127b79696b51aab6c496d (github.com/freedv/freedv-backend archive), BSD-2-Clause — reliable text (RADE V2)
+built by vibeserver/linux/build-rade.sh (sha256 2e0ef012145e5593839fd09209b54d6edcc1c167f09b8ec7d7a313e522b730db) — pins read from vibeserver/linux/build-deps.sh
 static archives librade_vibe.a (receiver) + librade_vibe_tx.a (transmitter, the benchmark's dec_rade row); only vrade_* global
 NDK 27.1.12297006; app android-24 (arm64-v8a, armeabi-v7a ARM+NEON), Lite android-21 (armeabi-v7a ARM+NEON)
-sha256 111ff0ef417b952ec5f1512d892dfe71746bd24b5127f501711811dcbab285e6  android/app/src/main/cpp/sdr-kit/arm64-v8a/lib/librade_vibe.a
-sha256 2b4f848e34f1c874c182c8f82859c764184a99d85f3f3e69986dcb762a39acfa  android/app/src/main/cpp/sdr-kit/arm64-v8a/lib/librade_vibe_tx.a
-sha256 3688729c6adbaa4958687e1a2589e769768f62ef1c9356cbb871148471dcf40b  android/app/src/main/cpp/sdr-kit/armeabi-v7a/lib/librade_vibe.a
-sha256 cf43ddbf73475151f73523877d6a463aeb4497c91f9eb2e4a3e31daaf9fc4ace  android/app/src/main/cpp/sdr-kit/armeabi-v7a/lib/librade_vibe_tx.a
-sha256 0c0f72f2e8dc9f9a974c95866971ea6ff72e34aa432ffa658a2c916d7947ede8  lite/native/kit/armeabi-v7a/lib/librade_vibe.a
-sha256 cf43ddbf73475151f73523877d6a463aeb4497c91f9eb2e4a3e31daaf9fc4ace  lite/native/kit/armeabi-v7a/lib/librade_vibe_tx.a
+sha256 ff4b242093a19750233630ed535e585850d9a38a7dd877ca1fc646fb989c19dc  android/app/src/main/cpp/sdr-kit/arm64-v8a/lib/librade_vibe.a
+sha256 0f977647ef913a8708916d13ef6a27ac5d438b0b9ab8585e9cb9d3f007c7e9bf  android/app/src/main/cpp/sdr-kit/arm64-v8a/lib/librade_vibe_tx.a
+sha256 687e977985dc5aa2b2776f63d189488a1a0aaad519c4c39283dfe828bcd8255e  android/app/src/main/cpp/sdr-kit/armeabi-v7a/lib/librade_vibe.a
+sha256 751846aaf31973b83eb39b2d0cde5bf98ed4337673871f26b3315dfe777f992e  android/app/src/main/cpp/sdr-kit/armeabi-v7a/lib/librade_vibe_tx.a
+sha256 28330d5c3c024a2909f9a695f853cfdee2e0e59abab4f21aed062c00b961ac50  lite/native/kit/armeabi-v7a/lib/librade_vibe.a
+sha256 751846aaf31973b83eb39b2d0cde5bf98ed4337673871f26b3315dfe777f992e  lite/native/kit/armeabi-v7a/lib/librade_vibe_tx.a

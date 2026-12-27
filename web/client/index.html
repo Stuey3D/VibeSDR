@@ -1947,7 +1947,7 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
 /* Panels are centred POP-UPS, not side drawers — a full-height drawer holding
    five sliders is mostly empty space. Sized to their content, capped at 80vh.
    The huge box-shadow spread is the backdrop dim (no extra element needed). */
-#menu, #bookmarksPanel, #decodersPanel, #recordingsPanel, #audioPanel, #freqPanel, #chatPanel, #galleryPanel, #dxLogPanel {
+#menu, #bookmarksPanel, #decodersPanel, #recordingsPanel, #audioPanel, #freqPanel, #chatPanel, #galleryPanel, #dxLogPanel, #shapingPanel {
   position: fixed; top: 50%; left: 50%; z-index: 51;
   width: min(92vw, 520px); max-height: 82vh; overflow-y: auto;
   background: var(--ov-panel98, rgba(8,6,2,0.98)); border: 1px solid var(--btn-border);
@@ -1959,7 +1959,7 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
   transition: opacity .14s ease-out, transform .14s ease-out, visibility .14s;
 }
 #menu.open, #bookmarksPanel.open, #decodersPanel.open, #chatPanel.open,
-#recordingsPanel.open, #audioPanel.open, #freqPanel.open, #galleryPanel.open, #dxLogPanel.open {
+#recordingsPanel.open, #audioPanel.open, #freqPanel.open, #galleryPanel.open, #dxLogPanel.open, #shapingPanel.open {
   opacity: 1; visibility: visible;
   transform: translate(-50%, -50%) scale(1);
 }
@@ -1973,13 +1973,24 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
      (#splash, the audio gate) reserve both edges so the centre stays the centre.
      ★ Every overflow-y: auto container belongs in this list — scripts/test-web-scrollbar-lane.mjs
        measures them with classic scrollbars forced on. */
-#menu, #bookmarksPanel, #decodersPanel, #recordingsPanel, #audioPanel, #freqPanel, #chatPanel, #galleryPanel, #dxLogPanel,
+#menu, #bookmarksPanel, #decodersPanel, #recordingsPanel, #audioPanel, #freqPanel, #chatPanel, #galleryPanel, #dxLogPanel, #shapingPanel,
 #galText, #galMeshList, #searchResults, #chatLog, #decText, #cwPlainText, #decBody, #rdsPanel, #adminPanelBody, #actLog, #cwGuideList {
   scrollbar-gutter: stable;
 }
 #splash { scrollbar-gutter: stable both-edges; }
 /* Wider ones: bookmarks/recordings/decoders list real content. */
-#bookmarksPanel, #recordingsPanel, #decodersPanel, #galleryPanel, #dxLogPanel { width: min(94vw, 640px); }
+#bookmarksPanel, #recordingsPanel, #decodersPanel, #galleryPanel, #dxLogPanel, #shapingPanel { width: min(94vw, 640px); }
+/* ★★★ 12-24 AUDIO SHAPING — the EQ (the analyser's columns, the received sound, a slider under each) */
+#shapingEq { display: block; width: 100%; height: 230px; touch-action: none; cursor: ns-resize; margin-top: 4px; }
+#shapingEq:focus-visible { outline: 2px solid var(--freq); outline-offset: 2px; }
+#shapingPresets { flex-wrap: wrap; }
+#shAssignList .btnRow { justify-content: space-between; }
+#shAssignList .lbl.none { opacity: 0.45; }
+#shName { flex: 1; min-width: 120px; background: transparent; color: inherit; border: 1px solid var(--btn-border); border-radius: 6px; padding: 6px 8px; font: inherit; }
+.shSec { margin-top: 12px; font-size: 11px; letter-spacing: 1px; color: var(--unit); }
+#shLim { margin-left: 8px; color: #ff3b30; letter-spacing: 1px; visibility: hidden; }
+#shLim.on { visibility: visible; }
+#shPreRow input[type=range] { flex: 1; min-width: 120px; }
 /* ★★★ V12 THE DX LOG — the gallery's rows and page keys; a Suspect is greyed (shown, never alerted). */
 #dxList .sres { cursor: pointer; flex-wrap: wrap; }
 #dxList .sres:focus-visible { outline: 2px solid var(--freq); outline-offset: -2px; }
@@ -5808,13 +5819,11 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
   <!-- ★★ b101 BINAURAL TUNING (the app's, binauralTuning.ts): the mono audio leans toward the side the signal is on and
        comes back to the centre as you tune onto it. Worked out on this page from the spectrum — the server does nothing for
        it — so it is offered wherever this page plays the audio itself (main.ts syncBinTuneRow). Remembered on this device. -->
-  <!-- ★★★★ 12-24 SPATIAL ENHANCER (the Mac app's, as WebAssembly in the playout worklet — audio.ts VibeSink): the stereo upmixed
-       to a simulated 5.1.2 system in a room and heard through a dummy head. Every output gets it (Stuart 12-24: "put the headphone one out of all audio outputs"). Run by this page on what it plays
-       (any radio, any mode — no server work), so offered wherever there is a worklet (main.ts syncSpatialRow). Remembered on
-       this device. Parametric-stereo DAB+ gets no centre speaker (Stuart 12-24). -->
-  <div class="mrow" id="spatialRow" hidden>
-    <label>SPATIAL ENHANCER<span class="sub">Works best on headphones</span></label>
-    <div class="seg"><button class="btn" id="spatialBtn" title="Upmixes audio via a simulated 5.1.2 surround sound system to give a wider, fuller sound. Works best on headphones. Worked out by this browser, so it costs the server nothing. Built on the SADIE II KU100 head measurements (University of York, Apache 2.0).">OFF</button></div>
+  <!-- ★★★ 12-24 AUDIO SHAPING — the EQ, preamp, compressor / limiter, on a panel of their own (Stuart:
+       "they open as a separate card so the audio menu doesnt become huge"). -->
+  <div class="mrow" id="shapingRow" hidden>
+    <label>AUDIO SHAPING<span class="sub" id="shapingSub">Off</span></label>
+    <div class="seg"><button class="btn" id="shapingOpen" title="Your own sound: EQ presets, a 15-band equaliser, preamp, compressor and limiter. Worked out by this browser.">OPEN</button></div>
   </div>
   <div class="mrow" id="binTuneRow" hidden>
     <label>BINAURAL TUNING<span class="sub">Headphones</span></label>
@@ -6514,6 +6523,50 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <input type="checkbox" id="dxAlerts" style="accent-color:var(--amber)">
     <span>Tell me about new DX here (this browser)</span></label>
   <p class="hint" id="dxNote"></p>
+</div>
+
+
+<!-- ★★★ 12-24 AUDIO SHAPING (main.ts shaping*; the DSP is the app's vibedsp/audio_shaping.h as WebAssembly in the playout
+     worklet). The listener's own sound, LAST: EQ → preamp → compressor → limiter. This browser only;
+     recordings keep the sound as received. The presets come from the app's table (src/generated/shapingPresets.ts). -->
+<div id="shapingPanel">
+  <div id="menuHead">
+    <span>AUDIO SHAPING</span>
+    <button class="btn" id="shapingBack">&#8592; AUDIO</button>
+  </div>
+  <div class="lbl wrap">Your own sound, applied last, in this browser only. Recordings keep the sound as it was received.</div>
+  <div class="shSec">PRESET</div>
+  <div class="btnRow" id="shapingPresets"></div>
+  <div class="btnRow" id="shSaveRow" hidden>
+    <button class="btn" id="shSaveAs">SAVE AS…</button><button class="btn" id="shDelete">DELETE</button>
+  </div>
+  <div class="btnRow" id="shNameRow" hidden>
+    <input id="shName" type="text" maxlength="20" autocomplete="off" spellcheck="false" placeholder="Name this EQ" aria-label="Name for your EQ">
+    <button class="btn" id="shNameSave">SAVE</button><button class="btn" id="shNameCancel">CANCEL</button>
+  </div>
+  <!-- ★★ 12-24 ASSIGN EQ TO + AUTO SWITCH EQ (Stuart): what is on screen goes to a mode; with AUTO SWITCH on it comes back there -->
+  <div class="btnRow" id="shAssignRow">
+    <button class="btn" id="shAssign" aria-expanded="false">ASSIGN EQ TO &#9662;</button>
+    <span style="flex:1"></span>
+    <button class="btn" id="shAuto" aria-pressed="false" title="Auto EQ: each mode switches to the EQ assigned to it">AUTO EQ</button>
+  </div>
+  <div id="shAssignList" hidden></div>
+  <div class="lbl wrap" id="shAssignNote" hidden></div>
+  <div class="lbl wrap" id="shNameFull" hidden>12 saved EQs is the most: save over one by giving its name, or delete one first.</div>
+  <div class="shSec">EQUALISER<span id="shLim">LIMITING</span></div>
+  <canvas id="shapingEq" tabindex="0" aria-label="Equaliser: fifteen bands from 25 hertz to 16 kilohertz. Left and right choose a band, up and down move it, 0 resets it."></canvas>
+  <div class="lbl wrap">Each column is the received sound in that band. Drag its slider: red is a boost, faded is a cut. Double-click a slider for 0 dB.</div>
+  <div class="mrow" id="shPreRow">
+    <label>PREAMP</label>
+    <input type="range" id="shPre" min="-6" max="12" step="0.5" value="0" aria-label="Preamp">
+    <span class="lbl" id="shPreV" style="min-width:52px;text-align:right">0 dB</span>
+  </div>
+  <div class="mrow">
+    <label>COMPRESSOR</label>
+    <div class="seg"><button class="btn" id="shComp0">OFF</button><button class="btn" id="shComp1">LIGHT</button><button class="btn" id="shComp2">HEAVY</button></div>
+  </div>
+  <div class="lbl wrap" id="shCompHelp"></div>
+  <div class="btnRow"><button class="btn" id="shReset">RESET TO FLAT</button></div>
 </div>
 
 <div id="recordingsPanel">

@@ -12,9 +12,6 @@ RCT_EXTERN_METHOD(keepAliveForConnect:(BOOL)on)
 RCT_EXTERN_METHOD(stopAudioEngine)
 RCT_EXTERN_METHOD(setLevelHistory:(BOOL)on)   // ★★ 12-22 the native SNR / MER history card
 RCT_EXTERN_METHOD(setLevelHistoryMer:(nonnull NSNumber *)v)
-RCT_EXTERN_METHOD(setUpmixMode:(nonnull NSNumber *)m)
-RCT_EXTERN_METHOD(showHdmiTester)   // ★★ 12-23 HDMI TESTER, test builds only (HDMI_TESTER in AudioSheet.tsx)
-RCT_EXTERN_METHOD(getUpmixMode:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 // ★ A game controller's back while a field has the cursor: leave the field (VibeGamepad / hardwareKeys).
 RCT_EXTERN_METHOD(leaveTextField)
 RCT_EXTERN_METHOD(startExternalAudio:(nonnull NSNumber *)sampleRate pauseMode:(NSString *)pauseMode)
@@ -66,10 +63,9 @@ RCT_EXTERN_METHOD(setVolume:(double)volume)
 //   setMacOutputGain in VibePowerModule.swift and src/services/macAudio.ts. Exported here or JS
 //   cannot see it: the Swift @objc alone is invisible.
 RCT_EXTERN_METHOD(setMacOutputGain:(nonnull NSNumber *)gain)
-// ★★★ 12-23 Spatial Sound: the playing DAB+ service is HE-AAC v2 parametric stereo (VibePsTamer) — SDRScreen.tsx
-RCT_EXTERN_METHOD(setDabParametric:(BOOL)on)
-// ★★★ 12-23 DAB is the mode: Spatial Sound trims it −4 dB (as the TEF) — SDRScreen.tsx
-RCT_EXTERN_METHOD(setDabAudio:(BOOL)on)
+RCT_EXTERN_METHOD(setAudioShaping:(NSDictionary *)cfg)   // ★★★ 12-24 AUDIO SHAPING: bands[15], preamp, trim, comp
+RCT_EXTERN_METHOD(getShapingMeters:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(getAudioShaping:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(setPageOpen:(BOOL)open)
 RCT_EXTERN_METHOD(startRecording:(nonnull NSNumber *)frequency mode:(NSString *)mode resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(stopRecording:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
@@ -81,6 +77,13 @@ RCT_EXTERN_METHOD(setVfoRecordBuffer:(nonnull NSNumber *)seconds)
 RCT_EXTERN_METHOD(clearVfoRecordBuffer:(nonnull NSNumber *)vfo)
 RCT_EXTERN_METHOD(clearRecordBuffer)
 RCT_EXTERN_METHOD(shareRecording:(NSString *)path)
+RCT_EXTERN_METHOD(recPlay:(NSString *)path)
+RCT_EXTERN_METHOD(recPause)
+RCT_EXTERN_METHOD(recResume)
+RCT_EXTERN_METHOD(recSeek:(double)sec)
+RCT_EXTERN_METHOD(recStop)
+RCT_EXTERN_METHOD(recSetVolume:(double)v)
+RCT_EXTERN_METHOD(recStatus:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(getNativeCrash:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(clearNativeCrash)
 RCT_EXTERN_METHOD(getDeviceInfo:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
@@ -148,6 +151,14 @@ RCT_EXPORT_VIEW_PROPERTY(lut, NSArray)
 @end
 
 // ★★★ 12-22 the TEF screen's hi-fi analyser, native (VibePowerModule.swift VibeHifiView) — JS mounts it, nothing per frame
+// ★★★ 12-24 the AUDIO SHAPING card's EQ view (VibePowerModule.swift VibeShapingView): the analyser's columns + a slider under each
+@interface RCT_EXTERN_MODULE(VibeShapingManager, RCTViewManager)
+RCT_EXPORT_VIEW_PROPERTY(bands, NSArray)
+RCT_EXPORT_VIEW_PROPERTY(lut, NSArray)
+RCT_EXPORT_VIEW_PROPERTY(ink, NSString)
+RCT_EXPORT_VIEW_PROPERTY(calm, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(onBandChange, RCTDirectEventBlock)
+@end
 @interface RCT_EXTERN_MODULE(VibeHifiManager, RCTViewManager)
 RCT_EXPORT_VIEW_PROPERTY(lut, NSArray)
 RCT_EXPORT_VIEW_PROPERTY(ink, NSString)

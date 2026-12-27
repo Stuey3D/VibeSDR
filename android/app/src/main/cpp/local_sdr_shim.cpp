@@ -1015,9 +1015,8 @@ ModeParams paramsFor(const std::string& mode) {
     if (mode == "drm")            return {ModeParams::AM, 15000, 10000, 1};
     /* ★★ V12 FreeDV (vibe_freedv.h): the ordinary SSB demodulator whose audio goes to the FreeDV modem; the decoded speech
      *  takes its place. 700E is the widest at ~1.6 kHz, centred on 1.5 kHz, so SSB's own 2.7 kHz passes all three
-     *  sub-modes with room for a mistuning. ★ THE SIDEBAND FOLLOWS THE DIAL (fdvLowerSideband): FreeDV keeps the SSB
-     *  convention — LSB below 10 MHz, USB from 10 MHz up (freedv.org, "What you need") — and an inverted modem signal
-     *  never syncs, so USB here is only the default; both demodulator sites apply the rule. */
+     *  sub-modes with room for a mistuning. ★ THE SIDEBAND (fdvLowerSideband): FreeDV 3.0 (2026-12) made USB the rule on
+     *  every band — AUTO is USB everywhere, LSB only by the listener's choice; both demodulator sites apply the rule. */
     if (mode == "freedv")         return {ModeParams::SSB_USB, 24000, 2700, 1};
     /* ★★ V12 M17 (vibe_m17.h): an NFM-shaped 12.5 kHz channel whose COMPLEX baseband goes to the M17 receiver, which runs
      *  its own discriminator (no de-emphasis, no voice band-pass — the 4-FSK needs DC to 2.4 kHz flat). The NFM audio is
@@ -1038,7 +1037,7 @@ ModeParams paramsFor(const std::string& mode) {
     /* nfm / fm */                return {ModeParams::NFM, 50000, 12500, 1};
 }
 
-/** ★ V12 FreeDV's sideband: AUTO by the SSB convention FreeDV follows (LSB below 10 MHz, USB from 10 MHz up), or the
+/** ★ V12 FreeDV's sideband: AUTO by the convention FreeDV follows (USB on every band since FreeDV 3.0), or the
  *  listener's / the room's USB / LSB override (freedv_sub's "sb") — vibe::freedv::lowerSideband is the one rule. */
 static inline bool fdvLowerSideband(double dialHz, int sb) { return vibe::freedv::lowerSideband(dialHz, sb); }
 /** ★★ B105 A MODEM'S INPUT IS NEVER SHAPED FOR THE EAR. FreeDV rides the SSB channel and DRM the AM one, so a listener's AUTO
@@ -30803,8 +30802,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  joining a shared dial already in it, gets the VTS line at once rather than at the next change. On a range-locked
          *  radio it is this listener's own receiver; on a shared dial it is the room's (gated with the mode, askRefuses).
          *  A sub-mode this library cannot open is refused by not being applied — the report says what runs. */
-        /* ★★ …and "sb":"auto"|"usb"|"lsb" (Stuart 2026-11-16): the sideband. AUTO follows FreeDV's convention (LSB below
-         *  10 MHz, USB above); USB / LSB override it for a station that does not. Same gate, same owner (this listener's
+        /* ★★ …and "sb":"auto"|"usb"|"lsb" (Stuart 2026-11-16): the sideband. AUTO follows FreeDV's convention (USB on
+         *  every band since FreeDV 3.0); USB / LSB override it for a station that does not. Same gate, same owner (this listener's
          *  receiver, or the room's), and the demodulator flips sideband in the same move (clientRetune / rxModeDial). */
         if (type == "freedv_sub") {
             const std::string want = jsonStr(msg, "sub");

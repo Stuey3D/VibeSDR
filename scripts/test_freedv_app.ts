@@ -17,9 +17,9 @@ const ok = (c: boolean, what: string) => { (c ? pass++ : fail++); console.log(` 
 const eq = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 console.log('── the passband a FreeDV pick starts with ──');
-ok(eq(modeDefaultPassband('freedv', 7_177_000), [-2700, -50]), '40 m (below 10 MHz): LSB, as the server demodulates it');
+ok(eq(modeDefaultPassband('freedv', 7_174_000), [50, 2700]), '40 m: USB, as the server demodulates it (FreeDV 3: USB on every band)');
 ok(eq(modeDefaultPassband('freedv', 14_236_000), [50, 2700]), '20 m: USB');
-ok(eq(modeDefaultPassband('freedv', 10_000_000), [50, 2700]), '10 MHz itself: USB (the server\'s "from 10 MHz up")');
+ok(eq(modeDefaultPassband('freedv', 10_000_000), [50, 2700]), '10 MHz itself: USB');
 ok(eq(modeDefaultPassband('usb', 7_177_000), MODE_BANDWIDTHS.usb) && eq(modeDefaultPassband('am', 1e6), MODE_BANDWIDTHS.am),
    'every other mode: its table row, whatever the dial');
 
@@ -50,7 +50,7 @@ ok(/getStatus\(\)\.mode === 'freedv'\) setFreedvState/.test(scr), 'a report afte
 console.log('── the sideband override (AUTO / USB / LSB) ──');
 ok(eq(modeDefaultPassband('freedv', 7_177_000, 'usb'), [50, 2700]) && eq(modeDefaultPassband('freedv', 14_236_000, 'lsb'), [-2700, -50]),
    'a chosen side is drawn whatever the band');
-ok(eq(modeDefaultPassband('freedv', 7_177_000, 'auto'), [-2700, -50]), 'AUTO keeps the convention');
+ok(eq(modeDefaultPassband('freedv', 7_174_000, 'auto'), [50, 2700]), 'AUTO keeps the convention (USB, FreeDV 3)');
 ok(/FREEDV SIDEBAND/.test(sel) && /FREEDV_SIDEBANDS\.map/.test(sel), 'the sideband row sits under the FreeDV sub-mode keys');
 ok(/onSb: (askWrap\()?onFreedvSb/.test(scr) && /freedvSub\?\.\(null, v\)/.test(scr), 'the screen sends the sideband choice (gated like the sub-mode)');
 ok(/sb: freedvState\?\.sbSel/.test(scr), 'the lit key is the server\'s report, not the tap');

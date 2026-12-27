@@ -21,6 +21,7 @@
  */
 #include <math.h>
 #include <pthread.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -185,7 +186,7 @@ int rade_acq_detect_pilots(rade_acq* acq, const RADE_COMP* rx, int* tmax, float*
 
 /* ★★ IN SYNC, rade_acq_check_pilots (once a modem frame) refreshes 5 % of the search grid — 48 random timing offsets × 40
  *    bins, the noise estimate behind the threshold — the same correlation as the search, so the same vectorised corr_t.
- *    The rest is rade_c's function line for line (rand() drawn the same way, the grid's |Dt| summed in the same order). */
+ *    The rest is rade_c's function line for line (its random timing offsets drawn the same way, the grid's |Dt| summed in the same order). */
 int rade_acq_check_pilots(rade_acq* acq, const RADE_COMP* rx, int tmax, float fmax, int* valid, int* endofover) {
     pthread_once(&g_once, build_table);
     const int M = acq->m, Ncp = acq->ncp, Nmf = acq->nmf;
@@ -195,7 +196,9 @@ int rade_acq_check_pilots(rade_acq* acq, const RADE_COMP* rx, int tmax, float fm
 
     const int Nupdate = (int)(0.05f * Nmf);
     for (int i = 0; i < Nupdate; i++) {
-        const int t = rand() % Nmf;
+        /* ★ rade_c 2.0's per-receiver LCG (Numerical Recipes) — rand() was shared by every receiver in the process */
+        acq->rand_state = 1664525u * acq->rand_state + 1013904223u;
+        const int t = (int)((acq->rand_state >> 8) % (uint32_t)Nmf);
         float a1r[VR_NF], a1i[VR_NF], a2r[VR_NF], a2i[VR_NF];
         corr_t(rx, t, Nmf, a1r, a1i, a2r, a2i);
         for (int f = 0; f < VR_NF; f++) {

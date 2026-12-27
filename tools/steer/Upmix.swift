@@ -32,7 +32,56 @@ final class VibeUpmix51 {
    *  agree the steering reads the slow set (steady), as they part (d 0.1 → 0.3) it moves to the fast set and drags the
    *  slow one with it (a real change is followed at once). */
   static var servo = true
+  /* ★★ 12-25 STEADY HEIGHTS (Steer, Stuart on Moonlapse Vertigo 5.0: the cymbals washy, "I'm hearing them moving" — "take the
+   *  heights out and its a clean mix"): the heights' share followed the servo, which jumps to its ~21 ms set on every cymbal
+   *  hit, so the top end slid between the fronts and the ceiling. Steady: the heights read their own slow (~0.5 s) estimates,
+   *  never the fast set, and the fronts give up exactly what the heights take (they gave up amb·hp1k² whatever the strictness —
+   *  in diffuse mode far more than went up, and as fast as the mask moved). */
+  static var steadyHeights = false
+  private var hPL = [Float](), hPR = [Float](), hXR = [Float](), hXI = [Float](), hbPL = [Float](), hbPR = [Float](), hbXR = [Float](), hbXI = [Float](), ambH = [Float]()
+  private var hStarted = false
+  static var heightStrict: Float = 0.5   // the heights' ambience exponent (0.5 = as the app; Steer's "Height ambience only")
+  static var spreadMax: Float = 1   // ★ 12-27 the most the SURROUNDS may take of a band (1 = no limit)
+  static var spreadMaxH: Float = 1  // ★ 12-27 … and the HEIGHTS (Stuart: "limit the surround spread but still allow the height spread")
   static var oneSidedFix = true
+  /* ★ 12-27 A CALM CENTRE (Stuart: "it does sound very crunchy on some songs but the centre being disabled fixes that"): the centre's share of each bin
+   *  jumps from frame to frame with the servo. With the centre folded into the fronts those jumps add back to the input exactly; out of its own
+   *  speaker they are heard. `centreTC` = seconds the share takes to follow (C + what is left in L and R is still the input). 0 = as before. */
+  static var centreTC: Float = 0
+  private var gcS = [Float](), gcOn = false
+  static var probe: ((UnsafePointer<Float>, UnsafePointer<Float>) -> Void)?   // tests only: the share and |L+R|² per bin
+  /* ★★★ 12-27 THE DOUBLED GUITAR (Stuart, Fat Bottomed Girls' riff: "even at 50% that riff sounds spread", "[if] I turn all the
+   *  spreads to 0 then that riff returns"): one riff played twice, a take each side — the waveforms differ (so it read as echo) but
+   *  the same notes stand in the same places. Per group of bins (200 Hz – 2.5 kHz): how alike the fine detail of the two log
+   *  spectra is, counted only where the waveforms do NOT match, ~1.4 s. Score ≥ doubledHi → surround and height spread 0 (as his
+   *  sliders), ≤ doubledLo → untouched. The out-of-phase rule is left alone. false = exactly as before. */
+  static var doubled = false
+  static var doubledLo: Float = 0.44, doubledHi: Float = 0.50, doubledTC: Float = 1.4
+  private(set) var dblScore: Float = 0, dblGate: Float = 0, dblWide: Float = 0   // dblWide: the share of the sound that differs left to right
+  private var dG = [(Int, Int)](), dS = [[Float]](), dLL = [Float](), dLR = [Float](), dStarted = false
+  private func doubledFrame() {
+    let B = VibeUpmix51.B
+    if dG.isEmpty { let hz = 48000 / Float(VibeUpmix51.N), e1 = Int(2500 / hz); var k = Int(200 / hz)
+      while k < e1 { let e = min(e1, k + max(8, k / 6)); if e - k >= 5 { dG.append((k, e)) }; k = e }
+      dS = [[Float]](repeating: [Float](repeating: 0, count: 7), count: dG.count); dLL = [Float](repeating: 0, count: B); dLR = dLL }
+    let a: Float = dStarted ? Float(VibeUpmix51.H) / 48000 / VibeUpmix51.doubledTC : 1; dStarted = true
+    var num: Float = 0, den: Float = 0, tot: Float = 0, wide: Float = 0
+    for (g, (s, e)) in dG.enumerated() {
+      var pl: Float = 0, pr: Float = 0, cr: Float = 0, ci: Float = 0, mu: Float = 0, mv: Float = 0
+      for k in s..<e { pl += w.pl[k]; pr += w.pr[k]; cr += w.xr[k]; ci += w.xi[k] }
+      let fl = (pl + pr) / Float(e - s) * 1e-3 + 1e-9   // the floor follows the sound, so a fade or silence is no likeness
+      for k in s..<e { dLL[k] = logf(w.pl[k] + fl); dLR[k] = logf(w.pr[k] + fl); mu += dLL[k]; mv += dLR[k] }
+      mu /= Float(e - s); mv /= Float(e - s); var A: Float = 0, X: Float = 0, Y: Float = 0
+      for k in s..<e { let u = dLL[k] - mu, v = dLR[k] - mv; A += u * v; X += u * u; Y += v * v }
+      let n = [pl, pr, cr, ci, A, X, Y]; for j in 0..<7 { dS[g][j] += a * (n[j] - dS[g][j]) }
+      let q = dS[g], P = q[0] + q[1], coh = min(1, sqrtf(q[2] * q[2] + q[3] * q[3]) / sqrtf(q[0] * q[1] + 1e-20))
+      let W = max(0, 0.6 - coh) * powf(P, 0.3); num += W * q[4] / sqrtf(q[5] * q[6] + 1e-12); den += W; tot += P; wide += (1 - coh) * P }
+    dblScore = den > 1e-9 && tot > 1e-3 ? num / den : 0
+    dblWide = tot > 1e-3 ? wide / tot : 0
+    // mostly-mono songs are out (width), and so is anything TOO alike to be two takes: one sound through an effect (GBWW's tape-stop ending 0.7–0.9)
+    let t = min(1, max(0, (dblWide - 0.42) / 0.12)) * min(1, max(0, (0.70 - dblScore) / 0.06)) * min(1, max(0, (dblScore - VibeUpmix51.doubledLo) / (VibeUpmix51.doubledHi - VibeUpmix51.doubledLo)))
+    dblGate += (t - dblGate) * min(1, Float(VibeUpmix51.H) / 48000 / 0.3)   // ~0.3 s, so nothing jumps
+  }
   private var qPL = [Float](), qPR = [Float](), qXR = [Float](), qXI = [Float](), bPL = [Float](), bPR = [Float](), bXR = [Float](), bXI = [Float]()
   private func bandAvg(_ x: [Float], _ y: inout [Float]) {
     let B = VibeUpmix51.B
@@ -92,7 +141,7 @@ final class VibeUpmix51 {
         let f = Float(k) * binHz, half = Int((0.5 * bw * 24.7 * (4.37 * f / 1000 + 1) / binHz).rounded())
         sbLo[k] = max(0, k - half); sbHi[k] = min(B - 1, k + half)
       }
-      sPL = [Float](repeating: 0, count: B); sPR = sPL; sXR = sPL; sXI = sPL; psum = [Double](repeating: 0, count: B + 1)
+      sPL = [Float](repeating: 0, count: B); sPR = sPL; sXR = sPL; sXI = sPL; hbPL = sPL; hbPR = sPL; hbXR = sPL; hbXI = sPL; psum = [Double](repeating: 0, count: B + 1)
       qPL = sPL; qPR = sPL; qXR = sPL; qXI = sPL; bPL = sPL; bPR = sPL; bXR = sPL; bXI = sPL
     }
     let ms = { (m: Double) in Int((m * 48).rounded(.down)) }   // as numpy's int(ms·sr/1000)
@@ -124,7 +173,7 @@ final class VibeUpmix51 {
     fill = 0
     for c in 0..<VibeUpmix51.nSpec { for i in 0..<VibeUpmix51.N { acc[c][i] = 0 } }
     out = [Float](repeating: 0, count: VibeUpmix51.H * channels); rd = 0
-    smoothStarted = false
+    smoothStarted = false; hStarted = false; gcOn = false
     for j in 0..<dly.count { for i in 0..<dly[j].count { dly[j][i] = 0 }; dPos[j] = 0 }
     for j in 0..<3 { eqZ1[j] = 0; eqZ2[j] = 0 }
   }
@@ -217,6 +266,13 @@ final class VibeUpmix51 {
       }
     } else { pll = w.pl; prr = w.pr; plrR = w.xr; plrI = w.xi; qPL = w.pl; qPR = w.pr; qXR = w.xr; qXI = w.xi }
     smoothStarted = true
+    let steady = height && VibeUpmix51.steadyHeights
+    if steady {
+      if !hStarted || hPL.count != B { hPL = w.pl; hPR = w.pr; hXR = w.xr; hXI = w.xi; hStarted = true }
+      else { var a: Float = 0.98, b: Float = 0.02
+        vDSP_vsmsma(hPL, 1, &a, w.pl, 1, &b, &hPL, 1, n); vDSP_vsmsma(hPR, 1, &a, w.pr, 1, &b, &hPR, 1, n)
+        vDSP_vsmsma(hXR, 1, &a, w.xr, 1, &b, &hXR, 1, n); vDSP_vsmsma(hXI, 1, &a, w.xi, 1, &b, &hXI, 1, n) }
+    }
     var eps: Float = 1e-20, two: Float = 2, zero: Float = 0, one: Float = 1
     bandAvg(pll, &sPL); bandAvg(prr, &sPR); bandAvg(plrR, &sXR); bandAvg(plrI, &sXI)   // (width 0: a plain copy)
     if useServo {
@@ -249,13 +305,24 @@ final class VibeUpmix51 {
      *  Below 150 Hz everything common to both sides now goes to the centre, easing back to the normal steering by 500 Hz
      *  (raised-cosine); the fronts keep only the difference there. Above 500 Hz nothing changes. */
     vDSP_vmax(w.gc, 1, lowC, 1, &w.gc, 1, n)
+    if VibeUpmix51.centreTC > 0 {
+      if !gcOn || gcS.count != B { gcS = w.gc; gcOn = true }
+      else { var b = 1 - expf(-Float(H) / 48000 / VibeUpmix51.centreTC), a = 1 - b; vDSP_vsmsma(gcS, 1, &a, w.gc, 1, &b, &gcS, 1, n); w.gc = gcS }
+    }
     var m1: Float = -1
     vDSP_vsmsa(w.coh, 1, &m1, &one, &w.t1, 1, n); vDSP_vclip(w.t1, 1, &zero, &one, &w.t1, 1, n)  // 1−coh, clipped
     var e7: Float = 0.7; vvpowsf(&w.amb, &e7, w.t1, &cnt)                      // amb = (1−coh)^0.7
     if VibeUpmix51.oneSidedFix { for k in 0..<B { let a = sPL[k], b = sPR[k]; let r = min(a, b) / (max(a, b) + 1e-20); w.amb[k] *= min(1, r / 0.3) } }
+    /* ★★★ 12-27 WIDE GUITARS ARE NOT ROOM ECHO (Stuart, Fat Bottomed Girls' riff: "a weirdness … I think its being spread too much"):
+     *  two different guitars left and right (alike 0.3) read as ambience — 35 % of the riff's power went to the surrounds and
+     *  heights, 13 % in the verses. `spreadMax` is the most of any band they may take; the fronts keep the rest. 1 = as before. */
+    if VibeUpmix51.doubled { doubledFrame() } else { dblGate = 0 }
+    let spS = VibeUpmix51.spreadMax * (1 - dblGate), spH = VibeUpmix51.spreadMaxH * (1 - dblGate)
+    if spS < 1 { var lo: Float = 0, hi = spS; vDSP_vclip(w.amb, 1, &lo, &hi, &w.amb, 1, n) }
     var hf: Float = 0.5
     vDSP_vadd(lr, 1, rr, 1, &w.t1, 1, n); vDSP_vsmul(w.t1, 1, &hf, &w.t1, 1, n)   // (L+R)/2 re
     vDSP_vadd(li, 1, ri, 1, &w.t2, 1, n); vDSP_vsmul(w.t2, 1, &hf, &w.t2, 1, n)   // (L+R)/2 im
+    if let p = VibeUpmix51.probe { let q = zip(w.t1, w.t2).map { $0 * $0 + $1 * $1 }; p(w.gc, q) }
     vDSP_vmul(w.gc, 1, w.t1, 1, &w.cr, 1, n); vDSP_vmul(w.gc, 1, w.t2, 1, &w.ci, 1, n)   // C (before the shelf)
     // L, R: (X − C)·shelf;  C·shelf
     vDSP_vsub(w.cr, 1, lr, 1, &yr[0], 1, n); vDSP_vmul(yr[0], 1, shelf, 1, &yr[0], 1, n)
@@ -279,6 +346,9 @@ final class VibeUpmix51 {
     vDSP_vmul(sPL, 1, sPR, 1, &w.t1, 1, n); vDSP_vsadd(w.t1, 1, &eps, &w.t1, 1, n); vvsqrtf(&w.t1, w.t1, &cnt)
     vDSP_vdiv(w.t1, 1, sXR, 1, &w.ng, 1, n); vDSP_vneg(w.ng, 1, &w.ng, 1, n)
     vDSP_vclip(w.ng, 1, &zero, &one, &w.ng, 1, n)
+    /* ★★ 12-27 …but only when the two sides are comparable in level (Stuart, Coma White 3:25: a guitar hard LEFT with a −28 dB
+     *  anti-phase trace on the right was halved into both fronts and both surrounds = dead centre; "thats much better"). */
+    if VibeUpmix51.oneSidedFix { for k in 0..<B { let a = sPL[k], b = sPR[k]; w.ng[k] *= min(1, min(a, b) / (max(a, b) + 1e-20) / 0.3) } }
     vDSP_vsub(rr, 1, lr, 1, &w.sr2, 1, n); vDSP_vsmul(w.sr2, 1, &hf, &w.sr2, 1, n)   // S = (L−R)/2
     vDSP_vsub(ri, 1, li, 1, &w.si2, 1, n); vDSP_vsmul(w.si2, 1, &hf, &w.si2, 1, n)
     vDSP_vmul(w.sr2, 1, w.ng, 1, &w.sr2, 1, n); vDSP_vmul(w.si2, 1, w.ng, 1, &w.si2, 1, n)   // ng·S
@@ -287,15 +357,29 @@ final class VibeUpmix51 {
     vDSP_vadd(w.t1, 1, yr[1], 1, &yr[1], 1, n); vDSP_vadd(w.t2, 1, yi[1], 1, &yi[1], 1, n)   // R + ng·S
     vDSP_vadd(w.sr2, 1, yr[4], 1, &yr[4], 1, n); vDSP_vadd(w.si2, 1, yi[4], 1, &yi[4], 1, n) // Ls + ng·S
     vDSP_vadd(w.sr2, 1, yr[5], 1, &yr[5], 1, n); vDSP_vadd(w.si2, 1, yi[5], 1, &yi[5], 1, n) // Rs + ng·S
+    if steady {
+      bandAvg(hPL, &hbPL); bandAvg(hPR, &hbPR); bandAvg(hXR, &hbXR); bandAvg(hXI, &hbXI)
+      if ambH.count != B { ambH = [Float](repeating: 0, count: B) }
+      for k in 0..<B {
+        let c = sqrtf(hbXR[k] * hbXR[k] + hbXI[k] * hbXI[k]) / sqrtf(hbPL[k] * hbPR[k] + 1e-20)
+        var a = powf(min(1, max(0, 1 - c)), 0.7)
+        if VibeUpmix51.oneSidedFix { let r = min(hbPL[k], hbPR[k]) / (max(hbPL[k], hbPR[k]) + 1e-20); a *= min(1, r / 0.3) }
+        ambH[k] = min(spH, powf(a, VibeUpmix51.heightStrict)) * hp1k[k] }
+    }
     if height {   // the tops: amb^0.5 (of the shaped ambience) above ~1 kHz — where a snare's reverb lives
-      vvsqrtf(&w.sh, w.amb, &cnt); vDSP_vmul(w.sh, 1, hp1k, 1, &w.sh, 1, n)
+      /* ★ 12-25 (Steer, Stuart on To Rid the Disease: the cymbals "hollow" — "yes its the heights"): amb^0.5 put ~45 % of a
+       *  90 %-coherent cymbal up there, a near-copy that combs with the fronts. heightStrict > 0.5 = only the diffuse part goes up. */
+      if VibeUpmix51.heightStrict == 0.5 { vvsqrtf(&w.sh, w.amb, &cnt) } else { var e = VibeUpmix51.heightStrict; vvpowsf(&w.sh, &e, w.amb, &cnt) }
+      vDSP_vmul(w.sh, 1, hp1k, 1, &w.sh, 1, n)
+      if steady { w.sh = ambH }
       vDSP_vmul(w.sh, 1, lr, 1, &yr[6], 1, n); vDSP_vmul(w.sh, 1, li, 1, &yi[6], 1, n)
       vDSP_vmul(w.sh, 1, rr, 1, &yr[7], 1, n); vDSP_vmul(w.sh, 1, ri, 1, &yi[7], 1, n)
     }
     if flat {   // ★ the fronts give up the ambience the sends took: fg = √clip(1 − s², 0.25, 1), s² = (0.7·amb·lp7)² + amb·hp1k²
       vDSP_vmul(w.amb, 1, lp7, 1, &w.t1, 1, n); var k49: Float = 0.49
       vDSP_vsq(w.t1, 1, &w.t1, 1, n); vDSP_vsmul(w.t1, 1, &k49, &w.t1, 1, n)
-      if height { vDSP_vsq(hp1k, 1, &w.t2, 1, n); vDSP_vmul(w.t2, 1, w.amb, 1, &w.t2, 1, n); vDSP_vadd(w.t1, 1, w.t2, 1, &w.t1, 1, n) }
+      if steady { vDSP_vsq(ambH, 1, &w.t2, 1, n); vDSP_vadd(w.t1, 1, w.t2, 1, &w.t1, 1, n) }
+      else if height { vDSP_vsq(hp1k, 1, &w.t2, 1, n); vDSP_vmul(w.t2, 1, w.amb, 1, &w.t2, 1, n); vDSP_vadd(w.t1, 1, w.t2, 1, &w.t1, 1, n) }
       var q: Float = 0.25; vDSP_vsmsa(w.t1, 1, &m1, &one, &w.t1, 1, n); vDSP_vclip(w.t1, 1, &q, &one, &w.t1, 1, n); vvsqrtf(&w.t1, w.t1, &cnt)
       for c in 0..<2 { vDSP_vmul(yr[c], 1, w.t1, 1, &yr[c], 1, n); vDSP_vmul(yi[c], 1, w.t1, 1, &yi[c], 1, n) }
     }
@@ -319,7 +403,9 @@ final class VibeUpmix51 {
                 let y = eqB[0] * v + eqZ1[j]; eqZ1[j] = eqB[1] * v - eqB[3] * y + eqZ2[j]; eqZ2[j] = eqB[2] * v - eqB[4] * y; v = y
               }
               // ★ a gentle knee over 0.9 — the reference's level on a hot FM station must not hard-clip
-              if v > 0.9 || v < -0.9 { let av = abs(v); v = (v < 0 ? -1 : 1) * (0.9 + 0.1 * tanhf((av - 0.9) / 0.1)) }
+              // ★★★ 12-27 NEVER on the headphone path (flat): a mono voice is ×2.83 in the centre feed, so anything over −10 dBFS was bent here (Stuart:
+              //   "distortion on voices on youtube videos", centre on or off alike). The room is float, so nothing is lost on the way.
+              if !flat, v > 0.9 || v < -0.9 { let av = abs(v); v = (v < 0 ? -1 : 1) * (0.9 + 0.1 * tanhf((av - 0.9) / 0.1)) }
               o0[i * nc + j] = v
             }
             dPos[j] = p

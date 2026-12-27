@@ -152,31 +152,28 @@ class VibeSink extends AudioWorkletProcessor {
     //   while frames keep arriving — the exact signature of a wedged output. A NEW node clears it,
     //   which is the repair being tested.
     this.faultStall = false;
-    /* ★★★★ 12-24 THE SPATIAL ENHANCER (web/wasm/spatial_wasm.cpp — the Mac app's VibeUpmix51 + VibeRoom, bench −130 dB):
-     *  run HERE, on what this node plays, so every decode path (the Worker's Opus, the page's DAB+ AAC) goes through one
-     *  place. The page posts the module's bytes once ({spatialBytes}, compiled here off the render thread), then {spatial: on} and {spatialCentre: 0..1} (1 on a
-     *  parametric-stereo DAB+ service: no centre speaker, Stuart 12-24). On: the engine warms for its latency (2815 samples)
-     *  with the plain stereo still playing, then crossfades in over 50 ms; off: crossfades out, then the engine idles. */
-    this.sp = null; this.spH = 0; this.spLat = 0; this.spWant = false; this.spMix = 0; this.spWarm = 0;
-    this.spIdle = true; this.spResetPending = false; this.spLoading = false; this.spCentre = 0;
+    /* ★★★ 12-24 AUDIO SHAPING (web/wasm/shaping_wasm.cpp — the app's vibedsp/audio_shaping.h): the listener's EQ → preamp →
+     *  compressor → limiter, as in the app. The page posts {shapingBytes} once and {shaping: cfg}
+     *  on every change; neutral settings leave every sample untouched (the module says so: sh_active 0). The limiter's
+     *  reduction goes back to the page (~8 a second, while shaping) for the card's LIMITING light. */
+    this.sh = null; this.shH = 0; this.shLoading = false; this.shCfg = null; this.shLimAt = 0;
     this.port.onmessage = (e) => {
       if (e.data && e.data.fault === 'stall') { this.faultStall = true; return; }
       // ★ the module's BYTES, compiled here asynchronously (off the render thread: no hitch when it is switched on), so no
       //   browser has to be able to post a compiled WebAssembly.Module into a worklet
-      if (e.data && e.data.spatialBytes) {
-        if (this.sp || this.spLoading) return;
-        this.spLoading = true;
-        WebAssembly.instantiate(e.data.spatialBytes, {}).then((res) => {
+      if (e.data && e.data.shapingBytes) {
+        if (this.sh || this.shLoading) return;
+        this.shLoading = true;
+        WebAssembly.instantiate(e.data.shapingBytes, {}).then((res) => {
           const ex = res.instance.exports;
           if (ex._initialize) ex._initialize();
-          this.spH = ex.sp_create(); this.spLat = ex.sp_latency(); this.sp = ex; this.spIdle = true;
-          if (this.spCentre !== undefined) ex.sp_centre(this.spH, this.spCentre);
-          this.port.postMessage({ spatialReady: 1 });
-        }).catch((err) => { this.spLoading = false; this.port.postMessage({ spatialFault: String(err && err.message || err) }); });
+          this.shH = ex.sh_create(); this.sh = ex;
+          if (this.shCfg) this.shSet(this.shCfg);
+          this.port.postMessage({ shapingReady: 1 });
+        }).catch((err) => { this.shLoading = false; this.port.postMessage({ shapingFault: String(err && err.message || err) }); });
         return;
       }
-      if (e.data && e.data.spatial !== undefined) { this.spWant = !!e.data.spatial; return; }
-      if (e.data && e.data.spatialCentre !== undefined) { this.spCentre = +e.data.spatialCentre || 0; if (this.sp) this.sp.sp_centre(this.spH, this.spCentre); return; }
+      if (e.data && e.data.shaping) { this.shCfg = e.data.shaping; if (this.sh) this.shSet(this.shCfg); return; }
       if (e.data && e.data.sinkPort) {
         this.feed = e.data.sinkPort;
         this.feed.onmessage = (ev) => this.onAudioMsg(ev);
@@ -198,7 +195,6 @@ class VibeSink extends AudioWorkletProcessor {
       //     * NOTE: this block lives inside a template literal — no backticks in here.
       if (e.data && e.data.flush) {
         this.r = this.w; this.filled = 0; this.started = false;
-        this.spResetPending = true;    // the old station's room tail goes with it
         this.armedByFlush = true;      // the re-arm that follows is ours, not the link's fault
         return;
       }
@@ -244,36 +240,34 @@ class VibeSink extends AudioWorkletProcessor {
     const keep = this.processDry(inputs, outputs);
     // ★★★★ 12-24 DAB+ played by the page's MediaSource element (parametric stereo the WebCodecs decoder returns as
     //   mono) arrives on the INPUT — added to the ring's output (silent while the element plays) so the volume, the
-    //   mute and the Spatial Enhancer reach it. Stuart: "radio X classic rock … failed to activate in the browser".
+    //   mute and the shaping reach it.
     const inp = inputs[0], o = outputs[0];
     if (inp && inp.length && o && o.length) {
       const a = inp[0], b = inp.length > 1 ? inp[1] : inp[0];
       for (let i = 0; i < o[0].length; i++) o[0][i] += a[i];
       if (o.length > 1) for (let i = 0; i < o[1].length; i++) o[1][i] += b[i];
     }
-    if (this.sp && (this.spWant || this.spMix > 0)) {
-      try { this.spApply(outputs[0]); } catch (err) { this.sp = null; this.spMix = 0; this.port.postMessage({ spatialFault: String(err && err.message || err) }); }
+    if (this.sh && this.sh.sh_active(this.shH)) {
+      try { this.shApply(outputs[0]); } catch (err) { this.sh = null; this.port.postMessage({ shapingFault: String(err && err.message || err) }); }
     }
     return keep;
   }
-  spApply(out) {
-    const L = out[0], R = out.length > 1 ? out[1] : null, n = L.length, ex = this.sp;
-    if (this.spIdle) { ex.sp_reset(this.spH); this.spWarm = this.spLat; this.spIdle = false; this.spResetPending = false; }
-    if (this.spResetPending) { ex.sp_reset(this.spH); this.spResetPending = false; }
-    const p = ex.sp_buffer(this.spH, n);
+  shSet(c) {
+    const ex = this.sh, h = this.shH;
+    if (c.bands) for (let b = 0; b < 15 && b < c.bands.length; b++) ex.sh_set_band(h, b, +c.bands[b] || 0);
+    if (c.preamp !== undefined) ex.sh_set_preamp(h, +c.preamp || 0);
+    if (c.trim !== undefined) ex.sh_set_trim(h, +c.trim || 0);
+    if (c.comp !== undefined) ex.sh_set_comp(h, c.comp | 0);
+  }
+  shApply(out) {
+    const L = out[0], R = out.length > 1 ? out[1] : null, n = L.length, ex = this.sh;
+    const p = ex.sh_buffer(this.shH, n);
     let m = new Float32Array(ex.memory.buffer, p, 2 * n);
     m.set(L, 0); m.set(R || L, n);
-    ex.sp_process(this.spH, n);
+    ex.sh_process(this.shH, n, sampleRate);
     m = new Float32Array(ex.memory.buffer, p, 2 * n);
-    const step = 1 / 2400;
-    for (let i = 0; i < n; i++) {
-      if (this.spWarm > 0) this.spWarm--;
-      const tgt = this.spWant && this.spWarm <= 0 ? 1 : 0;
-      if (this.spMix < tgt) this.spMix = Math.min(tgt, this.spMix + step); else if (this.spMix > tgt) this.spMix = Math.max(tgt, this.spMix - step);
-      const k = this.spMix;
-      if (k > 0) { L[i] += (m[i] - L[i]) * k; if (R) R[i] += (m[n + i] - R[i]) * k; }
-    }
-    if (!this.spWant && this.spMix <= 0) this.spIdle = true;
+    L.set(m.subarray(0, n)); if (R) R.set(m.subarray(n, 2 * n));
+    if (currentTime - this.shLimAt > 0.12) { this.shLimAt = currentTime; this.port.postMessage({ shLim: ex.sh_limiter_db(this.shH) }); }
   }
   processDry(_inputs, outputs) {
     const out = outputs[0];
@@ -1351,52 +1345,51 @@ export class AudioPlayer {
         .finally(() => { this.cnrLoading = false; });
     }
   }
-  /* ★★★★ 12-24 THE SPATIAL ENHANCER — the listener's, run in the playout worklet (see VibeSink). The module is fetched and
-   *  compiled the first time it is switched on, then handed to every playout node this player makes (the self-heal builds
-   *  new ones). Where there is no worklet (plain http on a LAN, the speaker path) there is nothing to run it in, and
-   *  spatialSupported() says so — the page hides the row. */
-  static spatialSupported(): boolean {
+  /** Audio shaping runs in the playout worklet: where there is none (plain http on a LAN, the speaker path) the page hides the row. */
+  static shapingSupported(): boolean {
     return typeof AudioWorkletNode !== 'undefined' && (typeof window === 'undefined' || window.isSecureContext !== false) && typeof WebAssembly === 'object';
   }
-  private spatialOn = false;
-  private spatialBytes: Uint8Array<ArrayBuffer> | null = null;
-  private spatialLoading: Promise<void> | null = null;
-  private spatialGiven: AudioWorkletNode | null = null;
-  private spatialCentre = 0;
-  private spatialPsTimer: ReturnType<typeof setTimeout> | null = null;
-  /** 'simd' | 'scalar' once loaded; '' before. */
-  spatialBuild = '';
-  private spatialReadyNode: AudioWorkletNode | null = null;
-  /** The engine is running in the node in use (for a test, and the status line). */
-  get spatialActive(): boolean { return this.spatialOn && !!this.node && this.spatialReadyNode === this.node; }
-  async setSpatial(on: boolean) {
-    this.spatialOn = on;
-    if (on && !this.spatialBytes && !this.spatialLoading) {
-      this.spatialLoading = import('./generated/spatialWasm').then(async (m) => {
-        const simdProbe = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);
-        const simd = WebAssembly.validate(simdProbe) && !location.hash.includes('spscalar');
-        this.spatialBytes = Uint8Array.from(atob(simd ? m.SPATIAL_WASM_SIMD : m.SPATIAL_WASM_SCALAR), (c) => c.charCodeAt(0));
-        if (!WebAssembly.validate(this.spatialBytes)) throw new Error('spatial module does not validate');
-        this.spatialBuild = simd ? 'simd' : 'scalar';
-      }).catch((e) => noteFault('web-audio', 'spatial-load', e)).finally(() => { this.spatialLoading = null; });
-    }
-    if (this.spatialLoading) await this.spatialLoading;
-    this._spatialSync();
+  /* ★★★ 12-24 AUDIO SHAPING — the listener's EQ / preamp / compressor / limiter (shaping_wasm.cpp), run in the playout
+   *  worklet. The module is fetched the first time anything is shaped; neutral settings are
+   *  passed to it too (it then leaves the audio untouched). */
+  private shapingCfg: { bands: number[]; preamp: number; trim: number; comp: number } | null = null;
+  private shapingBytes: Uint8Array<ArrayBuffer> | null = null;
+  private shapingLoading: Promise<void> | null = null;
+  private shapingGiven: AudioWorkletNode | null = null;
+  /** The limiter's reduction, dB (≤ 0), from the worklet ~8× a second while shaping — the card's LIMITING light. */
+  shapingLimiterDb = 0;
+  private static shapingNeutral(c: { bands: number[]; preamp: number; trim: number; comp: number }): boolean {
+    return !c.comp && !c.preamp && !c.trim && c.bands.every((v) => !v);
   }
-  /** The node in use gets the engine (once), the listener's choice and the centre. */
-  private _spatialSync() {
-    const node = this.node;
-    if (!node) return;
+  async setShaping(cfg: { bands: number[]; preamp: number; trim: number; comp: number }) {
+    this.shapingCfg = { bands: cfg.bands.slice(0, 15), preamp: cfg.preamp, trim: cfg.trim, comp: cfg.comp };
+    if (!AudioPlayer.shapingNeutral(this.shapingCfg) && !this.shapingBytes && !this.shapingLoading) {
+      this.shapingLoading = import('./generated/shapingWasm').then((m) => {
+        const simdProbe = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);
+        const simd = WebAssembly.validate(simdProbe) && !location.hash.includes('shscalar');
+        this.shapingBytes = Uint8Array.from(atob(simd ? m.SHAPING_WASM_SIMD : m.SHAPING_WASM_SCALAR), (c) => c.charCodeAt(0));
+        if (!WebAssembly.validate(this.shapingBytes)) throw new Error('shaping module does not validate');
+      }).catch((e) => noteFault('web-audio', 'shaping-load', e)).finally(() => { this.shapingLoading = null; });
+    }
+    if (this.shapingLoading) await this.shapingLoading;
+    this._shapingSync();
+  }
+  private _shapingSync() {
+    const node = this.node, c = this.shapingCfg;
+    if (!node || !c) return;
     try {
-      if (this.spatialBytes && this.spatialGiven !== node && this.spatialOn) { node.port.postMessage({ spatialBytes: this.spatialBytes.slice() }); this.spatialGiven = node; }
-      node.port.postMessage({ spatial: this.spatialOn });
-      node.port.postMessage({ spatialCentre: this.spatialCentre });
-    } catch (e) { noteFault('web-audio', 'spatial-post', e); }
-    this._mseRoute();   // ★★★★ a rebuilt node takes the MediaSource element's audio too
+      if (this.shapingBytes && this.shapingGiven !== node) { node.port.postMessage({ shapingBytes: this.shapingBytes.slice() }); this.shapingGiven = node; }
+      node.port.postMessage({ shaping: c });
+    } catch (e) { noteFault('web-audio', 'shaping-post', e); }
+  }
+  /** A new or rebuilt playout node gets the listener's shaping and the MediaSource element's audio. */
+  private _nodeSync() {
+    this._shapingSync();
+    if (this.node) this._mseRoute();
   }
   /** ★★★★ 12-24 THE MediaSource ELEMENT INTO THE PLAYOUT NODE. A parametric-stereo DAB+ service whose WebCodecs decoder
    *  returns mono is played by an <audio> element (_startMse), which went straight to the speakers — past the volume, the
-   *  mute and the Spatial Enhancer (Stuart 12-24, Radio X Classic Rock: "failed to activate in the browser"). Routed into
+   *  mute and the audio shaping. Routed into
    *  the worklet's input, which adds it to the ring's output. A browser that refuses keeps the element playing direct. */
   private mseNodeSrc: MediaElementAudioSourceNode | null = null;
   private mseNodeEl: HTMLAudioElement | null = null;
@@ -1414,29 +1407,6 @@ export class AudioPlayer {
         this.mseNodeSrc!.connect(node); this.mseNodeTo = node;
       }
     } catch (e) { noteFault('web-audio', 'mse-route', e); }
-  }
-  /** ★★★ 12-24 no centre speaker on a parametric-stereo DAB+ service (Stuart: "No tamer no centre seems to be it"). Each
-   *  such frame re-arms a 1.5 s timer; off DAB+ (no format-4 frames) the centre comes back. */
-  private _spatialPs(ps: boolean) {
-    if (this.spatialPsTimer) clearTimeout(this.spatialPsTimer);
-    this.spatialPsTimer = ps ? setTimeout(() => this._spatialPs(false), 1500) : null;
-    this.spatialPsFrames = ps;
-    this._spatialCentrePost();
-  }
-  /** ★★★★ 12-24 THE DAB STATUS SAYS SO, AS IT DOES IN THE APP (SDRScreen dabPs: `ps`, or a codecDetail naming parametric
-   *  stereo). A server that decodes DAB+ itself sends the page OPUS, so no format-4 frame ever carries the flag — Radio X
-   *  Classic Rock kept its centre speaker in the browser (Stuart 12-24: "failed to activate in the browser"). main.ts
-   *  calls this on every DAB status, and with false when DAB ends. */
-  setSpatialPsHint(on: boolean) {
-    if (on === this.spatialPsHint) return;
-    this.spatialPsHint = on;
-    this._spatialCentrePost();
-  }
-  private spatialPsFrames = false;
-  private spatialPsHint = false;
-  private _spatialCentrePost() {
-    const c = this.spatialPsFrames || this.spatialPsHint ? 1 : 0;
-    if (c !== this.spatialCentre) { this.spatialCentre = c; try { this.node?.port.postMessage({ spatialCentre: c }); } catch { /* going */ } }
   }
   /** ★ b101 the main-thread path's engine, mode and the values of the packets in WebCodecs' queue (by order). */
   private cnrEngine: ClientNrEngine | null = null;
@@ -1606,7 +1576,7 @@ export class AudioPlayer {
         //   behind the waterfall?" has an answer on this side of the port — an adaptive value
         //   nobody can read is indistinguishable from a bug.
         this._wireNode(this.node);
-        this._spatialSync();   // ★★★★ 12-24 the Spatial Enhancer, if it is on
+        this._nodeSync();   // the listener's shaping
         this.node.connect(this.tapBus ?? this.gain);
         this._connectOutput();
         this.lastDrainAt = performance.now();
@@ -1976,7 +1946,6 @@ export class AudioPlayer {
        *  on aacParametricStereo(): a mono core with PS must be declared as HE-AAC v2 or the
        *  decoder plays the core alone — mono, and half the bandwidth. */
       const ps = (channels & 0x80) !== 0;
-      this._spatialPs(ps);   // ★★★ 12-24 the Spatial Enhancer's centre speaker
       if (ps !== this.aacPs) { this.aacTriedMse = false; this.aacMonoFrames = 0; }
       this.aacPs = ps;
       this._decodeAac(buf, channels & 0x0f, new DataView(buf).getUint32(2, true));
@@ -2854,7 +2823,7 @@ export class AudioPlayer {
             }
           }, 1500);
           this.mseEl = el; this.mseSrc = ms; this.mseBuf = sb;
-          this._mseRoute();   // ★★★★ 12-24 through the volume, the mute and the Spatial Enhancer
+          this._mseRoute();   // ★★★★ 12-24 through the volume, the mute and the shaping
           this.mseCore = coreRateHz; this.mseCh = channels;
           this.mseSeq = 1; this.mseTime = 0; this.mseDur = this._msePerAu(coreRateHz);
           this.mseQueue = [initSegment(tsRate, channels, asc)];
@@ -3418,10 +3387,10 @@ export class AudioPlayer {
     this.nodeDrained = 0; this.nodeFed = 0;
     node.port.onmessage = (e: MessageEvent) => {
       const d = e.data as { jitterMs?: number; drained?: number; underruns?: number;
-                            skips?: number; audible?: number; fed?: number; spatialFault?: string; spatialReady?: number };
-      // ★★★★ 12-24 the Spatial Enhancer's engine in the worklet: running, or why not
-      if (typeof d?.spatialFault === 'string') { noteFault('web-audio', 'spatial', new Error(d.spatialFault)); return; }
-      if (d?.spatialReady) { this.spatialReadyNode = node; return; }
+                            skips?: number; audible?: number; fed?: number;
+                            shLim?: number; shapingFault?: string };
+      if (typeof d?.shLim === 'number') { this.shapingLimiterDb = d.shLim; return; }   // ★★★ 12-24 the card's LIMITING light
+      if (typeof d?.shapingFault === 'string') { noteFault('web-audio', 'shaping', new Error(d.shapingFault)); return; }
       if (typeof d?.jitterMs === 'number') this.jitterMs = d.jitterMs;
       if (typeof d?.underruns === 'number') this.underruns = d.underruns;
       if (typeof d?.skips === 'number') this.skips = d.skips;
@@ -3510,7 +3479,7 @@ export class AudioPlayer {
         this._wireNode(node);
         node.connect(this.tapBus ?? this.gain);
         this.node = node;
-        this._spatialSync();   // ★★★★ 12-24 the new node gets the Spatial Enhancer too
+        this._nodeSync();   // the new node gets the listener's shaping too
         this.lastDrainAt = now;
         // 3. A fresh decoder. In the Worker it is rebuilt there, and handed the new node's port.
         if (this.worker) {

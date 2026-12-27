@@ -6,7 +6,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-export type WidgetId = 'rec' | 'snr' | 'sql' | 'noise' | 'vol' | 'spec' | 'wf' | 'clock' | 'gallery' | 'now' | 'bm' | 'peak';
+export type WidgetId = 'rec' | 'snr' | 'sql' | 'noise' | 'vol' | 'spec' | 'wf' | 'clock' | 'gallery' | 'now' | 'bm' | 'peak' | 'eq';
 export type WidgetSide = 'L' | 'R';
 export type WidgetPick = { id: WidgetId; side: WidgetSide };
 
@@ -20,6 +20,7 @@ export const WIDGETS: { id: WidgetId; label: string; colour: string; note: strin
   { id: 'now',     label: 'NOW PLAYING',    colour: '#FF6FB0', note: 'The station\'s name and text (RDS, DAB), or the bookmark you are on.' },
   { id: 'bm',      label: 'BOOKMARKS',      colour: '#E0A33A', note: 'Your bookmarks for this server — tap one to tune to it.' },
   { id: 'peak',    label: 'PEAK HOLD',      colour: '#E8B4F8', note: 'The strongest signal and best SNR since you opened it, with a reset.' },
+  { id: 'eq',      label: 'EQ PRESETS',     colour: '#7CE07A', note: 'Your EQ presets and your own saved EQs: tap one to switch (AUDIO › AUDIO SHAPING).' },
   { id: 'vol',     label: 'VOLUME',         colour: '#FFD84D', note: 'The app\'s own volume (Mac).' },
   { id: 'gallery', label: 'GALLERY LATEST', colour: '#FF8A4C', note: 'The newest SSTV, WEFAX or NAVTEX in this server\'s gallery.' },
   { id: 'clock',   label: 'CLOCK',          colour: '#CFD8DC', note: 'UTC and local time.' },

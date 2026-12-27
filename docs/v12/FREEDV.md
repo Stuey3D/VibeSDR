@@ -19,7 +19,7 @@ The lines are kept short because the R36S screen is small.
 ## Sub-modes, AUTO and the manual fallback
 
 - **Sub-modes:** RADE (V1), 700D, 700E and 1600 — RADE first in every list, because it is nearly all of the traffic (see
-  "What is on air today" below). RADE runs without libcodec2; the other three need it. RADE V2 is not decoded.
+  "What is on air today" below). RADE runs without libcodec2; the other three need it. ★ 2026-12-25: RADE V2 is decoded too (see "RADE V2" below).
 - **AUTO:** runs every demodulator this server has (up to four) while it searches.
   - **A win:** a demodulator must hold sync for one second **and** have decoded more frames that pass the FEC than fail
     it (`freedv_get_rx_status`). Ties go to the cleaner, then the stronger. The other two are then closed, which gives
@@ -50,9 +50,12 @@ The lines are kept short because the R36S screen is small.
 
 ## Sideband
 
-FreeDV keeps the SSB convention: LSB below 10 MHz, USB from 10 MHz up **and on 60 m** (5.25–5.45 MHz). That is the
-FreeDV application's own rule (freedv-gui `isUsbFreq = f >= 10 MHz || is60MeterBand`) and freedv.org's getting-started
-page. A modem signal on the wrong sideband is inverted and never syncs. So the server picks the sideband from the dial and
+★★ 2026-12-25: **USB on every band.** FreeDV 3.0 (released 2026-12-22) standardised on USB ("RADEV2: Standardize mode as
+USB"); every preset below 10 MHz moved down 3 kHz to the same place on the band (7.177 LSB → 7.174 USB), because "digital
+modes use USB there now". AUTO follows it. A FreeDV 2 station still sending RADE V1 on LSB is found anyway: AUTO runs a
+second V1 receiver on the audio MIRRORED about 1500 Hz (`y = 2x·cos(3πn/4)` at 8 kHz, a → 3000 − a — what that LSB signal
+gives from the USB dial 3 kHz below). Measured: found at 12 and 6 dB, no other sub-mode wins (test-freedv 2b″).
+(Before FreeDV 3 the convention was LSB below 10 MHz, USB from 10 MHz up and on 60 m — freedv-gui's `isUsbFreq`.) A modem signal on the wrong sideband is inverted and never syncs. So the server picks the sideband from the dial and
 reports it:
 
 - **Per listener:** `clientRetune`, which runs on every tune.
@@ -136,7 +139,7 @@ our receiver (`test-freedv wav`, AUTO, `VIBE_FREEDV_LOG=1`):
    definition, as Codec 2 is for 700D. As with libcodec2, prefer loading a system or bundled library to vendoring
    source, and measure the Pi 2 first: FARGAN at ~300 MMAC/s per listener is far heavier than the 700D modem (0.6 % of an
    M5 core), so it may need to be one shared receiver, or benchmark-gated like the other heavy decoders.
-3. Wait for RADE V2 to settle before adding it (its own README says so).
+3. ✓ Done 2026-12-25: RADE V2 (see "RADE V2").
 4. ✓ Superseded: the hint now names RADE first ("AUTO finds RADE (what most stations send), 700D, 700E or 1600 —
    whichever this server runs").
 
@@ -493,8 +496,22 @@ linking is fine on iOS and on Android.
 3. **ARMv6:** RADE cannot run. Its switch stays offered and starts off (the rule is "never hide"). Agree?
 4. **The callsign line:** `FreeDV · last G4ABC` replaces "searching" once a RADE over ends. It was "· searching · last",
    but that was 41 characters, past the R36S's 40.
-5. **RADE V2** (7 of 73 stations on Reporter) is not decoded: its README says the waveform will change. Revisit when
-   FreeDV announces it.
+5. ✓ **RADE V2** decoded since 2026-12-25 (FreeDV 3.0 moved everyone to it — GitHub #95).
+
+## RADE V2 (2026-12-25)
+
+- **Source:** rade_c v2.0.0 (9d7a950d, its README: V1 and V2 stable; a waveform change will be a new mode) — the same
+  archive as V1 (librade_vibe.a), the same FARGAN, the same owner switch ("rade" covers both). Its callsign is FreeDV's V2
+  reliable text from freedv-backend 2.0 (43761e38: LDPC + CRC, up to 32 characters, streamed through the over), its
+  functions renamed `vrade_t2_*` so they cannot meet V1's. V1's text stays on the old freedv-backend pin.
+- **Wire names:** V2 is `RADEV2`; V1 stays `RADE` (every released client drops a name it does not know). Clients label
+  them "RADE V2" / "RADE V1" (freedv.ts `freedvSubLabel`).
+- **AUTO:** V2, V1, V1 mirrored, 700D, 700E, 1600 — 3.0 % of an M5 core while searching all six.
+- **V2 syncs on an upside-down signal too** (its cyclic-prefix sync cannot tell) and plays noise — but reads ~−12 dB SNR,
+  where a real signal at 3 dB reads +8. So for AUTO a V2 frame is "clean" only at SNR ≥ −6 dB (`kRade2CleanSnr`).
+- **Range:** V2 pulls in ±31.25 Hz (rade_c's own; V1 takes more). test-freedv's 2b′ runs V2 inside it.
+- **Cost (M5, arm dotprod):** decoding 0.9 % of a core (V1 0.7 %), searching 0.07 % (V1 1.16 %). Pi 2: to measure.
+- **Not yet:** an off-air V2 recording (3.603 / 7.174 / 14.236 USB); the mistune indicator is not reported.
 6. **The search**, our vectorised `vibe_rade_acq.c`, could go further with an FFT correlation (~10× fewer operations).
    ★ Now measured: on a Pi 2 searching is the DEARER state (92–97 % of a core, against 88 % decoding), and it is what a
    RADE receiver does whenever nobody transmits. The runtime dispatch cannot help an A7; an FFT search is the one change

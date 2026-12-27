@@ -5,9 +5,16 @@ import { NATIVE_METERS } from './nativeMetersOn';
 import { useNativeMeterValues } from '../hooks/useNativeMeterValues';
 import { RECORD_BUFFER_CHOICES, type RecordBufferSeconds } from '../services/recordBuffer';
 import {
-  Modal, PanResponder, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions, Animated,
-  NativeModules,
+  Modal, PanResponder, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions, Animated,
+  NativeModules, Platform, UIManager, requireNativeComponent,
 } from 'react-native';
+import { SHAPING_PRESETS } from '../generated/shapingPresets';
+import {
+  MODE_GROUPS, SHAPING_FLAT, USER_PRESETS_MAX, assignEq, currentGroup, presetBands, presetName, readShaping, shapingSummary,
+  subscribeShaping, writeShaping,
+  type ShapingCfg, type UserPreset,
+} from '../services/shapingStore';
+import { hexToRgbStr } from '../utils/tefLook';
 import { RotateSheet, SheetRise, useRisingPressRetention } from './RotateFade';
 import Slider from '@react-native-community/slider';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -25,9 +32,6 @@ import {
 } from './PopupShell';
 import { sMeterText, sqlClosedOf } from '../constants/meters';
 import { setMacAudioVolume, toggleMacAudioMute, useMacAudio } from '../services/macAudio';
-/** ★★ 12-23 HDMI TESTER — STUART'S TEST BUILDS ONLY, NEVER A RELEASE (Stuart: "only for me to test it wont go in the release").
- *  Set false (or remove the tester) before any beta. The box itself is native (VibeHdmiTester). */
-const HDMI_TESTER = false;   // ★★★ 12-23 ~18:00 HDMI multichannel abandoned (Stuart) — the tester goes with it
 import { macVolumeLabel } from '../constants/macAudio';
 import { PAGING_REC_SILENT, PAGING_REC_NOTE } from '../services/paging';
 import { useReduceMotion } from '../hooks/useReduceMotion';   // ★ V12 PAGE: REC is silent while it runs
@@ -797,6 +801,198 @@ export interface AudioSheetProps {
   digitalNote?: string;
 }
 
+
+/* ★★★ 12-24 AUDIO SHAPING (Stuart: "they go into the audio menu and they open as a separate card so the audio menu doesnt become
+ *  huge … some EQ presets for SSB voice AM music FM/DAB Music NFM Voice etc"). The listener's
+ *  own sound, LAST before the headphones: EQ → preamp → compressor → limiter (vibedsp/audio_shaping.h, native).
+ *  Shaping = this device only; the AUDIO menu's other controls shape the SIGNAL. Kept natively (getAudioShaping /
+ *  setAudioShaping) — this pane only reads it on open and writes on a change. The EQ is a native view (VibeShapingView): the
+ *  analyser's columns, the received audio, with each column's slider beneath it. */
+const SHAPING_VIEW = (() => {
+  if (Platform.OS !== 'ios') return null;
+  try {
+    const has = !!(UIManager as unknown as { hasViewManagerConfig?: (n: string) => boolean }).hasViewManagerConfig?.('VibeShaping') || !!UIManager.getViewManagerConfig?.('VibeShaping');
+    return has ? requireNativeComponent<{ bands: number[]; ink: string; calm: boolean; style?: object;
+      onBandChange?: (e: { nativeEvent: { band: number; db: number; done: boolean } }) => void }>('VibeShaping') : null;
+  } catch { return null; }
+})();
+/** True where this build can shape audio (the native EQ view and the shaper are in the app). */
+export const SHAPING_OFFERED = !!SHAPING_VIEW;
+const COMP_NAMES = ['OFF', 'LIGHT', 'HEAVY'];
+const COMP_HELP = [
+  'No compression: the station\'s own dynamics.',
+  'Light: evens out fading and a loud station after a quiet one, without being heard working.',
+  'Heavy: holds speech up through deep fades and a noisy room. Music loses its dynamics.',
+];
+function useShapingSummary(visible: boolean): string {
+  const [txt, setTxt] = useState('');
+  useEffect(() => {
+    if (!visible) return;
+    const read = () => { readShaping().then((d) => setTxt(shapingSummary(d.cfg, d.user))).catch(() => {}); };
+    read(); return subscribeShaping(read);
+  }, [visible]);
+  return txt;
+}
+
+function ShapingPane({ onBack, ink }: { onBack: () => void; ink: string }) {
+  const st = usePopupStyles(makeSt);
+  const pt = usePopupTheme();
+  const C = audioC(pt);
+  const calm = useReduceMotion();
+  const [cfg, setCfg] = useState<ShapingCfg>(SHAPING_FLAT);
+  const [user, setUser] = useState<UserPreset[]>([]);
+  const [naming, setNaming] = useState<string | null>(null);   // the SAVE AS name being typed (null = not saving)
+  const [delArm, setDelArm] = useState(false);                // DELETE asks twice
+  const [auto, setAuto] = useState(false);                    // AUTO SWITCH EQ (shapingStore)
+  const [byMode, setByMode] = useState<Record<string, { preset: string }>>({});
+  const [grp, setGrp] = useState<string | null>(currentGroup());
+  const [assignOpen, setAssignOpen] = useState(false);        // the ASSIGN EQ TO list
+  const [assigned, setAssigned] = useState<string | null>(null);   // the family just given the EQ (a ✓ for a moment)
+  useEffect(() => { if (!assigned) return; const t = setTimeout(() => setAssigned(null), 2500); return () => clearTimeout(t); }, [assigned]);                    // the room view shown (off by default: costs nothing then)
+  useEffect(() => {
+    // ★ read on open, and again whenever the widget card or a change of mode moves the shaping
+    const read = () => { readShaping().then((d) => { setCfg(d.cfg); setUser(d.user); setAuto(d.auto); setByMode(d.byMode); setGrp(currentGroup()); }).catch(() => {}); };
+    read(); return subscribeShaping(read);
+  }, []);
+  useEffect(() => { if (!delArm) return; const t = setTimeout(() => setDelArm(false), 3000); return () => clearTimeout(t); }, [delArm]);
+  const saveUser = (name: string) => {
+    name = name.trim().slice(0, 20); if (!name) return;
+    const same = user.find((p) => p.name.toLowerCase() === name.toLowerCase());   // ★ the same name = overwrite it
+    if (!same && user.length >= USER_PRESETS_MAX) return;   // the note under the name box says why
+    const p: UserPreset = { id: same?.id ?? `u${Date.now().toString(36)}`, name, bands: cfg.bands.slice(), trim: cfg.trim };
+    const next = same ? user.map((x) => (x.id === same.id ? p : x)) : [...user, p];
+    setUser(next); setNaming(null);
+    setCfg((c) => ({ ...c, preset: p.id }));
+    void writeShaping({ user: next, preset: p.id }, true);
+  };
+  const deleteUser = (id: string) => {
+    const next = user.filter((p) => p.id !== id);
+    setUser(next); setDelArm(false);
+    setCfg((c) => ({ ...c, preset: 'custom' }));   // ★ the sound stays as it is; only the name goes
+    void writeShaping({ user: next, preset: 'custom' }, true);
+  };
+  const isUser = user.some((p) => p.id === cfg.preset);
+  const push = useCallback((patch: Partial<ShapingCfg>) => {
+    setCfg((c) => ({ ...c, ...patch }));
+    void writeShaping(patch, true);
+  }, []);
+  const pick = (id: string) => {
+    setNaming(null); setDelArm(false);
+    const p = SHAPING_PRESETS.find((x) => x.id === id) ?? user.find((x) => x.id === id); if (!p) return;
+    push({ preset: p.id, bands: [...('db' in p ? p.db : p.bands)], trim: p.trim });
+  };
+  const View_ = SHAPING_VIEW;
+  return (
+    <View style={{ alignSelf: 'stretch', width: '100%' }}>
+      <BtnRow>
+        <Btn label="‹ AUDIO" onPress={onBack} />
+        <Text style={[st.bwLabel, { flex: 1, textAlign: 'right' }]}>AUDIO SHAPING</Text>
+      </BtnRow>
+      <Text style={[st.bwLabel, { opacity: 0.6, marginTop: 2, width: '100%' }]}>Your own sound, applied last, on this device only. Recordings keep the sound as it was received.</Text>
+
+      <SectionLabel label="PRESET" />
+      <NavRow><View style={[st.btnRow, { flexWrap: 'wrap' }]}>
+        {SHAPING_PRESETS.map((p) => (
+          <SegBtn key={p.id} label={p.name.toUpperCase()} active={cfg.preset === p.id} onPress={() => pick(p.id)} />
+        ))}
+        {user.map((p) => (
+          <SegBtn key={p.id} label={p.name.toUpperCase()} active={cfg.preset === p.id} onPress={() => pick(p.id)} />
+        ))}
+        {cfg.preset === 'custom' && <SegBtn label="CUSTOM" active onPress={() => {}} />}
+      </View></NavRow>
+      {naming !== null ? (
+        <BtnRow end>
+          <TextInput value={naming} onChangeText={setNaming} autoFocus maxLength={20} placeholder="Name this EQ"
+            placeholderTextColor="rgba(255,255,255,0.35)" returnKeyType="done" onSubmitEditing={() => saveUser(naming)}
+            accessibilityLabel="Name for your EQ"
+            style={[st.bwLabel, { flex: 1, borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 6, fontSize: 13 }]} />
+          <Btn label="SAVE" onPress={() => saveUser(naming)} />
+          <Btn label="CANCEL" onPress={() => setNaming(null)} />
+        </BtnRow>
+      ) : (cfg.preset === 'custom' || isUser) && (
+        <BtnRow end>
+          {cfg.preset === 'custom' && (
+            <Btn label="SAVE AS…" onPress={() => { setDelArm(false); setNaming(`My EQ ${user.length + 1}`); }} />
+          )}
+          {isUser && (
+            <Btn label={delArm ? 'TAP AGAIN TO DELETE' : 'DELETE'} onPress={() => (delArm ? deleteUser(cfg.preset) : setDelArm(true))} />
+          )}
+        </BtnRow>
+      )}
+      {/* ★★ ASSIGN EQ TO + AUTO SWITCH EQ (Stuart 12-24) — two keys next to the presets; the list opens only when asked */}
+      <BtnRow end>
+        <Btn label={assignOpen ? 'ASSIGN EQ TO ▴' : 'ASSIGN EQ TO ▾'} onPress={() => setAssignOpen((o) => !o)} />
+        <View style={{ flex: 1 }} />
+        {/* ★ Stuart 12-24: "just make the button say Auto EQ then light it up when active" */}
+        <Toggle label="AUTO EQ" on={auto} padH={10}
+          onPress={() => { const a = !auto; setAuto(a); void writeShaping({ auto: a }, true); }}
+          a11y={auto ? 'Auto EQ on: each mode switches to its assigned EQ. Tap to turn off' : 'Auto EQ off: tap to switch to each mode\'s assigned EQ when the mode changes'} />
+      </BtnRow>
+      {assignOpen && (
+        <View style={{ width: '100%' }}>
+          {MODE_GROUPS.map((g) => {
+            const has = byMode[g.id];
+            const name = has ? (has.preset === 'custom' ? 'Custom' : presetName(has.preset, user) || 'Custom') : '';
+            return (
+              <BtnRow key={g.id} end>
+                <Btn label={g.label} onPress={() => {
+                  void assignEq(g.id).then(() => { setAssigned(g.id); setAssignOpen(false); });
+                }} />
+                <Text style={[st.bwLabel, { flex: 1, textAlign: 'right', opacity: has ? 0.85 : 0.4 }]}>
+                  {g.id === grp ? '● ' : ''}{has ? name : 'Nothing assigned'}
+                </Text>
+              </BtnRow>
+            );
+          })}
+          <Text style={[st.bwLabel, { opacity: 0.6, marginTop: 2, width: '100%' }]}>Tap a mode to give it the EQ that is on now.{grp ? ' ● is the mode you are on.' : ''}</Text>
+        </View>
+      )}
+      {assigned && !assignOpen && (
+        <Text style={[st.bwLabel, { opacity: 0.85, marginTop: 2, width: '100%' }]}>✓ {MODE_GROUPS.find((g) => g.id === assigned)?.label}: {shapingSummary({ ...cfg, preamp: 0, comp: 0 }, user).replace('Off', 'Flat')}{auto ? '' : ' — turn AUTO EQ on to use it'}</Text>
+      )}
+      {naming !== null && user.length >= USER_PRESETS_MAX && !user.some((p) => p.name.toLowerCase() === naming.trim().toLowerCase()) && (
+        <Text style={[st.bwLabel, { opacity: 0.6, width: '100%' }]}>{USER_PRESETS_MAX} saved EQs is the most: save over one by giving its name, or delete one first.</Text>
+      )}
+
+      <SectionLabel label="EQUALISER" />
+      {View_ && (
+        <View_ style={{ height: 230, width: '100%', marginTop: 4 }} bands={cfg.bands} ink={ink} calm={calm}
+          onBandChange={(e) => {
+            const { band, db, done } = e.nativeEvent;
+            if (band < 0 || band > 14) return;
+            setCfg((c) => {
+              const bands = c.bands.slice(); bands[band] = db;
+              const preset = c.preset === 'custom' ? 'custom' : (presetBands(c.preset, user)?.[band] === db ? c.preset : 'custom');
+              // ★ the view already set the shaper; save when the finger lifts (and keep the base preset's level match)
+              if (done) void writeShaping({ bands, preset }, true);
+              return { ...c, bands, preset };
+            });
+          }} />
+      )}
+      <Text style={[st.bwLabel, { opacity: 0.6, marginTop: 4, width: '100%' }]}>Each column is the received sound in that band. Drag its slider: red is a boost, faded is a cut. Double-tap a slider for 0 dB.</Text>
+
+      <View style={st.bwRow}>
+        <Text style={[st.bwLabel, { width: 64 }]}>PREAMP</Text>
+        <NavSlider style={st.bwSlider} minimumValue={-6} maximumValue={12} step={0.5} value={cfg.preamp}
+          onValueChange={(v: number) => push({ preamp: Math.round(v * 2) / 2 })}
+          minimumTrackTintColor={pt.gold.fill} maximumTrackTintColor={C.track} thumbTintColor={pt.gold.thumb} />
+        <Text style={[st.bwVal, { minWidth: 52 }]}>{cfg.preamp === 0 ? '0 dB' : `${cfg.preamp > 0 ? '+' : ''}${cfg.preamp.toFixed(1)} dB`}</Text>
+      </View>
+
+      <SectionLabel label="COMPRESSOR" />
+      <NavRow><View style={st.btnRow}>
+        {COMP_NAMES.map((n, i) => <SegBtn key={n} label={n} active={cfg.comp === i} onPress={() => push({ comp: i })} />)}
+      </View></NavRow>
+      <Text style={[st.bwLabel, { opacity: 0.6, marginTop: 2, width: '100%' }]}>{COMP_HELP[cfg.comp] ?? ''} A limiter after it always keeps the output under −1 dBFS, so a boost never clips.</Text>
+
+
+      <BtnRow end>
+        <Btn label="RESET TO FLAT" onPress={() => push({ ...SHAPING_FLAT })} />
+      </BtnRow>
+    </View>
+  );
+}
+
 export default function AudioSheet({
   visible, onClose, onDismiss, serverType = 'ubersdr', signalMode = 'smeter', meterBus, isLocal = false, recordingOnly = false,
   nr = false, onNr, nb = false, onNb, nbx = false, onNbx, nfmVoice = true, onNfmVoice,
@@ -918,13 +1114,10 @@ export default function AudioSheet({
   // the squelch bar all register themselves; the game controller drives this unchanged.
   const { navCtx, scrollProps } = usePanelNav(visible, { onTimeout: onClose });
   const mac = useMacAudio();   // ★ the Mac-only VOLUME / MUTE — onMac false everywhere else
-  // ★★★ 12-22 SURROUND (Mac): stereo → 5.1 / 7.1.4 for macOS's own multichannel spatial renderer — read once; null = not offered
-  const [surround, setSurround] = useState<number | null>(null);
-  useEffect(() => {
-    const g = (NativeModules as { VibePowerModule?: { getUpmixMode?: () => Promise<{ mode: number; mac: boolean }> } }).VibePowerModule?.getUpmixMode;
-    if (!mac.onMac || !g) return;
-    g().then((r) => { if (r?.mac) setSurround(r.mode | 0); }).catch(() => {});
-  }, [mac.onMac]);
+  // ★★★ 12-24 AUDIO SHAPING opens as its own page of this sheet (ShapingPane); closing the sheet comes back to the menu
+  const [shapingOpen, setShapingOpen] = useState(false);
+  useEffect(() => { if (!visible) setShapingOpen(false); }, [visible]);
+  const shapingTxt = useShapingSummary(visible && !shapingOpen);
 
   return (
     <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}
@@ -971,6 +1164,9 @@ export default function AudioSheet({
         <ScrollView {...scrollProps} style={[st.scroll, scrollLaneOutset]} contentContainerStyle={scrollLane}
                     keyboardShouldPersistTaps="handled">
         <NavCtx.Provider value={navCtx}>
+        {shapingOpen ? (
+          <ShapingPane onBack={() => setShapingOpen(false)} ink={hexToRgbStr(pt.ink.section) ?? '230,180,60'} />
+        ) : (<>
 
           {/* ★★★ VOLUME + MUTE — ON A MAC ONLY (services/macAudio.ts). The iPad app on a Mac has no
               volume of its own, so it gets one here; on an iPhone or iPad the system volume is under the
@@ -997,30 +1193,14 @@ export default function AudioSheet({
             </View>
           )}
 
-          {/* ★★★ 12-22 SPATIAL SOUND (Mac only — the output it feeds is the Mac's). Stuart: "the spatial sound button will remain
-              in the app and will upscale to 7.1.4 then its up to the OS to handle it, if it handles it poorly the user can disable
-              it". ON = the stereo upmixed to 7.1.4 for macOS's own spatial renderer (AirPods / Beats with Spatial Audio on, the
-              Mac's speakers); OFF = plain stereo. Without a spatial renderer macOS folds it down and the width sounds choppy —
-              hence the note. */}
-          {mac.onMac && surround != null && (
-            <View style={{ alignSelf: 'stretch', width: '100%' }}>
-              <BtnRow end>
-                <Text style={[st.bwLabel, { flex: 1 }]}>SPATIAL ENHANCER</Text>
-                <Toggle label={surround ? 'ON' : 'OFF'} on={surround !== 0} padH={10}
-                  onPress={() => { const m = surround ? 0 : 2; setSurround(m); NativeModules.VibePowerModule?.setUpmixMode?.(m); }}
-                  a11y={surround ? 'Turn the spatial enhancer off: plain stereo' : 'Turn the spatial enhancer on: a simulated 5.1.2 surround system'} />
-              </BtnRow>
-              <Text style={[st.bwLabel, { opacity: 0.6, marginTop: 2, width: '100%', flexShrink: 0 }]}>Upmixes audio via a simulated 5.1.2 surround sound system to give a wider, fuller sound. Works best on headphones.</Text>
-              {HDMI_TESTER && (
-                <BtnRow end>
-                  <Text style={[st.bwLabel, { flex: 1 }]}>HDMI TESTER (test build)</Text>
-                  <Toggle label="OPEN" on={false} padH={10} onPress={() => NativeModules.VibePowerModule?.showHdmiTester?.()}
-                    a11y="Open the HDMI speaker tester" />
-                </BtnRow>
-              )}
-            </View>
+          {/* ★★★ 12-24 AUDIO SHAPING — the EQ, preamp, compressor / limiter, on a page of their own
+              (Stuart: "so the audio menu doesnt become huge"). */}
+          {SHAPING_OFFERED && (
+            <BtnRow end>
+              <Text style={[st.bwLabel, { flex: 1 }]}>AUDIO SHAPING{shapingTxt ? `  ·  ${shapingTxt}` : ''}</Text>
+              <Btn label="OPEN ›" onPress={() => setShapingOpen(true)} />
+            </BtnRow>
           )}
-
           {/* ★★ V12 two servers: THIS server's MUTE, at the TOP of the sheet (Stuart, 2026-10-30, iPhone: "when in dual server
               mode a mute button should be here for the in view server") — where the Mac has its MUTE beside VOLUME, so
               not on a Mac (it would be there twice). The other server's mute is on its card. ★ 12-03: on its own row now
@@ -1641,6 +1821,7 @@ export default function AudioSheet({
               </View>
             )}
           </>)}
+        </>)}
 
                 </NavCtx.Provider>
         </ScrollView>

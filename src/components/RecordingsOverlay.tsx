@@ -29,7 +29,15 @@ import { groupRecordings, NO_SERVER } from '../services/recordingGroups';
 import { loadRecordingIndex, pruneRecordingIndex } from '../services/recordingsIndex';
 import { appAlert } from './AppAlert';
 
-const REC = NativeModules.VibePowerModule as { shareRecording?: (path: string) => void };
+const REC = NativeModules.VibePowerModule as {
+  shareRecording?: (path: string) => void;
+  // ★★★ 12-26 iOS / Mac: recordings play at the live sound's level (VibeRecPlayer)
+  recPlay?: (path: string) => void; recPause?: () => void; recResume?: () => void; recSeek?: (sec: number) => void;
+  recStop?: () => void; recSetVolume?: (v: number) => void;
+  recStatus?: () => Promise<{ playing: boolean; current: number; duration: number }>;
+};
+/** ★★★ 12-26 the native player where there is one (iOS / Mac); Android keeps expo-audio */
+const NATIVE_REC = Platform.OS === 'ios' && typeof REC.recPlay === 'function' && typeof REC.recStatus === 'function';
 
 interface Rec {
   name: string;
@@ -107,7 +115,17 @@ function RecordingsOverlayOpen({ visible, onClose, onActiveChange, currentServer
   const [sel, setSel] = useState<string | null>(null);    // uri of the selected/playing rec
   const [trackW, setTrackW] = useState(0);                // seek-bar width of the open row
   const player = useAudioPlayer();
-  const status = useAudioPlayerStatus(player);
+  const expoStatus = useAudioPlayerStatus(player);
+  /* ★★★ 12-26 the native player's state, read 4× a second only while a recording is selected (the seek bar) */
+  const [nat, setNat] = useState({ playing: false, current: 0, duration: 0 });
+  useEffect(() => {
+    if (!NATIVE_REC || !sel) return;
+    let live = true;
+    const tick = () => { REC.recStatus?.().then((v) => { if (live && v) setNat(v); }).catch(() => {}); };
+    tick(); const t = setInterval(tick, 250);
+    return () => { live = false; clearInterval(t); };
+  }, [sel]);
+  const status = NATIVE_REC ? { playing: nat.playing, duration: nat.duration, currentTime: nat.current } : expoStatus;
 
   // Play even when the ringer switch is silent (it's a deliberate action).
   useEffect(() => { setAudioModeAsync({ playsInSilentMode: true }).catch(() => {}); }, []);
@@ -118,6 +136,7 @@ function RecordingsOverlayOpen({ visible, onClose, onActiveChange, currentServer
   const { gain: macGain, onMac } = useMacAudio();
   useEffect(() => {
     if (!onMac) return;   // never touch the player anywhere else
+    if (NATIVE_REC) { REC.recSetVolume?.(macGain); return; }
     try { player.volume = macGain; } catch { /* released player */ }
   }, [player, macGain, sel, onMac]);
 
@@ -154,17 +173,19 @@ function RecordingsOverlayOpen({ visible, onClose, onActiveChange, currentServer
   // Open/close lifecycle: tell the parent to pause the SDR, (re)load the list.
   useEffect(() => {
     if (visible) { onActiveChange?.(true); load(); }
-    else { try { player.pause(); } catch {} setSel(null); onActiveChange?.(false); }
+    else { if (NATIVE_REC) REC.recStop?.(); else { try { player.pause(); } catch {} } setSel(null); onActiveChange?.(false); }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
   const togglePlay = useCallback((rec: Rec) => {
     if (sel === rec.uri) {
+      if (NATIVE_REC) { if (status.playing) REC.recPause?.(); else REC.recResume?.(); return; }
       if (status.playing) player.pause();
       else player.play();
       return;
     }
     setSel(rec.uri);
+    if (NATIVE_REC) { setNat({ playing: true, current: 0, duration: 0 }); REC.recPlay?.(rec.path); return; }
     try {
       player.replace({ uri: rec.uri });
       player.seekTo(0);
@@ -190,7 +211,7 @@ function RecordingsOverlayOpen({ visible, onClose, onActiveChange, currentServer
       { text: 'Cancel', style: 'cancel' },
       { text: 'Delete', style: 'destructive', onPress: async () => {
         try {
-          if (sel === rec.uri) { try { player.pause(); } catch {} setSel(null); }
+          if (sel === rec.uri) { if (NATIVE_REC) REC.recStop?.(); else { try { player.pause(); } catch {} } setSel(null); }
           await FileSystem.deleteAsync(rec.uri, { idempotent: true });
         } catch {}
         load();
@@ -278,7 +299,7 @@ function RecordingsOverlayOpen({ visible, onClose, onActiveChange, currentServer
               onLayout={(e) => setTrackW(e.nativeEvent.layout.width)}
               onPress={(e) => {
                 if (dur > 0 && trackW > 0) {
-                  player.seekTo((e.nativeEvent.locationX / trackW) * dur);
+                  { const t = (e.nativeEvent.locationX / trackW) * dur; if (NATIVE_REC) REC.recSeek?.(t); else player.seekTo(t); }
                 }
               }}
             >
@@ -308,12 +329,14 @@ function RecordingsOverlayOpen({ visible, onClose, onActiveChange, currentServer
         <PopupPlate radius={0} />
         <View style={styles.bar}>
           <Text style={styles.title}>RECORDINGS</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           {pt.metal ? (
             <PopupKey label="✕" onPress={onClose} hitSlop={10} height={30} fontSize={14}
               accessibilityLabel="Close" style={{ width: 40, paddingHorizontal: 0 }} />
           ) : (
           <TouchableOpacity onPress={onClose} hitSlop={10}><Text style={styles.close}>✕</Text></TouchableOpacity>
           )}
+          </View>
         </View>
         {/* ★ Keyboard hint in the header, only while a keyboard is in use — the same shape as
             the server list's subtitle. Share is absent because it hands off to the system

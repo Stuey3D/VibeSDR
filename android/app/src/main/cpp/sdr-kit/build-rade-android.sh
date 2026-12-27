@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# build-rade-android.sh — FreeDV's RADE V1 receiver (rade_c + Opus 1.6.1's DNN code and FARGAN vocoder + freedv-backend's
+# build-rade-android.sh — FreeDV's RADE V1 and V2 receivers (rade_c + Opus 1.6.1's DNN code and FARGAN vocoder + freedv-backend's
 # reliable text — all BSD) for Android: the app and VibeServer Lite. V12, 2026-11-20 — docs/v12/FREEDV.md ("RADE").
 # ★★★ THE SAME BUILDER AND THE SAME PINS AS THE LINUX AND MAC SERVERS. The pins are READ from vibeserver/linux/build-deps.sh
 #     (never written twice, so they cannot drift) and the archive is made by vibeserver/linux/build-rade.sh itself, with the
@@ -33,6 +33,7 @@ WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 pin() { local v; v="$(sed -n "s/^$1=\([0-9A-Za-z.]*\).*/\1/p" "$DEPS" | head -1)"; [ -n "$v" ] || { echo "!! $1 not found in $DEPS"; exit 1; }; echo "$v"; }
 RADE_C_COMMIT="$(pin RADE_C_COMMIT)"; RADE_C_SHA="$(pin RADE_C_SHA)"
 FDVB_COMMIT="$(pin FDVB_COMMIT)";     FDVB_SHA="$(pin FDVB_SHA)"
+FDVB2_COMMIT="$(pin FDVB2_COMMIT)";   FDVB2_SHA="$(pin FDVB2_SHA)"   # ★ freedv-backend 2.0: RADE V2's text
 OPUS_VER="$(pin OPUS_VER)";           OPUS_SHA="$(pin OPUS_SHA)"
 fetch() {   # fetch <url> <file> <sha256>
   curl -fsSL --retry 3 "$1" -o "$WORK/$2"
@@ -41,12 +42,14 @@ fetch() {   # fetch <url> <file> <sha256>
 }
 fetch "https://github.com/freedv/rade_c/archive/$RADE_C_COMMIT.tar.gz" rade_c.tar.gz "$RADE_C_SHA"
 fetch "https://github.com/freedv/freedv-backend/archive/$FDVB_COMMIT.tar.gz" freedv-backend.tar.gz "$FDVB_SHA"
+fetch "https://github.com/freedv/freedv-backend/archive/$FDVB2_COMMIT.tar.gz" freedv-backend2.tar.gz "$FDVB2_SHA"
 fetch "https://downloads.xiph.org/releases/opus/opus-$OPUS_VER.tar.gz" opus.tar.gz "$OPUS_SHA"
-mkdir -p "$WORK/rade_c" "$WORK/fdvb" "$WORK/opus"
+mkdir -p "$WORK/rade_c" "$WORK/fdvb" "$WORK/fdvb2" "$WORK/opus"
 tar -xzf "$WORK/rade_c.tar.gz" -C "$WORK/rade_c" --strip-components 1 '*/src/*' '*/LICENSE'   # ★ not its ~40 MB of WAVs
 tar -xzf "$WORK/freedv-backend.tar.gz" -C "$WORK/fdvb" --strip-components 1
+tar -xzf "$WORK/freedv-backend2.tar.gz" -C "$WORK/fdvb2" --strip-components 1
 tar -xzf "$WORK/opus.tar.gz" -C "$WORK/opus" --strip-components 1
-echo "==> RADE V1: rade_c $RADE_C_COMMIT, freedv-backend $FDVB_COMMIT, opus $OPUS_VER — NDK $(basename "$NDK")"
+echo "==> RADE V1 + V2: rade_c $RADE_C_COMMIT, freedv-backend $FDVB_COMMIT + $FDVB2_COMMIT, opus $OPUS_VER — NDK $(basename "$NDK")"
 
 # build <abi> <api> <out dir>
 build() {
@@ -58,7 +61,7 @@ build() {
   esac
   CC="$BIN/clang --target=$triple$api" CXX="$BIN/clang++ --target=$triple$api" AR="$BIN/llvm-ar" NM="$BIN/llvm-nm" \
   LD_R="$BIN/ld.lld" OBJCOPY="$BIN/llvm-objcopy" READELF="$BIN/llvm-readelf" CFLAGS="$cflags" CXXFLAGS="$cflags" JOBS="$JOBS" \
-    bash "$RADE_SH" "$WORK/rade_c" "$WORK/opus" "$WORK/fdvb" "$p" >"$WORK/log-$abi-$api" 2>&1 \
+    bash "$RADE_SH" "$WORK/rade_c" "$WORK/opus" "$WORK/fdvb" "$WORK/fdvb2" "$p" >"$WORK/log-$abi-$api" 2>&1 \
     || { tail -30 "$WORK/log-$abi-$api"; echo "!! RADE build failed ($abi, android-$api)"; exit 1; }
   grep -E '^==> RADE DNN code' "$WORK/log-$abi-$api" | sed "s/^/    $abi android-$api: /"
   # ★ THE GATE — the artefacts, not the exit code (build-rade.sh has already checked the globals and the dispatch tiers).
@@ -92,7 +95,8 @@ for f in LICENSE.rade_c COPYING.opus LICENSE.freedv-backend; do
 done
 { echo "rade_c $RADE_C_COMMIT sha256 $RADE_C_SHA (github.com/freedv/rade_c archive), BSD-2-Clause"
   echo "opus $OPUS_VER sha256 $OPUS_SHA (downloads.xiph.org), BSD-3-Clause — its DNN code and the FARGAN vocoder only"
-  echo "freedv-backend $FDVB_COMMIT sha256 $FDVB_SHA (github.com/freedv/freedv-backend archive), BSD-2-Clause — reliable text"
+  echo "freedv-backend $FDVB_COMMIT sha256 $FDVB_SHA (github.com/freedv/freedv-backend archive), BSD-2-Clause — reliable text (RADE V1)"
+  echo "freedv-backend $FDVB2_COMMIT sha256 $FDVB2_SHA (github.com/freedv/freedv-backend archive), BSD-2-Clause — reliable text (RADE V2)"
   echo "built by vibeserver/linux/build-rade.sh (sha256 $(shasum -a 256 "$RADE_SH" | awk '{print $1}')) — pins read from vibeserver/linux/build-deps.sh"
   echo "static archives librade_vibe.a (receiver) + librade_vibe_tx.a (transmitter, the benchmark's dec_rade row); only vrade_* global"
   echo "NDK $(basename "$NDK"); app android-24 (arm64-v8a, armeabi-v7a ARM+NEON), Lite android-21 (armeabi-v7a ARM+NEON)"
@@ -102,4 +106,4 @@ done
     done
   done; } > "$HERE/RADE-BUILT-FROM"
 cp "$HERE/RADE-BUILT-FROM" "$LITE_KIT/RADE-BUILT-FROM"
-echo "==> RADE V1 → sdr-kit/{arm64-v8a,armeabi-v7a} (android-24) + lite/native/kit/armeabi-v7a (android-21)"
+echo "==> RADE V1 + V2 → sdr-kit/{arm64-v8a,armeabi-v7a} (android-24) + lite/native/kit/armeabi-v7a (android-21)"

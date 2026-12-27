@@ -77,7 +77,7 @@ export const MODE_BANDWIDTHS: Record<SDRMode, [number, number]> = {
   // ★ V12 DRM: the server cuts its own 10 kHz channel (spectrum occupancy 3, ±5 kHz about the dial); shown as such
   drm: [-5000, 5000],
   // ★ V12 FreeDV: an SSB passband on the side the SERVER demodulates — USB here; setMode and the report put it on the
-  //   right side (freedvPassband / freedvSidebandAt: LSB below 10 MHz)
+  //   right side (freedvPassband / freedvSidebandAt: USB on every band since FreeDV 3.0)
   freedv: [50, 2700],
   // ★ V12 M17: its 9 kHz channel — drawn only; the server keeps the receiver's 12.5 kHz whatever width is sent
   m17: M17_PASSBAND,
@@ -2593,7 +2593,7 @@ export class SpectrumClient {
   /** ★★ V12 FreeDV: AUTO or one sub-mode by hand ({"type":"freedv_sub","sub":…}); null only asks for the current report.
    *  Nothing is assumed — the page lights what the server's next report says. A CHOICE asks first on a shared dial (the
    *  room hears it); asking for the report changes nothing, so it never does. */
-  /** ★ …and `sb`, the sideband: AUTO (FreeDV's convention, LSB below 10 MHz) or USB / LSB by hand (Stuart 2026-11-16). */
+  /** ★ …and `sb`, the sideband: AUTO (FreeDV's convention, USB on every band since FreeDV 3.0) or USB / LSB by hand (Stuart 2026-11-16). */
   freedvSub(sub: FreeDvChoice | null, sb?: FreeDvSideband | null) {
     if ((sub || sb) && this.askBlocked()) return;
     if (sb) this.fdvSbSel = sb;

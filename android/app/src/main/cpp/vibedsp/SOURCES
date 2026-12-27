@@ -45,3 +45,4 @@ amsync.cpp
 autobw.cpp
 binaural.cpp
 voice_clean.cpp
+audio_shaping.cpp

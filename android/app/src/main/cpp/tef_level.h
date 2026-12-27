@@ -6,7 +6,7 @@
 // ★★★ STUART'S DESIGN (12-08, tef_line_in_auto_level_plan.md):
 //  • AUDIO LEVEL ≠ SIGNAL STRENGTH. Heart is the strongest signal on his band; Flex's AUDIO is 2 dB hotter. So the level
 //    comes from the audio each station SENDS, measured during the scan's dwell on it — never from dBf.
-//  • THE MIDDLE (MEDIAN) STATION's peaks sit at the −6 dBFS TARGET; the LOUDEST may go above that but stays under the CEILING —
+//  • THE MIDDLE (MEDIAN) STATION's peaks sit at the −9 dBFS TARGET (was −6 until 12-24); the LOUDEST may go above that but stays under the CEILING —
 //    and the ceiling wins when the two disagree. (12-10: his rig was set by hand from FLEX FM, the most compressed and
 //    loudest audio on the band, so every other station sat too quiet; this is the sum that fixes it.) ★★ A MEDIAN, NOT A
 //    MEAN (Stuart 12-10: would Flex skew the average up? — yes: a mean of the peaks is pulled toward one loud flat
@@ -27,7 +27,11 @@
 namespace teflevel {
 
 // ── the numbers ──────────────────────────────────────────────────────────────────────────────────────────────────────
-constexpr double kTargetDbfs = -6.0;    ///< the AVERAGE station's peak (Stuart's −6)
+/** ★★ 12-24 −9, was −6 (Stuart): the scan set his rig +8 dB from a −6 target, and the heavily processed locals (Smooth,
+ *  104.0/104.4/104.6) hit 0 dBFS on bass 15 times in 6 h — clipped in the card, before anything could stop it. By ear and the
+ *  meter the right level was +5 dB (music in the green, peaks just into the yellow): 3 dB lower, so the target is −9. The
+ *  scan's few seconds on a station hear its music, not its loudest bass hits. */
+constexpr double kTargetDbfs = -9.0;    ///< the AVERAGE station's peak
 /** ★★★ THE CEILING for the LOUDEST station's measured peak: just below 0 dBFS (Stuart 12-10: "I thought we were doing an
  *  average which would allow flex to be a touch louder so that the other stations would gain"). The MEDIAN reaches the
  *  −6 target and Flex sits above it, up to −1 dBFS. ✗ A first cut put the ceiling under a −3 protection trigger: the
