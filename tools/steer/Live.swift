@@ -13,15 +13,22 @@ final class Live: ObservableObject { static let shared = Live()
   @Published var cut: Float = 0   // how far over full scale it goes now, dB (clipping)
   @Published var seen = [Bool](repeating: false, count: LCH)      // has carried sound since Start
   @Published var outName = ""
-  @Published var volDB: Double = { let d = UserDefaults.standard; if !d.bool(forKey: "live.nolim") { d.set(true, forKey: "live.nolim"); d.set(max(-20, (d.object(forKey: "live.vol2") as? Double ?? 0) - 6), forKey: "live.vol2") }; return d.object(forKey: "live.vol2") as? Double ?? -6 }() { didSet { core.level(volDB); UserDefaults.standard.set(volDB, forKey: "live.vol2") } }
+  @Published var volDB: Double = { let d = UserDefaults.standard; if !d.bool(forKey: "live.nolim") { d.set(true, forKey: "live.nolim"); d.set(max(-20, (d.object(forKey: "live.vol2") as? Double ?? 0) - 6), forKey: "live.vol2") }; return d.object(forKey: "live.vol2") as? Double ?? -6 }() { didSet { lev(); UserDefaults.standard.set(volDB, forKey: "live.vol2") } }
+  @Published var auto = UserDefaults.standard.object(forKey: "live.auto") as? Bool ?? true { didSet { UserDefaults.standard.set(auto, forKey: "live.auto"); lev() } }
+  @Published var autoDB = UserDefaults.standard.double(forKey: "live.autoDB") { didSet { UserDefaults.standard.set(autoDB, forKey: "live.autoDB"); lev() } }   // how loud he likes it, over or under the usual
+  func lev() { core.auto.on = auto; core.level(auto ? autoDB : volDB) }
   @Published var solid = UserDefaults.standard.bool(forKey: "live.solid") { didSet { core.solid = solid; UserDefaults.standard.set(solid, forKey: "live.solid") } }
-  @Published var shighsDB = UserDefaults.standard.object(forKey: "live.shighs") as? Double ?? 2.5 { didSet { UserDefaults.standard.set(shighsDB, forKey: "live.shighs"); key = "" } }
+  @Published var shighsDB = UserDefaults.standard.object(forKey: "live.shighs") as? Double ?? 5 { didSet { UserDefaults.standard.set(shighsDB, forKey: "live.shighs"); key = "" } }
   @Published var away = UserDefaults.standard.double(forKey: "live.away") { didSet { UserDefaults.standard.set(away, forKey: "live.away"); key = "" } }
   @Published var stereoUp = UserDefaults.standard.object(forKey: "live.stereoUp") as? Bool ?? true { didSet { core.stereoUp = stereoUp; UserDefaults.standard.set(stereoUp, forKey: "live.stereoUp") } }
   @Published var stereoCentre = UserDefaults.standard.bool(forKey: "live.stereoCentre") { didSet { UserDefaults.standard.set(stereoCentre, forKey: "live.stereoCentre"); Engine.shared.liveCentreOff = !stereoCentre; key = "" } }   // he tuned stereo with it off
+  @Published var avoices = (UserDefaults.standard.object(forKey: "live.avoices") as? Bool ?? true) { didSet { UserDefaults.standard.set(avoices, forKey: "live.avoices"); key = "" } }   // the same two for Atmos and 5.1 (Stuart 12-28, a film: "the full voice and room effect slider is needed")
+  @Published var avroom = UserDefaults.standard.object(forKey: "live.avroom") as? Double ?? 0 { didSet { UserDefaults.standard.set(avroom, forKey: "live.avroom"); key = "" } }
+  @Published var vroom = UserDefaults.standard.object(forKey: "live.vroom") as? Double ?? 0 { didSet { UserDefaults.standard.set(vroom, forKey: "live.vroom"); key = "" } }   // % of the room on what comes from the middle
+  @Published var voices = UserDefaults.standard.object(forKey: "live.voices") as? Bool ?? true { didSet { VibeUpmix51.voicesDown = voices; UserDefaults.standard.set(voices, forKey: "live.voices"); key = "" } }
   @Published var big = UserDefaults.standard.object(forKey: "live.big") as? Bool ?? true { didSet { UserDefaults.standard.set(big, forKey: "live.big"); key = "" } }
   @Published var bassDB = UserDefaults.standard.object(forKey: "live.bass") as? Double ?? 2 { didSet { UserDefaults.standard.set(bassDB, forKey: "live.bass"); key = "" } }
-  @Published var highsDB: Double = { let d = UserDefaults.standard; if !d.bool(forKey: "live.clear1") { d.set(true, forKey: "live.clear1"); d.set(0.0, forKey: "live.highs") }; return d.object(forKey: "live.highs") as? Double ?? 0 }() { didSet { UserDefaults.standard.set(highsDB, forKey: "live.highs"); key = "" } }
+  @Published var highsDB: Double = { let d = UserDefaults.standard; if !d.bool(forKey: "live.clear1") { d.set(true, forKey: "live.clear1"); d.set(5.0, forKey: "live.highs") }; return d.object(forKey: "live.highs") as? Double ?? 5 }() { didSet { UserDefaults.standard.set(highsDB, forKey: "live.highs"); key = "" } }
   @Published var sbassDB = UserDefaults.standard.object(forKey: "live.sbass") as? Double ?? 3 { didSet { UserDefaults.standard.set(sbassDB, forKey: "live.sbass"); key = "" } }
   private var last = [Int](repeating: -999, count: LCH)
   @Published var installed = CA.find(LIVE_UID) != nil
@@ -29,32 +36,49 @@ final class Live: ObservableObject { static let shared = Live()
   private let link = VolumeLink()
   private var want: () -> String = { "" }, key = "", upKey = "", ypao: [[Float]] = []
   private let q = DispatchQueue(label: "live.bake", qos: .userInitiated)
-  init() { NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in self?.stop() } }
+  init() { NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in self?.stop() }
+    DistributedNotificationCenter.default().addObserver(forName: VS_GAME, object: nil, queue: .main) { [weak self] x in guard let self else { return }   // ★ 12-28 (Stuart: "makes no difference in upmix mode still 123ms"): Settings plays in the same mode as VibeSurround
+      UserDefaults.standard.set(x.object as? String == "1", forKey: "live.game"); guard self.on, let e = self.eng else { return }; let w = self.want, c = self.card; self.moving = true; self.stop(); self.moving = false; self.go(e, w, c) } }
+  private var moving = false   // stopping only to start again: VibeSurround must not take the card in between
+  private weak var eng: Engine?
   /** outputs that can be headphones: real devices with an output, never our own card */
   static func outputs() -> [AudioObjectID] { CA.all().filter { CA.channels($0, kAudioObjectPropertyScopeOutput) >= 1 && CA.uid($0) != LIVE_UID && !CA.uid($0).hasPrefix("SteerSurround") } }
   func start(_ e: Engine, _ settings: @escaping () -> String) {
     installed = CA.find(LIVE_UID) != nil
     guard NS == 11, LAY.name == "Atmos 7.1.4" else { note = "Live input needs the Atmos 7.1.4 speaker layout"; return }
     guard let c = CA.find(LIVE_UID) else { note = "The sound card is not installed yet"; return }
-    AVCaptureDevice.requestAccess(for: .audio) { ok in DispatchQueue.main.async { ok ? self.go(e, settings, c) : (self.note = "macOS is blocking the sound card. System Settings → Privacy & Security → Microphone → turn Steer on, then press Start again") } } }
+    AVCaptureDevice.requestAccess(for: .audio) { ok in DispatchQueue.main.async { ok ? self.go(e, settings, c) : (self.note = "macOS is blocking the sound card. System Settings → Privacy & Security → Microphone → turn VibeSurround Settings on, then press Start again") } } }
+  private func openOut(_ o: AudioObjectID, _ k: LiveCore, _ rate: Double) -> OSStatus { AudioDeviceCreateIOProcIDWithBlock(&pOut, o, nil) { _, _, _, oo, _ in
+      let l = UnsafeMutableAudioBufferListPointer(oo); for b in l { if let m = b.mData { memset(m, 0, Int(b.mDataByteSize)) } }
+      guard let b = l.first, let m = b.mData?.assumingMemoryBound(to: Float.self) else { return }; let ch = Int(b.mNumberChannels), n = Int(b.mDataByteSize) / 4 / max(1, ch)
+      if ch >= 2 { k.pull(m, m + 1, ch, n, rate) } else if l.count > 1, let r = l[1].mData?.assumingMemoryBound(to: Float.self) { k.pull(m, r, 1, n, rate) } } }
+  /** ★ 12-27 FOLLOW THE HEADPHONES (Stuart: "took the airpods off put my external ones in to test them, does the audio wanna switch over nope"): just plugged in or
+   *  put on, or picked in the Sound menu → the sound moves to them; none left → stop, the Mac's speakers */
+  private var known: Set<String>?
+  private func follow() -> Bool { let hp = Self.outputs().filter(CA.isHeadphones), ids = Set(hp.map(CA.uid)), new = hp.first { known != nil && !known!.contains(CA.uid($0)) }; known = ids; let df = CA.defOut
+    if let o = new ?? (CA.alive(out) ? nil : hp.first) ?? (df != card && df != out && CA.isHeadphones(df) ? df : nil), o != out { swap(o); return true }
+    if !CA.alive(out) { stop(); note = "The headphones went away, so live input stopped"; return true }; return false }
+  private func swap(_ o: AudioObjectID) { link.stop(); if let p = pOut { AudioDeviceStop(out, p); AudioDeviceDestroyIOProcID(out, p) }; pOut = nil; let r = CA.rate(o); CA.set(o, kAudioDevicePropertyBufferFrameSize, UInt32(LB))
+    guard r > 0, openOut(o, core, r) == noErr, AudioDeviceStart(o, pOut) == noErr else { stop(); note = "Could not open \(CA.name(o))"; return }
+    out = o; outName = CA.name(o); UserDefaults.standard.set(CA.uid(o), forKey: "live.out"); link.start(card, o, core); if CA.defOut != card { CA.defOut = card } }
+  func install() { note = "Installing the sound card: enter your Mac password"; CA.installCard { ok in DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.canTell = CA.find(LIVE_UID).map { CA.canTell($0) } ?? false; self.note = ok && self.canTell ? "Sound card ready. Press Start" : "The sound card was not installed" } } }
   private func go(_ e: Engine, _ settings: @escaping () -> String, _ c: AudioObjectID) {
     guard !on else { return }
     DistributedNotificationCenter.default().postNotificationName(VS_YIELD, object: nil, userInfo: nil, deliverImmediately: true); Thread.sleep(forTimeInterval: 0.6)   // VibeSurround lets go of the card while Steer has it
     let d = CA.defOut, saved = UserDefaults.standard.string(forKey: "live.out").flatMap(CA.find)
     guard let o = CA.uid(d) != LIVE_UID ? d : saved ?? Self.outputs().first else { note = "No headphones found"; return }
     e.paused = true; for q in e.players + [e.subPlayer, e.stereoPlayer] { q.stop() }
-    canTell = CA.canTell(c); told = 0; ours = 0
-    card = c; out = o; want = settings; key = ""; upKey = ""; core = LiveCore(); core.solid = solid; core.stereoUp = stereoUp; core.level(volDB); last = .init(repeating: -999, count: LCH); seen = .init(repeating: false, count: LCH); ticks = 0; rebuild(e)
-    let k = core, rate = CA.rate(o); CA.set(c, kAudioDevicePropertyNominalSampleRate, Double(48000))
-    for x in [c, o] { CA.set(x, kAudioDevicePropertyBufferFrameSize, UInt32(512)) }
+    canTell = CA.canTell(c); ours = 0; known = nil
+    q.sync {}; Thread.sleep(forTimeInterval: 0.03); LB = UserDefaults.standard.bool(forKey: "live.game") ? 128 : 512
+    card = c; out = o; want = settings; key = ""; upKey = ""; core = LiveCore(); VibeUpmix51.voicesDown = voices; core.solid = solid; core.stereoUp = stereoUp; lev(); last = .init(repeating: -999, count: LCH); seen = .init(repeating: false, count: LCH); ticks = 0; rebuild(e)
+    let k = core, rate = CA.rate(o); eng = e; CA.set(c, kAudioDevicePropertyNominalSampleRate, Double(48000))
+    for x in [c, o] { CA.set(x, kAudioDevicePropertyBufferFrameSize, UInt32(LB)) }
+    if canTell { _ = teller.start(c, core.path(stereoUp ? 1 : 0) / 48 + core.holds + Double(CA.late(o)) / max(1, rate) * 1000); Thread.sleep(forTimeInterval: 0.15) }
     let a = AudioDeviceCreateIOProcIDWithBlock(&pIn, c, nil) { _, i, _, oo, _ in
       for b in UnsafeMutableAudioBufferListPointer(oo) { if let m = b.mData { memset(m, 0, Int(b.mDataByteSize)) } }
       let l = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: i)); guard let b = l.first, let m = b.mData, b.mNumberChannels > 0 else { return }
       let ch = Int(b.mNumberChannels); k.feed(m.assumingMemoryBound(to: Float.self), ch, Int(b.mDataByteSize) / 4 / ch) }
-    let b = AudioDeviceCreateIOProcIDWithBlock(&pOut, o, nil) { _, _, _, oo, _ in
-      let l = UnsafeMutableAudioBufferListPointer(oo); for b in l { if let m = b.mData { memset(m, 0, Int(b.mDataByteSize)) } }
-      guard let b = l.first, let m = b.mData?.assumingMemoryBound(to: Float.self) else { return }; let ch = Int(b.mNumberChannels), n = Int(b.mDataByteSize) / 4 / max(1, ch)
-      if ch >= 2 { k.pull(m, m + 1, ch, n, rate) } else if l.count > 1, let r = l[1].mData?.assumingMemoryBound(to: Float.self) { k.pull(m, r, 1, n, rate) } }
+    let b = openOut(o, k, rate)
     guard a == noErr, b == noErr, rate > 0, AudioDeviceStart(o, pOut) == noErr, AudioDeviceStart(c, pIn) == noErr else { on = true; stop(); note = "Could not start the sound card (\(a), \(b))"; return }
     link.start(c, o, core); UserDefaults.standard.set(CA.uid(o), forKey: "live.out"); outName = CA.name(o); on = true; note = "Waiting for sound: play something in Apple Music or any player"
     if CA.uid(CA.defOut) != LIVE_UID { CA.defOut = c }
@@ -70,10 +94,10 @@ final class Live: ObservableObject { static let shared = Live()
    *  our own path (measured with clicks: 872 frames for a surround source, 2936 upmixed, 512 as it is) + what is queued + the headphones' own — so a
    *  player holds its picture back as it does for Bluetooth. Told again only when it moves by over 15 ms. */
   static let PATH = [872.0, 2936.0, 512.0]
-  private(set) var ours = 0.0, told = 0.0; @Published var canTell = CA.find(LIVE_UID).map { CA.canTell($0) } ?? true
+  private(set) var ours = 0.0; private var teller = Teller(); var told: Double { teller.told }; @Published var canTell = CA.find(LIVE_UID).map { CA.canTell($0) } ?? true
   private func tellDelay() { let rt = CA.rate(out); guard rt > 0 else { return }
-    ours = (Self.PATH[core.mode] + core.solidLate + core.fillMs * 48) / 48; let all = ours + Double(CA.late(out)) / rt * 1000
-    if canTell && core.fillMs > 0 && (told == 0 || abs(all - told) > (core.quiet > 20 ? 15 : 45)) { if CA.tell(card, min(1500, all) * 48) { told = all } } }
+    ours = (core.path(core.mode) + core.solidLate + core.fillMs * 48) / 48; let all = (core.path(core.mode) + core.solidLate) / 48 + core.holds + Double(CA.late(out)) / rt * 1000
+    if canTell { _ = teller.quiet(card, all, core.quiet) } }
   private func readOut(_ e: Engine) { core.foldC = e.liveCentreOff ?? e.centreOff; var v = room; for c in 0..<LCH { v[c] = max(core.roomPk[c], v[c] * 0.8); core.roomPk[c] = 0 }; room = v
     ears = (0..<2).map { let p = core.outPk[$0]; core.outPk[$0] = 0; return max(p, ears[$0] * 0.8) }
     let g = max(0, 20 * log10(max(1e-3, core.peak))); core.peakReset(); over10 = max(over10, g); cut = max(g, cut * 0.8) }
@@ -82,9 +106,10 @@ final class Live: ObservableObject { static let shared = Live()
     for c in 0..<LCH { let p = core.inPk[c]; core.inPk[c] = 0; v[c] = max(p, v[c] * 0.8); if p > 0.0003 { last[c] = ticks }; let now = ticks - last[c] < 80; if seen[c] != now { seen[c] = now } }; levels = v   // heard in the last 8 s
     if ticks % 5 == 0 { rebuild(e) }
     if ticks % 10 == 0 { tellDelay()
-      if (CA.get(out, kAudioDevicePropertyDeviceIsAlive, UInt32(0)) ?? 0) == 0 { stop(); note = "The headphones went away, so live input stopped"; return }
+      if ProcessInfo.processInfo.environment["STEER_LIVE"] != nil, ticks % 20 == 0 { FileHandle.standardError.write(Data(String(format: "LIVE block %d, card %u out %u, held %.1f ms, engine %.1f ms, told %.0f, dry %d, jumps %d, %@\n", LB, CA.get(card, kAudioDevicePropertyBufferFrameSize, UInt32(0)) ?? 0, CA.get(out, kAudioDevicePropertyBufferFrameSize, UInt32(0)) ?? 0, core.fillMs, core.path(core.mode) / 48, told, core.dry, core.jumps, outName).utf8)) }
+      if follow() { return }
       let n = seen.filter { $0 }.count
-      if CA.uid(CA.defOut) != LIVE_UID { note = "The Mac is playing to \(CA.name(CA.defOut)), not Steer Surround. Press Stop, then Start" }
+      if CA.uid(CA.defOut) != LIVE_UID { note = "The Mac is playing to \(CA.name(CA.defOut)), not VibeSurround. Press Stop, then Start" }
       else if n > 0 { note = core.mode == 1 ? "STEREO, upmixed to your 7.1.4 room" : core.mode == 2 ? "STEREO, left as it is" : (seen[8] || seen[9] || seen[10] || seen[11]) ? "REAL HEIGHTS: the top channels are carrying sound" : seen[6] || seen[7] ? "7.1: nothing in the tops" : "5.1: nothing in the rears or tops"
         note += told > 0 ? String(format: " · %.0f ms behind with the headphones, video told", told) : String(format: " · %.0f ms behind, plus the headphones", ours); let g = over10; over10 = 0; if g > 0.1 { note += String(format: " · TOO LOUD: Level down %.0f", g.rounded(.up)) }; if core.dry + core.jumps > 1 { note += " · \(core.dry + core.jumps - 1) gaps" } } } }
   /** the room follows Steer's settings while it plays */
@@ -93,16 +118,16 @@ final class Live: ObservableObject { static let shared = Live()
     guard let s = e.liveSpectra() else { note = "Turn Speaker EQ off for live input"; return }
     let k = "\(shortScramble) \(e.heightDecor)"; core.set(s, e.liveSpectra(stereo: true), k == upKey ? nil : LiveUp(upFeeds(e.heightDecor))); upKey = k }
   func stop() { guard on else { return }; link.stop(); tm?.invalidate(); tm = nil
-    told = 0
+    teller = Teller()
     if let p = pIn { AudioDeviceStop(card, p); AudioDeviceDestroyIOProcID(card, p) }; if let p = pOut { AudioDeviceStop(out, p); AudioDeviceDestroyIOProcID(out, p) }; pIn = nil; pOut = nil
-    if CA.uid(CA.defOut) == LIVE_UID, out != 0 { CA.defOut = out }   // the Mac's sound back to the headphones
-    DistributedNotificationCenter.default().postNotificationName(VS_BACK, object: nil, userInfo: nil, deliverImmediately: true)
+    if CA.uid(CA.defOut) == LIVE_UID, let o = CA.alive(out) ? out : Self.outputs().first(where: CA.isHeadphones) ?? CA.speakers() { CA.defOut = o }   // the Mac's sound back to the headphones
+    if !moving { DistributedNotificationCenter.default().postNotificationName(VS_BACK, object: nil, userInfo: nil, deliverImmediately: true) }
     on = false; levels = .init(repeating: 0, count: LCH); room = levels; ears = [0, 0]; cut = 0; note = "Stopped. The Mac's sound is back on \(outName)" }
 }
 
 /** what "Bigger" adds now (0, 0 = as tuned); a test can set it */
 var liveBig: (bass: Double, highs: Double) { if let q = ProcessInfo.processInfo.environment["STEER_LIVEBIG"] { let v = q.split(separator: ",").compactMap { Double($0) }; return v.count == 2 ? (v[0], v[1]) : (0, 0) }
-  let d = UserDefaults.standard; return d.object(forKey: "live.big") as? Bool ?? true ? (d.object(forKey: "live.bass") as? Double ?? 2, d.object(forKey: "live.highs") as? Double ?? 0) : (0, 0) }
+  let d = UserDefaults.standard; return d.object(forKey: "live.big") as? Bool ?? true ? (d.object(forKey: "live.bass") as? Double ?? 2, d.object(forKey: "live.highs") as? Double ?? 5) : (0, 0) }
 /** ★ 12-27 stereo's own bass (Stuart: "Apples has more bass but ours sounds super wide and room filling") */
 var liveStereoBass: Double { if let q = ProcessInfo.processInfo.environment["STEER_LIVESBASS"] { return Double(q) ?? 0 }; return UserDefaults.standard.object(forKey: "live.sbass") as? Double ?? 3 }
 /** the eleven speakers' feeds, as this layout spreads them */
@@ -117,14 +142,17 @@ extension Engine {
       return .init(fir: Array(k.joined()).withUnsafeBufferPointer { Data(buffer: $0) }, tail: s.tail, lv: s.lv) }
     guard let a = side(false), let b = side(true) else { return nil }
     return RoomFile(made: Date(), about: about, sur: a, st: b, up: upFeeds(heightDecor), foldC: liveCentreOff ?? was, steady: VibeUpmix51.steadyHeights, strict: VibeUpmix51.heightStrict,
-                    spread: VibeUpmix51.spreadMax, spreadH: VibeUpmix51.spreadMaxH, doubled: VibeUpmix51.doubled, vol: L.volDB, stereoUp: L.stereoUp, big: L.big, bass: L.bassDB, highs: L.highsDB, sbass: L.sbassDB, solid: L.solid, away: L.away, room: LiveSpectra.room, shighs: L.shighsDB) }
+                    spread: VibeUpmix51.spreadMax, spreadH: VibeUpmix51.spreadMaxH, doubled: VibeUpmix51.doubled, vol: L.volDB, stereoUp: L.stereoUp, big: L.big, bass: L.bassDB, highs: L.highsDB, sbass: L.sbassDB, solid: L.solid, away: L.away, room: LiveSpectra.room, shighs: L.shighsDB, voices: L.voices, vroom: L.vroom, avoices: L.avoices, avroom: L.avroom) }
   func liveSpectra(stereo: Bool = false, flat: Bool = false) -> LiveSpectra? { guard NS == 11, !toneOn, !eqOn else { return nil }
     let fold = stereo ? liveCentreOff ?? centreOff : centreOff
     liveBake = nil; swapLocked { let c = self.centreOff; self.centreOff = fold; self.bake2(to: "", NF: 2048); self.centreOff = c }; guard let b = liveBake else { return nil }
-    let bass = flat ? 0 : stereo ? liveStereoBass : liveBig.bass, highs = flat ? 0 : stereo ? UserDefaults.standard.object(forKey: "live.shighs") as? Double ?? 2.5 : liveBig.highs, cl = !flat && !stereo && (UserDefaults.standard.object(forKey: "live.big") as? Bool ?? true), P = p
+    let bass = flat ? 0 : stereo ? liveStereoBass : liveBig.bass, highs = flat ? 0 : stereo ? UserDefaults.standard.object(forKey: "live.shighs") as? Double ?? 5 : liveBig.highs, cl = !flat && !stereo && (UserDefaults.standard.object(forKey: "live.big") as? Bool ?? true), P = p
     let make = { (b: (fir: [Float], subW: [Float], subDelay: Int, ex: [Float])) in LiveSpectra.paths(fir: b.fir, nf: 2048, subW: b.subW, subDelay: b.subDelay, ex: b.ex, managed: self.managed, xover: self.xoverHz, lfe: self.lfeOn, bass: bass, highs: highs, clear: cl) }
     var all = make(b); if !stereo, let m = betweenBake() { let q = make(m); for c in [0, 1, 4, 5, 8, 9] { all += [q[c * 2], q[c * 2 + 1]] } }
-    LiveSpectra.room = [P.W, P.D, P.H, P.seatBack, P.seatLeft, P.earY]; if LiveSpectra.keep != nil { LiveSpectra.keep = all }; if stereo && !flat { all = all.map { LiveSpectra.clearUp($0) } }; let s = LiveSpectra(LiveSpectra.away(flat ? (all, []) : LiveSpectra.phantoms(all) { x in LiveSpectra.shelf(LiveSpectra.shelf(cl ? LiveSpectra.clear(x) : x, 100, bass, high: false), 2400, highs, high: true) }, flat ? 0 : UserDefaults.standard.double(forKey: "live.away")))
+    LiveSpectra.room = [P.W, P.D, P.H, P.seatBack, P.seatLeft, P.earY]; if LiveSpectra.keep != nil { LiveSpectra.keep = all }; if stereo && !flat { all = all.map { LiveSpectra.clearUp($0) }; if UserDefaults.standard.object(forKey: "live.voices") as? Bool ?? true { let q = LiveSpectra.paths(fir: b.fir, nf: 2048, subW: b.subW, subDelay: b.subDelay, ex: b.ex, managed: managed, xover: xoverHz, lfe: lfeOn); all = LiveSpectra.voice(all, [LiveSpectra.clearUp(q[4]), LiveSpectra.clearUp(q[5])], room: (UserDefaults.standard.object(forKey: "live.vroom") as? Double ?? 0) / 100) } }; all = LiveSpectra.away(flat ? (all, []) : LiveSpectra.phantoms(all) { x in LiveSpectra.shelf(LiveSpectra.shelf(cl ? LiveSpectra.clear(x) : x, 100, bass, high: false), 2400, highs, high: true) }, flat ? 0 : UserDefaults.standard.double(forKey: "live.away"))
+    if !stereo && !flat { let ev = (UserDefaults.standard.object(forKey: "live.avoices") as? Bool ?? true), vr = (UserDefaults.standard.object(forKey: "live.avroom") as? Double ?? 0) / 100
+      if ev || vr < 1 { var pl = [all[4], all[5]]; if ev { let q = LiveSpectra.paths(fir: b.fir, nf: 2048, subW: b.subW, subDelay: b.subDelay, ex: b.ex, managed: managed, xover: xoverHz, lfe: lfeOn, clear: cl); pl = [q[4], q[5]] }; all = LiveSpectra.voice(all, pl, room: vr, even: ev) } }
+    let s = LiveSpectra(all)
     let g = P.tailOn && P.roomOn ? tailScale * powf(10, P.tailDB / 20) * P.gOurs : 0, sp = { (c: Int) in P.gain[c < 3 ? c : c - 1] }
     s.lv = (0..<LCH).map { $0 == 3 ? P.subGain : sp($0) }
     var ex = Array(b.ex.prefix(LiveTail.XN)); ex = LiveSpectra.shelf(LiveSpectra.shelf(ex + [Float](repeating: 0, count: max(0, min(512, LiveTail.XN - ex.count))), 100, bass, high: false), 2400, highs, high: true)
@@ -179,21 +207,22 @@ struct LiveView: View { @ObservedObject var v = Live.shared; let e: Engine; let 
         Button("Send to VibeSurround") { if e.ypaoBusy { v.note = "Wait for YPAO to finish, then send"; return }
           guard let f = e.roomFile(settings()) else { v.note = "Turn Speaker EQ off, then send"; return }
           do { try f.write(RoomFile.url); DistributedNotificationCenter.default().postNotificationName(VS_ROOM, object: nil, userInfo: nil, deliverImmediately: true); v.note = "Sent: VibeSurround now has this room and these sliders" } catch { v.note = "Could not send it: \(error.localizedDescription)" } }
-        if v.on { Text("Mac → Steer Surround → your room → \(v.outName)") }
-        else if !v.canTell { Button("Update the sound card (video in step)…") { if let u = Bundle.main.url(forResource: "Install Steer Surround", withExtension: "pkg") { NSWorkspace.shared.open(u) } } } }
-      else { Button("Install the sound card…") { if let u = Bundle.main.url(forResource: "Install Steer Surround", withExtension: "pkg") { NSWorkspace.shared.open(u) } }
+        if v.on { Text("Mac → VibeSurround → your room → \(v.outName)") }
+        else if !v.canTell { Button("Update the sound card (video in step)…") { v.install() } } }
+      else { Button("Install the sound card…") { v.install() }
         Button("I've installed it") { v.installed = CA.find(LIVE_UID) != nil; v.note = v.installed ? "Found it. Press Start" : "Not there yet. If the installer has finished, restart the Mac" } } }
     HStack(alignment: .bottom, spacing: 8) { side("In", "from the Mac"); ForEach(0..<(v.core.mode == 0 ? LCH : 2), id: \.self) { c in bar(v.levels[c], c >= 8 ? .orange : .green, LIVE_NAMES[c], v.seen[c]) } }
     HStack(alignment: .bottom, spacing: 8) { side("Room", "your speakers"); ForEach(0..<LCH, id: \.self) { c in bar(v.room[c], c >= 8 ? .orange : c == 3 ? .purple : .green, c == 3 ? "Sub" : LIVE_NAMES[c], v.room[c] > 0.0003) }
       Divider().frame(height: 60); ForEach(0..<2, id: \.self) { c in bar(v.ears[c], v.cut > 0.1 ? .red : .blue, c == 0 ? "L ear" : "R ear", v.ears[c] > 0.0003, 34) }
       Text(v.cut > 0.1 ? String(format: "too loud\nby %.0f dB", v.cut.rounded(.up)) : "clean").font(.callout).foregroundStyle(v.cut > 0.1 ? Color.red : .secondary).frame(width: 60, alignment: .leading) }
-    HStack { Text("Level"); Slider(value: $v.volDB, in: -20...10, step: 1).labelsHidden().frame(width: 300); Text(String(format: "%+.0f dB", v.volDB)).monospacedDigit() }
-    HStack { Text("Atmos, 5.1"); Picker("", selection: $v.big) { Text("Bigger").tag(true); Text("As tuned").tag(false) }.pickerStyle(.segmented).labelsHidden().frame(width: 260) }
-    if v.big { HStack { Text("Bass"); Slider(value: $v.bassDB, in: 0...8, step: 0.5).labelsHidden().frame(width: 130); Text(String(format: "%+.1f", v.bassDB)).monospacedDigit(); Text("Highs"); Slider(value: $v.highsDB, in: 0...8, step: 0.5).labelsHidden().frame(width: 130); Text(String(format: "%+.1f", v.highsDB)).monospacedDigit() } }
-    HStack { Text("Stereo"); Picker("", selection: $v.stereoUp) { Text("7.1.4 upmix").tag(true); Text("As it is").tag(false) }.pickerStyle(.segmented).labelsHidden().frame(width: 260); Toggle("Centre speaker", isOn: $v.stereoCentre).disabled(!v.stereoUp) }
+    HStack { Text("Level"); Slider(value: v.auto ? $v.autoDB : $v.volDB, in: v.auto ? -10...10 : -20...10, step: 1).labelsHidden().frame(width: 300); Text(String(format: "%+.0f dB", v.auto ? v.autoDB : v.volDB)).monospacedDigit(); Toggle("Auto level", isOn: $v.auto); Text("every song and video at about the same loudness").font(.callout).foregroundStyle(.secondary) }
+    HStack { Text("Atmos, 5.1:"); Text("Bass"); Slider(value: $v.bassDB, in: 0...8, step: 0.5).labelsHidden().frame(width: 130); Text(String(format: "%+.1f", v.bassDB)).monospacedDigit(); Text("Highs"); Slider(value: $v.highsDB, in: 0...8, step: 0.5).labelsHidden().frame(width: 130); Text(String(format: "%+.1f", v.highsDB)).monospacedDigit() }
+    HStack { Toggle("Natural voices", isOn: $v.avoices); Text("Room on voices"); Slider(value: $v.avroom, in: 0...100, step: 10).labelsHidden().frame(width: 200); Text(String(format: "%.0f %%", v.avroom)).monospacedDigit(); Text("the centre speaker: film dialogue").font(.callout).foregroundStyle(.secondary) }
+    HStack { Text("Stereo"); Picker("", selection: $v.stereoUp) { Text("7.1.4 upmix").tag(true); Text("As it is").tag(false) }.pickerStyle(.segmented).labelsHidden().frame(width: 260); if v.stereoUp { Toggle("Centre speaker", isOn: $v.stereoCentre); Toggle("Natural voices", isOn: $v.voices) } }
     HStack { Toggle("Solid positions", isOn: $v.solid); Text("Atmos and 5.1: a sound mixed over several speakers down one side comes from one spot").font(.callout).foregroundStyle(.secondary) }
     if v.solid { HStack { Text("Distance"); Slider(value: $v.away, in: 0...18, step: 1).labelsHidden().frame(width: 200); Text(String(format: "%.0f", v.away)).monospacedDigit(); Text("how far away those sounds are").font(.callout).foregroundStyle(.secondary) } }
     if v.stereoUp { HStack { Text("Stereo bass"); Slider(value: $v.sbassDB, in: 0...8, step: 0.5).labelsHidden().frame(width: 260); Text(String(format: "%+.1f", v.sbassDB)).monospacedDigit(); Text("Highs"); Slider(value: $v.shighsDB, in: 0...8, step: 0.5).labelsHidden().frame(width: 130); Text(String(format: "%+.1f", v.shighsDB)).monospacedDigit() } }
+    if v.stereoUp && v.voices { HStack { Text("Room on voices"); Slider(value: $v.vroom, in: 0...100, step: 10).labelsHidden().frame(width: 200); Text(String(format: "%.0f %%", v.vroom)).monospacedDigit(); Text("the echo round speech and lead vocals").font(.callout).foregroundStyle(.secondary) } }
     if v.on && v.note.hasPrefix("STEREO") { Text("An Atmos album showing as stereo? Music → Settings → Playback → Dolby Atmos → Automatic").foregroundStyle(.secondary) }
     if !v.note.isEmpty { Text(v.note).frame(maxWidth: 560, alignment: .leading).fixedSize(horizontal: false, vertical: true) } }
     if v.on { RoomView(pos: pos).frame(width: 640, height: 330) } }

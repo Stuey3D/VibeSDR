@@ -41,6 +41,14 @@ final class VibeUpmix51 {
   private var hPL = [Float](), hPR = [Float](), hXR = [Float](), hXI = [Float](), hbPL = [Float](), hbPR = [Float](), hbXR = [Float](), hbXI = [Float](), ambH = [Float]()
   private var hStarted = false
   static var heightStrict: Float = 0.5   // the heights' ambience exponent (0.5 = as the app; Steer's "Height ambience only")
+  /** ★★★ 12-28 VOICES STAY OUT OF THE CEILING (Stuart: "how do we stop mono voices reverbing into the height?"): the heights' share is (1−alike)^0.35, so a voice 99 % the same
+   *  on both sides still went up at a fifth of its level, 8 ms late and scrambled. On: where the two sides are nearly the same (alike 0.85 → 0.97) the heights and
+   *  surrounds get only what the centre has NOT taken. Anything wider is as before. false = exactly as before. */
+  static var voicesDown = false
+  /** ★★ 12-28 THE WHOLE VOICE IN THE CENTRE (Stuart, centre on, VibeSDR's recordings: "the centre speaker makes the voice seem a little recessed in the mix"): with music under it a
+   *  voice's bins are only partly alike, so a share of it stayed in the two fronts and took 2–3 dB off the centre's own at 1–2.5 kHz. From `lo` to `hi` alike the centre takes all of
+   *  it, above 200 Hz. Only with a real centre (centreTC > 0): folded, the shares add back to the input anyway. hi 0 = as before; off with Natural voices. */
+  static var whole: (lo: Float, hi: Float) = (0.6, 0.85)
   static var spreadMax: Float = 1   // ★ 12-27 the most the SURROUNDS may take of a band (1 = no limit)
   static var spreadMaxH: Float = 1  // ★ 12-27 … and the HEIGHTS (Stuart: "limit the surround spread but still allow the height spread")
   static var oneSidedFix = true
@@ -304,6 +312,7 @@ final class VibeUpmix51 {
      *  with a little stereo spread (Jason's strum: L·R 0.69) put only 44 % in the centre and the rest in the ±75° fronts.
      *  Below 150 Hz everything common to both sides now goes to the centre, easing back to the normal steering by 500 Hz
      *  (raised-cosine); the fronts keep only the difference there. Above 500 Hz nothing changes. */
+    if VibeUpmix51.voicesDown && VibeUpmix51.whole.hi > 0 && VibeUpmix51.centreTC > 0 { let (lo, hi) = VibeUpmix51.whole; for k in 9..<B where sXR[k] > 0 { let q = min(1, max(0, (w.sim[k] - lo) / (hi - lo))); w.gc[k] += (1 - w.gc[k]) * q * q * (3 - 2 * q) } }
     vDSP_vmax(w.gc, 1, lowC, 1, &w.gc, 1, n)
     if VibeUpmix51.centreTC > 0 {
       if !gcOn || gcS.count != B { gcS = w.gc; gcOn = true }
@@ -375,6 +384,10 @@ final class VibeUpmix51 {
       vDSP_vmul(w.sh, 1, lr, 1, &yr[6], 1, n); vDSP_vmul(w.sh, 1, li, 1, &yi[6], 1, n)
       vDSP_vmul(w.sh, 1, rr, 1, &yr[7], 1, n); vDSP_vmul(w.sh, 1, ri, 1, &yi[7], 1, n)
     }
+    if VibeUpmix51.voicesDown { let g7: Float = 1
+      for k in 0..<B { let q = min(1, max(0, (w.coh[k] - 0.85) / 0.12)), z = g7 * q * q * (3 - 2 * q); if z == 0 || sXR[k] <= 0 { continue }; let a = z * w.cr[k], b = z * w.ci[k]
+        let s = w.amb[k] * lp7[k]; yr[4][k] -= s * a; yi[4][k] -= s * b; yr[5][k] -= s * a; yi[5][k] -= s * b
+        if height { let h = w.sh[k]; yr[6][k] -= h * a; yi[6][k] -= h * b; yr[7][k] -= h * a; yi[7][k] -= h * b } } }
     if flat {   // ★ the fronts give up the ambience the sends took: fg = √clip(1 − s², 0.25, 1), s² = (0.7·amb·lp7)² + amb·hp1k²
       vDSP_vmul(w.amb, 1, lp7, 1, &w.t1, 1, n); var k49: Float = 0.49
       vDSP_vsq(w.t1, 1, &w.t1, 1, n); vDSP_vsmul(w.t1, 1, &k49, &w.t1, 1, n)

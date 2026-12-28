@@ -8,7 +8,12 @@ import AVFoundation
 import CoreAudio
 import Accelerate
 
-let LIVE_UID = "SteerSurround_UID", LB = 512, LNF = 4096, LCH = 12
+/** ★ 12-28 the card is called VibeSurround (Stuart, the Mac's Sound menu: "do need to call that VibeSurround"); its hidden id keeps the old name, so macOS and both apps still know it */
+let CARD_NAME = "VibeSurround"
+let LIVE_UID = "SteerSurround_UID", LNF = 4096, LCH = 12
+/** ★★ 12-28 GAME MODE (Stuart: "question is how do we reduce the latency" · "yeah game mode seems to be a good idea"): 128 samples at a time and a short queue instead of
+ *  512 and 48 ms. Set ONLY with no engine running (VibeSurround.setGame): every buffer is made to its size. 512 = bit for bit the sound he chose. */
+var LB = 512; var GAME: Bool { LB < 512 }; var BK: Int { 512 / LB }; var LG: vDSP_Length { GAME ? 8 : 10 }   // BK: blocks in 10.7 ms; LG: the transform, 2 blocks long
 let LIVE_NAMES = ["L", "R", "C", "LFE", "Ls", "Rs", "Lb", "Rb", "Ltf", "Rtf", "Ltr", "Rtr"]
 
 // ── CoreAudio, the few calls needed
@@ -34,6 +39,22 @@ enum CA {
   static func canTell(_ o: AudioObjectID) -> Bool { var a = addr(0x534C_6174, kAudioObjectPropertyScopeGlobal); return o != 0 && AudioObjectHasProperty(o, &a) }   // 'SLat'
   static func tell(_ o: AudioObjectID, _ frames: Double) -> Bool { var a = addr(0x534C_6174, kAudioObjectPropertyScopeGlobal); guard AudioObjectHasProperty(o, &a) else { return false }
     var v = "\(Int(max(0, min(96000, frames))))" as CFString; return AudioObjectSetPropertyData(o, &a, 0, nil, UInt32(MemoryLayout<CFString>.size), &v) == noErr }
+  /** Bluetooth or the headphone socket; the Mac's own speakers */
+  static func isHeadphones(_ o: AudioObjectID) -> Bool { guard o != 0, uid(o) != LIVE_UID, channels(o, kAudioObjectPropertyScopeOutput) > 0 else { return false }
+    let t = get(o, kAudioDevicePropertyTransportType, UInt32(0)) ?? 0; if t == kAudioDeviceTransportTypeBluetooth || t == kAudioDeviceTransportTypeBluetoothLE { return true }
+    return t == kAudioDeviceTransportTypeBuiltIn && (get(o, kAudioDevicePropertyDataSource, UInt32(0), kAudioObjectPropertyScopeOutput) ?? 0) == 0x6864_706e }   // 'hdpn'
+  static func speakers() -> AudioObjectID? { all().first { channels($0, kAudioObjectPropertyScopeOutput) > 0 && !isHeadphones($0) && get($0, kAudioDevicePropertyTransportType, UInt32(0)) == kAudioDeviceTransportTypeBuiltIn } }
+  /** ★ 12-28 LEAVING: macOS falls back to whatever was chosen last, and that was our card, over the speakers: headphones pulled out later = silence. So the speakers
+   *  are chosen for a moment (muted), then the headphones: the card is third. */
+  static func leave(to o: AudioObjectID) { if let s = speakers(), s != o { let sc = kAudioObjectPropertyScopeOutput, m = get(s, kAudioDevicePropertyMute, UInt32(1), sc) ?? 1, can = settable(s, kAudioDevicePropertyMute, sc)
+      if m == 0 && can { set(s, kAudioDevicePropertyMute, UInt32(1), sc) }; if m != 0 || can { defOut = s; Thread.sleep(forTimeInterval: 0.15) }; defOut = o; Thread.sleep(forTimeInterval: 0.1); if m == 0 && can { set(s, kAudioDevicePropertyMute, UInt32(0), sc) } } else { defOut = o } }
+  static func alive(_ o: AudioObjectID) -> Bool { o != 0 && all().contains(o) && (get(o, kAudioDevicePropertyDeviceIsAlive, UInt32(0)) ?? 0) != 0 }
+  /** ★ 12-27 ONE BUTTON, ONE PASSWORD (Stuart: "well this is a usability nightmare"): no installer window, nothing for Gatekeeper to refuse */
+  static func installCard(_ done: @escaping (Bool) -> Void) { guard let u = Bundle.main.url(forResource: "Install VibeSurround sound card", withExtension: "pkg") else { done(false); return }
+    let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript"); let q = u.path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+    p.arguments = ["-e", "do shell script \"/usr/sbin/installer -pkg \" & quoted form of \"\(q)\" & \" -target /\" with prompt \"VibeSurround wants to install its sound card.\" with administrator privileges"]
+    p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; p.terminationHandler = { x in DispatchQueue.main.async { done(x.terminationStatus == 0) } }
+    do { try p.run() } catch { done(false) } }
   /** how late an output says it is heard, in its own frames */
   static func late(_ o: AudioObjectID) -> UInt32 { let sc = kAudioObjectPropertyScopeOutput; var a = addr(kAudioDevicePropertyStreams, sc), st = AudioObjectID(0), n = UInt32(4)
     let ok = AudioObjectGetPropertyData(o, &a, 0, nil, &n, &st) == noErr && st != 0
@@ -72,14 +93,16 @@ final class LiveTail { static let XN = 4096
     g = to; return true } }
 /** the room as one filter per channel and ear, in 8 partitions of 512 */
 final class LiveSpectra { static var keep: [[Float]]?; var tail: TailSet?, lv = [Float](repeating: 1, count: LCH)   // lv: each speaker's level, for the meters
-  static let P = LNF / LB, N = 2 * LB; static let fs = vDSP_create_fftsetup(10, FFTRadix(kFFTRadix2))!
+  static var P: Int { LNF / LB }; static var N: Int { 2 * LB }; private(set) var cut = 0; static let fs = vDSP_create_fftsetup(10, FFTRadix(kFFTRadix2))!
   let n: Int   // 12 channels, or 18 with the speakers between (Solid.swift)
-  let r = UnsafeMutablePointer<Float>.allocate(capacity: TCH * 2 * P * LB), i = UnsafeMutablePointer<Float>.allocate(capacity: TCH * 2 * P * LB)
-  init(_ f: [[Float]]) { n = f.count / 2; let P = Self.P, N = Self.N; var t = [Float](repeating: 0, count: N)
+  let r = UnsafeMutablePointer<Float>.allocate(capacity: TCH * 2 * LNF), i = UnsafeMutablePointer<Float>.allocate(capacity: TCH * 2 * LNF)
+  /** the time every speaker's sound takes to cross the room (~7 ms) is the same wait for all: a game does not need it */
+  private static func lead(_ f: [[Float]]) -> Int { let pk = f.map { $0.map(abs).max() ?? 0 }.max() ?? 0; return max(0, (f.compactMap { $0.firstIndex { abs($0) > 0.0005 * pk } }.min() ?? 0) - 4) }
+  init(_ g: [[Float]]) { let c = GAME ? Self.lead(g) : 0, f = c > 0 ? g.map { Array($0[c...]) + [Float](repeating: 0, count: c) } : g; cut = c; n = f.count / 2; let P = Self.P, N = Self.N; var t = [Float](repeating: 0, count: N)
     for h in 0..<n * 2 { for p in 0..<P { for k in 0..<N { t[k] = k < LB ? f[h][p * LB + k] / Float(4 * N) : 0 }
       var z = DSPSplitComplex(realp: r + (h * P + p) * LB, imagp: i + (h * P + p) * LB)
       t.withUnsafeBytes { vDSP_ctoz($0.bindMemory(to: DSPComplex.self).baseAddress!, 2, &z, 1, vDSP_Length(LB)) }
-      vDSP_fft_zrip(Self.fs, &z, 1, 10, FFTDirection(kFFTDirection_Forward)) } } }
+      vDSP_fft_zrip(Self.fs, &z, 1, LG, FFTDirection(kFFTDirection_Forward)) } } }
   deinit { r.deallocate(); i.deallocate() }
   /** ★★★ 12-27 CLEAR (Stuart, Atmos v Apple: "ours also needs the full +8 to sound as clean as apples" — Highs at 8, bass at 0): our render against Apple's own of
    *  three Atmos demos was −4…−6 dB at 2.8–5.6 kHz and −4 above 11 kHz, level at 8 kHz; the +8 shelf filled the hole and overshot 8 kHz by 6–9 dB. This is the
@@ -87,6 +110,22 @@ final class LiveSpectra { static var keep: [[Float]]?; var tail: TailSet?, lv = 
   static func clear(_ x: [Float]) -> [Float] { bell(shelf(bell(x, 3436, 5.69, 1.49), 6000, 4.23, high: true), 8000, -3.55, 3) }
   /** ★★ 12-27 THE STEREO UPMIX'S TOP (Stuart: "the 7.1.4 upmix seems a bit muffled at the top end"): against the stereo it came from, five pieces of music: −2…−4 dB at 2–4 kHz, −3.5 at the very top */
   static func clearUp(_ x: [Float]) -> [Float] { ProcessInfo.processInfo.environment["VS_OLDUP"] != nil ? x : shelf(bell(x, 2750, 3.2, 1.3), 12500, 2.5, high: true) }
+  /** ★★ 12-28 NATURAL VOICES (Stuart, YouTube through the upmix: "the voices seem a bit thin and its grating"; "centre on voices sound better but thin centre off and its wider
+   *  but still thin"): what both sides share comes out of the centre's filter, folded or not, and that stood +6…8 dB at 2–3 kHz and −2 at 1 kHz. Evened out from 200 Hz to 12 kHz
+   *  in thirds of an octave, level at 400–1250 Hz kept, minimum phase. ONLY the centre's two filters (4, 5); `plain` = the same two before his own Bass and Highs. */
+  /** ★★★ 12-28 LESS ROOM ON THE MIDDLE (Stuart: "how do we stop mono voices reverbing into the height?"): mono sends the heights NOTHING (measured); it was the middle's own
+   *  bounces off ceiling, floor and walls, −9.7 dB under the voice. `room` = how much of them stays (1 = all), above the bass, from 2.3 ms after the direct sound. */
+  static func dryer(_ x: [Float], _ room: Float) -> [Float] { let lo = low(x), pk = x.map(abs).max() ?? 0, on = x.firstIndex { abs($0) > 0.25 * pk } ?? 0; return (0..<x.count).map { i in lo[i] + (x[i] - lo[i]) * (1 - (1 - room) * min(1, max(0, Float(i - on - 90) / 24))) } }
+  static func voice(_ f0: [[Float]], _ p0: [[Float]], room: Double, even: Bool = true) -> [[Float]] { guard f0.count > 5, p0.count == 2, even || room < 1 else { return f0 }; var f = f0, plain = p0; /* even false: drier, the tone as it was */ if room < 1 { for q in 4...5 { f[q] = dryer(f[q], Float(room)); plain[q - 4] = dryer(plain[q - 4], Float(room)) } }
+    let n = LNF, h = n / 2, S = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(n), .FORWARD)!, I = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(n), .INVERSE)!; defer { vDSP_DFT_DestroySetup(S); vDSP_DFT_DestroySetup(I) }
+    let zero = [Float](repeating: 0, count: n); func ft(_ d: OpaquePointer, _ a: [Float], _ b: [Float]) -> ([Float], [Float]) { var x = zero, y = zero; vDSP_DFT_Execute(d, a, b, &x, &y); return (x, y) }
+    func thirds(_ y: [[Float]]) -> [Float] { var p = [Float](repeating: 0, count: h + 2); for x in y { let (a, b) = ft(S, x, zero); for k in 0...h { p[k + 1] += a[k] * a[k] + b[k] * b[k] } }; for k in 1...h + 1 { p[k] += p[k - 1] }
+      return (0...h).map { k -> Float in let lo = Int(Float(k) * 0.891), hi = min(h, Int(Float(k) * 1.122) + 1); return 0.5 * log((p[hi + 1] - p[lo]) / Float(hi + 1 - lo) + 1e-20) } }
+    var e = thirds(plain); if !even { e = zip(e, thirds(p0)).map { $0 - $1 } }
+    let hz = 48000 / Float(n), b0 = Int(400 / hz), b1 = Int(1250 / hz), mid = even ? e[b0...b1].reduce(0, +) / Float(b1 - b0 + 1) : 0
+    var g = (0...h).map { k -> Float in let F = Float(k) * hz, w = min(1, max(0, (F - 140) / 100)) * min(1, max(0, (15000 - F) / 3000)); return max(-1.15, min(0.7, mid - e[k])) * w }
+    g += (1..<h).reversed().map { g[$0] }; var c = ft(I, g, zero).0.map { $0 / Float(n) }; for i in 1..<h { c[i] *= 2 }; for i in h + 1..<n { c[i] = 0 }
+    let (lr, li) = ft(S, c, zero); var o = f; for q in 4...5 { let (a, b) = ft(S, f[q], zero); var u = zero, v = zero; for k in 0..<n { let m = exp(lr[k]), cs = m * cos(li[k]), sn = m * sin(li[k]); u[k] = a[k] * cs - b[k] * sn; v[k] = a[k] * sn + b[k] * cs }; o[q] = ft(I, u, v).0.map { $0 / Float(n) } }; return o }
   static func bell(_ x: [Float], _ f: Double, _ db: Double, _ q: Double) -> [Float] {
     let A = pow(10, db / 40), w = 2 * Double.pi * f / 48000, al = sin(w) / 2 / q, c = -2 * cos(w), a0 = 1 + al / A, b0 = (1 + al * A) / a0, b2 = (1 - al * A) / a0, c1 = c / a0, a2 = (1 - al / A) / a0
     var x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0; return x.map { let v = Double($0), o = b0 * v + c1 * x1 + b2 * x2 - c1 * y1 - a2 * y2; x2 = x1; x1 = v; y2 = y1; y1 = o; return Float(o) } }
@@ -136,8 +175,42 @@ final class LiveUp { let up = VibeUpmix51(height: false, top2: true, flat: true)
     for c in ch { let q = o + c.dev * LB; for k in 0..<LB { q[k] = u[k * 8 + c.feed] * c.g }
       for a in c.ap { let x = a.x, y = a.y, D = a.D; for k in 0..<LB { let j = (n + k) & 511, d = (n + k - D) & 511, z = -0.5 * q[k] + x[d] + 0.5 * y[d]; x[j] = q[k]; y[j] = z; q[k] = z } } }
     n += LB } }
+/** ★★★ 12-28 WHEN TO SAY HOW LATE WE ARE (Stuart: "its fucked and killing my sound"): macOS restarts the card's sound for a moment at every change, and 1.13 took that
+ *  for a shortage, held more, said so, restarted it again: once a second, for ever. So: once before the sound starts, then ONLY in silence, at most every 10 s, from
+ *  the figures we chose and never from the measured queue. Never while anything plays. */
+let VS_GAME = Notification.Name("net.vibesdr.vibesurround.game")   // the switch was moved while Settings is open
+struct Teller { private(set) var told = 0.0; private var at = Date.distantPast
+  mutating func start(_ card: AudioObjectID, _ ms: Double) -> Bool { told = 0; return say(card, ms) }
+  mutating func quiet(_ card: AudioObjectID, _ ms: Double, _ blocks: Int) -> Bool { guard blocks >= 100, abs(ms - told) > 25, -at.timeIntervalSinceNow > 10 else { return false }; return say(card, ms) }
+  private mutating func say(_ card: AudioObjectID, _ ms: Double) -> Bool { at = Date(); guard CA.tell(card, min(1500, ms) * 48) else { return false }; told = ms; return true } }
+/** ★★★ 12-28 AUTO LEVEL (Stuart: "some songs want a +6 but then go onto an atmos so[ng] and I have to go negative"): measured, Atmos left the room ~4 dB louder than it came in and
+ *  5 dB over full scale, stereo ~4 dB quieter. A slow hand on the volume, NOT a limiter: loudness as BS.1770 hears it, brought to −18 LUFS; down soon, up late and slowly (a quiet
+ *  intro stays quiet); a peak that would pass full scale turns the whole down and it STAYS down until a pause. Each kind (surround, upmix, as it is) keeps its own place. */
+final class AutoLevel { static let T = -18.0; var on = false; private(set) var g = 0.0
+  private var now: Float = 1, m = -1, keep = [-9.0, 2.0, -4.0], fresh = true, fell = false, g0 = 0.0, z = [Double](repeating: 0, count: 8), hop = [Double](repeating: 0, count: 30), nh = 0, acc = 0.0, na = 0, pk: Float = 0, iS = 0.0, iN = 0.0, loudest = -99.0
+  private func reset() { nh = 0; acc = 0; na = 0; pk = 0; iS = 0; iN = 0; loudest = -99; fell = false; g0 = g }
+  /** both ears (w, w + n), already at the panel's Level (`user` dB) → the peak after */
+  func run(_ w: UnsafeMutablePointer<Float>, _ n: Int, _ mode: Int, _ user: Double, _ quiet: Int, _ p0: Float) -> Float {
+    if !on { m = -1; if now == 1 { return p0 }; ramp(w, n, 1, n); return p0 }
+    if mode != m { if m >= 0 { keep[m] = g }; m = mode; g = keep[mode]; reset(); fresh = false }
+    if quiet >= 60 { fresh = true } else if fresh && quiet == 0 { fresh = false; reset() }   // a pause between songs: judged anew, from where it stood
+    let ul = pow(10, user / 20); pk = max(pk, p0 / Float(ul))
+    z.withUnsafeMutableBufferPointer { z in for e in 0..<2 { let x = w + e * n, o = e * 4; for k in 0..<n { let v = Double(x[k])
+      let a = 1.53512485958697 * v + z[o], b = a; z[o] = -2.69169618940638 * v + 1.69065929318241 * a + z[o + 1]; z[o + 1] = 1.19839281085285 * v - 0.73248077421585 * a
+      let c = b + z[o + 2]; z[o + 2] = -2 * b + 1.99004745483398 * c + z[o + 3]; z[o + 3] = b - 0.99007225036621 * c; acc += c * c } } }
+    na += n
+    if na >= 4800 { let e = acc / Double(na) / (ul * ul); acc = 0; na = 0
+      if e > 1e-7 { hop[nh % 30] = e; nh += 1; let k = min(nh, 30), t = Double(nh) * 0.1, s = 10 * log10(hop[0..<k].reduce(0, +) / Double(k)) - 0.691; if nh >= 10 { loudest = max(loudest, s) }
+        let w = iN > 0 && e < 0.1 * iS / iN ? 0.1 : 1.0, f = iN > 600 ? 600 / iN : 1; iS = iS * f + w * e; iN = iN * f + w   // about the last minute; what is 10 dB under counts little
+        if nh >= 4 { let i = 10 * log10(iS / iN) - 0.691, want = Self.T - max(i, loudest - 4), d = want - g
+          if m == 0 { } /* ★ surround stands still, 9 dB down, as a receiver would: a film's big scene is MEANT to be louder (Stuart, Electro's dubstep: "feels quite nerfed"; 33 dB of jump had become 28) */ else if d < (t < 5 ? -3 : -1.5) { g -= min(-d, t < 5 ? 0.5 : 0.1); fell = true } else if d > (fell ? 4 : 2) && d < 9 && t > 12 && g < g0 + 3 { g = min(12, g + 0.015) } } } }   // once it has come down in a song it hardly goes up again; 3 dB up a song at the most, and nothing for a really quiet passage (12-minute song with a quiet start: it had gone up 10 dB, then down 8 as the band came in)
+    if pk > 0 { g = min(g, -0.3 - 20 * log10(Double(pk)) - user) }
+    let to = Float(pow(10, g / 20)); var at = n
+    if p0 * now > 0.966 && to < now { for k in 0..<n where max(abs(w[k]), abs(w[n + k])) * now > 0.966 { at = max(32, k); break } }   // there before the peak is
+    ramp(w, n, to, at); var a: Float = 0, b: Float = 0; vDSP_maxmgv(w, 1, &a, vDSP_Length(2 * n)); b = a; return b }
+  private func ramp(_ w: UnsafeMutablePointer<Float>, _ n: Int, _ to: Float, _ over: Int) { let d = (to - now) / Float(over); for k in 0..<n { let g = k < over ? now + d * Float(k + 1) : to; w[k] *= g; w[n + k] *= g }; now = to } }
 final class LiveCore {   // no allocation, no lock held while computing: called by the two devices' own threads
-  static let P = LiveSpectra.P, N = LiveSpectra.N, RN = 1 << 16
+  static var P: Int { LiveSpectra.P }; static var N: Int { LiveSpectra.N }; static let RN = 1 << 16
   private let hist = buf(TCH * LiveCore.N), xr = buf(TCH * LiveCore.P * LB), xi = buf(TCH * LiveCore.P * LB), ar = buf(LB), ai = buf(LB), t = buf(LiveCore.N), w = buf(4 * LB), held = buf(2 * LB)
   private let ring = buf(2 * LiveCore.RN), tab = buf(257 * 32)
   let inPk = buf(LCH), outPk = buf(2)
@@ -152,7 +225,9 @@ final class LiveCore {   // no allocation, no lock held while computing: called 
    *  compile running): it ran dry, started again with the same ~48 ms and ran dry again, for good. Each time dry now adds 21 ms (150 at most); two clean
    *  minutes give 5 ms back, so a quiet Mac returns to the short delay. */
   private(set) var extra = 0.0; private var clean = 0.0; var fixedCushion = false
-  private func ranDry() { dry += 1; clean = 0; if !fixedCushion { extra = min(7200, extra + 1024) } }
+  /** how much is meant to be held, in ms: the steady 48 and what shortages added */
+  var holds: Double { (GAME ? 448 : 2304) / 48 + extra / 48 }
+  private func ranDry() { dry += 1; clean = 0; if !fixedCushion && quiet < 20 { extra = GAME ? min(2400, extra + 128) : min(7200, extra + 1024) } }
   deinit { for p in [hist, xr, xi, ar, ai, t, w, held, ring, tab, inPk, outPk, seenRing, dryL, dryR, roomPk] { p.deallocate() } }
   init() {   // a Kaiser-windowed sinc, 32 taps, 256 steps between samples
     func i0(_ x: Double) -> Double { var s = 1.0, u = 1.0; for k in 1..<30 { u *= (x / 2 / Double(k)) * (x / 2 / Double(k)); s += u }; return s }
@@ -160,10 +235,13 @@ final class LiveCore {   // no allocation, no lock held while computing: called 
       for k in 0..<32 { let x = Double(k - 15) - Double(p) / 256, u = x / 16, c = 0.96; v[k] = abs(u) >= 1 ? 0 : (x == 0 ? c : sin(.pi * c * x) / (.pi * x)) * i0(9 * (1 - u * u).squareRoot()) / i0(9); sum += v[k] }
       for k in 0..<32 { tab[p * 32 + k] = Float(v[k] / sum) } } }
   private var nextS: LiveSpectra?, nextU: LiveUp?, u: LiveUp?, wt: (Float, Float, Float) = (0, 0, 0), run = 0, dryRun = 0; private(set) var quiet = 1000; private let dryL = buf(LB), dryR = buf(LB)
-  func level(_ db: Double) { vol = liveGain(db); volD = Float(pow(10, (db + LIVE_STEREO) / 20)); volS = Float(pow(10, (db + LIVE_STEREO + LIVE_UP) / 20)) }
+  let auto = AutoLevel(); private var userDB = 0.0
+  func level(_ db: Double) { userDB = db; vol = liveGain(db); volD = Float(pow(10, (db + LIVE_STEREO) / 20)); volS = Float(pow(10, (db + LIVE_STEREO + LIVE_UP) / 20)) }
   /** ★★★ 12-27 Solid.swift: on = what two neighbours share comes from one speaker between them */
   var solid = false; private let sol = Solid(); private var solW: Float = 0, solRun = 0; var solidLate: Double { mode == 0 && solid && (cur?.n ?? 0) == TCH ? Double(Solid.late) : 0 }
-  var canSolid: Bool { (cur?.n ?? TCH) == TCH }   // an older room file has no speakers between
+  /** the engine's own delay, in samples: measured with clicks (VS_CLICK) */
+  func path(_ m: Int) -> Double { GAME ? [Double(488 - (cur?.cut ?? 300)), Double(2552 - (cur?.cut ?? 300)), 128][m] : [872.0, 2936.0, 512.0][m] }
+  var canSolid: Bool { (next?.n ?? TCH) == TCH }   // an older room file has no speakers between
   private func solidBlock(_ s: LiveSpectra?) { let want: Float = solid && mode == 0 && s?.n == TCH ? 1 : 0; if want == 0 && solW == 0 { solRun = 0; return }
     if solRun == 0 { sol.reset() }; solRun += 1; let o = sol.block(hist + LB, Self.N), to: Float = want == 1 && solRun < 4 ? 0 : want, f = solW; solW = to   // its first blocks are not whole yet
     for c in 0..<TCH { let h = hist + c * Self.N + LB, q = o + c * LB; for k in 0..<LB { let g = f + (to - f) * Float(k) / Float(LB); h[k] = (c < LCH ? h[k] * (1 - g) : 0) + q[k] * g } }
@@ -184,11 +262,12 @@ final class LiveCore {   // no allocation, no lock held while computing: called 
       if up && foldC && c < 3 { let q = hist + 2 * N + LB; if c == 2 { continue }; for k in 0..<LB { a = max(a, abs(h[k] + 0.7071 * q[k])) } } else { vDSP_maxmgv(h, 1, &a, vDSP_Length(LB)) }
       if a * g * lv[c] > roomPk[c] { roomPk[c] = a * g * lv[c] } }
     if up && foldC { for k in 0..<LB { let j = (seenPos - LB + k) & 32767, q = 0.7071 * seenRing[2 * 32768 + j]; seenRing[j] += q; seenRing[32768 + j] += q; seenRing[2 * 32768 + j] = 0 } } }
+  private var sub = 0
   private func source() { let N = Self.N; var f: Float = 0, m: Float = 0, a: Float = 0
     for c in 0..<LCH { vDSP_maxmgv(hist + c * N + LB, 1, &a, vDSP_Length(LB)); if c < 2 { f = max(f, a) } else { m = max(m, a) } }
     let was = mode
-    if m > 1e-5 { mode = 0; run = 0 } else if f > 1e-5 { run += 1; if mode != 0 || quiet >= 20 || run > 280 { mode = stereoUp && u != nil ? 1 : 2 } }   // surround → stereo only after a pause between songs, or 3 s of nothing but L and R
-    if m > 1e-5 || f > 1e-5 { quiet = 0 } else { quiet += 1 }
+    sub += 1; let whole = sub % BK == 0; if m > 1e-5 { mode = 0; run = 0 } else if f > 1e-5 { if whole { run += 1 }; if mode != 0 || quiet >= 20 || run > 280 { mode = stereoUp && u != nil ? 1 : 2 } }   // surround → stereo only after a pause between songs, or 3 s of nothing but L and R
+    if m > 1e-5 || f > 1e-5 { quiet = 0 } else if whole { quiet += 1 }
     if mode == 1 && was != 1 && wt.1 == 0 { u?.up.reset() }
     let to: (Float, Float, Float) = (mode == 0 ? 1 : 0, mode == 1 ? 1 : 0, mode == 2 ? 1 : 0), w = wt; wt = to; dryRun = mode == 2 ? dryRun + 1 : 0
     let l = hist + LB, r = hist + N + LB, st = Float(1) / Float(LB)
@@ -201,7 +280,7 @@ final class LiveCore {   // no allocation, no lock held while computing: called 
     for c in 0..<nc { for p in 0..<P { let xo = (c * P + (slot + p) % P) * LB, ho = ((c * 2 + e) * P + p) * LB
       dc += xr[xo] * s.r[ho]; ny += xi[xo] * s.i[ho]
       var X = DSPSplitComplex(realp: xr + xo, imagp: xi + xo), H = DSPSplitComplex(realp: s.r + ho, imagp: s.i + ho); vDSP_zvma(&X, 1, &H, 1, &acc, 1, &acc, 1, n) } }
-    ar[0] = dc; ai[0] = ny; vDSP_fft_zrip(LiveSpectra.fs, &acc, 1, 10, FFTDirection(kFFTDirection_Inverse))
+    ar[0] = dc; ai[0] = ny; vDSP_fft_zrip(LiveSpectra.fs, &acc, 1, LG, FFTDirection(kFFTDirection_Inverse))
     t.withMemoryRebound(to: DSPComplex.self, capacity: LB) { vDSP_ztoc(&acc, 1, $0, 2, n) }; memcpy(out, t + LB, LB * 4) }
   /** interleaved frames from the sound card (ch channels) */
   var inGain: Float = 1   // VolumeLink: puts back what the card's volume took off
@@ -217,27 +296,27 @@ final class LiveCore {   // no allocation, no lock held while computing: called 
     if quiet > 200 { for k in 0..<LB { let q = ((w0 + k) & (Self.RN - 1)) * 2; ring[q] = 0; ring[q + 1] = 0 }; if let s { cur = s }; os_unfair_lock_lock(&lk); wr = w0 + LB; os_unfair_lock_unlock(&lk); return }   // 2 s of silence: nothing to work out
     slot = (slot + P - 1) % P
     for c in 0..<wide { let h = hist + c * N; var z = DSPSplitComplex(realp: xr + (c * P + slot) * LB, imagp: xi + (c * P + slot) * LB)
-      h.withMemoryRebound(to: DSPComplex.self, capacity: LB) { vDSP_ctoz($0, 2, &z, 1, vDSP_Length(LB)) }; vDSP_fft_zrip(LiveSpectra.fs, &z, 1, 10, FFTDirection(kFFTDirection_Forward)); memcpy(h, h + LB, LB * 4) }
+      h.withMemoryRebound(to: DSPComplex.self, capacity: LB) { vDSP_ctoz($0, 2, &z, 1, vDSP_Length(LB)) }; vDSP_fft_zrip(LiveSpectra.fs, &z, 1, LG, FFTDirection(kFFTDirection_Forward)); memcpy(h, h + LB, LB * 4) }
     guard let s else { return }
     let old = cur ?? s; var pk: Float = 0
-    let vt = mode == 0 ? vol : mode == 1 ? volS : volNow, vdt = volD, skip = dryRun > 12
+    let vt = mode == 0 ? vol : mode == 1 ? volS : volNow, vdt = volD, skip = dryRun > 12 * BK
     for e in 0..<2 { if skip { memset(w + e * LB, 0, LB * 4) } else { conv(s, e, w + e * LB) }; if old !== s && !skip { conv(old, e, w + (2 + e) * LB); for k in 0..<LB { let f = Float(k) / Float(LB); w[e * LB + k] = w[e * LB + k] * f + w[(2 + e) * LB + k] * (1 - f) } }
       if wet { vDSP_vadd(w + e * LB, 1, tail.out + e * LB, 1, w + e * LB, 1, vDSP_Length(LB)) }
       for k in 0..<LB { w[e * LB + k] = w[e * LB + k] * (volNow + (vt - volNow) * Float(k) / Float(LB)) + (e == 0 ? dryL : dryR)[k] * (volDNow + (vdt - volDNow) * Float(k) / Float(LB)) }
       var m: Float = 0; vDSP_maxmgv(w + e * LB, 1, &m, vDSP_Length(LB)); pk = max(pk, m) }
-    volNow = vt; volDNow = vdt
+    volNow = vt; volDNow = vdt; pk = auto.run(w, LB, mode, userDB, quiet, pk)
     peak = max(peak, pk); for k in 0..<LB { let q = ((w0 + k) & (Self.RN - 1)) * 2; ring[q] = w[k]; ring[q + 1] = w[LB + k] }
     cur = s
     os_unfair_lock_lock(&lk); wr = w0 + LB; os_unfair_lock_unlock(&lk) }
   /** frames for the headphones, at THEIR rate; l/r written every `stride` */
   func pull(_ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>, _ stride: Int, _ frames: Int, _ outRate: Double) {
     os_unfair_lock_lock(&lk); let have = wr; os_unfair_lock_unlock(&lk)
-    let base = 48000 / outRate, target = 1536 + 1.5 * Double(frames) * base + extra, full = Double(have) - rd
-    if primed && full > target + 9600 { primed = false; jumps += 1 }
+    let base = 48000 / outRate, target = (GAME ? 256 : 1536) + 1.5 * Double(frames) * base + extra, full = Double(have) - rd
+    if primed && full > target + (GAME ? 1440 : 9600) { primed = false; jumps += 1 }
     if !primed { if Double(have) < target + 64 || (have == lastHave) { for i in 0..<frames { l[i * stride] = 0; r[i * stride] = 0 }; lastHave = have; return }
       primed = true; rd = Double(have) - target; avg = target }
     lastHave = have; clean += Double(frames) / outRate; if extra > 0 && clean > 120 { clean = 0; extra = max(0, extra - 240) }
-    avg += ((Double(have) - rd) - avg) * 0.02; adj = max(-0.0015, min(0.0015, (avg - target) / target * 0.002)); fillMs = avg / 48
+    avg += ((Double(have) - rd) - avg) * (GAME ? 0.005 : 0.02); adj = max(-0.0015, min(0.0015, (avg - target) / target * 0.002)); fillMs = avg / 48
     let step = still ? base : base * (1 + adj)
     for i in 0..<frames { let ip = Int(rd)
       if ip + 17 >= have { primed = false; ranDry(); for j in i..<frames { l[j * stride] = 0; r[j * stride] = 0 }; return }
@@ -253,13 +332,15 @@ final class LiveCore {   // no allocation, no lock held while computing: called 
  *  the bass and highs sliders, which the player adds itself. */
 struct RoomFile: Codable {
   struct Side: Codable { var fir: Data, tail: TailSet?, lv: [Float]
-    func spectra(_ bass: Double, _ highs: Double, clear cl: Bool, away: Double = 0, up: Bool = false) -> LiveSpectra {
+    func spectra(_ bass: Double, _ highs: Double, clear cl: Bool, away: Double = 0, up: Bool = false, voice: Bool = false, vroom: Double = 1) -> LiveSpectra {
       let f = fir.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }, sh = { (x: [Float]) in LiveSpectra.shelf(LiveSpectra.shelf(cl ? LiveSpectra.clear(x) : up ? LiveSpectra.clearUp(x) : x, 100, bass, high: false), 2400, highs, high: true) }
-      let s = LiveSpectra(LiveSpectra.away(LiveSpectra.phantoms((0..<f.count / LNF).map { sh(Array(f[$0 * LNF..<($0 + 1) * LNF])) }, sh), away)); s.lv = lv
+      var a = (0..<f.count / LNF).map { sh(Array(f[$0 * LNF..<($0 + 1) * LNF])) }; a = LiveSpectra.away(LiveSpectra.phantoms(a, sh), away)
+      if voice || vroom < 1 { a = LiveSpectra.voice(a, voice ? (4...5).map { let x = Array(f[$0 * LNF..<($0 + 1) * LNF]); return cl ? LiveSpectra.clear(x) : LiveSpectra.clearUp(x) } : [a[4], a[5]], room: vroom, even: voice) }   // last: the spots between are made from the untouched centre
+      let s = LiveSpectra(a); s.lv = lv
       if var t = tail { if t.g != 0 && (cl || bass != 0 || highs != 0) { t.ex = sh(t.ex + [Float](repeating: 0, count: max(0, min(512, LiveTail.XN - t.ex.count)))) }; s.tail = t }; return s } }
   var v = 1, made: Date, about: String, sur: Side, st: Side, up: [UpFeed], foldC: Bool
   var steady: Bool, strict: Float, spread: Float, spreadH: Float, doubled: Bool
-  var vol: Double, stereoUp: Bool, big: Bool, bass: Double, highs: Double, sbass: Double, solid: Bool?, away: Double?, room: [Float]?, shighs: Double?
+  var vol: Double, stereoUp: Bool, big: Bool, bass: Double, highs: Double, sbass: Double, solid: Bool?, away: Double?, room: [Float]?, shighs: Double?, voices: Bool?, vroom: Double?, avoices: Bool?, avroom: Double?
   func statics() { if let r = room { LiveSpectra.room = r }; VibeUpmix51.steadyHeights = steady; VibeUpmix51.heightStrict = strict; VibeUpmix51.spreadMax = spread; VibeUpmix51.spreadMaxH = spreadH; VibeUpmix51.doubled = doubled }
   static var url: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/VibeSurround/Room.vibesurround") }
   static func read(_ u: URL) -> RoomFile? { (try? Data(contentsOf: u)).flatMap { try? PropertyListDecoder().decode(RoomFile.self, from: $0) } }

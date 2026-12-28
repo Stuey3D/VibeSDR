@@ -7,7 +7,8 @@ import Accelerate
 
 let XCH = 6, TCH = LCH + XCH   // the speakers between: L–Ls, R–Rs, Ls–Lb, Rs–Rb, Ltf–Ltr, Rtf–Rtr
 let SOLID_PAIRS: [(a: Int, b: Int, m: Int)] = [(0, 4, 12), (1, 5, 13), (4, 6, 14), (5, 7, 15), (8, 10, 16), (9, 11, 17)]
-final class Solid { static let N = 1024, H = 256, B = N / 2, late = N - H
+final class Solid { static var N: Int { GAME ? 512 : 1024 }; static var H: Int { N / 4 }; static var B: Int { N / 2 }; static var late: Int { N - H }   // game mode: half the window, half the wait
+  private let keep: Float = GAME ? 0.927362 : 0.86, slew: Float = GAME ? 0.116824 : 0.22, lg: vDSP_Length = GAME ? 9 : 10, wide = GAME ? 12 : 24, near = GAME ? 4 : 8   // the same times and widths at half the hop
   private let inp = buf(LCH * N), acc = buf(TCH * N), re = buf(TCH * B), im = buf(TCH * B), t = buf(N), win = buf(N), dl = buf(2 * (N + LB)), pw = buf(28 * B), out = buf(TCH * LB), ps = buf(B + 1)
   private let fs = vDSP_create_fftsetup(10, FFTRadix(kFFTRadix2))!, chs = [0, 1, 4, 5, 6, 7, 8, 9, 10, 11]
   init() { for i in 0..<Self.N { win[i] = sqrtf(0.5 - 0.5 * cosf(2 * .pi * Float(i) / Float(Self.N))) } }
@@ -20,21 +21,21 @@ final class Solid { static let N = 1024, H = 256, B = N / 2, late = N - H
       for c in 0..<TCH where c != 2 && c != 3 { let a = acc + c * N; memcpy(out + c * LB + s * H, a, H * 4); memmove(a, a + H, (N - H) * 4); memset(a + N - H, 0, H * 4) } }
     return UnsafePointer(out) }
   private func smooth(_ x: UnsafeMutablePointer<Float>) { let B = Self.B; ps[0] = 0; for k in 0..<B { ps[k + 1] = ps[k] + x[k] }   // over about a third of an ear's band
-    for k in 0..<B { let w = 1 + k / 24, lo = max(0, k - w), hi = min(B - 1, k + w); x[k] = (ps[hi + 1] - ps[lo]) / Float(hi + 1 - lo) } }
+    for k in 0..<B { let w = 1 + k / wide, lo = max(0, k - w), hi = min(B - 1, k + w); x[k] = (ps[hi + 1] - ps[lo]) / Float(hi + 1 - lo) } }
   private let tp = buf(5 * 512)
   private func frame() { let N = Self.N, B = Self.B, n = vDSP_Length(B)
     for c in chs { vDSP_vmul(inp + c * N, 1, win, 1, t, 1, vDSP_Length(N)); var z = DSPSplitComplex(realp: re + c * B, imagp: im + c * B)
-      t.withMemoryRebound(to: DSPComplex.self, capacity: B) { vDSP_ctoz($0, 2, &z, 1, n) }; vDSP_fft_zrip(fs, &z, 1, 10, FFTDirection(kFFTDirection_Forward)) }
+      t.withMemoryRebound(to: DSPComplex.self, capacity: B) { vDSP_ctoz($0, 2, &z, 1, n) }; vDSP_fft_zrip(fs, &z, 1, lg, FFTDirection(kFFTDirection_Forward)) }
     wall(0, 4, 6, 12, 14, pw); wall(1, 5, 7, 13, 15, pw + 11 * B); tops(8, 10, 16, pw + 22 * B); tops(9, 11, 17, pw + 25 * B)
     var sc: Float = 1 / Float(2 * N) / 2   // zrip there and back = 2N; sine² at a quarter hop sums to 2
-    for c in 0..<TCH where c != 2 && c != 3 { var z = DSPSplitComplex(realp: re + c * B, imagp: im + c * B); vDSP_fft_zrip(fs, &z, 1, 10, FFTDirection(kFFTDirection_Inverse))
+    for c in 0..<TCH where c != 2 && c != 3 { var z = DSPSplitComplex(realp: re + c * B, imagp: im + c * B); vDSP_fft_zrip(fs, &z, 1, lg, FFTDirection(kFFTDirection_Inverse))
       t.withMemoryRebound(to: DSPComplex.self, capacity: B) { vDSP_ztoc(&z, 1, $0, 2, n) }; vDSP_vmul(t, 1, win, 1, t, 1, vDSP_Length(N)); vDSP_vsma(t, 1, &sc, acc + c * N, 1, acc + c * N, 1, vDSP_Length(N)) } }
   @inline(__always) private func soft(_ x: Float) -> Float { let v = min(1, max(0, x)); return v * v * (3 - 2 * v) }
   /** ★★★ 12-27 A WHOLE SIDE WALL AT ONCE — "Touch", recorded at the card: the trumpeter is in R, Rs AND Rb together (Rs +23 dB, Rb +13, R +5 as he plays; Rs–Rb 0.97 alike),
    *  not in C. Every neighbour on a wall shares with the SIDE speaker, so it is the reference: what F and B hold of it (a, b) is his; the rest of them is not touched.
    *  He is then played from the power-weighted PLACE of the three (his room: the picture's own rule), by ONE of five spots: 45 67 90 112 135°. */
   private func wall(_ F: Int, _ S: Int, _ K: Int, _ m1: Int, _ m2: Int, _ q: UnsafeMutablePointer<Float>) { let B = Self.B
-    let fr = re + F * B, fi = im + F * B, sr = re + S * B, si = im + S * B, br = re + K * B, bi = im + K * B, xr = re + m1 * B, xi = im + m1 * B, yr = re + m2 * B, yi = im + m2 * B, r = 0.86 as Float, u = 1 - r
+    let fr = re + F * B, fi = im + F * B, sr = re + S * B, si = im + S * B, br = re + K * B, bi = im + K * B, xr = re + m1 * B, xi = im + m1 * B, yr = re + m2 * B, yi = im + m2 * B, r = keep, u = 1 - r
     for k in 0..<B { q[k] = r * q[k] + u * (fr[k] * fr[k] + fi[k] * fi[k]); q[B + k] = r * q[B + k] + u * (sr[k] * sr[k] + si[k] * si[k]); q[2 * B + k] = r * q[2 * B + k] + u * (br[k] * br[k] + bi[k] * bi[k])
       q[3 * B + k] = r * q[3 * B + k] + u * (fr[k] * sr[k] + fi[k] * si[k]); q[4 * B + k] = r * q[4 * B + k] + u * (br[k] * sr[k] + bi[k] * si[k]) }
     memcpy(tp, q, 5 * B * 4); for i in 0..<5 { smooth(tp + i * B) }
@@ -42,23 +43,23 @@ final class Solid { static let N = 1024, H = 256, B = N / 2, late = N - H
     for k in 0..<B { let ps = tp[B + k] + 1e-20, cf = tp[3 * B + k] / sqrtf(tp[k] * ps + 1e-20), cb = tp[4 * B + k] / sqrtf(tp[2 * B + k] * ps + 1e-20)
       G[k] = max(soft((cf - 0.5) / 0.25), soft((cb - 0.5) / 0.25)); let a = min(8, max(0, tp[3 * B + k] / ps)) * soft((cf - 0.35) / 0.3), b = min(8, max(0, tp[4 * B + k] / ps)) * soft((cb - 0.35) / 0.3)
       A[k] = a; Q[k] = b; let w = G[k] * tp[B + k]; U[k] = w * a * a; V[k] = w * b * b; Z[k] = w }
-    for x in [U, V, Z] { ps[0] = 0; for k in 0..<B { ps[k + 1] = ps[k] + x[k] }; for k in 0..<B { let lo = k / 2, hi = min(B - 1, k * 2 + 8); x[k] = ps[hi + 1] - ps[lo] } }   // ONE place for the whole sound: an octave each way
+    for x in [U, V, Z] { ps[0] = 0; for k in 0..<B { ps[k + 1] = ps[k] + x[k] }; for k in 0..<B { let lo = k / 2, hi = min(B - 1, k * 2 + near); x[k] = ps[hi + 1] - ps[lo] } }   // ONE place for the whole sound: an octave each way
     for k in 0..<B { let g = G[k], a = A[k], b = Q[k], t = 1 + a * a + b * b
       let x = 2.13 * U[k] + 2.0 * Z[k] + 1.34 * V[k], z = 2.15 * U[k] - 1.34 * V[k], an = atan2f(x, z) * 57.29578, d = Z[k] > 1e-12 ? min(4, max(0, (an - 45 - Self.forward * min(1, max(0, (100 - an) / 20))) / 22.5)) : 1
       let at = q + 10 * B; if abs(d - at[k]) > 0.65 { at[k] = d.rounded() }   // stays at its spot until it has clearly left it
-      var n: Float = 0; for i in 0..<5 { let v = wt + i * B; v[k] += 0.22 * ((Float(i) == at[k] ? 1 : 0) - v[k]); n += v[k] * v[k] }
+      var n: Float = 0; for i in 0..<5 { let v = wt + i * B; v[k] += slew * ((Float(i) == at[k] ? 1 : 0) - v[k]); n += v[k] * v[k] }
       let R = sr[k], I = si[k], m = g * sqrtf(t / max(1e-6, n)) * powf((1 + a + b) / sqrtf(t), wallSum[k]), w0 = m * wt[k] - g * a, w1 = m * wt[B + k], w2 = 1 - g + m * wt[2 * B + k], w3 = m * wt[3 * B + k], w4 = m * wt[4 * B + k] - g * b
       fr[k] += w0 * R; fi[k] += w0 * I; xr[k] = w1 * R; xi[k] = w1 * I; sr[k] = w2 * R; si[k] = w2 * I; yr[k] = w3 * R; yi[k] = w3 * I; br[k] += w4 * R; bi[k] += w4 * I } }
   /** his trumpeter works out at 79°, half way between two spots; he hears him at home IN FRONT and to the right: ties go forward — in front of him only: "what goes around" was pulled from behind to the side */
   static let forward: Float = 12
   /** ★★★ 12-27 THE WEIGHT (Stuart: "kills the guitar riffs of sweet child of mine"): speakers playing the SAME sound add as amplitudes, +3 dB for two up to where the ear hears them apart
    *  (measured in his room: ~2.5 kHz along a wall, ~7 kHz overhead). One spot has to be that much louder. */
-  private static func fade(_ from: Float, _ to: Float) -> [Float] { var v = [Float](repeating: 0, count: 512); for k in 0..<512 { v[k] = max(0, min(1, (to - Float(k) * 46.875) / (to - from))) }; return v }   // one function: as two closures on one line the compiler gave both the first one's figures
+  private static func fade(_ from: Float, _ to: Float) -> [Float] { var v = [Float](repeating: 0, count: 512); for k in 0..<512 { v[k] = max(0, min(1, (to - Float(k) * (GAME ? 93.75 : 46.875)) / (to - from))) }; return v }   // one function: as two closures on one line the compiler gave both the first one's figures
   private let wallSum = Solid.fade(1400, 3600)
   private let topSum = Solid.fade(6000, 9500)
   private let dr = buf(6 * 512)
   /** the ceiling: a front and a rear top, and one between */
-  private func tops(_ F: Int, _ K: Int, _ m: Int, _ q: UnsafeMutablePointer<Float>) { let B = Self.B, fr = re + F * B, fi = im + F * B, br = re + K * B, bi = im + K * B, xr = re + m * B, xi = im + m * B, r = 0.86 as Float, u = 1 - r
+  private func tops(_ F: Int, _ K: Int, _ m: Int, _ q: UnsafeMutablePointer<Float>) { let B = Self.B, fr = re + F * B, fi = im + F * B, br = re + K * B, bi = im + K * B, xr = re + m * B, xi = im + m * B, r = keep, u = 1 - r
     for k in 0..<B { q[k] = r * q[k] + u * (fr[k] * fr[k] + fi[k] * fi[k]); q[B + k] = r * q[B + k] + u * (br[k] * br[k] + bi[k] * bi[k]); q[2 * B + k] = r * q[2 * B + k] + u * (fr[k] * br[k] + fi[k] * bi[k]) }
     memcpy(tp, q, 3 * B * 4); for i in 0..<3 { smooth(tp + i * B) }
     for k in 0..<B { let a = tp[k], b = tp[B + k], g = soft((tp[2 * B + k] / sqrtf(a * b + 1e-20) - 0.6) / 0.3), s = 1 / (a + b + 1e-20), c = sqrtf(a * s), d = sqrtf(b * s), R = c * fr[k] + d * br[k], I = c * fi[k] + d * bi[k]
