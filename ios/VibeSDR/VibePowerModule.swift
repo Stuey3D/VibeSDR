@@ -2340,8 +2340,8 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       guard self.skipAllowed != enabled else { return }
       self.skipAllowed = enabled
       let cc = MPRemoteCommandCenter.shared()
-      cc.nextTrackCommand.isEnabled     = !self.fmdxAudio && enabled
-      cc.previousTrackCommand.isEnabled = !self.fmdxAudio && enabled
+      cc.nextTrackCommand.isEnabled     = !self.fmdxAudio && enabled && self.recCard == nil
+      cc.previousTrackCommand.isEnabled = !self.fmdxAudio && enabled && self.recCard == nil
       // Re-composite: the artwork says WHY the skip buttons are gone. ★ Only over a live session —
       // the unmount push must not resurrect a card for a session that has ended.
       if self.audioIsLive { self.updateNowPlaying() }
@@ -2929,7 +2929,53 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   @objc func recPause() { VibeRecPlayer.shared.pause() }
   @objc func recResume() { VibeRecPlayer.shared.resume() }
   @objc func recSeek(_ sec: Double) { VibeRecPlayer.shared.seek(sec) }
-  @objc func recStop() { VibeRecPlayer.shared.stop() }
+  @objc func recStop() { VibeRecPlayer.shared.stop(); DispatchQueue.main.async { self.recCardEnd() } }
+  /* ★★ 12-28 A RECORDING IN THE NOW PLAYING WIDGET (Stuart: "VibeSDR isnt triggering the now playing widget when playing a recording").
+   *  While one is chosen the card, play / pause (widget, headphones, keyboard) and the position bar are the RECORDING's: play used to
+   *  un-mute the live radio under it. The skip buttons (tuning) rest. Main thread only. */
+  private var recCard: (title: String, artist: String)?
+  @objc func recInfo(_ title: String, artist: String) {
+    DispatchQueue.main.async {
+      let first = self.recCard == nil
+      self.recCard = (title, artist)
+      if first {
+        self.setupRemoteCommands()
+        let cc = MPRemoteCommandCenter.shared()
+        cc.nextTrackCommand.isEnabled = false; cc.previousTrackCommand.isEnabled = false
+        cc.changePlaybackPositionCommand.removeTarget(nil)
+        cc.changePlaybackPositionCommand.addTarget { [weak self] e in
+          guard self?.recCard != nil, let p = e as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+          VibeRecPlayer.shared.seek(p.positionTime); return .success
+        }
+        cc.changePlaybackPositionCommand.isEnabled = true
+        VibeRecPlayer.shared.changed = { [weak self] in DispatchQueue.main.async { self?.recCardShow() } }
+      }
+      self.recCardShow()
+    }
+  }
+  private func recCardShow() {
+    guard let r = recCard else { return }
+    let p = VibeRecPlayer.shared
+    var info: [String: Any] = [
+      MPMediaItemPropertyTitle: r.title, MPMediaItemPropertyArtist: r.artist, MPMediaItemPropertyAlbumTitle: "VibeSDR recording",
+      MPMediaItemPropertyPlaybackDuration: p.duration, MPNowPlayingInfoPropertyElapsedPlaybackTime: p.current(),
+      MPNowPlayingInfoPropertyPlaybackRate: p.playing ? 1.0 : 0.0, MPNowPlayingInfoPropertyIsLiveStream: false,
+    ]
+    if let a = (artColour == "green" ? nil : UIImage(named: "artwork_\(artColour)")) ?? UIImage(named: "artwork_base") {
+      info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: a.size) { _ in a } }
+    let center = MPNowPlayingInfoCenter.default()
+    center.nowPlayingInfo = info; center.playbackState = p.playing ? .playing : .paused
+  }
+  /** back to the radio's own card, or none when no radio is open */
+  private func recCardEnd() {
+    guard recCard != nil else { return }
+    recCard = nil; VibeRecPlayer.shared.changed = nil
+    let cc = MPRemoteCommandCenter.shared()
+    cc.changePlaybackPositionCommand.isEnabled = false
+    cc.nextTrackCommand.isEnabled = !fmdxAudio && skipAllowed; cc.previousTrackCommand.isEnabled = !fmdxAudio && skipAllowed
+    if audioIsLive || dataSaverDisconnected || reconnectFailed { updateNowPlaying() }
+    else { let c = MPNowPlayingInfoCenter.default(); c.nowPlayingInfo = nil; c.playbackState = .stopped }
+  }
   @objc func recSetVolume(_ v: Double) { VibeRecPlayer.shared.volume = Float(v) }
   @objc func recStatus(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     let p = VibeRecPlayer.shared
@@ -4323,6 +4369,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   // MARK: - Lock screen / media controls
 
   private func updateNowPlaying() {
+    if recCard != nil { return }   // a recording has the card; recCardEnd brings this one back
     refreshArtwork()  // keep the inset glyph/countdown in step with the state
     let mhz = String(format: "%.3f MHz", Double(currentFreq) / 1_000_000)
     // FM-DX pushes its own title from JS; never fall back to the stale UberSDR
@@ -4576,6 +4623,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     cc.playCommand.isEnabled = true
     cc.playCommand.removeTarget(nil)
     cc.playCommand.addTarget { [weak self] _ in
+      if self?.recCard != nil { VibeRecPlayer.shared.resume(); return .success }
       self?.setMuted(false)
       return .success
     }
@@ -4584,13 +4632,14 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     cc.pauseCommand.isEnabled = true
     cc.pauseCommand.removeTarget(nil)
     cc.pauseCommand.addTarget { [weak self] _ in
+      if self?.recCard != nil { VibeRecPlayer.shared.pause(); return .success }
       self?.setMuted(true)
       return .success
     }
 
     // Skip forward = tune up by step. DISABLED for FM-DX: it's a single shared
     // tuner, so a lock-screen / headphone skip would retune for EVERY listener.
-    cc.nextTrackCommand.isEnabled = !fmdxAudio && skipAllowed
+    cc.nextTrackCommand.isEnabled = !fmdxAudio && skipAllowed && recCard == nil
     cc.nextTrackCommand.removeTarget(nil)
     cc.nextTrackCommand.addTarget { [weak self] _ in
       guard let self else { return .commandFailed }
@@ -4613,7 +4662,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     }
 
     // Skip back = tune down by step. DISABLED for FM-DX (shared tuner — see above).
-    cc.previousTrackCommand.isEnabled = !fmdxAudio && skipAllowed
+    cc.previousTrackCommand.isEnabled = !fmdxAudio && skipAllowed && recCard == nil
     cc.previousTrackCommand.removeTarget(nil)
     cc.previousTrackCommand.addTarget { [weak self] _ in
       guard let self else { return .commandFailed }
@@ -6177,8 +6226,10 @@ final class VibeRecPlayer {
   private static let untrim: Float = 1 / RecordHeadroom.trim
   private let fmt = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
   private var gen = 0, ahead = 0, startFrame: Double = 0, eof = false
-  private(set) var playing = false
+  private var lastPos: Double = 0   // seconds; the node has no time of its own while paused
+  private(set) var playing = false { didSet { if playing != oldValue { changed?() } } }
   private(set) var duration: Double = 0
+  var changed: (() -> Void)?   // the now playing card
   var volume: Float = 1 { didSet { engine?.mainMixerNode.outputVolume = volume } }
   private static let chunk: AVAudioFrameCount = 4096
 
@@ -6195,7 +6246,7 @@ final class VibeRecPlayer {
       do { try AVAudioSession.sharedInstance().setActive(true); try e.start() } catch { VibeCrumbs.log("recplayer: engine \(error)"); return }
       self.engine = e; self.node = n
       self.plainLim.reset()
-      self.startFrame = 0; self.eof = false; self.gen += 1
+      self.startFrame = 0; self.lastPos = 0; self.eof = false; self.gen += 1
       VibeCrumbs.log("recplayer: \(URL(fileURLWithPath: p).lastPathComponent) \(String(format: "%.0f", self.duration)) s")
       n.play(); self.playing = true
       self.fill()
@@ -6227,7 +6278,7 @@ final class VibeRecPlayer {
     return out
   }
   func pause() { q.async { self.playing = false; self.node?.pause() } }
-  func resume() { q.async { guard self.node != nil, !self.playing else { return }; if self.eof && self.ahead == 0 { return }
+  func resume() { q.async { guard self.node != nil, !self.playing else { return }; if self.eof && self.ahead == 0 { self.playing = true; self.seek(0); return }   // ★ 12-28 at the end ▶ starts again (it did nothing)
     self.playing = true; self.node?.play(); self.fill() } }
   func seek(_ sec: Double) {
     q.async {
@@ -6236,9 +6287,10 @@ final class VibeRecPlayer {
       self.gen += 1; self.ahead = 0; n.stop()
       let fr = AVAudioFramePosition(max(0, min(sec, self.duration)) * f.processingFormat.sampleRate)
       f.framePosition = fr; self.conv?.reset(); self.plainLim.reset()
-      self.startFrame = Double(fr) / f.processingFormat.sampleRate * 48000; self.eof = false
+      self.startFrame = Double(fr) / f.processingFormat.sampleRate * 48000; self.lastPos = self.startFrame / 48000; self.eof = false
       n.play(); if !wasPlaying { n.pause() }; self.playing = wasPlaying
       if wasPlaying { self.fill() }
+      self.changed?()
     }
   }
   func stop() { q.async { self.stopLocked() } }
@@ -6249,8 +6301,8 @@ final class VibeRecPlayer {
   /** seconds into the file */
   func current() -> Double {
     return q.sync {
-      guard let n = node, let t = n.lastRenderTime, let pt = n.playerTime(forNodeTime: t) else { return startFrame / 48000 }
-      return min(duration, max(0, (startFrame + Double(pt.sampleTime)) / 48000))
+      guard let n = node, let t = n.lastRenderTime, let pt = n.playerTime(forNodeTime: t) else { return lastPos }
+      lastPos = min(duration, max(0, (startFrame + Double(pt.sampleTime)) / 48000)); return lastPos
     }
   }
 }

@@ -11,10 +11,10 @@
  * onActiveChange) so the two don't fight over the audio session — the parent
  * mutes/pauses on open and resumes on close.
  */
-import { useCallback, useEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import {
-  ActivityIndicator, FlatList, Modal, NativeModules, Platform,
-  Pressable, StyleSheet, Text, TouchableOpacity, View,
+  ActivityIndicator, FlatList, Modal, NativeModules, PanResponder, Platform,
+  StyleSheet, Text, TouchableOpacity, View,
 } from 'react-native';
 import { useRepeatingKeys, NAV_REPEAT_KEYS, useKeyboardMode } from './PanelNav';
 import {
@@ -32,7 +32,7 @@ import { appAlert } from './AppAlert';
 const REC = NativeModules.VibePowerModule as {
   shareRecording?: (path: string) => void;
   // ★★★ 12-26 iOS / Mac: recordings play at the live sound's level (VibeRecPlayer)
-  recPlay?: (path: string) => void; recPause?: () => void; recResume?: () => void; recSeek?: (sec: number) => void;
+  recPlay?: (path: string) => void; recInfo?: (title: string, artist: string) => void; recPause?: () => void; recResume?: () => void; recSeek?: (sec: number) => void;
   recStop?: () => void; recSetVolume?: (v: number) => void;
   recStatus?: () => Promise<{ playing: boolean; current: number; duration: number }>;
 };
@@ -103,6 +103,39 @@ export default function RecordingsOverlay(props: RecordingsOverlayProps) {
   return mounted ? <RecordingsOverlayOpen {...props} /> : null;
 }
 
+/** ★★ 12-28 THE SEEK BAR (Stuart: "the scrub bar is hit or miss sometimes it works other times it ignores me clicking on it"): the
+ *  6 pt bar was its own whole touch area. Now 34 pt tall, a click or a drag; the list may not take the drag. The bar follows
+ *  the finger, the seek goes once on release, and the bar stays there until the player's own position (4× a second) catches up. */
+function SeekBar({ frac, enabled, onSeek, styles }: {
+  frac: number; enabled: boolean; onSeek: (f: number) => void; styles: ReturnType<typeof makeStyles>;
+}) {
+  const [held, setHeld] = useState<number | null>(null);
+  const w = useRef(0), x0 = useRef(0), at = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const now = useRef({ enabled, onSeek }); now.current = { enabled, onSeek };
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const pan = useMemo(() => {
+    const to = (x: number) => { if (w.current > 0) { at.current = Math.max(0, Math.min(1, x / w.current)); setHeld(at.current); } };
+    return PanResponder.create({
+      onStartShouldSetPanResponder: () => now.current.enabled && w.current > 0,
+      onMoveShouldSetPanResponder: () => now.current.enabled && w.current > 0,
+      onPanResponderTerminationRequest: () => false,
+      onShouldBlockNativeResponder: () => true,
+      onPanResponderGrant: (e) => { if (timer.current) clearTimeout(timer.current); x0.current = e.nativeEvent.locationX; to(x0.current); },
+      onPanResponderMove: (_e, g) => to(x0.current + g.dx),
+      onPanResponderRelease: () => { now.current.onSeek(at.current); timer.current = setTimeout(() => setHeld(null), 600); },
+      onPanResponderTerminate: () => setHeld(null),
+    });
+  }, []);
+  return (
+    <View style={styles.progHit} onLayout={(e) => { w.current = e.nativeEvent.layout.width; }} {...pan.panHandlers}>
+      <View pointerEvents="none" style={styles.progTrack}>
+        <View style={[styles.progFill, { width: `${(held ?? frac) * 100}%` }]} />
+      </View>
+    </View>
+  );
+}
+
 function RecordingsOverlayOpen({ visible, onClose, onActiveChange, currentServer }: RecordingsOverlayProps) {
   // ★ An opaque full-screen modal: the receiver's clocks under it stop drawing (useScreenCovered).
   useCoversScreen(visible);
@@ -113,7 +146,6 @@ function RecordingsOverlayOpen({ visible, onClose, onActiveChange, currentServer
   const [recs, setRecs] = useState<Rec[] | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [sel, setSel] = useState<string | null>(null);    // uri of the selected/playing rec
-  const [trackW, setTrackW] = useState(0);                // seek-bar width of the open row
   const player = useAudioPlayer();
   const expoStatus = useAudioPlayerStatus(player);
   /* ★★★ 12-26 the native player's state, read 4× a second only while a recording is selected (the seek bar) */
@@ -181,17 +213,17 @@ function RecordingsOverlayOpen({ visible, onClose, onActiveChange, currentServer
     if (sel === rec.uri) {
       if (NATIVE_REC) { if (status.playing) REC.recPause?.(); else REC.recResume?.(); return; }
       if (status.playing) player.pause();
-      else player.play();
+      else { if (status.duration > 0 && status.currentTime >= status.duration - 0.2) player.seekTo(0); player.play(); }   // at the end ▶ starts again
       return;
     }
     setSel(rec.uri);
-    if (NATIVE_REC) { setNat({ playing: true, current: 0, duration: 0 }); REC.recPlay?.(rec.path); return; }
+    if (NATIVE_REC) { setNat({ playing: true, current: 0, duration: 0 }); REC.recPlay?.(rec.path); REC.recInfo?.(`${rec.freq} ${rec.mode}`.trim(), `Recorded ${rec.when}`); return; }
     try {
       player.replace({ uri: rec.uri });
       player.seekTo(0);
       player.play();
     } catch {}
-  }, [sel, status.playing, player]);
+  }, [sel, status.playing, status.duration, status.currentTime, player]);
 
   const share = useCallback(async (rec: Rec) => {
     try {
@@ -294,23 +326,14 @@ function RecordingsOverlayOpen({ visible, onClose, onActiveChange, currentServer
         </View>
         {isSel && (
           <View style={styles.progWrap}>
-            <Pressable
-              style={styles.progTrack}
-              onLayout={(e) => setTrackW(e.nativeEvent.layout.width)}
-              onPress={(e) => {
-                if (dur > 0 && trackW > 0) {
-                  { const t = (e.nativeEvent.locationX / trackW) * dur; if (NATIVE_REC) REC.recSeek?.(t); else player.seekTo(t); }
-                }
-              }}
-            >
-              <View style={[styles.progFill, { width: `${frac * 100}%` }]} />
-            </Pressable>
+            <SeekBar key={item.uri} frac={frac} enabled={dur > 0} styles={styles}
+              onSeek={(f) => { const t = f * dur; if (NATIVE_REC) REC.recSeek?.(t); else player.seekTo(t); }} />
             <Text style={styles.time}>{fmtTime(cur)} / {fmtTime(dur)}</Text>
           </View>
         )}
       </View>
     );
-  }, [navIdx, kbInUse, sel, status.playing, status.duration, status.currentTime, trackW, togglePlay, share, remove, player, pt, styles]);
+  }, [navIdx, kbInUse, sel, status.playing, status.duration, status.currentTime, togglePlay, share, remove, player, pt, styles]);
 
   const renderItem = useCallback(({ item }: { item: Row }) => item.kind === 'h' ? (
     <Text style={styles.group} numberOfLines={1} accessibilityRole="header">
@@ -418,8 +441,10 @@ const makeStyles = (pt: PopupTokens) => { const d = (metal: string, def: string)
   actIcon: { color: d('#bcd', pt.ink.key), fontSize: 18 },
   del: { color: '#ff7676' },   // destructive: a meaning, red on every colour
   progWrap: { marginTop: 10, flexDirection: 'row', alignItems: 'center' },
+  /* the touch area: 34 pt tall round a 6 pt bar, the margins giving the extra height back to the row */
+  progHit: { flex: 1, height: 34, marginVertical: -10, marginRight: 10, justifyContent: 'center' },
   progTrack: {
-    flex: 1, height: 6, borderRadius: 3, marginRight: 10,
+    height: 6, borderRadius: 3,
     backgroundColor: 'rgba(255,255,255,0.12)', overflow: 'hidden',
   },
   progFill: { height: 6, backgroundColor: d('#3ddc84', pt.gold.fill) },
