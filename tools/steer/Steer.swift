@@ -1462,7 +1462,7 @@ struct RoomView: View {
     let f = Self.pw(v.spkDb[0]) + Self.pw(v.spkDb[1])
     guard f > 1e-9 else { return "—" }
     let rel = { (e: Float) -> String in e <= 1e-12 ? "off" : String(format: "%+.1f dB", 10 * log10f(e / f)) }
-    return "re the fronts:  centre " + rel(Self.pw(v.spkDb[2])) + "  ·  surrounds " + rel((3..<NS).filter { !ISH[$0] }.reduce(Float(0)) { $0 + Self.pw(v.spkDb[$1]) })
+    return "against the fronts:  centre " + rel(Self.pw(v.spkDb[2])) + "  ·  surrounds " + rel((3..<NS).filter { !ISH[$0] }.reduce(Float(0)) { $0 + Self.pw(v.spkDb[$1]) })
       + "  ·  heights " + rel((0..<NS).filter { ISH[$0] }.reduce(Float(0)) { $0 + Self.pw(v.spkDb[$1]) }) + "  ·  sub " + rel(Self.pw(v.subDb))
   }
   var body: some View {
@@ -1515,7 +1515,7 @@ struct RoomView: View {
           for b in 0..<Engine.VB { let w = kw / CGFloat(Engine.VB)
             ctx.fill(Path(CGRect(x: kx0 + CGFloat(b) * w, y: ky - 4, width: w + 0.5, height: 5)), with: .color(Self.col(b, 0.95))) }
           for (t, at) in [("80", 0.0), ("250", 0.215), ("1k", 0.477), ("4k", 0.738), ("16k", 1.0)] {
-            ctx.draw(Text(t).font(.system(size: 8)).foregroundColor(.gray), at: CGPoint(x: kx0 + kw * CGFloat(at), y: ky - 12)) }
+            ctx.draw(Text(t).font(.system(size: 8)).foregroundColor(.gray), at: CGPoint(x: at == 0 ? kx0 : kx0 + kw * CGFloat(at), y: ky - 12), anchor: at == 0 ? .leading : .center) }
         }
         Text(readout(v)).font(.caption.monospacedDigit()).foregroundColor(.gray)
       }
@@ -2311,5 +2311,5 @@ let TUNING = CommandLine.arguments.contains("--tune")
   // ★ 12-25 (Stuart: "it reset when i changed songs too"): a WindowGroup opens a SECOND window — a fresh view — for a file
   //   sent from outside; handlesExternalEvents sends it to the open one instead. (A `Window` scene was tried: closed once,
   //   it did not come back at the next launch — Steer ran with no window.) Settings are saved anyway (saveIfChanged).
-  var body: some Scene { WindowGroup("Steer") { ContentView().handlesExternalEvents(preferring: ["*"], allowing: ["*"]) }.handlesExternalEvents(matching: ["*"]) }
+  var body: some Scene { WindowGroup("VibeSurround Settings") { ContentView().handlesExternalEvents(preferring: ["*"], allowing: ["*"]) }.handlesExternalEvents(matching: ["*"]) }
 }

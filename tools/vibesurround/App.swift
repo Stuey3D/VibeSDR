@@ -53,9 +53,8 @@ enum Player { static let send: (@convention(c) (UInt32, CFDictionary?) -> Bool)?
   @Published var playing = false
   var open = false
   @Published var vol: Double { didSet { d.set(vol, forKey: "vol"); lev() } }
-  @Published var auto = UserDefaults.standard.object(forKey: "auto") as? Bool ?? true { didSet { d.set(auto, forKey: "auto"); lev() } }
-  @Published var autoDB = UserDefaults.standard.double(forKey: "autoDB") { didSet { d.set(autoDB, forKey: "autoDB"); lev() } }
-  func lev() { core.auto.on = auto; core.level(auto ? autoDB : vol) }
+  @Published var avol = UserDefaults.standard.object(forKey: "avol") as? Double ?? -6 { didSet { d.set(avol, forKey: "avol"); lev() } }   // films and Atmos; vol = stereo. −6: where Electro stopped clipping for him
+  func lev() { core.level(vol, surround: avol) }
   @Published var away = UserDefaults.standard.object(forKey: "away") as? Double ?? 10 { didSet { d.set(away, forKey: "away"); refilter() } }
   /** ★★★ 12-27 his own lounge as a second room (Live.swift loungeRoom) — to compare with the tuned one */
   let loungeFile = Bundle.main.url(forResource: "Lounge", withExtension: "vibesurround").flatMap(RoomFile.read)
@@ -77,19 +76,20 @@ enum Player { static let send: (@convention(c) (UInt32, CFDictionary?) -> Bool)?
   @Published var ears: [Float] = [0, 0]
   @Published var cut: Float = 0
   @Published var hasCard = CA.find(LIVE_UID) != nil
+  @Published private(set) var yielded = false   // Settings has the sound: its sliders are the ones that work
   @Published var oldName = CA.find(LIVE_UID).map { CA.name($0) != CARD_NAME } ?? false   // the card still says "Steer Surround": the panel offers the new one
   @Published var made = ""
   @Published var canTell = CA.find(LIVE_UID).map { CA.canTell($0) } ?? true   // an older card cannot say how late it is: the panel offers the new one
   private(set) var core = LiveCore(); private var file: RoomFile?, busy = false, again = false, q = DispatchQueue(label: "vibesurround.filters", qos: .userInitiated)
-  private var card: AudioObjectID = 0, out: AudioObjectID = 0, pIn: AudioDeviceIOProcID?, pOut: AudioDeviceIOProcID?, tm: Timer?, loud = Date(), teller = Teller(), yielded = false, rate = 0.0, ticks = 0
+  private var card: AudioObjectID = 0, out: AudioObjectID = 0, pIn: AudioDeviceIOProcID?, pOut: AudioDeviceIOProcID?, tm: Timer?, loud = Date(), teller = Teller(), rate = 0.0, ticks = 0
   private var watched = Set<String>()
   enum IO { case off, asleep, listening, playing }; private(set) var io = IO.off
 
   init() { let d = UserDefaults.standard; if d.bool(forKey: "game") { LB = 128; core = LiveCore() }; let f = Surround.load()
     if !d.bool(forKey: "clear1") { d.set(true, forKey: "clear1"); d.set(0.0, forKey: "highs") }
-    if !d.bool(forKey: "nolim") { d.set(true, forKey: "nolim"); d.set(max(-20, (d.object(forKey: "vol") as? Double ?? f?.vol ?? 0) - 6), forKey: "vol") }   // no limiter any more: the headroom is in the Volume   // the tone is built in now: Highs starts from it
-    vol = d.object(forKey: "vol") as? Double ?? f?.vol ?? 0; stereoUp = d.object(forKey: "stereoUp") as? Bool ?? f?.stereoUp ?? true
-    bass = d.object(forKey: "bass") as? Double ?? (f?.big == false ? 0 : f?.bass ?? 2); highs = d.object(forKey: "highs") as? Double ?? 5; sbass = d.object(forKey: "sbass") as? Double ?? f?.sbass ?? 3
+    if !d.bool(forKey: "nolim") { d.set(true, forKey: "nolim"); if let v = d.object(forKey: "vol") as? Double { d.set(max(-20, v - 6), forKey: "vol") } }   // no limiter any more: the headroom is in the Volume   // the tone is built in now: Highs starts from it
+    vol = d.object(forKey: "vol") as? Double ?? -3; stereoUp = d.object(forKey: "stereoUp") as? Bool ?? f?.stereoUp ?? true
+    bass = d.object(forKey: "bass") as? Double ?? (f?.big == false ? 0 : f?.bass ?? 2); highs = d.object(forKey: "highs") as? Double ?? 5; sbass = d.object(forKey: "sbass") as? Double ?? 0
     take(f) }
   static func load() -> RoomFile? { RoomFile.read(RoomFile.url) ?? Bundle.main.url(forResource: "Room", withExtension: "vibesurround").flatMap(RoomFile.read) }
   private func take(_ f: RoomFile?) { guard let f else { status = "No room yet: open Settings"; return }
@@ -98,13 +98,17 @@ enum Player { static let send: (@convention(c) (UInt32, CFDictionary?) -> Bool)?
   /** the sliders: new filters off the main thread, the newest figures win */
   private func refilter() { guard let f = lounge ? loungeFile ?? file : file else { return }; if busy { again = true; return }; busy = true; let b = bass, h = highs, s = sbass, sh = shighs, w = away, vo = voices, vr = vroom / 100, av = avoices, ar = avroom / 100, k = core
     q.async { let x = f.sur.spectra(b, h, clear: true, away: w, voice: av, vroom: ar), y = f.st.spectra(s, sh, clear: false, up: true, voice: vo, vroom: vr); k.set(x, y); DispatchQueue.main.async { self.busy = false; if self.again { self.again = false; self.refilter() } } } }
+  /** the sliders as they stand in Settings; only what moved, so the filters are made once */
+  func take(_ s: Sliders) { func p<T: Equatable>(_ k: ReferenceWritableKeyPath<Surround, T>, _ v: T) { if self[keyPath: k] != v { self[keyPath: k] = v } }
+    p(\.vol, s.vol); p(\.avol, s.avol); p(\.bass, s.bass); p(\.highs, s.highs); p(\.sbass, s.sbass); p(\.shighs, s.shighs); p(\.away, s.away); p(\.vroom, s.vroom); p(\.avroom, s.avroom); p(\.stereoUp, s.stereoUp); p(\.solid, s.solid); p(\.voices, s.voices); p(\.avoices, s.avoices) }
   /** a new room from the tuner, with its sliders */
-  func newRoom() { guard let f = RoomFile.read(RoomFile.url) else { return }; file = nil; vol = f.vol; stereoUp = f.stereoUp; bass = f.big ? f.bass : 0; highs = f.big ? f.highs : 0; sbass = f.sbass; shighs = f.shighs ?? shighs; voices = f.voices ?? voices; vroom = f.vroom ?? vroom; avoices = f.avoices ?? avoices; avroom = f.avroom ?? avroom; if let v = f.solid { solid = v }; if let v = f.away { away = v }; take(f) }
+  func newRoom() { guard let f = RoomFile.read(RoomFile.url) else { return }; file = nil; vol = f.vol; avol = f.avol ?? avol; stereoUp = f.stereoUp; bass = f.big ? f.bass : 0; highs = f.big ? f.highs : 0; sbass = f.sbass; shighs = f.shighs ?? shighs; voices = f.voices ?? voices; vroom = f.vroom ?? vroom; avoices = f.avoices ?? avoices; avroom = f.avroom ?? avroom; if let v = f.solid { solid = v }; if let v = f.away { away = v }; take(f) }
 
   func start() { watch(SYS, kAudioHardwarePropertyServiceRestarted)
     watch(SYS, kAudioHardwarePropertyDefaultOutputDevice); watch(SYS, kAudioHardwarePropertyDevices)
     let n = DistributedNotificationCenter.default(), m = OperationQueue.main
     n.addObserver(forName: VS_ROOM, object: nil, queue: m) { _ in MainActor.assumeIsolated { self.newRoom() } }
+    n.addObserver(forName: VS_SLIDERS, object: nil, queue: m) { x in guard let t = x.object as? String, let s = try? JSONDecoder().decode(Sliders.self, from: Data(t.utf8)) else { return }; MainActor.assumeIsolated { self.take(s) } }
     n.addObserver(forName: VS_YIELD, object: nil, queue: m) { _ in MainActor.assumeIsolated { self.yielded = true; let was = CA.uid(CA.defOut) == LIVE_UID; self.reconcile(); if was && self.out != 0 { CA.defOut = self.out } } }   // so the settings window finds the real headphones
     n.addObserver(forName: VS_BACK, object: nil, queue: m) { _ in MainActor.assumeIsolated { self.back() } }
     let w = NSWorkspace.shared.notificationCenter
@@ -213,8 +217,8 @@ enum Player { static let send: (@convention(c) (UInt32, CFDictionary?) -> Bool)?
   func quit() { for t in NSRunningApplication.runningApplications(withBundleIdentifier: TUNER) where t.bundleURL?.path.hasPrefix(Bundle.main.bundlePath) == true { t.terminate() }   // its settings window goes too
     stopIO(); if CA.uid(CA.defOut) == LIVE_UID, let a = CA.alive(out) ? out : CA.all().first(where: used) ?? speakers() { CA.leave(to: a) } }
   /** ★ 12-27 the panel's sliders go INTO the settings window as it opens: it had its own, and closing it put them back over the panel's */
-  func tune() { guard let u = Bundle.main.url(forResource: "Tuner", withExtension: "app") else { return }
-    if NSRunningApplication.runningApplications(withBundleIdentifier: TUNER).isEmpty, let t = UserDefaults(suiteName: TUNER) { t.set(game, forKey: "live.game"); t.set(true, forKey: "live.clear1"); t.set(true, forKey: "live.nolim"); t.set(vol, forKey: "live.vol2"); t.set(auto, forKey: "live.auto"); t.set(autoDB, forKey: "live.autoDB"); t.set(true, forKey: "live.big"); t.set(bass, forKey: "live.bass"); t.set(highs, forKey: "live.highs"); t.set(sbass, forKey: "live.sbass"); t.set(stereoUp, forKey: "live.stereoUp"); t.set(solid, forKey: "live.solid"); t.set(away, forKey: "live.away"); t.set(shighs, forKey: "live.shighs"); t.set(voices, forKey: "live.voices"); t.set(vroom, forKey: "live.vroom"); t.set(avoices, forKey: "live.avoices"); t.set(avroom, forKey: "live.avroom") }
+  func tune() { guard let u = Bundle.main.url(forResource: "VibeSurround Settings", withExtension: "app") else { return }
+    if NSRunningApplication.runningApplications(withBundleIdentifier: TUNER).isEmpty, let t = UserDefaults(suiteName: TUNER) { t.set(game, forKey: "live.game"); t.set(true, forKey: "live.clear1"); t.set(true, forKey: "live.nolim"); t.set(vol, forKey: "live.vol2"); t.set(avol, forKey: "live.avol"); t.set(true, forKey: "live.big"); t.set(bass, forKey: "live.bass"); t.set(highs, forKey: "live.highs"); t.set(sbass, forKey: "live.sbass"); t.set(stereoUp, forKey: "live.stereoUp"); t.set(solid, forKey: "live.solid"); t.set(away, forKey: "live.away"); t.set(shighs, forKey: "live.shighs"); t.set(voices, forKey: "live.voices"); t.set(vroom, forKey: "live.vroom"); t.set(avoices, forKey: "live.avoices"); t.set(avroom, forKey: "live.avroom") }
     let c = NSWorkspace.OpenConfiguration(); c.arguments = ["--tune"]; NSWorkspace.shared.openApplication(at: u, configuration: c) }
   @Published var installing = false
   func installer() { guard !installing else { return }; installing = true; status = "Installing the sound card: enter your Mac password"
@@ -232,20 +236,19 @@ struct Panel: View { @ObservedObject var s = Surround.shared; @State var login =
     if !s.hasCard || !s.canTell || s.oldName { Button(s.hasCard ? (s.canTell ? "Rename the sound card to VibeSurround (asks for your password)" : "Fix video sync (asks for your password)") : "Install the sound card (asks for your password)") { s.installer() }.disabled(s.installing) }
     HStack(alignment: .bottom, spacing: 3) { ForEach(0..<LCH, id: \.self) { c in VStack(spacing: 2) { bar(s.room[c], c >= 8 ? .orange : c == 3 ? .purple : .green); Text(["L", "R", "C", "Sub", "Ls", "Rs", "Lb", "Rb", "Tf", "Tf", "Tr", "Tr"][c]).font(.system(size: 11)).fixedSize().foregroundStyle(.secondary) }.frame(width: 20) }
       Spacer(minLength: 4); VStack(spacing: 2) { HStack(spacing: 3) { bar(s.ears[0], s.cut > 0.1 ? .red : .blue); bar(s.ears[1], s.cut > 0.1 ? .red : .blue) }; Text("Ears").font(.system(size: 11)).fixedSize().foregroundStyle(.secondary) } }
-    slide("Level", s.auto ? $s.autoDB : $s.vol, s.auto ? -10...10 : -20...10, 1)
-    Toggle("Auto level", isOn: $s.auto).help("Brings every song and video to about the same loudness, slowly. Level is then how loud you like it")
     Toggle("Game mode", isOn: Binding(get: { s.game }, set: { s.setGame($0) })).help("The sound arrives sooner. For wired headphones; Bluetooth adds its own delay. Leave it off for music and films")
     Divider()
     if s.loungeFile != nil { Picker("", selection: $s.lounge) { Text("Tuned room").tag(false); Text("My lounge").tag(true) }.pickerStyle(.segmented).labelsHidden() }
-    Text("Atmos and 5.1").foregroundStyle(.secondary); slide("Bass", $s.bass, 0...8, 0.5); slide("Highs", $s.highs, 0...8, 0.5)
+    if s.yielded { Text("Settings are open: move the sliders there").font(.callout).foregroundStyle(.orange) }
+    Group { Text("Films, Atmos and 5.1").foregroundStyle(.secondary); slide("Level", $s.avol, -20...10, 1); slide("Bass", $s.bass, 0...8, 0.5); slide("Highs", $s.highs, 0...8, 0.5)
     Toggle("Natural voices", isOn: $s.avoices).help("Evens out the centre speaker: film dialogue and lead vocals"); pct("Voice room", $s.avroom)
     if !s.lounge { Toggle("Solid positions", isOn: $s.solid).help("A sound mixed over several speakers down one side comes from one spot") }
     if s.solid && !s.lounge { HStack { Text("Distance").frame(width: 60, alignment: .leading); Slider(value: $s.away, in: 0...18, step: 1).labelsHidden(); Text(String(format: "%.0f", s.away)).monospacedDigit().frame(width: 60, alignment: .trailing) }.help("How far away those sounds are") }
     if s.solid && !s.lounge && !s.core.canSolid { Text("Open Settings once to make this work").font(.caption).foregroundStyle(.orange) }
     Divider()
-    Text("Stereo").foregroundStyle(.secondary)
+    Text("Stereo").foregroundStyle(.secondary); slide("Level", $s.vol, -20...10, 1)
     Picker("", selection: $s.stereoUp) { Text("7.1.4 upmix").tag(true); Text("As it is").tag(false) }.pickerStyle(.segmented).labelsHidden()
-    if s.stereoUp { slide("Bass", $s.sbass, 0...8, 0.5); slide("Highs", $s.shighs, 0...8, 0.5); Toggle("Natural voices", isOn: $s.voices).help("Evens out what comes from the middle: speech and lead vocals"); if s.voices { pct("Voice room", $s.vroom) } }
+    if s.stereoUp { slide("Bass", $s.sbass, 0...8, 0.5); slide("Highs", $s.shighs, 0...8, 0.5); Toggle("Natural voices", isOn: $s.voices).help("Evens out what comes from the middle: speech and lead vocals"); if s.voices { pct("Voice room", $s.vroom) } } }.disabled(s.yielded)
     Divider()
     if s.current != 0 && CA.uid(s.current) != LIVE_UID { Toggle("Use with \(CA.name(s.current))", isOn: Binding(get: { s.used(s.current) }, set: { s.use($0) })) }
     Toggle("Open at login", isOn: Binding(get: { login }, set: { v in try? v ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister(); login = SMAppService.mainApp.status == .enabled }))
@@ -263,11 +266,11 @@ final class Boss: NSObject, NSApplicationDelegate {
   func applicationWillTerminate(_ n: Notification) { if ProcessInfo.processInfo.environment["VS_PANEL"] == nil { MainActor.assumeIsolated { Surround.shared.quit() } } } }
 /** test: a file through the room file and the engine → a WAV; the sliders as given (VS_SET bass,highs,stereo bass,volume,stereo highs) */
 @MainActor func renderTest(_ i: String, _ o: String, _ room: String) { if ProcessInfo.processInfo.environment["VS_GAME"] != nil { LB = 128 }; VibeUpmix51.voicesDown = ProcessInfo.processInfo.environment["VS_VOICE"] != nil; let S = LB, R = LB * 15 / 16; guard let f = RoomFile.read(URL(fileURLWithPath: room)), let a = try? AVAudioFile(forReading: URL(fileURLWithPath: i)), let b = AVAudioPCMBuffer(pcmFormat: a.processingFormat, frameCapacity: AVAudioFrameCount(a.length)), (try? a.read(into: b)) != nil, let d = b.floatChannelData else { print("cannot read"); return }
-  let v = (ProcessInfo.processInfo.environment["VS_SET"] ?? "0,0,0,0").split(separator: ",").compactMap { Double($0) }, k = LiveCore(), n = Int(b.frameLength), ch = Int(b.format.channelCount); f.statics(); k.foldC = f.foldC; k.stereoUp = ProcessInfo.processInfo.environment["VS_DRY"] == nil; k.level(v[3]); k.auto.on = ProcessInfo.processInfo.environment["VS_AUTO"] != nil; k.still = true; k.solid = ProcessInfo.processInfo.environment["VS_SOLID"] != nil
+  let v = (ProcessInfo.processInfo.environment["VS_SET"] ?? "0,0,0,0").split(separator: ",").compactMap { Double($0) }, k = LiveCore(), n = Int(b.frameLength), ch = Int(b.format.channelCount); f.statics(); k.foldC = f.foldC; k.stereoUp = ProcessInfo.processInfo.environment["VS_DRY"] == nil; k.level(v[3], surround: v.count > 5 ? v[5] : nil); k.still = true; k.solid = ProcessInfo.processInfo.environment["VS_SOLID"] != nil
   let t0 = Date(); k.set(f.sur.spectra(v[0], v[1], clear: ProcessInfo.processInfo.environment["VS_OLD"] == nil, away: Double(ProcessInfo.processInfo.environment["VS_AWAY"] ?? "") ?? 0, voice: ProcessInfo.processInfo.environment["VS_AVOICE"] != nil, vroom: Double(ProcessInfo.processInfo.environment["VS_AROOM"] ?? "") ?? 1), f.st.spectra(v[2], v.count > 4 ? v[4] : 0, clear: false, up: true, voice: ProcessInfo.processInfo.environment["VS_VOICE"] != nil, vroom: Double(ProcessInfo.processInfo.environment["VS_VOICE"] ?? "") ?? 1), LiveUp(f.up)); print(String(format: "filters %.0f ms", Date().timeIntervalSince(t0) * 1000))
   let ob = AVAudioPCMBuffer(pcmFormat: AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!, frameCapacity: AVAudioFrameCount(n + 48000))!, p = ob.floatChannelData!; var x = [Float](repeating: 0, count: S * ch), w = 0, due = 0, j = 0; let t1 = Date()
   defer { print(String(format: "highest peak %+.1f dB", 20 * log10(max(k.peak, 1e-6)))) }
-  while j + S <= n { for q in 0..<S { for c in 0..<ch { x[q * ch + c] = d[c][j + q] } }; k.feed(x, ch, S); j += S; due += S; if k.auto.on && (j / S) % (480000 / S) == 0 { print(String(format: "%.0fs %+.1f", Double(j) / 48000, k.auto.g), terminator: " ") }; while due >= R { k.pull(p[0] + w, p[1] + w, 1, R, 48000); w += R; due -= R } }
+  while j + S <= n { for q in 0..<S { for c in 0..<ch { x[q * ch + c] = d[c][j + q] } }; k.feed(x, ch, S); j += S; due += S; while due >= R { k.pull(p[0] + w, p[1] + w, 1, R, 48000); w += R; due -= R } }
   ob.frameLength = AVAudioFrameCount(w); print(String(format: "%.2f %% of a core, gaps %d, jumps %d", Date().timeIntervalSince(t1) / (Double(n) / 48000) * 100, k.dry, k.jumps))
   if let g = try? AVAudioFile(forWriting: URL(fileURLWithPath: o), settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true]) { try? g.write(from: ob) } }
 func logicTest() {
