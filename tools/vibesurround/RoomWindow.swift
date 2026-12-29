@@ -92,7 +92,10 @@ final class RoomPic: NSView { let sense: RoomSense; var both = true { didSet { n
   @Published var onTop = UserDefaults.standard.object(forKey: "roomTop") as? Bool ?? true { didSet { d.set(onTop, forKey: "roomTop"); level() } }
   var both: Bool { get { d.object(forKey: "roomBoth") as? Bool ?? true } set { d.set(newValue, forKey: "roomBoth"); pic?.both = newValue; if let w = win { shape(w); var f = w.frame; f.size = newValue ? NSSize(width: f.height * 1.62, height: f.height) : NSSize(width: f.height * 0.87, height: f.height); w.setFrame(f, display: true) } } }
   private func shape(_ w: NSPanel) { w.contentAspectRatio = both ? NSSize(width: 1.62, height: 1) : NSSize(width: 0.87, height: 1); w.contentMinSize = both ? NSSize(width: 420, height: 259) : NSSize(width: 226, height: 260) }
-  private func level() { win?.level = onTop ? .floating : NSWindow.Level(Int(CGWindowLevelForKey(.desktopIconWindow)) + 1) }   // under every other window, on the desktop, as a widget
+  private func level() { win?.isFloatingPanel = onTop; win?.level = onTop ? .floating : .normal
+    win?.collectionBehavior = onTop ? [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle] : [.managed, .participatesInCycle, .fullScreenAuxiliary]; front() }   // .managed: Exposé shows it   // ★ 12-29 not on the desktop itself (Stuart: "disappears fully"): his windows fill the screen and hid it for good
+  /** as the menu opens: an ordinary window that went under others comes back */
+  func front() { win?.orderFrontRegardless() }
   func start() { if shown { open() } }
   static func body(_ p: RoomPic) -> NSView { let g = NSVisualEffectView(); g.material = .hudWindow; g.blendingMode = .behindWindow; g.state = .active; g.appearance = NSAppearance(named: .darkAqua); g.wantsLayer = true; g.layer?.cornerRadius = 20; g.layer?.cornerCurve = .continuous; g.layer?.masksToBounds = true
     let t = NSView(frame: g.bounds); t.wantsLayer = true; t.layer?.backgroundColor = NSColor(white: 0.1, alpha: 0.72).cgColor; t.autoresizingMask = [.width, .height]; g.addSubview(t)   // dark over any wallpaper: the colours are made for it

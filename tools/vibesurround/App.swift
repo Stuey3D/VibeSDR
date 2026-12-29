@@ -265,10 +265,10 @@ struct Panel: View { @ObservedObject var s = Surround.shared; @ObservedObject va
     Divider()
     if s.current != 0 && CA.uid(s.current) != LIVE_UID { Toggle("Use with \(CA.name(s.current))", isOn: Binding(get: { s.used(s.current) }, set: { s.use($0) })) }
     Toggle("Open at login", isOn: Binding(get: { login }, set: { v in try? v ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister(); login = SMAppService.mainApp.status == .enabled }))
-    HStack { Toggle("Room picture", isOn: $w.shown).help("A small live window: where every sound is. Right-click it for its choices"); Spacer(); if w.shown { Toggle("On top", isOn: $w.onTop).help("Off: it stays on the desktop, under your other windows") } }
+    HStack { Toggle("Room picture", isOn: $w.shown).help("A small live window: where every sound is. Right-click it for its choices"); Spacer(); if w.shown { Toggle("On top", isOn: $w.onTop).help("Off: an ordinary window that others can cover. Opening this menu brings it back") } }
     HStack { Button("Settings…") { s.tune() }; Spacer(); Button("Quit") { NSApp.terminate(nil) } }
     if !s.made.isEmpty { Text("Room from \(s.made)").font(.callout).foregroundStyle(.secondary) }
-  }.padding(14).frame(width: 370).onAppear { s.panel(true); login = SMAppService.mainApp.status == .enabled }.onDisappear { s.panel(false) } } }
+  }.padding(14).frame(width: 370).onAppear { s.panel(true); w.front(); login = SMAppService.mainApp.status == .enabled }.onDisappear { s.panel(false) } } }
 
 var keepW: NSWindow?
 final class Boss: NSObject, NSApplicationDelegate {
