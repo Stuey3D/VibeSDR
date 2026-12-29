@@ -17,7 +17,7 @@ ok(otherServersOf({ otherServers: Array(40).fill(one[0]) }).otherServers.length 
 const x = otherServersOf({ otherServers: [{ type: '<img>', url: 'https://a.b/', desc: '<script>alert(1)</script>' + 'y'.repeat(200) }] }).otherServers[0];
 ok(x.type === 'other' && x.desc.length <= 80, 'an unknown type is "other", a long description is cut');
 const h = draw({ otherServers: [x, ...one] });
-ok(!/<script|<img>/.test(h) && h.includes('&lt;script&gt;'), 'a description is text, never markup');
+ok(!/<script|<img>/i.test(h) && h.includes('&lt;script&gt;'), 'a description is text, never markup');
 ok(h.includes('rel="noopener noreferrer"') && h.includes('target="_blank"') && !h.includes('>https://'), 'links open in a new tab, and the raw address is not shown');
 ok(h.includes('Other servers I host') && h.includes('/server-logos/ubersdr.png') && h.includes('<b>UberSDR</b>') && h.includes('Full HF'), 'heading, logo, name and description');
 ok(OTHER_SERVER_TYPES.every((t) => fs.existsSync(new URL(`../public/server-logos/${t}.png`, import.meta.url))), 'every type has its logo');
