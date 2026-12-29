@@ -53,9 +53,10 @@ final class Live: ObservableObject { static let shared = Live()
     guard NS == 11, LAY.name == "Atmos 7.1.4" else { note = "Live input needs the Atmos 7.1.4 speaker layout"; return }
     guard let c = CA.find(LIVE_UID) else { note = "The sound card is not installed yet"; return }
     AVCaptureDevice.requestAccess(for: .audio) { ok in DispatchQueue.main.async { ok ? self.go(e, settings, c) : (self.note = "macOS is blocking the sound card. System Settings → Privacy & Security → Microphone → turn VibeSurround Settings on, then press Start again") } } }
-  private func openOut(_ o: AudioObjectID, _ k: LiveCore, _ rate: Double) -> OSStatus { AudioDeviceCreateIOProcIDWithBlock(&pOut, o, nil) { _, _, _, oo, _ in
+  private var gOut: Gate?   // Core: ONE LISTENER ONLY
+  private func openOut(_ o: AudioObjectID, _ k: LiveCore, _ rate: Double) -> OSStatus { Procs.again(); gOut?.open = false; let go = Gate(); gOut = go; return AudioDeviceCreateIOProcIDWithBlock(&pOut, o, nil) { _, _, _, oo, _ in
       let l = UnsafeMutableAudioBufferListPointer(oo); for b in l { if let m = b.mData { memset(m, 0, Int(b.mDataByteSize)) } }
-      guard let b = l.first, let m = b.mData?.assumingMemoryBound(to: Float.self) else { return }; let ch = Int(b.mNumberChannels), n = Int(b.mDataByteSize) / 4 / max(1, ch)
+      guard go.open, let b = l.first, let m = b.mData?.assumingMemoryBound(to: Float.self) else { return }; let ch = Int(b.mNumberChannels), n = Int(b.mDataByteSize) / 4 / max(1, ch)
       if ch >= 2 { k.pull(m, m + 1, ch, n, rate) } else if l.count > 1, let r = l[1].mData?.assumingMemoryBound(to: Float.self) { k.pull(m, r, 1, n, rate) } } }
   /** ★ 12-27 FOLLOW THE HEADPHONES (Stuart: "took the airpods off put my external ones in to test them, does the audio wanna switch over nope"): just plugged in or
    *  put on, or picked in the Sound menu → the sound moves to them; none left → stop, the Mac's speakers */
@@ -63,7 +64,7 @@ final class Live: ObservableObject { static let shared = Live()
   private func follow() -> Bool { let hp = Self.outputs().filter(CA.isHeadphones), ids = Set(hp.map(CA.uid)), new = hp.first { known != nil && !known!.contains(CA.uid($0)) }; known = ids; let df = CA.defOut
     if let o = new ?? (CA.alive(out) ? nil : hp.first) ?? (df != card && df != out && CA.isHeadphones(df) ? df : nil), o != out { swap(o); return true }
     if !CA.alive(out) { stop(); note = "The headphones went away, so live input stopped"; return true }; return false }
-  private func swap(_ o: AudioObjectID) { link.stop(); if let p = pOut { AudioDeviceStop(out, p); AudioDeviceDestroyIOProcID(out, p) }; pOut = nil; let r = CA.rate(o); CA.set(o, kAudioDevicePropertyBufferFrameSize, UInt32(LB))
+  private func swap(_ o: AudioObjectID) { link.stop(); if let p = pOut { _ = Procs.end(out, p, gOut) }; pOut = nil; let r = CA.rate(o); CA.set(o, kAudioDevicePropertyBufferFrameSize, UInt32(LB))
     guard r > 0, openOut(o, core, r) == noErr, AudioDeviceStart(o, pOut) == noErr else { stop(); note = "Could not open \(CA.name(o))"; return }
     out = o; outName = CA.name(o); UserDefaults.standard.set(CA.uid(o), forKey: "live.out"); link.start(card, o, core); if CA.defOut != card { CA.defOut = card } }
   func install() { note = "Installing the sound card: enter your Mac password"; CA.installCard { ok in DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.canTell = CA.find(LIVE_UID).map { CA.canTell($0) } ?? false; self.note = ok && self.canTell ? "Sound card ready. Press Start" : "The sound card was not installed" } } }
@@ -124,7 +125,7 @@ final class Live: ObservableObject { static let shared = Live()
     let k = "\(shortScramble) \(e.heightDecor)"; core.set(s, e.liveSpectra(stereo: true), k == upKey ? nil : LiveUp(upFeeds(e.heightDecor))); upKey = k }
   func stop() { guard on else { return }; link.stop(); tm?.invalidate(); tm = nil
     teller = Teller()
-    if let p = pIn { AudioDeviceStop(card, p); AudioDeviceDestroyIOProcID(card, p) }; if let p = pOut { AudioDeviceStop(out, p); AudioDeviceDestroyIOProcID(out, p) }; pIn = nil; pOut = nil
+    if let p = pIn { _ = Procs.end(card, p, nil) }; if let p = pOut { _ = Procs.end(out, p, gOut) }; pIn = nil; pOut = nil
     if CA.uid(CA.defOut) == LIVE_UID, let o = CA.alive(out) ? out : Self.outputs().first(where: CA.isHeadphones) ?? CA.speakers() { CA.defOut = o }   // the Mac's sound back to the headphones
     if !moving { DistributedNotificationCenter.default().postNotificationName(VS_BACK, object: nil, userInfo: nil, deliverImmediately: true) }
     on = false; levels = .init(repeating: 0, count: LCH); room = levels; ears = [0, 0]; cut = 0; note = "Stopped. The Mac's sound is back on \(outName)" }

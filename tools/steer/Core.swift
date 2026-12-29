@@ -39,6 +39,11 @@ enum CA {
   static func canTell(_ o: AudioObjectID) -> Bool { var a = addr(0x534C_6174, kAudioObjectPropertyScopeGlobal); return o != 0 && AudioObjectHasProperty(o, &a) }   // 'SLat'
   static func tell(_ o: AudioObjectID, _ frames: Double) -> Bool { var a = addr(0x534C_6174, kAudioObjectPropertyScopeGlobal); guard AudioObjectHasProperty(o, &a) else { return false }
     var v = "\(Int(max(0, min(96000, frames))))" as CFString; return AudioObjectSetPropertyData(o, &a, 0, nil, UInt32(MemoryLayout<CFString>.size), &v) == noErr }
+  /** ★★ 12-28 CARD 1.4 LEAVES THE SOUND WHOLE while this process lives ('SWhl'): its volume is only a control then. Off by itself when the process ends. */
+  static func canWhole(_ o: AudioObjectID) -> Bool { var a = addr(0x5357_686C); return o != 0 && AudioObjectHasProperty(o, &a) }
+  static func isWhole(_ o: AudioObjectID) -> Bool { canWhole(o) && str(o, 0x5357_686C) == "\(getpid())" }
+  @discardableResult static func whole(_ o: AudioObjectID, _ on: Bool) -> Bool { guard canWhole(o) else { return false }; var a = addr(0x5357_686C), v = "\(on ? getpid() : -getpid())" as CFString
+    return AudioObjectSetPropertyData(o, &a, 0, nil, UInt32(MemoryLayout<CFString>.size), &v) == noErr && isWhole(o) == on }
   /** Bluetooth or the headphone socket; the Mac's own speakers */
   static func isHeadphones(_ o: AudioObjectID) -> Bool { guard o != 0, uid(o) != LIVE_UID, channels(o, kAudioObjectPropertyScopeOutput) > 0 else { return false }
     let t = get(o, kAudioDevicePropertyTransportType, UInt32(0)) ?? 0; if t == kAudioDeviceTransportTypeBluetooth || t == kAudioDeviceTransportTypeBluetoothLE { return true }
@@ -237,12 +242,23 @@ final class LiveCore {   // no allocation, no lock held while computing: called 
       if up && foldC && c < 3 { let q = hist + 2 * N + LB; if c == 2 { continue }; for k in 0..<LB { a = max(a, abs(h[k] + 0.7071 * q[k])) } } else { vDSP_maxmgv(h, 1, &a, vDSP_Length(LB)) }
       if a * g * lv[c] > roomPk[c] { roomPk[c] = a * g * lv[c] } }
     if up && foldC { for k in 0..<LB { let j = (seenPos - LB + k) & 32767, q = 0.7071 * seenRing[2 * 32768 + j]; seenRing[j] += q; seenRing[32768 + j] += q; seenRing[2 * 32768 + j] = 0 } } }
-  private var sub = 0
+  private var sub = 0, trace = 0
+  /* ★★ 12-28 1.26 THE BURST (Stuart, flicking through YouTube Shorts: "a huge sudden loud burst of volume for a second then it calms down"): 5 ms at −90 dBFS in ANY other channel turned
+   *  a stereo video into "surround" for 3 s, +4 dB (measured). Now, from stereo, the others must be within 40 dB of the fronts, or go on for a quarter of a second. Once surround: as before.
+   *  And a note for the log: figures only, never sound — a jump of 10 dB over the last 3 s, with what came in, so the log says whose it was. */
+  struct Burst { var inDB: Float = 0, inWas: Float = 0, outDB: Float = 0, outWas: Float = 0, mode = 0, gain: Float = 1 }
+  var burst: Burst?, flips = 0, flip = (from: 0, to: 0, front: Float(0), others: Float(0))
+  private var eIn: Float = 0, eOut: Float = 0, eN = 0, avIn: Float = 0, avOut: Float = 0, eRun = 0, eHold = 0
+  private func watchLevel() { eN += LB; guard eN >= 4800 else { return }; let i = eIn / Float(eN), o = eOut / Float(eN); eIn = 0; eOut = 0; eN = 0; eHold = max(0, eHold - 1)
+    if o < 1e-7 { return }; if eRun >= 5, eHold == 0, o > 0.01, o > 10 * avOut { let d = { (x: Float) in 10 * log10f(max(x, 1e-12)) }; burst = Burst(inDB: d(i), inWas: d(avIn), outDB: d(o), outWas: d(avOut), mode: mode, gain: inGain); eHold = 50 }
+    eRun += 1; let k: Float = eRun < 30 ? 1 / Float(eRun) : 1 / 30; avIn += (i - avIn) * k; avOut += (o - avOut) * k }
   private func source() { let N = Self.N; var f: Float = 0, m: Float = 0, a: Float = 0
     for c in 0..<LCH { vDSP_maxmgv(hist + c * N + LB, 1, &a, vDSP_Length(LB)); if c < 2 { f = max(f, a) } else { m = max(m, a) } }
-    let was = mode
+    let was = mode; for c in 0..<2 { var e: Float = 0; vDSP_svesq(hist + c * N + LB, 1, &e, vDSP_Length(LB)); eIn += e }
+    trace = m > 1e-5 ? trace + 1 : 0; if mode != 0, m > 1e-5, m < 0.01 * f, trace * LB < 12000 { m = 0 }   // a trace, not a surround mix
     sub += 1; let whole = sub % BK == 0; if m > 1e-5 { mode = 0; run = 0 } else if f > 1e-5 { if whole { run += 1 }; if mode != 0 || quiet >= 20 || run > 280 { mode = stereoUp && u != nil ? 1 : 2 } }   // surround → stereo only after a pause between songs, or 3 s of nothing but L and R
     if m > 1e-5 || f > 1e-5 { quiet = 0 } else if whole { quiet += 1 }
+    if mode != was, quiet < 20 { flip = (was, mode, f, m); flips += 1 }
     if mode == 1 && was != 1 && wt.1 == 0 { u?.up.reset() }
     let to: (Float, Float, Float) = (mode == 0 ? 1 : 0, mode == 1 ? 1 : 0, mode == 2 ? 1 : 0), w = wt; wt = to; dryRun = mode == 2 ? dryRun + 1 : 0
     let l = hist + LB, r = hist + N + LB, st = Float(1) / Float(LB)
@@ -259,8 +275,11 @@ final class LiveCore {   // no allocation, no lock held while computing: called 
     t.withMemoryRebound(to: DSPComplex.self, capacity: LB) { vDSP_ztoc(&acc, 1, $0, 2, n) }; memcpy(out, t + LB, LB * 4) }
   /** interleaved frames from the sound card (ch channels) */
   var inGain: Float = 1   // VolumeLink: puts back what the card's volume took off
-  func feed(_ x: UnsafePointer<Float>, _ ch: Int, _ frames: Int) { let ig = inGain
-    for i in 0..<frames { for c in 0..<LCH { let v = c < ch ? (ig == 1 ? x[i * ch + c] : max(-1.5, min(1.5, x[i * ch + c] * ig))) : 0; hist[c * Self.N + LB + fill] = v; seenRing[c * 32768 + (seenPos & 32767)] = v; if abs(v) > inPk[c] { inPk[c] = abs(v) } }
+  var inGlide = false; private var igNow: Float = 1, igTo: Float = 1, igLeft = 0   // card 1.4: a change of inGain glides over 10 ms
+  private(set) var fed = 0, pulled = 0   // frames in and out, for the log
+  func feed(_ x: UnsafePointer<Float>, _ ch: Int, _ frames: Int) { fed += frames; let want = inGain; if want != igTo { igTo = want; igLeft = inGlide ? 480 : 0; if !inGlide { igNow = want } }
+    for i in 0..<frames { if igLeft > 0 { igNow += (igTo - igNow) / Float(igLeft); igLeft -= 1; if igLeft == 0 { igNow = igTo } }; let ig = igNow
+      for c in 0..<LCH { let v = c < ch ? (ig == 1 ? x[i * ch + c] : max(-1.5, min(1.5, x[i * ch + c] * ig))) : 0; hist[c * Self.N + LB + fill] = v; seenRing[c * 32768 + (seenPos & 32767)] = v; if abs(v) > inPk[c] { inPk[c] = abs(v) } }
       seenPos += 1; fill += 1; if fill == LB { fill = 0; block() } } }
   private var wide = LCH   // how many channels are worked out now
   private func block() { let P = Self.P, N = Self.N
@@ -279,12 +298,12 @@ final class LiveCore {   // no allocation, no lock held while computing: called 
       if wet { vDSP_vadd(w + e * LB, 1, tail.out + e * LB, 1, w + e * LB, 1, vDSP_Length(LB)) }
       for k in 0..<LB { w[e * LB + k] = w[e * LB + k] * (volNow + (vt - volNow) * Float(k) / Float(LB)) + (e == 0 ? dryL : dryR)[k] * (volDNow + (vdt - volDNow) * Float(k) / Float(LB)) }
       var m: Float = 0; vDSP_maxmgv(w + e * LB, 1, &m, vDSP_Length(LB)); pk = max(pk, m) }
-    volNow = vt; volDNow = vdt
+    volNow = vt; volDNow = vdt; for e in 0..<2 { var q: Float = 0; vDSP_svesq(w + e * LB, 1, &q, vDSP_Length(LB)); eOut += q }; watchLevel()
     peak = max(peak, pk); for k in 0..<LB { let q = ((w0 + k) & (Self.RN - 1)) * 2; ring[q] = w[k]; ring[q + 1] = w[LB + k] }
     cur = s
     os_unfair_lock_lock(&lk); wr = w0 + LB; os_unfair_lock_unlock(&lk) }
   /** frames for the headphones, at THEIR rate; l/r written every `stride` */
-  func pull(_ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>, _ stride: Int, _ frames: Int, _ outRate: Double) {
+  func pull(_ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>, _ stride: Int, _ frames: Int, _ outRate: Double) { pulled += frames
     os_unfair_lock_lock(&lk); let have = wr; os_unfair_lock_unlock(&lk)
     let base = 48000 / outRate, target = (GAME ? 256 : 1536) + 1.5 * Double(frames) * base + extra, full = Double(have) - rd
     if primed && full > target + (GAME ? 1440 : 9600) { primed = false; jumps += 1 }
@@ -321,6 +340,13 @@ struct RoomFile: Codable {
   static func read(_ u: URL) -> RoomFile? { (try? Data(contentsOf: u)).flatMap { try? PropertyListDecoder().decode(RoomFile.self, from: $0) } }
   func write(_ u: URL) throws { try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true); let e = PropertyListEncoder(); e.outputFormat = .binary; try e.encode(self).write(to: u, options: .atomic) }
 }
+/** ★★★ 12-29 1.28 ONE LISTENER ONLY (Stuart, AirPods off and on again: "broken up and slow … opened the settings it cleaned up, closed … went to shit again"): headphones that vanish can keep our
+ *  old callback, and when they come back it pulls beside the new one, each taking half the sound (17 gaps a second; made again on the bench with two). Each callback holds its own gate, shut as it is let go. */
+final class Gate { var open = true }
+/** let a callback go: gate first, then the device; what the device would not let go is tried again later */
+enum Procs { private static var left = [(AudioObjectID, AudioDeviceIOProcID)]()
+  static func end(_ o: AudioObjectID, _ p: AudioDeviceIOProcID, _ g: Gate?) -> String? { g?.open = false; let a = AudioDeviceStop(o, p), b = AudioDeviceDestroyIOProcID(o, p); if b != noErr { left.append((o, p)) }; return a == noErr && b == noErr ? nil : "stop \(a), let go \(b)" }
+  static func again() { left.removeAll { AudioDeviceStop($0.0, $0.1); return AudioDeviceDestroyIOProcID($0.0, $0.1) == noErr || !CA.all().contains($0.0) } } }
 /** ★★ 12-28 1.25 THE SLIDERS IN SETTINGS ARE THE MENU'S (he listened with Settings open: Level +3 and Bass 0 there, +8 and +2.5 waiting in the menu for when it closed). Sent whenever one moves, as
  *  JSON; the room itself still goes with "Send to VibeSurround". */
 struct Sliders: Codable, Equatable { var vol, avol, bass, highs, sbass, shighs, away, vroom, avroom: Double; var stereoUp, solid, voices, avoices: Bool }
@@ -329,19 +355,25 @@ let VS_ROOM = Notification.Name("net.vibesdr.vibesurround.room"), VS_YIELD = Not
 
 /* ★★★ 12-27 THE MAC'S VOLUME = THE HEADPHONES' (Stuart: "the volume control on the mac controls an intermediate volume not the airpods"): the keys move our card's volume, which the
  * driver multiplies in; the headphones stood at 64 % underneath. Now the two follow each other, and what the card took off is put back (32-bit float: nothing is lost), so the
- * sound reaches the headphones whole. Only when the headphones HAVE a volume the Mac can set; else the card's own works as before. */
-final class VolumeLink { private var card = AudioObjectID(0), out = AudioObjectID(0), core: LiveCore?, blocks = [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)](), last: Float = -1; private(set) var linked = false
+ * sound reaches the headphones whole. Only when the headphones HAVE a volume the Mac can set; else the card's own works as before.
+ * ★★ 12-28 1.27 THE CRACKLE (Stuart: "when increasing the volume … there is an audible crackle"): the card stepped at once, the putting back came some ms later, so every step was a blip.
+ * Card 1.4 takes nothing off while we ask (`whole`): nothing to put back. Headphones without a volume: the card's volume is done here, gliding. An older card: as before. */
+final class VolumeLink { private var card = AudioObjectID(0), out = AudioObjectID(0), core: LiveCore?, blocks = [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)](), last: Float = -1; private(set) var linked = false, isWhole = false
   static let VOL = AudioObjectPropertySelector(0x766d_7663)   // 'vmvc': the one the sound menu moves
   private func vol(_ o: AudioObjectID) -> Float? { CA.get(o, Self.VOL, Float32(0), kAudioObjectPropertyScopeOutput) }
   private func mute(_ o: AudioObjectID) -> UInt32 { CA.get(o, kAudioDevicePropertyMute, UInt32(0), kAudioObjectPropertyScopeOutput) ?? 0 }
   func start(_ c: AudioObjectID, _ o: AudioObjectID, _ k: LiveCore) { stop(); card = c; out = o; core = k; let sc = kAudioObjectPropertyScopeOutput
     guard UserDefaults.standard.object(forKey: "volLink") as? Bool ?? true else { return }   // tried on the real card 12-27: keys, crown, mute, zero
-    guard CA.settable(o, Self.VOL, sc), CA.settable(c, Self.VOL, sc), let v = vol(o) else { return }
-    linked = true; CA.set(c, Self.VOL, v, sc); CA.set(c, kAudioDevicePropertyMute, mute(o), sc); last = v; whole()   // the card takes the headphones' volume, never the other way: no jump
-    for x in [c, o] { for s in [Self.VOL, kAudioDevicePropertyMute] { var a = CA.addr(s, sc); let b: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.moved(x, s) }
+    if CA.settable(o, Self.VOL, sc), CA.settable(c, Self.VOL, sc), let v = vol(o) { linked = true; CA.set(c, Self.VOL, v, sc); CA.set(c, kAudioDevicePropertyMute, mute(o), sc); last = v }   // the card takes the headphones' volume, never the other way: no jump
+    if CA.canWhole(c) { if !linked { k.inGain = off(); Thread.sleep(forTimeInterval: 0.03) }; isWhole = CA.whole(c, true); if !isWhole { CA.whole(c, false); k.inGain = 1 }; k.inGlide = isWhole }   // our own volume first, then the card's goes: quiet for a moment, never loud
+    guard linked || isWhole else { return }; whole()
+    for x in linked ? [c, o] : [c] { for s in [Self.VOL, kAudioDevicePropertyMute] { var a = CA.addr(s, sc); let b: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.moved(x, s) }
       if AudioObjectAddPropertyListenerBlock(x, &a, DispatchQueue.main, b) == noErr { blocks.append((x, a, b)) } } } }
-  private func moved(_ x: AudioObjectID, _ s: AudioObjectPropertySelector) { guard linked else { return }; let y = x == card ? out : card, sc = kAudioObjectPropertyScopeOutput
+  /** once a second: the card (restarted, say) must still be leaving the sound whole */
+  func check() -> Bool { guard isWhole, !CA.isWhole(card) else { return true }; isWhole = CA.whole(card, true); core?.inGlide = isWhole; whole(); return false }
+  private func off() -> Float { let dB = CA.get(card, kAudioDevicePropertyVolumeDecibels, Float32(0), kAudioObjectPropertyScopeOutput) ?? 0; return dB <= -63.9 ? 0 : powf(10, min(0, dB) / 20) }
+  private func moved(_ x: AudioObjectID, _ s: AudioObjectPropertySelector) { guard linked else { if isWhole { whole() }; return }; let y = x == card ? out : card, sc = kAudioObjectPropertyScopeOutput
     if s == Self.VOL { guard let v = vol(x) else { return }; if abs(v - last) > 0.004 { last = v; if let w = vol(y), abs(w - v) > 0.004 { CA.set(y, Self.VOL, v, sc) } }; whole() }
     else if mute(x) != mute(y) { CA.set(y, kAudioDevicePropertyMute, mute(x), sc) } }
-  private func whole() { let dB = CA.get(card, kAudioDevicePropertyVolumeDecibels, Float32(0), kAudioObjectPropertyScopeOutput) ?? 0; core?.inGain = dB <= -63.9 ? 0 : powf(10, -min(0, dB) / 20) }
-  func stop() { for (o, a, b) in blocks { var a = a; AudioObjectRemovePropertyListenerBlock(o, &a, DispatchQueue.main, b) }; blocks = []; linked = false; core?.inGain = 1 } }
+  private func whole() { let g = off(); core?.inGain = g == 0 ? 0 : isWhole ? (linked ? 1 : g) : linked ? 1 / g : 1 }
+  func stop() { for (o, a, b) in blocks { var a = a; AudioObjectRemovePropertyListenerBlock(o, &a, DispatchQueue.main, b) }; blocks = []; linked = false; if isWhole { isWhole = false; CA.whole(card, false); core?.inGlide = false }; core?.inGain = 1 } }
