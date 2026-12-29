@@ -53,7 +53,7 @@ enum Player { static let send: (@convention(c) (UInt32, CFDictionary?) -> Bool)?
   @Published var playing = false
   var open = false
   @Published var vol: Double { didSet { d.set(vol, forKey: "vol"); lev() } }
-  @Published var avol = UserDefaults.standard.object(forKey: "avol") as? Double ?? -6 { didSet { d.set(avol, forKey: "avol"); lev() } }   // films and Atmos; vol = stereo. −6: where Electro stopped clipping for him
+  @Published var avol = UserDefaults.standard.object(forKey: "avol") as? Double ?? -3 { didSet { d.set(avol, forKey: "avol"); lev() } }   // films and Atmos; vol = stereo. −3: his own pick 12-29, Sound Check off
   func lev() { core.level(vol, surround: avol) }
   @Published var away = UserDefaults.standard.object(forKey: "away") as? Double ?? 10 { didSet { d.set(away, forKey: "away"); refilter() } }
   /** ★★★ 12-27 his own lounge as a second room (Live.swift loungeRoom) — to compare with the tuned one */

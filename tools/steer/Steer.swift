@@ -54,7 +54,7 @@ func ypaoKey(_ head: String) -> String { "steer.ypaoRoomCurves" + (NS == 7 ? "" 
 let DEFAULT: [P3] = LAY.spk.map { P3.azEl($0.az, $0.el, $0.d) }
 /* ★★★ 12-27 SHORT SCRAMBLE (Stuart, Missy Elliott live in 7174: "there is an echo"): the all-pass chains' delays summed to ~15 ms, twice
  *  for the shared heights — a dry wide hit trailed 10–60 ms at only −8…−12 dB, as much energy as the hit. Short: ~2 ms a chain. */
-var shortScramble = false
+var shortScramble = true   // ★★ 12-29 the default (MGS2's rain was hollow on long; choirs, drums and voices cleaner too)
 /** the upmix's seven feeds → this layout's speakers (5.1.2: unchanged) */
 func heightSets() -> [[Int]] { shortScramble ? [[5, 19, 31, 37], [7, 11, 29, 43], [13, 17, 23, 47], [5, 23, 37, 41], [7, 19, 29, 47], [11, 13, 31, 41], [5, 17, 23, 43], [7, 13, 37, 47]] : [[53, 127, 199, 331], [61, 139, 211, 317], [79, 167, 239, 283], [83, 173, 251, 277], [89, 179, 257, 271], [97, 181, 263, 269], [101, 191, 229, 307], [103, 193, 223, 311]] }
 func shareSets() -> [[Int]] { shortScramble ? [[], [7, 13, 23, 41], [5, 17, 29, 37], [11, 19, 31, 43], [7, 17, 31, 47], [5, 13, 29, 43], [11, 23, 37, 41]] : [[], [43, 113, 181, 347], [47, 109, 193, 337], [59, 131, 197, 353], [67, 137, 227, 359], [71, 151, 233, 367], [73, 157, 241, 373]] }
@@ -1625,7 +1625,7 @@ struct ContentView: View {
   @State var spark: Float = 0   // ★ 12-27 Engine.sparkDB
   @State var ypaoUndo: (String, [[Double]]?)? = nil
   @State var showLive = ProcessInfo.processInfo.environment["STEER_SHOWLIVE"] != nil          // ★ 12-27 the virtual sound card's panel
-  @State var shortScr: Bool = false     // ★ 12-27 the heights' scramble, short
+  @State var shortScr: Bool = true     // ★ 12-27 the heights' scramble, short
   @State var rearNoFill: Bool = false   // ★ 12-27 the sides and rears
   @State var rearAir: Bool = false
   @State var dipFill: Float = 0
@@ -1870,7 +1870,7 @@ sub on +4.7 dB · reflections on -14.7 dB · room 6.0 × 5.0 × 2.5 m · level o
   func setRears() { let E = type(of: e); guard E.rearNoFill != rearNoFill || E.rearAir != rearAir else { return }; E.rearNoFill = rearNoFill; E.rearAir = rearAir; e.manage(on: e.managed, fc: e.xoverHz) }
   func setSpark(_ v: Float) { spark = v; guard type(of: e).sparkDB != v else { return }; type(of: e).sparkDB = v; e.manage(on: e.managed, fc: e.xoverHz) }
   func pasteSettings(_ t: String) {
-    defer { shortScr = t.contains("height scramble short"); setShort() }
+    defer { shortScr = !t.contains("height scramble long"); setShort() }
     defer { let q = t.split(separator: "\n").first { $0.hasPrefix("sides and rears") } ?? ""; rearNoFill = q.contains("no dip fill"); rearAir = q.contains("with the treble lift"); setRears() }
     defer { setSpark(t.split(separator: "\n").first { $0.hasPrefix("top sparkle") }.flatMap { l in Float(l.split(separator: " ").dropFirst(2).first ?? "") } ?? 0) }
     func nums(_ line: Substring) -> [Float] {
@@ -2210,7 +2210,7 @@ sub on +4.7 dB · reflections on -14.7 dB · room 6.0 × 5.0 × 2.5 m · level o
             .font(.caption).foregroundStyle(.secondary)
           Toggle("Decorrelate the heights (their phase scrambled, so the front cymbals' copy up there cannot comb with them)", isOn: $hDecor)
             .onChange(of: hDecor) { v in e.heightDecor = v; UserDefaults.standard.set(v, forKey: "steer.hdecor"); e.manage(on: e.managed, fc: e.xoverHz) }
-          Toggle("Short height scramble (shorter trail after dry hits, but voices ring more up there — reloads the song)", isOn: $shortScr).onChange(of: shortScr) { _ in setShort() }
+          Toggle("Short height scramble (the default: rain, drums and choirs stay clean. Off = a longer trail behind and above — reloads the song)", isOn: $shortScr).onChange(of: shortScr) { _ in setShort() }
           Toggle("Steady heights (their share changes slowly, not with every cymbal hit, so the cymbals stop moving — reloads the song)", isOn: $hSteady)
             .onChange(of: hSteady) { v in VibeUpmix51.steadyHeights = v; UserDefaults.standard.set(v, forKey: "steer.hsteady"); if let u = e.curURL { e.load(u) } }
           Toggle("LFE in ours (5.1 files; the fold to stereo has none)", isOn: $lfeOurs)
