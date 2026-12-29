@@ -2307,6 +2307,7 @@ let TUNING = CommandLine.arguments.contains("--tune")
   init() {
     UserDefaults.standard.set(true, forKey: "ApplePersistenceIgnoreState")   // ★ 12-25 a window macOS remembered as closed never came back (batch renders hung with no window)
     // ★ 12-25 a batch render is invisible: no Dock icon, never takes focus (Stuart clicked a test window's buttons by accident)
+    if Bundle.main.bundlePath.hasSuffix(".app") { let i = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath); i.size = NSSize(width: 512, height: 512); NSApplication.shared.applicationIconImage = i }   // ★ 12-29 the Dock kept an old icon through its own restart: hand it ours (it comes at 32 points: ask for 512, or the Dock blows up the small one)
     NSApplication.shared.setActivationPolicy(ProcessInfo.processInfo.environment["STEER_SETTINGS"] == nil && ProcessInfo.processInfo.environment["STEER_ROOMOUT"] == nil ? .regular : .prohibited); if ProcessInfo.processInfo.environment["STEER_SETTINGS"] == nil && ProcessInfo.processInfo.environment["STEER_ROOMOUT"] == nil { NSApplication.shared.activate(ignoringOtherApps: true) } }
   // ★ 12-25 (Stuart: "it reset when i changed songs too"): a WindowGroup opens a SECOND window — a fresh view — for a file
   //   sent from outside; handlesExternalEvents sends it to the open one instead. (A `Window` scene was tried: closed once,
