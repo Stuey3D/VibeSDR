@@ -1642,7 +1642,7 @@ struct ContentView: View {
   @State var lfeOurs = UserDefaults.standard.object(forKey: "steer.lfe") as? Bool ?? true
   @State var hDecor = UserDefaults.standard.object(forKey: "steer.hdecor") as? Bool ?? false
   @State var hSteady = UserDefaults.standard.object(forKey: "steer.hsteady") as? Bool ?? false
-  @State var hStrict: Double = UserDefaults.standard.object(forKey: "steer.hstrict") as? Double ?? 0.5
+  @State var hStrict: Double = UserDefaults.standard.object(forKey: "steer.hstrict") as? Double ?? 1.5
   /* ★ 12-25 TWO SETS OF SPEAKER LEVELS (Stuart: "our stereo upmix boosts the heights and rears but that causes issues with
    *  real 5.1"): the upmix's (+3 surrounds, +5 heights — they make up for what the flat upmix takes from the fronts) and a
    *  real 5.1 mix's own (fronts, centre, surrounds at 0; the heights as the upmix's, they ARE the upmix there). The one in
@@ -2202,11 +2202,11 @@ sub on +4.7 dB · reflections on -14.7 dB · room 6.0 × 5.0 × 2.5 m · level o
           Divider()
           Toggle(isOn: $matchLoud) { Text(String(format: "Match ours to the stereo's loudness, per file (now %+.1f dB)", e.matchDB)) }
             .onChange(of: matchLoud) { v in e.matchOn = v; UserDefaults.standard.set(v, forKey: "steer.match"); e.apply() }
-          Text("Height ambience only")
-          Picker("", selection: $hStrict) { Text("app").tag(0.5); Text("stricter").tag(1.0); Text("strict").tag(1.5); Text("diffuse").tag(2.5) }
+          Text("Sound sent up to the heights")
+          Picker("", selection: $hStrict) { Text("full").tag(0.5); Text("high").tag(1.0); Text("medium").tag(1.5); Text("low").tag(2.5) }
             .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 340)
             .onChange(of: hStrict) { v in VibeUpmix51.heightStrict = Float(v); UserDefaults.standard.set(v, forKey: "steer.hstrict"); if let u = e.curURL { e.load(u) } }
-          Text("What our upmix sends up to the heights: stricter keeps a cymbal's direct sound in the fronts (a copy up there combs with them — hollow), the room and reverb still go up. Reloads the song.")
+          Text("Each step down keeps more of the snare, guitars and voices (green in the picture) in front; cymbal shimmer and rain (blue) still go up. Full = as tuned. Heard at once.")
             .font(.caption).foregroundStyle(.secondary)
           Toggle("Decorrelate the heights (their phase scrambled, so the front cymbals' copy up there cannot comb with them)", isOn: $hDecor)
             .onChange(of: hDecor) { v in e.heightDecor = v; UserDefaults.standard.set(v, forKey: "steer.hdecor"); e.manage(on: e.managed, fc: e.xoverHz) }
@@ -2275,7 +2275,7 @@ sub on +4.7 dB · reflections on -14.7 dB · room 6.0 × 5.0 × 2.5 m · level o
     .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { n in guard TUNING, let w = n.object as? NSWindow, w.styleMask.contains(.titled), !(w is NSPanel) else { return }
       saveIfChanged(); if !e.ypaoBusy, let f = e.roomFile(settingsText()) { try? f.write(RoomFile.url); DistributedNotificationCenter.default().postNotificationName(VS_ROOM, object: nil, userInfo: nil, deliverImmediately: true) }
       Live.shared.stop(); DispatchQueue.main.async { NSApp.terminate(nil) } }
-    .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in if TUNING && Live.shared.on { saveIfChanged(); if !e.ypaoBusy, let f = e.roomFile(settingsText()) { try? f.write(RoomFile.url); DistributedNotificationCenter.default().postNotificationName(VS_ROOM, object: nil, userInfo: nil, deliverImmediately: true) }; Live.shared.stop() } }
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in if TUNING && (Live.shared.on || Live.shared.onCall) { saveIfChanged(); if !e.ypaoBusy, let f = e.roomFile(settingsText()) { try? f.write(RoomFile.url); DistributedNotificationCenter.default().postNotificationName(VS_ROOM, object: nil, userInfo: nil, deliverImmediately: true) }; Live.shared.stop() } }
     .onAppear { if let o = ProcessInfo.processInfo.environment["STEER_ROOMOUT"], o.hasSuffix(".vibesurround") { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if let f = e.roomFile(settingsText()) { try? f.write(URL(fileURLWithPath: o)); print("room ok", f.up.count, f.sur.lv, f.vol, f.bass) } else { print("no room") }; exit(0) } } }
     .onAppear { if let o = ProcessInfo.processInfo.environment["STEER_ROOMOUT"], !o.hasSuffix(".vibesurround") { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { print(settingsText()); e.roomOut(o); exit(0) } } }
     .onAppear { if ProcessInfo.processInfo.environment["STEER_POKE"] != nil { let q: [(String, () -> Void)] = [("tail on +0", { tailOn = true; tailDB = 0 }), ("tail +10", { tailDB = 10 }), ("decay by hand 0.5 s", { autoRT = false; rt60 = 0.5 }), ("reflections -20", { reflDB = -20 }), ("width 7", { W = 7 }), ("depth 7", { D = 7 }), ("side walls -15", { absDB[0] = -15 }), ("Rs +6", { gainDB[4] = 6 }), ("sub -10", { subDB = -10 }), ("room off", { roomOn = false }), ("end", {})]
